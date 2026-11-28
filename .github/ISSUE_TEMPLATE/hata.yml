@@ -1,0 +1,32 @@
+name: Hata bildirimi
+description: Bir şey çalışmıyor ya da yanlış çalışıyor
+labels: [hata]
+body:
+  - type: textarea
+    id: ne
+    attributes:
+      label: Ne oldu?
+      description: Ne yaptın, ne bekliyordun, ne oldu?
+    validations:
+      required: true
+  - type: input
+    id: icerik
+    attributes:
+      label: Film / dizi ve kaynak
+      placeholder: "Inception — [KültFilmler] FirePlayer"
+  - type: dropdown
+    id: cihaz
+    attributes:
+      label: Cihaz
+      options: [Windows, macOS, Linux, Android telefon / tablet, Android TV]
+    validations:
+      required: true
+  - type: input
+    id: surum
+    attributes:
+      label: Uygulama sürümü
+      placeholder: v1.2.0
+  - type: textarea
+    id: ekran
+    attributes:
+      label: Ekran görüntüsü / hata mesajı

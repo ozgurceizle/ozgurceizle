@@ -98,6 +98,12 @@ dağıtım (Deployments) kaydı düşer.
 Güncellemeler imzalıdır: masaüstü uygulaması yalnızca `TAURI_SIGNING_PRIVATE_KEY` gizli anahtarıyla
 imzalanmış paketleri kurar, Android APK'ları da aynı sürüm anahtarıyla imzalanır.
 
+## Katkıda bulunma
+
+Hata bildirimi, yeni kaynak, arayüz iyileştirmesi; her katkı açık. Fork'la, dal aç, `main`'e Pull
+Request gönder. Ayrıntılar [CONTRIBUTING.md](CONTRIBUTING.md) içinde; hata ve öneriler için
+[Issues](https://github.com/zersjs/ozgurceizle/issues/new/choose).
+
 ## Sorumluluk reddi
 
 Özgürce İzle hiçbir içerik barındırmaz ve yayınlamaz; yalnızca herkese açık web sitelerindeki

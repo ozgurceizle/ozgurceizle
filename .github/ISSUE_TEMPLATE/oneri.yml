@@ -1,0 +1,15 @@
+name: Öneri
+description: Yeni bir özellik ya da eklenmesini istediğin bir site
+labels: [öneri]
+body:
+  - type: textarea
+    id: oneri
+    attributes:
+      label: Önerin
+      description: Ne eklenmeli, neden işe yarar?
+    validations:
+      required: true
+  - type: input
+    id: site
+    attributes:
+      label: Site adresi (yeni kaynak önerisiyse)
