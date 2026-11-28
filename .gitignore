@@ -31,3 +31,4 @@ dist/
 *.jks
 *.keystore
 keystore.properties
+site/dist/

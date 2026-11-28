@@ -1,0 +1,4 @@
+{
+  "extends": "../tsconfig.json",
+  "include": ["src", "../web/src/vite-env.d.ts", "../web/src/astryx-themes.js"]
+}

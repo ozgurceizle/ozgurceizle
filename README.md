@@ -4,6 +4,7 @@ Açık kaynaklı, reklamsız film ve dizi istemcisi. Windows, macOS, Linux, Andr
 Rust (Tauri v2) ile yazıldı, arayüzü React ve [Astryx](https://astryx.atmeta.com/) ile yapıldı.
 
 [![Release](https://github.com/zersjs/ozgurceizle/actions/workflows/release.yml/badge.svg)](https://github.com/zersjs/ozgurceizle/actions/workflows/release.yml)
+[![Site](https://img.shields.io/badge/site-zersjs.github.io%2Fozgurceizle-black)](https://zersjs.github.io/ozgurceizle/)
 [![Lisans: MIT](https://img.shields.io/badge/lisans-MIT-lightgrey.svg)](LICENSE)
 
 ![Özgürce İzle — Keşfet ekranı (1920×1080)](docs/screenshot.png)

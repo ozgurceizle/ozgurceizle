@@ -11,7 +11,9 @@
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
     "doctor": "astryx doctor --built web/src",
-    "clean": "cargo clean --manifest-path src-tauri/Cargo.toml"
+    "clean": "cargo clean --manifest-path src-tauri/Cargo.toml",
+    "site:dev": "vite --config site/vite.config.ts",
+    "site:build": "tsc -p site && vite build --config site/vite.config.ts"
   },
   "devDependencies": {
     "@astryxdesign/cli": "0.7.17",
