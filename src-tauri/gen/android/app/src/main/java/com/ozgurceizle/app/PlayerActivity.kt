@@ -1,0 +1,215 @@
+package com.ozgurceizle.app
+
+import android.app.Activity
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import android.view.KeyEvent
+import android.view.WindowManager
+import android.widget.Toast
+import androidx.annotation.OptIn
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Native player for Android phones and TVs (Media3 / ExoPlayer). The web
+ * layer hands over every source of the chosen title (already routed through
+ * the app's local proxy); when one fails, the next one takes over at the same
+ * position, so a broken source never ends playback with an error screen.
+ */
+@OptIn(UnstableApi::class)
+class PlayerActivity : Activity() {
+  private lateinit var playerView: PlayerView
+  private var player: ExoPlayer? = null
+  private var sources: List<Source> = emptyList()
+  private var index = 0
+  private var retriedSame = false
+  private var title = ""
+
+  private data class Subtitle(val url: String, val label: String, val language: String, val isDefault: Boolean)
+  private data class Source(val label: String, val url: String, val isHls: Boolean, val subtitles: List<Subtitle>)
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    window.decorView.setBackgroundColor(Color.BLACK)
+    hideSystemBars()
+
+    val payload = intent.getStringExtra(EXTRA_PAYLOAD)?.let { runCatching { JSONObject(it) }.getOrNull() }
+    if (payload == null) {
+      finish()
+      return
+    }
+    title = payload.optString("title")
+    sources = parseSources(payload.optJSONArray("sources"))
+    index = payload.optInt("startIndex", 0).coerceIn(0, (sources.size - 1).coerceAtLeast(0))
+    if (sources.isEmpty()) {
+      finish()
+      return
+    }
+
+    playerView = PlayerView(this).apply {
+      setShowSubtitleButton(true)
+      setShowNextButton(false)
+      setShowPreviousButton(false)
+      controllerAutoShow = true
+      keepScreenOn = true
+      setBackgroundColor(Color.BLACK)
+    }
+    setContentView(playerView)
+    createPlayer()
+    play(index, startMs = (payload.optDouble("startAt", 0.0) * 1000).toLong())
+  }
+
+  private fun parseSources(arr: JSONArray?): List<Source> {
+    if (arr == null) return emptyList()
+    return (0 until arr.length()).mapNotNull { i ->
+      val o = arr.optJSONObject(i) ?: return@mapNotNull null
+      val url = o.optString("url")
+      if (url.isBlank()) return@mapNotNull null
+      val subs = o.optJSONArray("subtitles")?.let { s ->
+        (0 until s.length()).mapNotNull { j ->
+          val t = s.optJSONObject(j) ?: return@mapNotNull null
+          if (t.optString("url").isBlank()) null
+          else Subtitle(t.optString("url"), t.optString("label"), t.optString("language"), t.optBoolean("default"))
+        }
+      } ?: emptyList()
+      Source(o.optString("label"), url, o.optBoolean("isHls"), subs)
+    }
+  }
+
+  private fun createPlayer() {
+    // Generous buffer: the proxy reads ahead too, so playback rides out slow CDN moments.
+    val loadControl = DefaultLoadControl.Builder()
+      .setBufferDurationsMs(30_000, 120_000, 1_500, 3_000)
+      .build()
+    val http = DefaultHttpDataSource.Factory()
+      .setAllowCrossProtocolRedirects(true)
+      .setConnectTimeoutMs(15_000)
+      .setReadTimeoutMs(30_000)
+    val exo = ExoPlayer.Builder(this)
+      .setLoadControl(loadControl)
+      .setMediaSourceFactory(DefaultMediaSourceFactory(http))
+      .setSeekBackIncrementMs(10_000)
+      .setSeekForwardIncrementMs(10_000)
+      .build()
+    exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+      .setPreferredAudioLanguages("tr")
+      .setPreferredTextLanguages("tr")
+      .build()
+    exo.addListener(object : Player.Listener {
+      override fun onPlayerError(error: PlaybackException) = recover(error)
+    })
+    exo.playWhenReady = true
+    playerView.player = exo
+    player = exo
+  }
+
+  private fun mediaItemFor(source: Source): MediaItem {
+    val subtitleConfigs = source.subtitles.map { s ->
+      MediaItem.SubtitleConfiguration.Builder(Uri.parse(s.url))
+        .setMimeType(MimeTypes.TEXT_VTT)
+        .setLanguage(s.language.ifBlank { null })
+        .setLabel(s.label.ifBlank { s.language.uppercase() })
+        .setSelectionFlags(if (s.isDefault) C.SELECTION_FLAG_DEFAULT else 0)
+        .build()
+    }
+    return MediaItem.Builder()
+      .setUri(source.url)
+      .setMimeType(if (source.isHls) MimeTypes.APPLICATION_M3U8 else null)
+      .setSubtitleConfigurations(subtitleConfigs)
+      .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setSubtitle(source.label).build())
+      .build()
+  }
+
+  private fun play(i: Int, startMs: Long) {
+    val exo = player ?: return
+    index = i
+    retriedSame = false
+    exo.setMediaItem(mediaItemFor(sources[i]), startMs.coerceAtLeast(0))
+    exo.prepare()
+    exo.play()
+  }
+
+  /** First a quiet retry of the same source (CDN hiccup), then the next source. */
+  private fun recover(error: PlaybackException) {
+    val exo = player ?: return
+    val position = exo.currentPosition
+    if (!retriedSame && error.errorCode in RETRYABLE) {
+      retriedSame = true
+      exo.prepare()
+      exo.play()
+      return
+    }
+    if (index + 1 < sources.size) {
+      val next = sources[index + 1]
+      Toast.makeText(this, "Kaynak açılamadı, “${next.label}” deneniyor…", Toast.LENGTH_SHORT).show()
+      play(index + 1, position)
+      return
+    }
+    Toast.makeText(this, "Bu içerik için çalışan kaynak kalmadı.", Toast.LENGTH_LONG).show()
+    finish()
+  }
+
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    // Remote: OK / arrows bring up the controls, media keys work directly.
+    if (event.action == KeyEvent.ACTION_DOWN && !playerView.isControllerFullyVisible) {
+      when (event.keyCode) {
+        KeyEvent.KEYCODE_DPAD_LEFT -> { player?.seekBack(); playerView.showController(); return true }
+        KeyEvent.KEYCODE_DPAD_RIGHT -> { player?.seekForward(); playerView.showController(); return true }
+        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_UP,
+        KeyEvent.KEYCODE_DPAD_DOWN -> { playerView.showController(); return true }
+      }
+    }
+    return playerView.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) hideSystemBars()
+  }
+
+  override fun onStop() {
+    super.onStop()
+    player?.pause()
+  }
+
+  override fun onDestroy() {
+    super.onDestroy()
+    player?.release()
+    player = null
+  }
+
+  private fun hideSystemBars() {
+    WindowCompat.setDecorFitsSystemWindows(window, false)
+    WindowInsetsControllerCompat(window, window.decorView).apply {
+      hide(WindowInsetsCompat.Type.systemBars())
+      systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    }
+  }
+
+  companion object {
+    const val EXTRA_PAYLOAD = "payload"
+    private val RETRYABLE = setOf(
+      PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+      PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+      PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+      PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW,
+    )
+  }
+}

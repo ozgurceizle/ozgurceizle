@@ -2,6 +2,8 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {useToast} from '@astryxdesign/core/Toast';
 
 import {api, errorText, episodeTitle, playableSources} from './api';
+import {resumePosition} from './history';
+import {playNatively} from './nativePlayer';
 import type {EpisodeItem, MediaItem, ProviderInfo, StreamResult} from './api';
 
 export interface PlayerState {
@@ -111,6 +113,7 @@ export function useOzgurceizle() {
         showToast({body: `${title} için oynatılabilir akış bulunamadı.`, type: 'error'});
         return false;
       }
+      if (playNatively(title, stream, 0, resumePosition(ctx.series, ctx.episode))) return true;
       setPlayer({title, mediaUrl: ctx.mediaUrl, stream, item: ctx.series, series: ctx.series, episode: ctx.episode, startIndex: 0});
       return true;
     },
@@ -176,27 +179,28 @@ export function useOzgurceizle() {
     [startPlayer, showToast],
   );
 
-  const chooseSource = useCallback(
-    (index: number) => {
-      setPicker(current => {
-        if (current?.stream) {
-          setPlayer({
-            title: current.title,
-            mediaUrl: current.mediaUrl,
-            stream: current.stream,
-            item: current.item,
-            series: current.series,
-            episode: current.episode,
-            startIndex: index,
-          });
-          setSeries(null);
-          setStatus(`${current.title} oynatılıyor`);
-        }
-        return null;
-      });
-    },
-    [],
-  );
+  // Read at click time; side effects stay out of state updaters (StrictMode runs those twice).
+  const pickerRef = useRef<PickerState | null>(null);
+  pickerRef.current = picker;
+
+  const chooseSource = useCallback((index: number) => {
+    const current = pickerRef.current;
+    setPicker(null);
+    if (!current?.stream) return;
+    setStatus(`${current.title} oynatılıyor`);
+    // Android phones and TVs play in the native player; elsewhere the web player opens.
+    if (playNatively(current.title, current.stream, index, resumePosition(current.item, current.episode))) return;
+    setPlayer({
+      title: current.title,
+      mediaUrl: current.mediaUrl,
+      stream: current.stream,
+      item: current.item,
+      series: current.series,
+      episode: current.episode,
+      startIndex: index,
+    });
+    setSeries(null);
+  }, []);
 
   const closePicker = useCallback(() => {
     extractId.current += 1;

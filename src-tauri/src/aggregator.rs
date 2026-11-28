@@ -18,9 +18,11 @@ use crate::models::{
 use crate::net;
 use crate::providers::trait_def::MediaProvider;
 use crate::providers::{
+    dizifilmizle::DizifilmizleProvider, dizipal::DizipalProvider,
+    dizirella::DizirellaProvider, izlemovie::IzleMovieProvider,
     dizifon::DizifonProvider, dizilla::DizillaProvider, dizipub::DizipubProvider,
     diziyou::DiziyouProvider, drfilm::DrfilmProvider, filmizle::FilmizleProvider,
-    filmmodu::FilmmoduProvider, fullhdfilm::FullhdfilmProvider, hdfilmizle::HdfilmizleProvider,
+    filmmodu::FilmmoduProvider,
     hdfilmvip::HdfilmVipProvider, jetfilm::JetfilmProvider, kultfilmler::KultfilmlerProvider,
 };
 
@@ -51,19 +53,24 @@ impl Default for Aggregator {
 
 impl Aggregator {
     pub fn new() -> Self {
+        // FullHDFilm (Cloudflare wall), HDFilmizle (video hosts dead/ISP-blocked),
+        // and Çizgimax (mostly Dzen-only / 502 RubyVidHub) are not queried; their
+        // code stays in providers/ in case the sites recover.
         let mut providers: Vec<Provider> = vec![
             Arc::new(KultfilmlerProvider),
-            Arc::new(FullhdfilmProvider),
             Arc::new(JetfilmProvider),
             Arc::new(FilmmoduProvider),
             Arc::new(HdfilmVipProvider),
             Arc::new(DrfilmProvider),
             Arc::new(DiziyouProvider),
-            Arc::new(HdfilmizleProvider),
             Arc::new(FilmizleProvider),
             Arc::new(DizifonProvider),
             Arc::new(DizipubProvider),
             Arc::new(DizillaProvider),
+            Arc::new(DizipalProvider),
+            Arc::new(DizifilmizleProvider),
+            Arc::new(IzleMovieProvider),
+            Arc::new(DizirellaProvider),
         ];
         // Stable sort keeps the declared order inside each priority tier.
         providers.sort_by_key(|p| p.priority());

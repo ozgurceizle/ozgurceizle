@@ -15,8 +15,8 @@ import PlayerStage from './player/PlayerStage.tsx';
 import type {ContentInfo, Episode, Media, PlayerHandle} from './player/player.types.ts';
 import type {SettingsSection} from './player/PlayerSettings.tsx';
 
-import type {EpisodeItem, MediaItem, StreamResult, StreamVariant} from './api';
-import {episodeTitle, playableSources} from './api';
+import type {EpisodeItem, MediaItem, StreamResult} from './api';
+import {episodeTitle, looksLikeHls, playableSources, subtitlesFor} from './api';
 import {recordProgress, resumePosition} from './history';
 import {formatTime} from './player/playerUtils';
 
@@ -39,30 +39,6 @@ interface PlayerProps {
 type LoadMode = 'hls' | 'file';
 
 const SAVE_INTERVAL_MS = 5000;
-
-function looksLikeHls(variant: StreamVariant): boolean {
-  if (variant.isHls) return true;
-  const u = variant.streamUrl.toLowerCase();
-  return u.includes('.m3u8') || u.includes('%2fmt%2f') || u.includes('%2fmi%2f');
-}
-
-function subtitlesFor(variant: StreamVariant, stream: StreamResult) {
-  const seen = new Set<string>();
-  const forced = (label: string) => /zorunlu|forced/i.test(label);
-  const list = [...variant.subtitles, ...stream.subtitles].filter(t => {
-    if (!t.file || seen.has(t.file)) return false;
-    seen.add(t.file);
-    return true;
-  });
-  // A full Turkish track is preferred over a forced one (which only covers foreign lines).
-  const preferred = list.findIndex(t => t.language === 'tr' && !forced(t.label));
-  return list.map((t, i) => ({
-    file: t.file,
-    label: t.label || t.language.toUpperCase(),
-    language: t.language || 'tr',
-    default: preferred >= 0 ? i === preferred : t.default || t.language === 'tr',
-  }));
-}
 
 /**
  * Özgürce İzle' player shell: birlikteizle's HlsPlayer inside a fullscreen

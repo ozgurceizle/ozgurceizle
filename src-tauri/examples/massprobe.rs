@@ -21,17 +21,19 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(25);
 fn providers() -> Vec<Arc<dyn MediaProvider>> {
     vec![
         Arc::new(kultfilmler::KultfilmlerProvider),
-        Arc::new(fullhdfilm::FullhdfilmProvider),
         Arc::new(jetfilm::JetfilmProvider),
         Arc::new(filmmodu::FilmmoduProvider),
         Arc::new(hdfilmvip::HdfilmVipProvider),
         Arc::new(drfilm::DrfilmProvider),
         Arc::new(diziyou::DiziyouProvider),
-        Arc::new(hdfilmizle::HdfilmizleProvider),
         Arc::new(filmizle::FilmizleProvider),
         Arc::new(dizifon::DizifonProvider),
         Arc::new(dizipub::DizipubProvider),
         Arc::new(dizilla::DizillaProvider),
+        Arc::new(dizipal::DizipalProvider),
+        Arc::new(dizifilmizle::DizifilmizleProvider),
+        Arc::new(izlemovie::IzleMovieProvider),
+        Arc::new(dizirella::DizirellaProvider),
     ]
 }
 
