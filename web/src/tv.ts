@@ -91,6 +91,7 @@ function center(r: DOMRect) {
 /** Picks the nearest element in `dir`, preferring ones aligned with the current row/column. */
 function nearest(from: DOMRect, dir: Direction, list: HTMLElement[], self: Element | null): HTMLElement | null {
   const a = center(from);
+  const horizontal = dir === 'left' || dir === 'right';
   let best: HTMLElement | null = null;
   let bestScore = Infinity;
   for (const el of list) {
@@ -101,8 +102,15 @@ function nearest(from: DOMRect, dir: Direction, list: HTMLElement[], self: Eleme
     const dy = b.y - a.y;
     const forward = dir === 'left' ? -dx : dir === 'right' ? dx : dir === 'up' ? -dy : dy;
     if (forward <= 4) continue;
+    const overlaps = horizontal
+      ? r.bottom > from.top && r.top < from.bottom
+      : r.right > from.left && r.left < from.right;
+    // Left/right stays on the same row so wide elements above/below (e.g. the
+    // video timeline or a chat input) never hijack horizontal navigation.
+    if (horizontal && !overlaps) continue;
     // Edge-to-edge gap: the next row/column wins over something far away
-    // that merely lines up (e.g. a top tab above a card row).
+    // that merely lines up (e.g. a top tab above a card row, or a wide input
+    // below a wrapped row of suggestion chips).
     const gap = Math.max(
       0,
       dir === 'left'
@@ -113,12 +121,10 @@ function nearest(from: DOMRect, dir: Direction, list: HTMLElement[], self: Eleme
             ? from.top - r.bottom
             : r.top - from.bottom,
     );
-    const overlaps =
-      dir === 'left' || dir === 'right'
-        ? r.bottom > from.top && r.top < from.bottom
-        : r.right > from.left && r.left < from.right;
-    const across = overlaps ? 0 : dir === 'left' || dir === 'right' ? Math.abs(dy) : Math.abs(dx);
-    const score = gap * 2 + across * 0.5 + forward * 0.1;
+    const across = overlaps ? 0 : horizontal ? Math.abs(dy) : Math.abs(dx);
+    const score = horizontal
+      ? gap * 2 + across * 0.5 + forward * 0.1
+      : gap * 10 + across * 0.25 + forward * 0.1;
     if (score < bestScore) {
       bestScore = score;
       best = el;

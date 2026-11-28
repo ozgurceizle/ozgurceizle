@@ -15,10 +15,12 @@ import {Spinner} from '@astryxdesign/core/Spinner';
 import {Skeleton} from '@astryxdesign/core/Skeleton';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {useToast} from '@astryxdesign/core/Toast';
-import {PlayCircle, Play, Star, Television} from '@phosphor-icons/react';
+import {CheckCircle, PlayCircle, Play, Star, Television} from '@phosphor-icons/react';
 
 import {api, episodeTitle, errorText} from './api';
 import type {EpisodeItem, MediaItem} from './api';
+import {formatTime} from './player/playerUtils';
+import {findLastEpisode, getWatchEntry} from './watchHistory';
 
 interface SeriesDialogProps {
   item: MediaItem;
@@ -78,12 +80,32 @@ export function SeriesDialog({
   );
   const seasons = useMemo(() => [...new Set(episodes.map(e => e.season))], [episodes]);
 
+  const {actionEpisode, actionLabel} = useMemo(() => {
+    if (episodes.length === 0) return {actionEpisode: undefined, actionLabel: 'Oynat'};
+    const last = findLastEpisode(episodes);
+    if (last && !last.entry.watched && last.entry.time >= 10) {
+      return {
+        actionEpisode: last.episode,
+        actionLabel: `Devam et: ${episodeTitle(last.episode)} (${formatTime(last.entry.time)})`,
+      };
+    }
+    if (last?.entry.watched) {
+      const idx = episodes.findIndex(e => e.url === last.episode.url);
+      const next = idx >= 0 ? episodes[idx + 1] : undefined;
+      if (next) {
+        return {actionEpisode: next, actionLabel: `Sonraki: ${episodeTitle(next)}`};
+      }
+    }
+    return {actionEpisode: episodes[0], actionLabel: `${episodeTitle(episodes[0])} oynat`};
+  }, [episodes]);
+
   useEffect(() => {
     if (seasons.length === 0) return;
-    const current = episodes.find(e => e.url === currentEpisodeUrl);
+    const targetUrl = currentEpisodeUrl ?? actionEpisode?.url;
+    const current = episodes.find(e => e.url === targetUrl);
     const wanted = String(current?.season ?? seasons[0]);
     setSeason(prev => (prev && seasons.includes(Number(prev)) ? prev : wanted));
-  }, [seasons, episodes, currentEpisodeUrl]);
+  }, [seasons, episodes, currentEpisodeUrl, actionEpisode]);
 
   const seasonEpisodes = episodes.filter(e => String(e.season) === season);
 
@@ -94,8 +116,8 @@ export function SeriesDialog({
   };
 
   const playFirst = async () => {
-    if (episodes.length > 0) {
-      await play(episodes[0]);
+    if (actionEpisode) {
+      await play(actionEpisode);
       return;
     }
     setPendingUrl(item.url);
@@ -150,11 +172,11 @@ export function SeriesDialog({
                 ) : null}
                 <HStack gap={2}>
                   <Button
-                    label={episodes.length > 0 ? `${episodeTitle(episodes[0])} oynat` : 'Oynat'}
+                    label={actionLabel}
                     variant="primary"
                     size="lg"
                     icon={<Icon icon={Play} />}
-                    isLoading={pendingUrl === (episodes[0]?.url ?? item.url)}
+                    isLoading={pendingUrl === (actionEpisode?.url ?? item.url)}
                     isDisabled={isLoading}
                     onClick={() => void playFirst()}
                   />
@@ -193,6 +215,9 @@ export function SeriesDialog({
               <List hasDividers density="compact">
                 {seasonEpisodes.map(ep => {
                   const isCurrent = ep.url === currentEpisodeUrl;
+                  const entry = getWatchEntry(ep.url);
+                  const watched = Boolean(entry?.watched);
+                  const inProgress = !isCurrent && !watched && Boolean(entry && entry.time >= 10);
                   return (
                     <ListItem
                       key={ep.url}
@@ -202,10 +227,18 @@ export function SeriesDialog({
                         pendingUrl === ep.url ? (
                           <Spinner size="md" />
                         ) : (
-                          <Icon icon={PlayCircle} color={isCurrent ? 'accent' : 'secondary'} />
+                          <Icon icon={watched ? CheckCircle : PlayCircle} color={isCurrent ? 'accent' : 'secondary'} />
                         )
                       }
-                      endContent={isCurrent ? <Token label="İzleniyor" size="sm" color="blue" /> : undefined}
+                      endContent={
+                        isCurrent ? (
+                          <Token label="İzleniyor" size="sm" color="blue" />
+                        ) : watched ? (
+                          <Token label="İzlendi" size="sm" color="green" />
+                        ) : inProgress && entry ? (
+                          <Token label={formatTime(entry.time)} size="sm" color="yellow" />
+                        ) : undefined
+                      }
                       isSelected={isCurrent}
                       onClick={() => void play(ep)}
                     />
