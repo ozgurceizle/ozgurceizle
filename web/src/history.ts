@@ -1,0 +1,239 @@
+/**
+ * İzleme geçmişi: hangi film/bölümün nerede bırakıldığını cihazda
+ * (localStorage) tutar. Aynı film farklı sitelerden açılsa da tek kayıt olsun
+ * diye anahtar sitenin adresi değil, tür + başlıktır.
+ */
+import {useMemo, useSyncExternalStore} from 'react';
+
+import type {EpisodeItem, MediaItem} from './api';
+import {readStorage, writeStorage} from './player/playerUtils';
+
+const STORAGE_KEY = 'ozgurceizle.history.v1';
+const MAX_ENTRIES = 80;
+/** Bundan kısa izlemeler kaydedilmez (yanlışlıkla açılanlar, yükleme anındaki 0. saniye). */
+export const MIN_POSITION = 30;
+/** Sürenin bu kadarı izlenince "izlendi" sayılır (jenerik kısmı kalsa da). */
+const FINISHED_RATIO = 0.9;
+
+export interface Progress {
+  position: number;
+  duration: number;
+  finished: boolean;
+  updatedAt: number;
+}
+
+export interface HistoryEntry extends Progress {
+  key: string;
+  /** Film ya da dizinin kendisi; yer kaplamasın diye bölüm listesi atılır. */
+  item: MediaItem;
+  /** Dizide en son izlenen bölüm. */
+  episode: EpisodeItem | null;
+  /** Son bölüm bittiyse sıradaki bölüm. */
+  next: EpisodeItem | null;
+  /** Dizide bölüm bazında ilerleme (anahtar: `episodeKey`). */
+  episodes: Record<string, Progress>;
+}
+
+type Store = Record<string, HistoryEntry>;
+
+function normalize(raw: string): string {
+  return raw
+    .toLocaleLowerCase('tr-TR')
+    .replace(/ı/g, 'i')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/**
+ * Yıl anahtara girmez: dizinin ayrıntı sayfası yılı kataloğdakinden farklı
+ * (ya da boş) verebiliyor, o zaman kart ile kayıt eşleşmezdi.
+ */
+export function historyKey(item: MediaItem): string {
+  return `${item.mediaType}|${normalize(item.title)}`;
+}
+
+/** Sezon/bölüm numarası varsa onu kullanır; böylece başka siteden açılan aynı bölüm de eşleşir. */
+export function episodeKey(ep: EpisodeItem): string {
+  return ep.season > 0 || ep.episode > 0 ? `s${ep.season}e${ep.episode}` : ep.url;
+}
+
+/* ------------------------------------------------------------- depolama */
+
+let store: Store = readStorage<Store>(
+  STORAGE_KEY,
+  raw => {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Store) : undefined;
+  },
+  {},
+);
+const listeners = new Set<() => void>();
+
+function commit(next: Store) {
+  store = next;
+  writeStorage(STORAGE_KEY, JSON.stringify(next));
+  listeners.forEach(fn => fn());
+}
+
+function subscribe(fn: () => void) {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+}
+
+// Başka bir pencere (masaüstünde ikinci pencere) yazarsa burası da güncellensin.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', e => {
+    if (e.key !== STORAGE_KEY) return;
+    try {
+      store = e.newValue ? (JSON.parse(e.newValue) as Store) : {};
+    } catch {
+      store = {};
+    }
+    listeners.forEach(fn => fn());
+  });
+}
+
+/* -------------------------------------------------------------- yazma */
+
+function progressOf(position: number, duration: number, now: number): Progress {
+  const hasDuration = Number.isFinite(duration) && duration > 0;
+  return {
+    position,
+    duration: hasDuration ? duration : 0,
+    finished: hasDuration && position / duration >= FINISHED_RATIO,
+    updatedAt: now,
+  };
+}
+
+function sortedEpisodes(series: MediaItem): EpisodeItem[] {
+  return [...series.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode);
+}
+
+/**
+ * Oynatıcı birkaç saniyede bir çağırır. `item` film ya da dizidir; dizide
+ * `episode` izlenen bölümdür.
+ */
+export function recordProgress(item: MediaItem, episode: EpisodeItem | null, position: number, duration: number) {
+  if (!Number.isFinite(position) || position < MIN_POSITION) return;
+  const key = historyKey(item);
+  const now = Date.now();
+  const previous = store[key];
+  const progress = progressOf(position, duration, now);
+
+  let next: EpisodeItem | null = null;
+  const episodes = {...(previous?.episodes ?? {})};
+  if (episode) {
+    episodes[episodeKey(episode)] = progress;
+    if (progress.finished) {
+      const list = sortedEpisodes(item);
+      const index = list.findIndex(e => episodeKey(e) === episodeKey(episode));
+      next = index >= 0 ? list[index + 1] ?? null : null;
+    }
+  }
+
+  const entry: HistoryEntry = {
+    ...progress,
+    key,
+    item: {...item, episodes: []},
+    episode,
+    next,
+    episodes,
+  };
+
+  const updated: Store = {...store, [key]: entry};
+  const keys = Object.keys(updated);
+  if (keys.length > MAX_ENTRIES) {
+    keys
+      .sort((a, b) => updated[a].updatedAt - updated[b].updatedAt)
+      .slice(0, keys.length - MAX_ENTRIES)
+      .forEach(k => delete updated[k]);
+  }
+  commit(updated);
+}
+
+/** Kaydı tamamen siler ("Devam et" listesinden kaldırır). */
+export function forgetEntry(key: string) {
+  if (!store[key]) return;
+  const updated = {...store};
+  delete updated[key];
+  commit(updated);
+}
+
+/* -------------------------------------------------------------- okuma */
+
+/** Kaldığı saniye; izlenmemiş, bitmiş ya da çok kısa izlenmişse 0. */
+export function resumePosition(item: MediaItem | null, episode: EpisodeItem | null): number {
+  if (!item) return 0;
+  const entry = store[historyKey(item)];
+  if (!entry) return 0;
+  const progress = episode ? entry.episodes[episodeKey(episode)] : entry.episode ? undefined : entry;
+  if (!progress || progress.finished || progress.position < MIN_POSITION) return 0;
+  return progress.position;
+}
+
+export function useHistoryEntry(item: MediaItem | null): HistoryEntry | null {
+  const key = item ? historyKey(item) : '';
+  return useSyncExternalStore(subscribe, () => (key ? store[key] ?? null : null));
+}
+
+/** Kalınan bölüm (bitmediyse) ya da sıradaki bölüm. Dizi değilse null. */
+export function continueEpisode(entry: HistoryEntry | null): {episode: EpisodeItem; progress: Progress | null} | null {
+  if (!entry?.episode) return null;
+  const last = entry.episodes[episodeKey(entry.episode)] ?? null;
+  if (last && !last.finished) return {episode: entry.episode, progress: last};
+  if (entry.next) return {episode: entry.next, progress: entry.episodes[episodeKey(entry.next)] ?? null};
+  return null;
+}
+
+/** "Devam et" satırında gösterilecek kayıtlar, en yeniden eskiye. */
+export function isUnfinished(entry: HistoryEntry): boolean {
+  return entry.episode ? continueEpisode(entry) !== null : !entry.finished;
+}
+
+const PROXY_ORIGIN = /^http:\/\/127\.0\.0\.1:\d+\//;
+
+/**
+ * Afişler yerel vekilden geçer ve vekilin portu her açılışta değişir; kayıtlı
+ * afiş adresini bu oturumun portuna taşır. Port, kataloğdaki bir afişten okunur.
+ */
+export function useContinueWatching(catalog: MediaItem[]): HistoryEntry[] {
+  const snapshot = useSyncExternalStore(subscribe, () => store);
+  const origin = useMemo(() => {
+    for (const item of catalog) {
+      const match = PROXY_ORIGIN.exec(item.poster);
+      if (match) return match[0];
+    }
+    return null;
+  }, [catalog]);
+
+  return useMemo(
+    () =>
+      Object.values(snapshot)
+        .filter(isUnfinished)
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .map(entry =>
+          origin && PROXY_ORIGIN.test(entry.item.poster)
+            ? {...entry, item: {...entry.item, poster: entry.item.poster.replace(PROXY_ORIGIN, origin)}}
+            : entry,
+        ),
+    [snapshot, origin],
+  );
+}
+
+/** "12 dk kaldı" / "1 sa 5 dk kaldı". */
+export function remainingLabel(progress: Progress): string | null {
+  if (progress.duration <= 0) return null;
+  const minutes = Math.max(1, Math.round((progress.duration - progress.position) / 60));
+  if (minutes < 60) return `${minutes} dk kaldı`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest > 0 ? `${hours} sa ${rest} dk kaldı` : `${hours} sa kaldı`;
+}
+
+export function progressRatio(progress: Progress): number {
+  return progress.duration > 0 ? Math.min(1, progress.position / progress.duration) : 0;
+}

@@ -9,6 +9,7 @@ import {Button} from '@astryxdesign/core/Button';
 import type {MediaItem} from './api';
 import {MediaCard, MediaGrid} from './MediaGrid';
 import {ratingOf, seededShuffle, todaySeed, yearOf} from './robot';
+import {continueEpisode, remainingLabel, useContinueWatching} from './history';
 
 const RAIL_SIZE = 16;
 const CARD_WIDTH = 168;
@@ -20,6 +21,32 @@ export interface Rail {
   items: MediaItem[];
   /** Sidebar section the "Tümü" button jumps to. */
   target?: 'movie' | 'series';
+  /** Per-card caption by item URL (replaces the year/type line). */
+  captions?: Record<string, string>;
+}
+
+/** "Devam et" rail from the watch history; null when there is nothing to resume. */
+export function useContinueRail(catalog: MediaItem[]): Rail | null {
+  const entries = useContinueWatching(catalog);
+  return useMemo(() => {
+    if (entries.length === 0) return null;
+    const captions: Record<string, string> = {};
+    for (const entry of entries) {
+      const next = continueEpisode(entry);
+      const progress = next ? next.progress : entry;
+      const left = progress && !progress.finished ? remainingLabel(progress) : null;
+      const episode = next ? `${next.episode.season}x${String(next.episode.episode).padStart(2, '0')}` : null;
+      captions[entry.item.url] =
+        next && !left ? `Sıradaki: ${episode}` : [episode, left].filter(Boolean).join(' • ') || 'Devam et';
+    }
+    return {
+      id: 'continue',
+      title: 'Kaldığın yerden devam et',
+      subtitle: `${entries.length} yarım kalan içerik`,
+      items: entries.slice(0, RAIL_SIZE).map(e => e.item),
+      captions,
+    };
+  }, [entries]);
 }
 
 interface DiscoverProps {
@@ -75,7 +102,9 @@ export function buildRails(items: MediaItem[]): Rail[] {
 }
 
 export function Discover({robot, items, isLoading, busyUrl, onOpen, onRetry, onShowAll}: DiscoverProps) {
-  const rails = useMemo(() => buildRails(items), [items]);
+  const continueRail = useContinueRail(items);
+  const catalogRails = useMemo(() => buildRails(items), [items]);
+  const rails = useMemo(() => (continueRail ? [continueRail, ...catalogRails] : catalogRails), [continueRail, catalogRails]);
 
   if (isLoading || items.length === 0) {
     return <MediaGrid items={items} isLoading={isLoading} busyUrl={busyUrl} query="" onOpen={onOpen} onRetry={onRetry} />;
@@ -101,11 +130,18 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onRetry, onS
           </HStack>
           <Carousel gap={3} aria-label={rail.title}>
             {rail.items.map(item => (
-              <MediaCard key={item.url} item={item} width={CARD_WIDTH} isBusy={busyUrl === item.url} onOpen={onOpen} />
+              <MediaCard
+                key={item.url}
+                item={item}
+                width={CARD_WIDTH}
+                isBusy={busyUrl === item.url}
+                onOpen={onOpen}
+                caption={rail.captions?.[item.url]}
+              />
             ))}
           </Carousel>
         </VStack>
-        {index === 0 && robot && (
+        {index === (continueRail ? 1 : 0) && robot && (
           <Card padding={0} height={560}>
             {robot}
           </Card>

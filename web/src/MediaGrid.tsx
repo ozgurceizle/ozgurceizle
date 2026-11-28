@@ -11,10 +11,13 @@ import {Skeleton} from '@astryxdesign/core/Skeleton';
 import {Spinner} from '@astryxdesign/core/Spinner';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {Button} from '@astryxdesign/core/Button';
-import {FilmSlate, MagnifyingGlass, Star, Television} from '@phosphor-icons/react';
+import {ProgressBar} from '@astryxdesign/core/ProgressBar';
+import {CheckCircle, FilmSlate, MagnifyingGlass, Star, Television} from '@phosphor-icons/react';
 
 import type {MediaItem} from './api';
 import {providerSummary} from './api';
+import {continueEpisode, progressRatio, useHistoryEntry} from './history';
+import type {HistoryEntry, Progress} from './history';
 
 const GRID_COLUMNS = {minWidth: 168, max: 10} as const;
 const SKELETON_COUNT = 18;
@@ -79,8 +82,11 @@ export const MediaCard = memo(function MediaCard({
   onOpen,
   width,
   onFocusItem,
+  caption,
 }: {
   item: MediaItem;
+  /** Replaces the year/type line ("Devam et" rail: episode and time left). */
+  caption?: string;
   isBusy: boolean;
   onOpen: (item: MediaItem) => void;
   /** TV: tells the hero which card the remote is on. */
@@ -88,7 +94,8 @@ export const MediaCard = memo(function MediaCard({
   /** Fixed card width for carousels; grid cards size to their column. */
   width?: number;
 }) {
-  const meta = [item.year, item.mediaType === 'series' ? 'Dizi' : 'Film'].filter(Boolean).join(' • ');
+  const meta = caption ?? [item.year, item.mediaType === 'series' ? 'Dizi' : 'Film'].filter(Boolean).join(' • ');
+  const watch = watchState(useHistoryEntry(item));
 
   return (
     <ClickableCard
@@ -109,6 +116,14 @@ export const MediaCard = memo(function MediaCard({
             </Center>
           )}
         </AspectRatio>
+        {watch.progress && (
+          <ProgressBar
+            label="İzlenen kısım"
+            isLabelHidden
+            value={Math.round(progressRatio(watch.progress) * 100)}
+            max={100}
+          />
+        )}
         <VStack gap={1} padding={3}>
           <Text weight="semibold" maxLines={1}>
             {item.title}
@@ -133,6 +148,13 @@ export const MediaCard = memo(function MediaCard({
                 Kaynaklar hazırlanıyor…
               </Text>
             </HStack>
+          ) : watch.isWatched ? (
+            <HStack gap={1} vAlign="center">
+              <Icon icon={CheckCircle} size="xsm" color="success" />
+              <Text type="supporting" color="secondary" maxLines={1}>
+                İzlendi
+              </Text>
+            </HStack>
           ) : (
             <Text type="supporting" color="accent" maxLines={1}>
               {providerSummary(item)}
@@ -143,3 +165,13 @@ export const MediaCard = memo(function MediaCard({
     </ClickableCard>
   );
 });
+
+/** What the card shows from the watch history: a progress bar, or "İzlendi". */
+function watchState(entry: HistoryEntry | null): {progress: Progress | null; isWatched: boolean} {
+  if (!entry) return {progress: null, isWatched: false};
+  if (entry.episode) {
+    const next = continueEpisode(entry);
+    return {progress: next?.progress && !next.progress.finished ? next.progress : null, isWatched: !next};
+  }
+  return {progress: entry.finished ? null : entry, isWatched: entry.finished};
+}

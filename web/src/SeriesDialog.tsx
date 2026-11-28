@@ -19,8 +19,7 @@ import {CheckCircle, PlayCircle, Play, Star, Television} from '@phosphor-icons/r
 
 import {api, episodeTitle, errorText} from './api';
 import type {EpisodeItem, MediaItem} from './api';
-import {formatTime} from './player/playerUtils';
-import {findLastEpisode, getWatchEntry} from './watchHistory';
+import {continueEpisode, episodeKey, remainingLabel, useHistoryEntry} from './history';
 
 interface SeriesDialogProps {
   item: MediaItem;
@@ -80,32 +79,21 @@ export function SeriesDialog({
   );
   const seasons = useMemo(() => [...new Set(episodes.map(e => e.season))], [episodes]);
 
-  const {actionEpisode, actionLabel} = useMemo(() => {
-    if (episodes.length === 0) return {actionEpisode: undefined, actionLabel: 'Oynat'};
-    const last = findLastEpisode(episodes);
-    if (last && !last.entry.watched && last.entry.time >= 10) {
-      return {
-        actionEpisode: last.episode,
-        actionLabel: `Devam et: ${episodeTitle(last.episode)} (${formatTime(last.entry.time)})`,
-      };
-    }
-    if (last?.entry.watched) {
-      const idx = episodes.findIndex(e => e.url === last.episode.url);
-      const next = idx >= 0 ? episodes[idx + 1] : undefined;
-      if (next) {
-        return {actionEpisode: next, actionLabel: `Sonraki: ${episodeTitle(next)}`};
-      }
-    }
-    return {actionEpisode: episodes[0], actionLabel: `${episodeTitle(episodes[0])} oynat`};
-  }, [episodes]);
+  // Watch history: where to continue, matched against this provider's episode list.
+  const history = useHistoryEntry(item);
+  const resume = useMemo(() => {
+    const target = continueEpisode(history);
+    if (!target) return null;
+    const episode = episodes.find(e => episodeKey(e) === episodeKey(target.episode));
+    return episode ? {episode, progress: target.progress} : null;
+  }, [history, episodes]);
 
   useEffect(() => {
     if (seasons.length === 0) return;
-    const targetUrl = currentEpisodeUrl ?? actionEpisode?.url;
-    const current = episodes.find(e => e.url === targetUrl);
-    const wanted = String(current?.season ?? seasons[0]);
+    const current = episodes.find(e => e.url === currentEpisodeUrl);
+    const wanted = String(current?.season ?? resume?.episode.season ?? seasons[0]);
     setSeason(prev => (prev && seasons.includes(Number(prev)) ? prev : wanted));
-  }, [seasons, episodes, currentEpisodeUrl, actionEpisode]);
+  }, [seasons, episodes, currentEpisodeUrl, resume]);
 
   const seasonEpisodes = episodes.filter(e => String(e.season) === season);
 
@@ -116,8 +104,8 @@ export function SeriesDialog({
   };
 
   const playFirst = async () => {
-    if (actionEpisode) {
-      await play(actionEpisode);
+    if (episodes.length > 0) {
+      await play(episodes[0]);
       return;
     }
     setPendingUrl(item.url);
@@ -170,13 +158,27 @@ export function SeriesDialog({
                     <Skeleton height={14} width="60%" />
                   </VStack>
                 ) : null}
-                <HStack gap={2}>
+                <HStack gap={2} wrap="wrap">
+                  {resume && (
+                    <Button
+                      label={`Devam et: ${episodeTitle(resume.episode)}`}
+                      variant="primary"
+                      size="lg"
+                      icon={<Icon icon={Play} />}
+                      isLoading={pendingUrl === resume.episode.url}
+                      onClick={() => void play(resume.episode)}
+                    />
+                  )}
                   <Button
-                    label={actionLabel}
-                    variant="primary"
+                    label={
+                      episodes.length > 0
+                        ? `${resume ? 'Baştan başla: ' : ''}${episodeTitle(episodes[0])}${resume ? '' : ' oynat'}`
+                        : 'Oynat'
+                    }
+                    variant={resume ? 'secondary' : 'primary'}
                     size="lg"
                     icon={<Icon icon={Play} />}
-                    isLoading={pendingUrl === (actionEpisode?.url ?? item.url)}
+                    isLoading={pendingUrl === (episodes[0]?.url ?? item.url)}
                     isDisabled={isLoading}
                     onClick={() => void playFirst()}
                   />
@@ -215,9 +217,9 @@ export function SeriesDialog({
               <List hasDividers density="compact">
                 {seasonEpisodes.map(ep => {
                   const isCurrent = ep.url === currentEpisodeUrl;
-                  const entry = getWatchEntry(ep.url);
-                  const watched = Boolean(entry?.watched);
-                  const inProgress = !isCurrent && !watched && Boolean(entry && entry.time >= 10);
+                  const progress = history?.episodes[episodeKey(ep)];
+                  const watched = Boolean(progress?.finished);
+                  const left = progress && !progress.finished ? remainingLabel(progress) : null;
                   return (
                     <ListItem
                       key={ep.url}
@@ -234,9 +236,9 @@ export function SeriesDialog({
                         isCurrent ? (
                           <Token label="İzleniyor" size="sm" color="blue" />
                         ) : watched ? (
-                          <Token label="İzlendi" size="sm" color="green" />
-                        ) : inProgress && entry ? (
-                          <Token label={formatTime(entry.time)} size="sm" color="yellow" />
+                          <Token label="İzlendi" size="sm" color="green" icon={<Icon icon={CheckCircle} />} />
+                        ) : left ? (
+                          <Token label={left} size="sm" />
                         ) : undefined
                       }
                       isSelected={isCurrent}
