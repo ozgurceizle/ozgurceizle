@@ -6,6 +6,7 @@ import type {EpisodeItem, MediaItem, ProviderInfo, StreamResult} from './api';
 
 export interface PlayerState {
   title: string;
+  mediaUrl: string;
   stream: StreamResult;
   series: MediaItem | null;
   episode: EpisodeItem | null;
@@ -16,6 +17,7 @@ export interface PlayerState {
 /** The source picker shown before playback; `stream` is null while resolving. */
 export interface PickerState {
   title: string;
+  mediaUrl: string;
   stream: StreamResult | null;
   isLoading: boolean;
   series: MediaItem | null;
@@ -101,12 +103,12 @@ export function useOzgurceizle() {
   }, [loadPopular]);
 
   const startPlayer = useCallback(
-    (title: string, stream: StreamResult | null, ctx: {series: MediaItem | null; episode: EpisodeItem | null}) => {
+    (title: string, stream: StreamResult | null, ctx: {mediaUrl: string; series: MediaItem | null; episode: EpisodeItem | null}) => {
       if (!stream || playableSources(stream).length === 0) {
         showToast({body: `${title} için oynatılabilir akış bulunamadı.`, type: 'error'});
         return false;
       }
-      setPlayer({title, stream, series: ctx.series, episode: ctx.episode, startIndex: 0});
+      setPlayer({title, mediaUrl: ctx.mediaUrl, stream, series: ctx.series, episode: ctx.episode, startIndex: 0});
       return true;
     },
     [showToast],
@@ -117,7 +119,7 @@ export function useOzgurceizle() {
       const id = ++extractId.current;
       setBusyUrl(item.url);
       setStatus(`${item.title} için kaynaklar çözümleniyor…`);
-      setPicker({title: item.title, stream: null, isLoading: true, series: null, episode: null});
+      setPicker({title: item.title, mediaUrl: item.url, stream: null, isLoading: true, series: null, episode: null});
       try {
         const stream = await api.movieStream(item);
         if (id !== extractId.current) return;
@@ -152,11 +154,11 @@ export function useOzgurceizle() {
       const label = `${show.title} • ${episodeTitle(ep)}`;
       setLoadingEpisodeUrl(ep.url);
       setStatus(`${label} çözümleniyor…`);
-      if (!direct) setPicker({title: label, stream: null, isLoading: true, series: show, episode: ep});
+      if (!direct) setPicker({title: label, mediaUrl: ep.url, stream: null, isLoading: true, series: show, episode: ep});
       try {
         const stream = await api.episodeStream(show, ep);
         if (id !== extractId.current) return false;
-        if (direct) return startPlayer(label, stream, {series: show, episode: ep});
+        if (direct) return startPlayer(label, stream, {mediaUrl: ep.url, series: show, episode: ep});
         setPicker(p => (p ? {...p, stream, isLoading: false} : p));
         return true;
       } catch (err) {
@@ -177,6 +179,7 @@ export function useOzgurceizle() {
         if (current?.stream) {
           setPlayer({
             title: current.title,
+            mediaUrl: current.mediaUrl,
             stream: current.stream,
             series: current.series,
             episode: current.episode,
