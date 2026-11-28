@@ -218,6 +218,7 @@ export function SeriesDialog({
                 {seasonEpisodes.map(ep => {
                   const isCurrent = ep.url === currentEpisodeUrl;
                   const progress = history?.episodes[episodeKey(ep)];
+                  const watched = Boolean(progress?.finished);
                   const left = progress && !progress.finished ? remainingLabel(progress) : null;
                   return (
                     <ListItem
@@ -228,13 +229,13 @@ export function SeriesDialog({
                         pendingUrl === ep.url ? (
                           <Spinner size="md" />
                         ) : (
-                          <Icon icon={PlayCircle} color={isCurrent ? 'accent' : 'secondary'} />
+                          <Icon icon={watched ? CheckCircle : PlayCircle} color={isCurrent ? 'accent' : 'secondary'} />
                         )
                       }
                       endContent={
                         isCurrent ? (
                           <Token label="İzleniyor" size="sm" color="blue" />
-                        ) : progress?.finished ? (
+                        ) : watched ? (
                           <Token label="İzlendi" size="sm" color="green" icon={<Icon icon={CheckCircle} />} />
                         ) : left ? (
                           <Token label={left} size="sm" />

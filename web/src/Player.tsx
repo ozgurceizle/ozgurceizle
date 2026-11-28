@@ -16,12 +16,13 @@ import type {ContentInfo, Episode, Media, PlayerHandle} from './player/player.ty
 import type {SettingsSection} from './player/PlayerSettings.tsx';
 
 import type {EpisodeItem, MediaItem, StreamResult, StreamVariant} from './api';
-import {playableSources} from './api';
+import {episodeTitle, playableSources} from './api';
 import {recordProgress, resumePosition} from './history';
 import {formatTime} from './player/playerUtils';
 
 interface PlayerProps {
   title: string;
+  mediaUrl?: string;
   stream: StreamResult;
   /** Series context: enables the episode menu and previous/next buttons. */
   series: MediaItem | null;
@@ -251,6 +252,21 @@ export function Player({
     [series, onEpisodeSelect],
   );
 
+  const handleEnded = useCallback(() => {
+    const duration = playerRef.current?.getDuration() || lastPosition.current.duration;
+    if (historyItem && duration > 0) {
+      lastPosition.current = {time: duration, duration, savedAt: Date.now()};
+      recordProgress(historyItem, episode, duration, duration);
+    }
+    if (!series || !episode) return;
+    const sorted = [...series.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode);
+    const idx = sorted.findIndex(e => e.url === episode.url);
+    const next = idx >= 0 ? sorted[idx + 1] : undefined;
+    if (!next) return;
+    showToast({body: `Sonraki bölüme geçiliyor: ${episodeTitle(next)}`, uniqueID: 'player-next-episode'});
+    onEpisodeSelect(next);
+  }, [historyItem, series, episode, showToast, onEpisodeSelect]);
+
   if (!media || !variant) return null;
 
   const stage = (
@@ -265,6 +281,7 @@ export function Player({
         loadingEpisode={loadingEpisodeUrl ?? undefined}
         fullscreenActive={isFullscreen}
         onFullscreenToggle={() => void toggleFullscreen()}
+        onEnded={handleEnded}
         extraSections={sourceSections}
         onPlaybackError={onPlaybackError}
         onTimeUpdate={onTimeUpdate}
