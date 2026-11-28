@@ -20,6 +20,7 @@ import {
   Broadcast,
   Shuffle,
   Compass,
+  EyeSlash,
   FilmSlate,
   ListBullets,
   Plus,
@@ -37,6 +38,8 @@ import {Player} from './Player';
 import {SourcePicker} from './SourcePicker';
 import {ListNameDialog} from './ListMenu';
 import {LiveTv} from './LiveTv';
+import {PanicSettings} from './PanicSettings';
+import {initPanicShortcut, usePanicShortcut} from './panic';
 import {WATCH_LATER_ID, createList, deleteList, listItems, renameList, useLists} from './lists';
 
 type BrowseSection = 'discover' | 'all' | 'movie' | 'series' | 'live';
@@ -69,6 +72,9 @@ export function App() {
   const [providerFilter, setProviderFilter] = useState('all');
   const [query, setQuery] = useState('');
   const lists = useLists();
+  const panic = usePanicShortcut();
+  const [isPanicOpen, setIsPanicOpen] = useState(false);
+  useEffect(() => initPanicShortcut(), []);
   const [naming, setNaming] = useState<null | {mode: 'new'} | {mode: 'rename'; id: string; name: string}>(null);
   const activeList = section.startsWith('list:') ? lists.find(l => `list:${l.id}` === section) ?? null : null;
   // A deleted list falls back to Discover.
@@ -180,6 +186,20 @@ export function App() {
             ))}
             <SideNavItem label="Yeni liste" icon={Plus} onClick={() => setNaming({mode: 'new'})} />
           </SideNavSection>
+          {panic.isAvailable && (
+            <SideNavSection title="Ayarlar">
+              <SideNavItem
+                label="Panik tuşu"
+                icon={EyeSlash}
+                endContent={
+                  <Text type="supporting" color="secondary">
+                    {panic.shortcut ?? 'Kapalı'}
+                  </Text>
+                }
+                onClick={() => setIsPanicOpen(true)}
+              />
+            </SideNavSection>
+          )}
         </SideNav>
       }>
       <Layout
@@ -313,6 +333,8 @@ export function App() {
           ) : undefined
         }
       />
+
+      {isPanicOpen && <PanicSettings onClose={() => setIsPanicOpen(false)} />}
 
       {naming && (
         <ListNameDialog

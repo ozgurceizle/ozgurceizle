@@ -192,6 +192,25 @@ fn panic_shortcut(state: State<'_, PanicShortcut>) -> Option<String> {
     state.0.lock().ok().and_then(|s| s.clone())
 }
 
+/// Replaces the panic shortcut ("Ctrl+Shift+H", "F9"); an empty string turns
+/// it off. Returns the shortcut now in use. On failure the old one stays.
+#[tauri::command]
+fn set_panic_shortcut(
+    app: tauri::AppHandle,
+    state: State<'_, PanicShortcut>,
+    shortcut: String,
+) -> Result<Option<String>, String> {
+    #[cfg(desktop)]
+    {
+        panic_key::replace(&app, &state, &shortcut)
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, state, shortcut);
+        Err("Panik tuşu yalnızca masaüstünde var".into())
+    }
+}
+
 /// Panic key: hides the whole app at once and brings it back on the next press.
 /// The webview gets a `panic` event first so it can pause and later resume.
 #[cfg(desktop)]
@@ -230,6 +249,38 @@ mod panic_key {
                 Err(err) => eprintln!("panik kısayolu {shortcut} kaydedilemedi: {err}"),
             }
         }
+    }
+
+    pub fn replace<R: Runtime>(
+        app: &AppHandle<R>,
+        state: &super::PanicShortcut,
+        wanted: &str,
+    ) -> Result<Option<String>, String> {
+        let shortcuts = app.global_shortcut();
+        let mut slot = state.0.lock().map_err(|_| "panik tuşu ayarı kilitli".to_string())?;
+        let old: Option<Shortcut> = slot.as_deref().and_then(|s| s.parse().ok());
+        let wanted = wanted.trim();
+        let new: Option<Shortcut> = if wanted.is_empty() {
+            None
+        } else {
+            Some(wanted.parse::<Shortcut>().map_err(|e| format!("“{wanted}” geçerli bir kısayol değil: {e}"))?)
+        };
+        if old == new {
+            return Ok(slot.clone());
+        }
+        if let Some(previous) = old {
+            let _ = shortcuts.unregister(previous);
+        }
+        if let Some(next) = new {
+            if let Err(err) = shortcuts.register(next) {
+                if let Some(previous) = old {
+                    let _ = shortcuts.register(previous);
+                }
+                return Err(format!("“{wanted}” kullanılamıyor, başka bir program almış olabilir ({err})"));
+            }
+        }
+        *slot = new.map(|s| s.to_string());
+        Ok(slot.clone())
     }
 
     fn toggle<R: Runtime>(app: &AppHandle<R>) {
@@ -279,6 +330,7 @@ pub fn run() {
             extract_episode_stream,
             latest_release,
             panic_shortcut,
+            set_panic_shortcut,
             live_channels
         ])
         .run(tauri::generate_context!())

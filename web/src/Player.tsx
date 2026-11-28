@@ -70,7 +70,7 @@ export function Player({
   const sources = useMemo(() => playableSources(stream), [stream]);
   const playerRef = useRef<PlayerHandle | null>(null);
   usePanicPause(playerRef);
-  const panicShortcut = usePanicShortcut();
+  const {shortcut: panicShortcut} = usePanicShortcut();
 
   const firstIndex = Math.min(Math.max(initialIndex, 0), Math.max(sources.length - 1, 0));
   const [variantIndex, setVariantIndex] = useState(firstIndex);

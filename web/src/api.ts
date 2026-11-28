@@ -87,6 +87,8 @@ export const api = {
     invoke<StreamResult | null>('extract_episode_stream', {series, episode}),
   /** Panic key that hides the app ("F9"); null on Android or if none could be registered. */
   panicShortcut: () => invoke<string | null>('panic_shortcut'),
+  /** "Ctrl+Shift+H" / "F9"; "" turns it off. Returns the shortcut now in use. */
+  setPanicShortcut: (shortcut: string) => invoke<string | null>('set_panic_shortcut', {shortcut}),
   liveChannels: (forceRefresh = false) => invoke<LiveChannel[]>('live_channels', {forceRefresh}),
 };
 
