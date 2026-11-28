@@ -13,3 +13,8 @@ pub mod dizipub;
 pub mod diziyou;
 pub mod filmizle;
 pub mod hdfilmizle;
+pub mod cizgimax;
+pub mod dizifilmizle;
+pub mod dizipal;
+pub mod dizirella;
+pub mod izlemovie;

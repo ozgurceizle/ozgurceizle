@@ -51,6 +51,18 @@ static SEL_META_DESC: Lazy<Selector> =
 static SEL_EP_LINK: Lazy<Selector> =
     Lazy::new(|| Selector::parse(r#"a[href*="/sezon-"][href*="/bolum-"]"#).unwrap());
 
+/// Drops the "Yakında Gelecekler" (coming soon) sections: those films only
+/// have a trailer here and never play.
+fn strip_upcoming(html: &str) -> String {
+    let mut out = html.to_string();
+    while let Some(mark) = out.find("Yakında Gelecekler").or_else(|| out.find("trailerModal.openTrailer")) {
+        let Some(start) = out[..mark].rfind("<section") else { break };
+        let Some(end_rel) = out[mark..].find("</section>") else { break };
+        out.replace_range(start..mark + end_rel + "</section>".len(), "");
+    }
+    out
+}
+
 async fn get_with_fallback(
     path_or_url: &str,
     referer: Option<&str>,
@@ -441,7 +453,7 @@ impl MediaProvider for HdfilmVipProvider {
 
     async fn get_popular(&self) -> Vec<MediaItem> {
         let (films_res, series_res) = tokio::join!(
-            get_with_fallback("/filmler/", None, false),
+            get_with_fallback("/", None, false),
             get_with_fallback("/diziler/", None, false)
         );
 
@@ -451,7 +463,8 @@ impl MediaProvider for HdfilmVipProvider {
 
         let mut parse_listing =
             |html: &str, base_used: &str, selector: &Selector, is_series: bool, target: &mut Vec<MediaItem>| {
-                let doc = Html::parse_document(html);
+                let html = strip_upcoming(html);
+                let doc = Html::parse_document(&html);
                 let base_slash = format!("{base_used}/");
 
                 for a in doc.select(selector) {

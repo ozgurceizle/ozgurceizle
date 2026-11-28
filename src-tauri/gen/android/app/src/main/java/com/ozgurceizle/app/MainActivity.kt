@@ -62,6 +62,19 @@ class MainActivity : TauriActivity() {
     val marker = if (isTv) " OzgurceizleTV" else " OzgurceizleMobile"
     webView.settings.userAgentString = webView.settings.userAgentString + marker
     webView.addJavascriptInterface(UpdateBridge(), "OzgurceizleAndroid")
+    webView.addJavascriptInterface(PlayerBridge(), "OzgurceizlePlayer")
+  }
+
+  /** Hands a title's sources to the native player (PlayerActivity). */
+  inner class PlayerBridge {
+    @JavascriptInterface
+    fun play(payload: String): Boolean {
+      if (payload.length > 2_000_000) return false
+      runOnUiThread {
+        startActivity(Intent(this@MainActivity, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_PAYLOAD, payload))
+      }
+      return true
+    }
   }
 
   /**

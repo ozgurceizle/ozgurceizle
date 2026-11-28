@@ -302,9 +302,22 @@ impl MediaProvider for DizifonProvider {
 
         let target_ref = target_url.as_str();
         let tasks = embeds.into_iter().take(4).map(|(embed, label)| async move {
-            let r = tokio::time::timeout(Duration::from_secs(8), net::resolve_embed(&embed, target_ref))
-                .await
-                .ok()??;
+            // ok.ru answers an empty player now and then under load: one quiet retry.
+            let mut resolved = None;
+            for attempt in 0..2 {
+                if attempt > 0 {
+                    tokio::time::sleep(Duration::from_millis(600)).await;
+                }
+                resolved = tokio::time::timeout(Duration::from_secs(8), net::resolve_embed(&embed, target_ref))
+                    .await
+                    .ok()
+                    .flatten()
+                    .filter(|r| !r.stream_url.is_empty());
+                if resolved.is_some() {
+                    break;
+                }
+            }
+            let r = resolved?;
             let mut v = variant_from(r, &label);
             if v.referer.is_empty() {
                 v.referer = embed.clone();

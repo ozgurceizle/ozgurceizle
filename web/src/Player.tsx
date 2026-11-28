@@ -16,14 +16,15 @@ import PlayerStage from './player/PlayerStage.tsx';
 import type {ContentInfo, Episode, Media, PlayerHandle} from './player/player.types.ts';
 import type {SettingsSection} from './player/PlayerSettings.tsx';
 
-import type {EpisodeItem, MediaItem, StreamResult, StreamVariant} from './api';
-import {playableSources} from './api';
+import type {EpisodeItem, MediaItem, StreamResult} from './api';
+import {episodeTitle, looksLikeHls, playableSources, subtitlesFor} from './api';
 import {recordProgress, resumePosition} from './history';
 import {usePanicPause, usePanicShortcut} from './panic';
 import {formatTime} from './player/playerUtils';
 
 interface PlayerProps {
   title: string;
+  mediaUrl?: string;
   stream: StreamResult;
   /** Series context: enables the episode menu and previous/next buttons. */
   series: MediaItem | null;
@@ -45,30 +46,6 @@ type LoadMode = 'hls' | 'file';
 
 const SAVE_INTERVAL_MS = 5000;
 const RANDOM_RECORD_AFTER_S = 180;
-
-function looksLikeHls(variant: StreamVariant): boolean {
-  if (variant.isHls) return true;
-  const u = variant.streamUrl.toLowerCase();
-  return u.includes('.m3u8') || u.includes('%2fmt%2f') || u.includes('%2fmi%2f');
-}
-
-function subtitlesFor(variant: StreamVariant, stream: StreamResult) {
-  const seen = new Set<string>();
-  const forced = (label: string) => /zorunlu|forced/i.test(label);
-  const list = [...variant.subtitles, ...stream.subtitles].filter(t => {
-    if (!t.file || seen.has(t.file)) return false;
-    seen.add(t.file);
-    return true;
-  });
-  // A full Turkish track is preferred over a forced one (which only covers foreign lines).
-  const preferred = list.findIndex(t => t.language === 'tr' && !forced(t.label));
-  return list.map((t, i) => ({
-    file: t.file,
-    label: t.label || t.language.toUpperCase(),
-    language: t.language || 'tr',
-    default: preferred >= 0 ? i === preferred : t.default || t.language === 'tr',
-  }));
-}
 
 /**
  * Özgürce İzle' player shell: birlikteizle's HlsPlayer inside a fullscreen
@@ -272,6 +249,21 @@ export function Player({
     [series, onEpisodeSelect],
   );
 
+  const handleEnded = useCallback(() => {
+    const duration = playerRef.current?.getDuration() || lastPosition.current.duration;
+    if (historyItem && duration > 0) {
+      lastPosition.current = {...lastPosition.current, time: duration, duration, savedAt: Date.now()};
+      recordProgress(historyItem, episode, duration, duration);
+    }
+    if (!series || !episode) return;
+    const sorted = [...series.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode);
+    const idx = sorted.findIndex(e => e.url === episode.url);
+    const next = idx >= 0 ? sorted[idx + 1] : undefined;
+    if (!next) return;
+    showToast({body: `Sonraki bölüme geçiliyor: ${episodeTitle(next)}`, uniqueID: 'player-next-episode'});
+    onEpisodeSelect(next);
+  }, [historyItem, series, episode, showToast, onEpisodeSelect]);
+
   if (!media || !variant) return null;
 
   const stage = (
@@ -286,6 +278,7 @@ export function Player({
         loadingEpisode={loadingEpisodeUrl ?? undefined}
         fullscreenActive={isFullscreen}
         onFullscreenToggle={() => void toggleFullscreen()}
+        onEnded={handleEnded}
         extraSections={sourceSections}
         onPlaybackError={onPlaybackError}
         onTimeUpdate={onTimeUpdate}

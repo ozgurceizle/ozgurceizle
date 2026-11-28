@@ -83,6 +83,7 @@ export interface PlayerEventProps {
   onTimeUpdate?: TimeUpdateHandler;
   onReady?: (target?: unknown) => void;
   onSeek?: SeekHandler;
+  onEnded?: () => void;
   onFullscreenToggle?: () => void;
   onNativeFullscreenChange?: (active: boolean) => void;
   fullscreenActive?: boolean;

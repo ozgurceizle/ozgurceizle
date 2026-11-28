@@ -134,3 +134,27 @@ export function liveStream(channel: LiveChannel): StreamResult {
   };
   return {...variant, sources: [variant]};
 }
+
+export function looksLikeHls(variant: StreamVariant): boolean {
+  if (variant.isHls) return true;
+  const u = variant.streamUrl.toLowerCase();
+  return u.includes('.m3u8') || u.includes('%2fmt%2f') || u.includes('%2fmi%2f');
+}
+
+export function subtitlesFor(variant: StreamVariant, stream: StreamResult) {
+  const seen = new Set<string>();
+  const forced = (label: string) => /zorunlu|forced/i.test(label);
+  const list = [...variant.subtitles, ...stream.subtitles].filter(t => {
+    if (!t.file || seen.has(t.file)) return false;
+    seen.add(t.file);
+    return true;
+  });
+  // A full Turkish track is preferred over a forced one (which only covers foreign lines).
+  const preferred = list.findIndex(t => t.language === 'tr' && !forced(t.label));
+  return list.map((t, i) => ({
+    file: t.file,
+    label: t.label || t.language.toUpperCase(),
+    language: t.language || 'tr',
+    default: preferred >= 0 ? i === preferred : t.default || t.language === 'tr',
+  }));
+}

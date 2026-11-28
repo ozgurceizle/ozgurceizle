@@ -447,6 +447,7 @@ export function TvApp() {
         <Player
           key={`${zs.player.episode?.url ?? zs.player.title}|${zs.player.stream.streamUrl}`}
           title={zs.player.title}
+          mediaUrl={zs.player.mediaUrl}
           stream={zs.player.stream}
           series={zs.player.series}
           episode={zs.player.episode}

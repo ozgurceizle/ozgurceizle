@@ -22,6 +22,7 @@ import {
 } from './playerUtils.ts';
 import type { SubtitleCue } from './playerUtils.ts';
 import { SeekBackward10Icon, SeekForward10Icon } from './SeekIcons.tsx';
+import { isAndroid } from '../tv.ts';
 import styles from './player.module.css';
 
 /* ---------------------------------------------------------------- ayarlar */
@@ -150,6 +151,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   onTimeUpdate,
   onReady,
   onSeek,
+  onEnded,
   onFullscreenToggle,
   onNativeFullscreenChange,
   fullscreenActive = false,
@@ -168,8 +170,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   const recoveryRef = useRef({ network: 0, media: 0 });
   const lastSubtitleRef = useRef(0);
   const statusRef = useRef<Status>('loading');
-  const callbacksRef = useRef({ onStateChange, onTimeUpdate, onReady, onSeek, onNativeFullscreenChange, onFullscreenToggle, onPlaybackError });
-  callbacksRef.current = { onStateChange, onTimeUpdate, onReady, onSeek, onNativeFullscreenChange, onFullscreenToggle, onPlaybackError };
+  const callbacksRef = useRef({ onStateChange, onTimeUpdate, onReady, onSeek, onEnded, onNativeFullscreenChange, onFullscreenToggle, onPlaybackError });
+  callbacksRef.current = { onStateChange, onTimeUpdate, onReady, onSeek, onEnded, onNativeFullscreenChange, onFullscreenToggle, onPlaybackError };
   const startAtRef = useRef(startAt);
   startAtRef.current = startAt;
   const startFractionRef = useRef(startAtFraction);
@@ -405,6 +407,11 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       }
     };
     const onVolume = () => { setMuted(video.muted); };
+    const onEndedEvent = () => {
+      setPlaying(false);
+      report(true);
+      callbacksRef.current.onEnded?.();
+    };
 
     /* iOS yerel tam ekranı: kendi altyazı katmanımız orada görünmez, yerel izi aç. */
     const showNativeTrack = (showing: boolean) => {
@@ -424,7 +431,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
 
     const listeners: Array<[string, () => void]> = [
       ['timeupdate', onTime], ['seeked', onSeeked], ['play', onPlay], ['pause', onPause], ['playing', onPlaying],
-      ['canplay', onCanPlay], ['waiting', onWaiting], ['error', onError], ['volumechange', onVolume],
+      ['canplay', onCanPlay], ['waiting', onWaiting], ['error', onError], ['volumechange', onVolume], ['ended', onEndedEvent],
       ['webkitbeginfullscreen', begin], ['webkitendfullscreen', end], ['webkitpresentationmodechanged', presentationModeChanged],
       ['enterpictureinpicture', enterPip], ['leavepictureinpicture', leavePip],
     ];
@@ -906,20 +913,22 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
                   <IconButton className={`${styles.control} ${styles.hideTouch}`} variant="ghost" size="lg" label="10 saniye ileri (L)" tooltip="10 saniye ileri (L)" icon={<SeekForward10Icon size={20} />} onClick={() => commitSeek((videoRef.current?.currentTime || 0) + SEEK_STEP)} />
                 </>
               )}
-              <div className={styles.volume}>
-                <IconButton className={styles.control} variant="ghost" size="lg" label={muted ? 'Sesi aç (M)' : 'Sesi kapat (M)'} tooltip={muted ? 'Sesi aç (M)' : 'Sesi kapat (M)'} icon={<VolumeIcon />} onClick={toggleMute} />
-                <Slider
-                  containerClassName={styles.volumeSlider}
-                  label="Ses seviyesi"
-                  isLabelHidden
-                  valueDisplay="none"
-                  min={0}
-                  max={100}
-                  value={muted ? 0 : volume}
-                  formatValue={(value) => `Yüzde ${Math.round(value)}`}
-                  onChange={(value: number) => changeVolume(value)}
-                />
-              </div>
+              {!isAndroid && (
+                <div className={styles.volume}>
+                  <IconButton className={styles.control} variant="ghost" size="lg" label={muted ? 'Sesi aç (M)' : 'Sesi kapat (M)'} tooltip={muted ? 'Sesi aç (M)' : 'Sesi kapat (M)'} icon={<VolumeIcon />} onClick={toggleMute} />
+                  <Slider
+                    containerClassName={styles.volumeSlider}
+                    label="Ses seviyesi"
+                    isLabelHidden
+                    valueDisplay="none"
+                    min={0}
+                    max={100}
+                    value={muted ? 0 : volume}
+                    formatValue={(value) => `Yüzde ${Math.round(value)}`}
+                    onChange={(value: number) => changeVolume(value)}
+                  />
+                </div>
+              )}
               {cinemaMode ? <span className={styles.live}>CANLI</span> : <TimeText video={video} />}
               <span className={styles.spacer} />
               {episodeSections.length > 0 && (

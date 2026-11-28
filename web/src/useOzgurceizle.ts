@@ -3,10 +3,12 @@ import {useToast} from '@astryxdesign/core/Toast';
 
 import {api, errorText, episodeTitle, liveStream, playableSources} from './api';
 import type {EpisodeItem, LiveChannel, MediaItem, ProviderInfo, StreamResult} from './api';
-import {isWatched} from './history';
+import {isWatched, resumePosition} from './history';
+import {playNatively} from './nativePlayer';
 
 export interface PlayerState {
   title: string;
+  mediaUrl: string;
   stream: StreamResult;
   /** What the watch history records: the movie, or the series of `episode`. */
   item: MediaItem | null;
@@ -23,6 +25,7 @@ export interface PlayerState {
 /** The source picker shown before playback; `stream` is null while resolving. */
 export interface PickerState {
   title: string;
+  mediaUrl: string;
   stream: StreamResult | null;
   item: MediaItem | null;
   isLoading: boolean;
@@ -109,12 +112,13 @@ export function useOzgurceizle() {
   }, [loadPopular]);
 
   const startPlayer = useCallback(
-    (title: string, stream: StreamResult | null, ctx: {series: MediaItem | null; episode: EpisodeItem | null}) => {
+    (title: string, stream: StreamResult | null, ctx: {mediaUrl: string; series: MediaItem | null; episode: EpisodeItem | null}) => {
       if (!stream || playableSources(stream).length === 0) {
         showToast({body: `${title} için oynatılabilir akış bulunamadı.`, type: 'error'});
         return false;
       }
-      setPlayer({title, stream, item: ctx.series, series: ctx.series, episode: ctx.episode, startIndex: 0});
+      if (playNatively(title, stream, 0, resumePosition(ctx.series, ctx.episode))) return true;
+      setPlayer({title, mediaUrl: ctx.mediaUrl, stream, item: ctx.series, series: ctx.series, episode: ctx.episode, startIndex: 0});
       return true;
     },
     [showToast],
@@ -125,7 +129,7 @@ export function useOzgurceizle() {
       const id = ++extractId.current;
       setBusyUrl(item.url);
       setStatus(`${item.title} için kaynaklar çözümleniyor…`);
-      setPicker({title: item.title, stream: null, item, isLoading: true, series: null, episode: null});
+      setPicker({title: item.title, mediaUrl: item.url, stream: null, item, isLoading: true, series: null, episode: null});
       try {
         const stream = await api.movieStream(item);
         if (id !== extractId.current) return;
@@ -160,11 +164,11 @@ export function useOzgurceizle() {
       const label = `${show.title} • ${episodeTitle(ep)}`;
       setLoadingEpisodeUrl(ep.url);
       setStatus(`${label} çözümleniyor…`);
-      if (!direct) setPicker({title: label, stream: null, item: show, isLoading: true, series: show, episode: ep});
+      if (!direct) setPicker({title: label, mediaUrl: ep.url, stream: null, item: show, isLoading: true, series: show, episode: ep});
       try {
         const stream = await api.episodeStream(show, ep);
         if (id !== extractId.current) return false;
-        if (direct) return startPlayer(label, stream, {series: show, episode: ep});
+        if (direct) return startPlayer(label, stream, {mediaUrl: ep.url, series: show, episode: ep});
         setPicker(p => (p ? {...p, stream, isLoading: false} : p));
         return true;
       } catch (err) {
@@ -179,26 +183,28 @@ export function useOzgurceizle() {
     [startPlayer, showToast],
   );
 
-  const chooseSource = useCallback(
-    (index: number) => {
-      setPicker(current => {
-        if (current?.stream) {
-          setPlayer({
-            title: current.title,
-            stream: current.stream,
-            item: current.item,
-            series: current.series,
-            episode: current.episode,
-            startIndex: index,
-          });
-          setSeries(null);
-          setStatus(`${current.title} oynatılıyor`);
-        }
-        return null;
-      });
-    },
-    [],
-  );
+  // Read at click time; side effects stay out of state updaters (StrictMode runs those twice).
+  const pickerRef = useRef<PickerState | null>(null);
+  pickerRef.current = picker;
+
+  const chooseSource = useCallback((index: number) => {
+    const current = pickerRef.current;
+    setPicker(null);
+    if (!current?.stream) return;
+    setStatus(`${current.title} oynatılıyor`);
+    // Android phones and TVs play in the native player; elsewhere the web player opens.
+    if (playNatively(current.title, current.stream, index, resumePosition(current.item, current.episode))) return;
+    setPlayer({
+      title: current.title,
+      mediaUrl: current.mediaUrl,
+      stream: current.stream,
+      item: current.item,
+      series: current.series,
+      episode: current.episode,
+      startIndex: index,
+    });
+    setSeries(null);
+  }, []);
 
   /**
    * Random mode: a random movie from the catalog, opened straight away (no
@@ -236,7 +242,7 @@ export function useOzgurceizle() {
           const randomStart = 0.1 + Math.random() * 0.75;
           setSeries(null);
           setPicker(null);
-          setPlayer({title: pick.title, stream, item: pick, series: null, episode: null, startIndex: 0, randomStart});
+          setPlayer({title: pick.title, mediaUrl: pick.url, stream, item: pick, series: null, episode: null, startIndex: 0, randomStart});
           setStatus(`Rastgele: ${pick.title}`);
           return;
         }
@@ -256,6 +262,7 @@ export function useOzgurceizle() {
     setPicker(null);
     setPlayer({
       title: channel.name,
+      mediaUrl: channel.url,
       stream: liveStream(channel),
       item: null,
       series: null,

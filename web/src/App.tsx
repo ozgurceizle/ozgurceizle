@@ -353,6 +353,7 @@ export function App() {
         <Player
           key={`${player.episode?.url ?? player.title}|${player.stream.streamUrl}`}
           title={player.title}
+          mediaUrl={player.mediaUrl}
           stream={player.stream}
           series={player.series}
           episode={player.episode}
