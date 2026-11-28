@@ -20,6 +20,7 @@ import {Discover} from './Discover';
 import {ContentRobot} from './ContentRobot';
 import {SeriesDialog} from './SeriesDialog';
 import {Player} from './Player';
+import {SourcePicker} from './SourcePicker';
 
 type Section = 'discover' | 'all' | 'movie' | 'series';
 
@@ -224,6 +225,16 @@ export function App() {
         />
       )}
 
+      {zs.picker && (
+        <SourcePicker
+          title={zs.picker.title}
+          stream={zs.picker.stream}
+          isLoading={zs.picker.isLoading}
+          onChoose={zs.chooseSource}
+          onClose={zs.closePicker}
+        />
+      )}
+
       {player && (
         <Player
           key={`${player.episode?.url ?? player.title}|${player.stream.streamUrl}`}
@@ -231,8 +242,9 @@ export function App() {
           stream={player.stream}
           series={player.series}
           episode={player.episode}
+          initialIndex={player.startIndex}
           loadingEpisodeUrl={loadingEpisodeUrl}
-          onEpisodeSelect={ep => player.series && void playEpisode(player.series, ep)}
+          onEpisodeSelect={ep => player.series && void playEpisode(player.series, ep, true)}
           onClose={() => setPlayer(null)}
         />
       )}

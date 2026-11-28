@@ -106,7 +106,7 @@ jobs:
           releaseId: ${{ needs.create-release.outputs.release_id }}
           args: ${{ matrix.args }}
 
-  android-tv:
+  android:
     needs: create-release
     environment:
       name: release
@@ -127,7 +127,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
 
       - uses: swatinem/rust-cache@v2
         with:
@@ -159,22 +159,32 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Build APK
+      # One universal APK (phones, tablets, TVs; every CPU) plus a smaller
+      # APK per CPU architecture for people who know which one they need.
+      - name: Build APKs
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          npx tauri android build --apk --target aarch64 armv7 x86_64 --ci
+          tag="${{ needs.create-release.outputs.tag }}"
+          out="$PWD/apk-out"; mkdir -p "$out"
+          apks=src-tauri/gen/android/app/build/outputs/apk
+          npx tauri android build --apk --target aarch64 armv7 i686 x86_64 --ci
+          cp "$(find $apks/universal -name '*release*.apk' | head -n1)" "$out/Ozgurceizle-Android-universal-$tag.apk"
+          npx tauri android build --apk --split-per-abi --target aarch64 armv7 i686 x86_64 --ci
+          for dir in $apks/*/; do
+            abi=$(basename "$dir")
+            [ "$abi" = universal ] && continue
+            apk=$(find "$dir" -name '*release*.apk' | head -n1)
+            [ -n "$apk" ] && cp "$apk" "$out/Ozgurceizle-Android-$abi-$tag.apk"
+          done
+          ls -la "$out"
 
-      - name: Upload APK
+      - name: Upload APKs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*release*.apk' | head -n1)
-          out="Ozgurceizle-AndroidTV-${{ needs.create-release.outputs.tag }}.apk"
-          cp "$apk" "$out"
-          gh release upload "${{ needs.create-release.outputs.tag }}" "$out" --clobber
+        run: gh release upload "${{ needs.create-release.outputs.tag }}" apk-out/*.apk --clobber
 
   publish:
-    needs: [create-release, desktop, android-tv]
+    needs: [create-release, desktop, android]
     if: ${{ !cancelled() && needs.create-release.result == 'success' }}
     runs-on: ubuntu-latest
     steps:

@@ -14,7 +14,7 @@
   powershell -ExecutionPolicy Bypass -File scripts\build-android.ps1 -Targets aarch64,armv7,x86_64
 #>
 param(
-  [string[]]$Targets = @('aarch64', 'armv7')
+  [string[]]$Targets = @('aarch64', 'armv7', 'i686', 'x86_64')
 )
 
 # Accept both `-Targets a,b` and `-Targets "a,b"` (the latter is what `-File` passes).

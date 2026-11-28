@@ -1,6 +1,6 @@
 {
   "name": "ozgurceizle",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Özgürce İzle — Rust, Tauri v2 ve Astryx ile yazılmış Türkçe film & dizi masaüstü istemcisi",
   "scripts": {

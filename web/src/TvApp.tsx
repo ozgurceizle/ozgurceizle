@@ -34,6 +34,7 @@ import {buildRails} from './Discover';
 import {ContentRobot} from './ContentRobot';
 import {SeriesDialog} from './SeriesDialog';
 import {Player} from './Player';
+import {SourcePicker} from './SourcePicker';
 import {useOzgurceizle} from './useOzgurceizle';
 import {remoteNavigated} from './tv';
 
@@ -369,6 +370,16 @@ export function TvApp() {
         />
       )}
 
+      {zs.picker && (
+        <SourcePicker
+          title={zs.picker.title}
+          stream={zs.picker.stream}
+          isLoading={zs.picker.isLoading}
+          onChoose={zs.chooseSource}
+          onClose={zs.closePicker}
+        />
+      )}
+
       {zs.player && (
         <Player
           key={`${zs.player.episode?.url ?? zs.player.title}|${zs.player.stream.streamUrl}`}
@@ -376,8 +387,9 @@ export function TvApp() {
           stream={zs.player.stream}
           series={zs.player.series}
           episode={zs.player.episode}
+          initialIndex={zs.player.startIndex}
           loadingEpisodeUrl={zs.loadingEpisodeUrl}
-          onEpisodeSelect={ep => zs.player?.series && void zs.playEpisode(zs.player.series, ep)}
+          onEpisodeSelect={ep => zs.player?.series && void zs.playEpisode(zs.player.series, ep, true)}
           onClose={() => zs.setPlayer(null)}
         />
       )}

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::future::join_all;
+use futures::stream::{FuturesUnordered, StreamExt};
 use reqwest::header::{ORIGIN, RANGE, REFERER};
 use tokio::sync::Mutex;
 use url::Url;
@@ -29,12 +30,17 @@ const POPULAR_TIMEOUT: Duration = Duration::from_secs(10);
 const EXTRACT_TIMEOUT: Duration = Duration::from_secs(20);
 const REACH_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_MERGED_PROVIDERS: usize = 4;
+/// Once one provider has a verified source, the slower ones get this long.
+const RESOLVE_GRACE: Duration = Duration::from_millis(2500);
+/// Resolved streams are reused this long (source picker, reopening, next episode).
+const STREAM_CACHE_TTL: Duration = Duration::from_secs(8 * 60);
 
 type Provider = Arc<dyn MediaProvider>;
 
 pub struct Aggregator {
     providers: Vec<Provider>,
     popular_cache: Mutex<Option<(Instant, Vec<MediaItem>)>>,
+    stream_cache: Mutex<HashMap<String, (Instant, StreamResult)>>,
 }
 
 impl Default for Aggregator {
@@ -64,6 +70,7 @@ impl Aggregator {
         Self {
             providers,
             popular_cache: Mutex::new(None),
+            stream_cache: Mutex::new(HashMap::new()),
         }
     }
 
@@ -224,6 +231,38 @@ impl Aggregator {
     /// Movie (or episode-less series) playback: the item's own provider plus
     /// its alternate matches are resolved in parallel and merged.
     pub async fn movie_stream(&self, item: &MediaItem) -> Option<StreamResult> {
+        let key = format!("movie|{}", item.url);
+        if let Some(hit) = self.cached_stream(&key).await {
+            return Some(hit);
+        }
+        let res = self.movie_stream_uncached(item).await?;
+        self.store_stream(key, &res).await;
+        Some(res)
+    }
+
+    pub async fn episode_stream(&self, series: &MediaItem, episode: &EpisodeItem) -> Option<StreamResult> {
+        let key = format!("episode|{}", episode.url);
+        if let Some(hit) = self.cached_stream(&key).await {
+            return Some(hit);
+        }
+        let res = self.episode_stream_uncached(series, episode).await?;
+        self.store_stream(key, &res).await;
+        Some(res)
+    }
+
+    async fn cached_stream(&self, key: &str) -> Option<StreamResult> {
+        let cache = self.stream_cache.lock().await;
+        let (at, res) = cache.get(key)?;
+        (at.elapsed() < STREAM_CACHE_TTL).then(|| res.clone())
+    }
+
+    async fn store_stream(&self, key: String, res: &StreamResult) {
+        let mut cache = self.stream_cache.lock().await;
+        cache.retain(|_, (at, _)| at.elapsed() < STREAM_CACHE_TTL);
+        cache.insert(key, (Instant::now(), res.clone()));
+    }
+
+    async fn movie_stream_uncached(&self, item: &MediaItem) -> Option<StreamResult> {
         let mut targets: Vec<(Provider, String)> = Vec::new();
         if let Some(p) = self.provider_for(&item.provider_id, &item.provider_name) {
             targets.push((p, item.url.clone()));
@@ -287,7 +326,7 @@ impl Aggregator {
 
     /// Episode playback: the series' own provider first; if that fails, the
     /// same season/episode is looked up on alternate providers.
-    pub async fn episode_stream(&self, series: &MediaItem, episode: &EpisodeItem) -> Option<StreamResult> {
+    async fn episode_stream_uncached(&self, series: &MediaItem, episode: &EpisodeItem) -> Option<StreamResult> {
         if let Some(p) = self.provider_for(&series.provider_id, &series.provider_name) {
             if let Some(res) = self.resolve_targets(vec![(p, episode.url.clone())]).await {
                 return Some(res);
@@ -318,81 +357,62 @@ impl Aggregator {
         self.resolve_targets(targets).await
     }
 
+    /// Extracts every target in parallel; each provider's sources are probed
+    /// and verified as soon as that provider answers. When one provider has a
+    /// verified source, the others get `RESOLVE_GRACE` instead of holding
+    /// playback hostage to the slowest site.
     async fn resolve_targets(&self, targets: Vec<(Provider, String)>) -> Option<StreamResult> {
         if targets.is_empty() {
             return None;
         }
-        let multi = targets.len() > 1;
-        let tasks = targets.iter().map(|(p, url)| async move {
-            let res = self.extract_with(p, url).await?;
-            Some((p.name(), res))
-        });
-        let results: Vec<(&'static str, StreamResult)> =
-            join_all(tasks).await.into_iter().flatten().collect();
-        if results.is_empty() {
-            return None;
-        }
-        let providers_with_results: HashSet<&str> = results.iter().map(|(n, _)| *n).collect();
-        let prefix = multi && providers_with_results.len() > 1;
+        let mut pending: FuturesUnordered<_> = targets
+            .iter()
+            .enumerate()
+            .map(|(idx, (p, url))| async move {
+                let res = self.extract_with(p, url).await?;
+                Some((idx, p.name(), checked_sources(res).await))
+            })
+            .collect();
 
-        let mut variants: Vec<StreamVariant> = Vec::new();
+        let mut collected: Vec<(usize, &'static str, Vec<(Verdict, StreamVariant)>)> = Vec::new();
+        let mut deadline: Option<tokio::time::Instant> = None;
+        loop {
+            let next = match deadline {
+                Some(at) => match tokio::time::timeout_at(at, pending.next()).await {
+                    Ok(next) => next,
+                    Err(_) => break,
+                },
+                None => pending.next().await,
+            };
+            let Some(done) = next else { break };
+            let Some((idx, name, sources)) = done else { continue };
+            if sources.is_empty() {
+                continue;
+            }
+            if deadline.is_none() && sources.iter().any(|(v, _)| *v == Verdict::Ok) {
+                deadline = Some(tokio::time::Instant::now() + RESOLVE_GRACE);
+            }
+            collected.push((idx, name, sources));
+        }
+        drop(pending);
+
+        // Provider order (the clicked card's own site first), verified first.
+        collected.sort_by_key(|(idx, ..)| *idx);
+        let prefix = collected.len() > 1;
+        let mut ranked: Vec<(Verdict, StreamVariant)> = Vec::new();
         let mut seen = HashSet::new();
-        for (name, res) in results {
-            for mut v in res.sources {
-                if v.subtitles.is_empty() {
-                    v.subtitles = res.subtitles.clone();
-                }
-                if v.referer.is_empty() {
-                    v.referer = res.referer.clone();
-                }
-                if v.quality.is_empty() {
-                    v.quality = res.quality.clone();
-                }
+        for (_, name, sources) in collected {
+            for (verdict, mut v) in sources {
                 if prefix {
                     v.label = format!("[{name}] {}", if v.label.is_empty() { "Kaynak" } else { &v.label });
                 } else if v.label.is_empty() {
                     v.label = name.to_string();
                 }
                 if seen.insert(v.stream_url.to_lowercase()) {
-                    variants.push(v);
+                    ranked.push((verdict, v));
                 }
             }
         }
-
-        let checks = variants.iter().map(|v| probe_stream(&v.stream_url, &v.referer));
-        let probes = join_all(checks).await;
-        let mut reachable: Vec<StreamVariant> = variants
-            .into_iter()
-            .zip(probes)
-            .filter_map(|(mut v, probe)| {
-                let kind = probe?;
-                // The URL alone is not reliable (e.g. `/list/<id>` playlists),
-                // so the sniffed content decides how the player loads it.
-                match kind {
-                    StreamKind::Hls => v.is_hls = true,
-                    StreamKind::Progressive => v.is_hls = false,
-                    StreamKind::Unknown => {}
-                }
-                Some(v)
-            })
-            .collect();
-
-        // A playlist can load while its segments are dead (an error page in
-        // place of video). Follow HLS sources down to their first segment:
-        // broken ones are dropped, verified ones go first.
-        let verdicts = join_all(reachable.iter().map(|v| async move {
-            if v.is_hls {
-                verify_hls(&v.stream_url, &v.referer).await
-            } else {
-                Verdict::Ok
-            }
-        }))
-        .await;
-        let mut ranked: Vec<(Verdict, StreamVariant)> = verdicts
-            .into_iter()
-            .zip(reachable.drain(..))
-            .filter(|(verdict, _)| *verdict != Verdict::Broken)
-            .collect();
         ranked.sort_by_key(|(verdict, _)| *verdict != Verdict::Ok);
         let reachable: Vec<StreamVariant> = ranked.into_iter().map(|(_, v)| v).collect();
 
@@ -406,6 +426,40 @@ impl Aggregator {
             sources: reachable,
         })
     }
+}
+
+/// One provider's sources with defaults filled in, unreachable and broken
+/// ones dropped. A playlist can load while its segments are dead (an error
+/// page in place of video), so HLS is followed down to its first segment.
+async fn checked_sources(res: StreamResult) -> Vec<(Verdict, StreamVariant)> {
+    let variants: Vec<StreamVariant> = res
+        .sources
+        .into_iter()
+        .map(|mut v| {
+            if v.subtitles.is_empty() {
+                v.subtitles = res.subtitles.clone();
+            }
+            if v.referer.is_empty() {
+                v.referer = res.referer.clone();
+            }
+            if v.quality.is_empty() {
+                v.quality = res.quality.clone();
+            }
+            v
+        })
+        .collect();
+    let checks = variants.into_iter().map(|mut v| async move {
+        // The URL alone is not reliable (e.g. `/list/<id>` playlists), so the
+        // sniffed content decides how the player loads it.
+        match probe_stream(&v.stream_url, &v.referer).await? {
+            StreamKind::Hls => v.is_hls = true,
+            StreamKind::Progressive => v.is_hls = false,
+            StreamKind::Unknown => {}
+        }
+        let verdict = if v.is_hls { verify_hls(&v.stream_url, &v.referer).await } else { Verdict::Ok };
+        (verdict != Verdict::Broken).then_some((verdict, v))
+    });
+    join_all(checks).await.into_iter().flatten().collect()
 }
 
 // -------------------------------------------------------------------- helpers
@@ -627,7 +681,7 @@ enum Verdict {
     Unknown,
 }
 
-const VERIFY_TIMEOUT: Duration = Duration::from_secs(7);
+const VERIFY_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_PLAYLIST: usize = 2 * 1024 * 1024;
 
 fn with_referer(req: reqwest::RequestBuilder, referer: &str) -> reqwest::RequestBuilder {

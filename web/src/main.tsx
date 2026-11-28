@@ -7,12 +7,13 @@ import {Theme} from '@astryxdesign/core/theme';
 import {themes, defaultThemeSlug} from './astryx-themes';
 import {App} from './App';
 import {TvApp} from './TvApp';
-import {installTvNavigation, isAndroid} from './tv';
+import {installTvNavigation, isTv} from './tv';
 
 installTvNavigation();
 
-// The Android build is the TV app; `?tv` previews the TV layout on desktop.
-const useTvLayout = isAndroid || new URLSearchParams(window.location.search).has('tv');
+// TVs get the remote-driven layout, phones and desktops the regular one;
+// `?tv` previews the TV layout on desktop.
+const useTvLayout = isTv || new URLSearchParams(window.location.search).has('tv');
 
 const root = document.getElementById('root');
 if (root) {

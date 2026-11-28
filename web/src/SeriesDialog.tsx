@@ -89,9 +89,8 @@ export function SeriesDialog({
 
   const play = async (ep: EpisodeItem) => {
     setPendingUrl(ep.url);
-    const ok = await onPlayEpisode(item, ep);
+    await onPlayEpisode(item, ep);
     setPendingUrl(null);
-    if (ok) onClose();
   };
 
   const playFirst = async () => {
@@ -102,7 +101,6 @@ export function SeriesDialog({
     setPendingUrl(item.url);
     await onPlayWhole(item);
     setPendingUrl(null);
-    onClose();
   };
 
   const subtitle = isLoading

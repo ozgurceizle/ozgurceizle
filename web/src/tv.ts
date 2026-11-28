@@ -40,10 +40,14 @@ export const isAndroid = /android/i.test(navigator.userAgent);
 export let remoteNavigated = false;
 
 /**
- * The Android build is the TV app, so remote navigation is always on there
- * (touch keeps working too). Desktop only navigates once a control has focus.
+ * The Android activity tags its user agent with `OzgurceizleTV` or
+ * `OzgurceizleMobile`. On a TV remote navigation is always on (touch keeps
+ * working too); phones and desktop only navigate once a control has focus.
+ * Without a tag (very old WebView), a TV is the Android device without "Mobile".
  */
-export const isTv = isAndroid;
+const ua = navigator.userAgent;
+export const isTv =
+  isAndroid && (/OzgurceizleTV/.test(ua) || (!/OzgurceizleMobile/.test(ua) && !/Mobile/i.test(ua)));
 
 /**
  * Astryx cards (ClickableCard) focus a visually hidden 1×1 button; the card

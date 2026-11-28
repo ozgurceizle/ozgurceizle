@@ -24,6 +24,8 @@ interface PlayerProps {
   /** Series context: enables the episode menu and previous/next buttons. */
   series: MediaItem | null;
   episode: EpisodeItem | null;
+  /** Source picked before playback. */
+  initialIndex?: number;
   loadingEpisodeUrl: string | null;
   onEpisodeSelect: (episode: EpisodeItem) => void;
   onClose: () => void;
@@ -60,13 +62,16 @@ function subtitlesFor(variant: StreamVariant, stream: StreamResult) {
  * Astryx dialog. Adds source/dub switching and automatic fallback
  * (HLS ↔ file, then the next source) on top of the original player.
  */
-export function Player({title, stream, series, episode, loadingEpisodeUrl, onEpisodeSelect, onClose}: PlayerProps) {
+export function Player({title, stream, series, episode, initialIndex = 0, loadingEpisodeUrl, onEpisodeSelect, onClose}: PlayerProps) {
   const showToast = useToast();
   const sources = useMemo(() => playableSources(stream), [stream]);
   const playerRef = useRef<PlayerHandle | null>(null);
 
-  const [variantIndex, setVariantIndex] = useState(0);
-  const [mode, setMode] = useState<LoadMode>(() => (sources[0] && !looksLikeHls(sources[0]) ? 'file' : 'hls'));
+  const firstIndex = Math.min(Math.max(initialIndex, 0), Math.max(sources.length - 1, 0));
+  const [variantIndex, setVariantIndex] = useState(firstIndex);
+  const [mode, setMode] = useState<LoadMode>(() =>
+    sources[firstIndex] && !looksLikeHls(sources[firstIndex]) ? 'file' : 'hls',
+  );
   const [triedModes, setTriedModes] = useState<LoadMode[]>([]);
   const [resumeAt, setResumeAt] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);

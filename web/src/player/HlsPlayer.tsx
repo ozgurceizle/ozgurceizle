@@ -488,19 +488,36 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     import('hls.js').then(({ default: HlsClass }) => {
       if (cancelled) return;
       if (HlsClass.isSupported()) {
+        /* Özgürce İzle: the local proxy reads segments ahead, so a deeper
+           buffer fills fast and rides out slow CDN moments without stalling.
+           Low-memory devices (TV boxes, phones) keep a smaller window. */
+        const lowMemory = ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 2;
+        const loadPolicy = {
+          default: {
+            maxTimeToFirstByteMs: 12_000,
+            maxLoadTimeMs: 60_000,
+            timeoutRetry: { maxNumRetry: 4, retryDelayMs: 0, maxRetryDelayMs: 0 },
+            errorRetry: { maxNumRetry: 6, retryDelayMs: 500, maxRetryDelayMs: 4_000, backoff: 'exponential' as const },
+          },
+        };
         const hls = new HlsClass({
           enableWorker: true,
           lowLatencyMode: false,
-          abrEwmaDefaultEstimate: 5_000_000,
-          backBufferLength: 30,
-          maxBufferLength: 20,
-          maxMaxBufferLength: 30,
-          maxBufferSize: 25 * 1000 * 1000,
+          abrEwmaDefaultEstimate: 6_000_000,
+          testBandwidth: true,
+          backBufferLength: lowMemory ? 15 : 45,
+          maxBufferLength: lowMemory ? 40 : 90,
+          maxMaxBufferLength: lowMemory ? 60 : 180,
+          maxBufferSize: (lowMemory ? 60 : 160) * 1000 * 1000,
           maxBufferHole: 0.5,
+          nudgeMaxRetry: 6,
           highBufferWatchdogPeriod: 2,
           capLevelToPlayerSize: false,
           startFragPrefetch: true,
           progressive: true,
+          fragLoadPolicy: loadPolicy,
+          playlistLoadPolicy: loadPolicy,
+          keyLoadPolicy: loadPolicy,
         });
         hlsRef.current = hls;
         hls.loadSource(media.playbackUrl);

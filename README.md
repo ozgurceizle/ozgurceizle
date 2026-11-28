@@ -1,6 +1,6 @@
 # Özgürce İzle
 
-Açık kaynaklı, reklamsız film ve dizi istemcisi. Windows, macOS, Linux ve Android TV'de çalışır.
+Açık kaynaklı, reklamsız film ve dizi istemcisi. Windows, macOS, Linux, Android telefon/tablet ve Android TV'de çalışır.
 Rust (Tauri v2) ile yazıldı, arayüzü React ve [Astryx](https://astryx.atmeta.com/) ile yapıldı.
 
 [![Release](https://github.com/zersjs/ozgurceizle/actions/workflows/release.yml/badge.svg)](https://github.com/zersjs/ozgurceizle/actions/workflows/release.yml)
@@ -17,15 +17,21 @@ Son sürüm [Releases](https://github.com/zersjs/ozgurceizle/releases/latest) sa
 | Windows | `.msi` veya `.exe` kurulum |
 | macOS (Apple Silicon / Intel) | `.dmg` |
 | Linux | `.AppImage`, `.deb`, `.rpm` |
-| Android TV | `Ozgurceizle-AndroidTV-*.apk` |
+| Android (telefon, tablet, TV) | `Ozgurceizle-Android-universal-*.apk` — her cihazda çalışır |
+| Android, tek mimari (daha küçük) | `Ozgurceizle-Android-arm64-*.apk` (çoğu telefon/TV), `arm`, `x86`, `x86_64` |
 
-Android TV'ye kurmak için APK'yı bir USB belleğe ya da "Send files to TV" gibi bir uygulamayla
+Hangisini seçeceğini bilmiyorsan `universal` APK'yı indir. Aynı APK telefonda normal arayüzü,
+televizyonda kumandayla gezilen TV arayüzünü açar. Televizyona kurmak için APK'yı bir USB belleğe ya da "Send files to TV" gibi bir uygulamayla
 televizyona atın ve bir dosya yöneticisiyle açın (bilinmeyen kaynaklara izin vermeniz gerekir).
 
 ## Özellikler
 
 - **Tek arama, çok kaynak.** Arama ve keşfet listeleri birden çok sitede aynı anda çalışır; aynı
   film tek kartta birleşir.
+- **İzlemeden önce kaynak seç.** Her içerik için çalışan kaynaklar dublaj/altyazı, kalite ve site
+  bilgisiyle listelenir; tek tıkla önerilen kaynak ya da istediğin kaynak açılır.
+- **Takılmadan oynatma.** Yerel vekil sıradaki video parçalarını önceden indirir; oynatıcı geniş bir
+  tampon tutar, bağlantı kopmalarında kendiliğinden yeniden dener.
 - **Çalışan kaynak önce.** Her kaynak oynatılmadan önce denetlenir; bozuk olanlar elenir, açılmayan
   bir kaynakta sıradakine kendiliğinden geçilir.
 - **Yerel akış vekili.** `127.0.0.1` üzerinde çalışan küçük bir sunucu, HLS listelerini, altyazıları
@@ -48,7 +54,7 @@ npx tauri build     # kurulum dosyası üretir
 Android TV için Android SDK, NDK ve Java 17 gerekir:
 
 ```sh
-npx tauri android build --apk --target aarch64 armv7 x86_64
+npx tauri android build --apk --target aarch64 armv7 i686 x86_64
 ```
 
 Windows'ta Geliştirici Modu kapalıysa `scripts/build-android.ps1` aynı işi sembolik bağlantı
