@@ -17,6 +17,8 @@ import type {SettingsSection} from './player/PlayerSettings.tsx';
 
 import type {EpisodeItem, MediaItem, StreamResult, StreamVariant} from './api';
 import {playableSources} from './api';
+import {recordProgress, resumePosition} from './history';
+import {formatTime} from './player/playerUtils';
 
 interface PlayerProps {
   title: string;
@@ -24,6 +26,8 @@ interface PlayerProps {
   /** Series context: enables the episode menu and previous/next buttons. */
   series: MediaItem | null;
   episode: EpisodeItem | null;
+  /** Recorded in the watch history (the movie, or the series of `episode`). */
+  historyItem: MediaItem | null;
   /** Source picked before playback. */
   initialIndex?: number;
   loadingEpisodeUrl: string | null;
@@ -32,6 +36,8 @@ interface PlayerProps {
 }
 
 type LoadMode = 'hls' | 'file';
+
+const SAVE_INTERVAL_MS = 5000;
 
 function looksLikeHls(variant: StreamVariant): boolean {
   if (variant.isHls) return true;
@@ -62,7 +68,17 @@ function subtitlesFor(variant: StreamVariant, stream: StreamResult) {
  * Astryx dialog. Adds source/dub switching and automatic fallback
  * (HLS ↔ file, then the next source) on top of the original player.
  */
-export function Player({title, stream, series, episode, initialIndex = 0, loadingEpisodeUrl, onEpisodeSelect, onClose}: PlayerProps) {
+export function Player({
+  title,
+  stream,
+  series,
+  episode,
+  historyItem,
+  initialIndex = 0,
+  loadingEpisodeUrl,
+  onEpisodeSelect,
+  onClose,
+}: PlayerProps) {
   const showToast = useToast();
   const sources = useMemo(() => playableSources(stream), [stream]);
   const playerRef = useRef<PlayerHandle | null>(null);
@@ -73,10 +89,44 @@ export function Player({title, stream, series, episode, initialIndex = 0, loadin
     sources[firstIndex] && !looksLikeHls(sources[firstIndex]) ? 'file' : 'hls',
   );
   const [triedModes, setTriedModes] = useState<LoadMode[]>([]);
-  const [resumeAt, setResumeAt] = useState(0);
+  // Opens where the user left off last time (0 when new or already finished).
+  const [resumeAt, setResumeAt] = useState(() => resumePosition(historyItem, episode));
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const variant = sources[Math.min(variantIndex, Math.max(sources.length - 1, 0))];
+
+  useEffect(() => {
+    if (resumeAt > 0) {
+      showToast({body: `Kaldığın yerden devam ediliyor (${formatTime(resumeAt)})`, uniqueID: 'player-resume'});
+    }
+    // Only for the position the player opened with, not for source switches.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Watch history: saved every few seconds, on pause and when the player closes.
+  const lastPosition = useRef({time: 0, duration: 0, savedAt: 0});
+  const saveProgress = useCallback(() => {
+    const {time, duration} = lastPosition.current;
+    if (historyItem) recordProgress(historyItem, episode, time, duration);
+    lastPosition.current.savedAt = Date.now();
+  }, [historyItem, episode]);
+  const onTimeUpdate = useCallback(
+    (time: number, duration: number) => {
+      lastPosition.current.time = time;
+      lastPosition.current.duration = duration;
+      if (Date.now() - lastPosition.current.savedAt >= SAVE_INTERVAL_MS) saveProgress();
+    },
+    [saveProgress],
+  );
+  const onStateChange = useCallback(
+    (playing: boolean, time: number) => {
+      if (playing) return;
+      lastPosition.current.time = time;
+      saveProgress();
+    },
+    [saveProgress],
+  );
+  useEffect(() => () => saveProgress(), [saveProgress]);
 
   const activateVariant = useCallback(
     (index: number, keepPosition: boolean) => {
@@ -217,6 +267,8 @@ export function Player({title, stream, series, episode, initialIndex = 0, loadin
         onFullscreenToggle={() => void toggleFullscreen()}
         extraSections={sourceSections}
         onPlaybackError={onPlaybackError}
+        onTimeUpdate={onTimeUpdate}
+        onStateChange={onStateChange}
         startAt={resumeAt}
       />
     </PlayerStage>

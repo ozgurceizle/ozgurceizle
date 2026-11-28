@@ -7,6 +7,8 @@ import type {EpisodeItem, MediaItem, ProviderInfo, StreamResult} from './api';
 export interface PlayerState {
   title: string;
   stream: StreamResult;
+  /** What the watch history records: the movie, or the series of `episode`. */
+  item: MediaItem | null;
   series: MediaItem | null;
   episode: EpisodeItem | null;
   /** Source chosen in the picker. */
@@ -17,6 +19,7 @@ export interface PlayerState {
 export interface PickerState {
   title: string;
   stream: StreamResult | null;
+  item: MediaItem | null;
   isLoading: boolean;
   series: MediaItem | null;
   episode: EpisodeItem | null;
@@ -106,7 +109,7 @@ export function useOzgurceizle() {
         showToast({body: `${title} için oynatılabilir akış bulunamadı.`, type: 'error'});
         return false;
       }
-      setPlayer({title, stream, series: ctx.series, episode: ctx.episode, startIndex: 0});
+      setPlayer({title, stream, item: ctx.series, series: ctx.series, episode: ctx.episode, startIndex: 0});
       return true;
     },
     [showToast],
@@ -117,7 +120,7 @@ export function useOzgurceizle() {
       const id = ++extractId.current;
       setBusyUrl(item.url);
       setStatus(`${item.title} için kaynaklar çözümleniyor…`);
-      setPicker({title: item.title, stream: null, isLoading: true, series: null, episode: null});
+      setPicker({title: item.title, stream: null, item, isLoading: true, series: null, episode: null});
       try {
         const stream = await api.movieStream(item);
         if (id !== extractId.current) return;
@@ -152,7 +155,7 @@ export function useOzgurceizle() {
       const label = `${show.title} • ${episodeTitle(ep)}`;
       setLoadingEpisodeUrl(ep.url);
       setStatus(`${label} çözümleniyor…`);
-      if (!direct) setPicker({title: label, stream: null, isLoading: true, series: show, episode: ep});
+      if (!direct) setPicker({title: label, stream: null, item: show, isLoading: true, series: show, episode: ep});
       try {
         const stream = await api.episodeStream(show, ep);
         if (id !== extractId.current) return false;
@@ -178,6 +181,7 @@ export function useOzgurceizle() {
           setPlayer({
             title: current.title,
             stream: current.stream,
+            item: current.item,
             series: current.series,
             episode: current.episode,
             startIndex: index,

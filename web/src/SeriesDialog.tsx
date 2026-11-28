@@ -15,10 +15,11 @@ import {Spinner} from '@astryxdesign/core/Spinner';
 import {Skeleton} from '@astryxdesign/core/Skeleton';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {useToast} from '@astryxdesign/core/Toast';
-import {PlayCircle, Play, Star, Television} from '@phosphor-icons/react';
+import {CheckCircle, PlayCircle, Play, Star, Television} from '@phosphor-icons/react';
 
 import {api, episodeTitle, errorText} from './api';
 import type {EpisodeItem, MediaItem} from './api';
+import {continueEpisode, episodeKey, remainingLabel, useHistoryEntry} from './history';
 
 interface SeriesDialogProps {
   item: MediaItem;
@@ -78,12 +79,21 @@ export function SeriesDialog({
   );
   const seasons = useMemo(() => [...new Set(episodes.map(e => e.season))], [episodes]);
 
+  // Watch history: where to continue, matched against this provider's episode list.
+  const history = useHistoryEntry(item);
+  const resume = useMemo(() => {
+    const target = continueEpisode(history);
+    if (!target) return null;
+    const episode = episodes.find(e => episodeKey(e) === episodeKey(target.episode));
+    return episode ? {episode, progress: target.progress} : null;
+  }, [history, episodes]);
+
   useEffect(() => {
     if (seasons.length === 0) return;
     const current = episodes.find(e => e.url === currentEpisodeUrl);
-    const wanted = String(current?.season ?? seasons[0]);
+    const wanted = String(current?.season ?? resume?.episode.season ?? seasons[0]);
     setSeason(prev => (prev && seasons.includes(Number(prev)) ? prev : wanted));
-  }, [seasons, episodes, currentEpisodeUrl]);
+  }, [seasons, episodes, currentEpisodeUrl, resume]);
 
   const seasonEpisodes = episodes.filter(e => String(e.season) === season);
 
@@ -148,10 +158,24 @@ export function SeriesDialog({
                     <Skeleton height={14} width="60%" />
                   </VStack>
                 ) : null}
-                <HStack gap={2}>
+                <HStack gap={2} wrap="wrap">
+                  {resume && (
+                    <Button
+                      label={`Devam et: ${episodeTitle(resume.episode)}`}
+                      variant="primary"
+                      size="lg"
+                      icon={<Icon icon={Play} />}
+                      isLoading={pendingUrl === resume.episode.url}
+                      onClick={() => void play(resume.episode)}
+                    />
+                  )}
                   <Button
-                    label={episodes.length > 0 ? `${episodeTitle(episodes[0])} oynat` : 'Oynat'}
-                    variant="primary"
+                    label={
+                      episodes.length > 0
+                        ? `${resume ? 'Baştan başla: ' : ''}${episodeTitle(episodes[0])}${resume ? '' : ' oynat'}`
+                        : 'Oynat'
+                    }
+                    variant={resume ? 'secondary' : 'primary'}
                     size="lg"
                     icon={<Icon icon={Play} />}
                     isLoading={pendingUrl === (episodes[0]?.url ?? item.url)}
@@ -193,6 +217,8 @@ export function SeriesDialog({
               <List hasDividers density="compact">
                 {seasonEpisodes.map(ep => {
                   const isCurrent = ep.url === currentEpisodeUrl;
+                  const progress = history?.episodes[episodeKey(ep)];
+                  const left = progress && !progress.finished ? remainingLabel(progress) : null;
                   return (
                     <ListItem
                       key={ep.url}
@@ -205,7 +231,15 @@ export function SeriesDialog({
                           <Icon icon={PlayCircle} color={isCurrent ? 'accent' : 'secondary'} />
                         )
                       }
-                      endContent={isCurrent ? <Token label="İzleniyor" size="sm" color="blue" /> : undefined}
+                      endContent={
+                        isCurrent ? (
+                          <Token label="İzleniyor" size="sm" color="blue" />
+                        ) : progress?.finished ? (
+                          <Token label="İzlendi" size="sm" color="green" icon={<Icon icon={CheckCircle} />} />
+                        ) : left ? (
+                          <Token label={left} size="sm" />
+                        ) : undefined
+                      }
                       isSelected={isCurrent}
                       onClick={() => void play(ep)}
                     />

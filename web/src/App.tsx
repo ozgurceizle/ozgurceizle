@@ -242,6 +242,7 @@ export function App() {
           stream={player.stream}
           series={player.series}
           episode={player.episode}
+          historyItem={player.item}
           initialIndex={player.startIndex}
           loadingEpisodeUrl={loadingEpisodeUrl}
           onEpisodeSelect={ep => player.series && void playEpisode(player.series, ep, true)}

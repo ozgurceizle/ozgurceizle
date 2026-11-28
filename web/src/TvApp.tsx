@@ -30,7 +30,7 @@ import {
 import type {MediaItem} from './api';
 import {providerSummary} from './api';
 import {MediaCard} from './MediaGrid';
-import {buildRails} from './Discover';
+import {buildRails, useContinueRail} from './Discover';
 import {ContentRobot} from './ContentRobot';
 import {SeriesDialog} from './SeriesDialog';
 import {Player} from './Player';
@@ -135,6 +135,7 @@ function TvRow({
   title,
   subtitle,
   items,
+  captions,
   busyUrl,
   onOpen,
   onFocusItem,
@@ -142,6 +143,7 @@ function TvRow({
   title: string;
   subtitle?: string;
   items: MediaItem[];
+  captions?: Record<string, string>;
   busyUrl: string | null;
   onOpen: (item: MediaItem) => void;
   onFocusItem: (item: MediaItem) => void;
@@ -165,6 +167,7 @@ function TvRow({
             isBusy={busyUrl === item.url}
             onOpen={onOpen}
             onFocusItem={onFocusItem}
+            caption={captions?.[item.url]}
           />
         ))}
       </Carousel>
@@ -205,7 +208,9 @@ export function TvApp() {
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState<MediaItem | null>(null);
 
-  const rails = useMemo(() => buildRails(catalog), [catalog]);
+  const continueRail = useContinueRail(catalog);
+  const catalogRails = useMemo(() => buildRails(catalog), [catalog]);
+  const rails = useMemo(() => (continueRail ? [continueRail, ...catalogRails] : catalogRails), [continueRail, catalogRails]);
 
   // Like a TV launcher, start on the first poster. The Android WebView focuses
   // its first element (the "Ana sayfa" tab) by itself when the view gains
@@ -274,6 +279,7 @@ export function TvApp() {
             title={rail.title}
             subtitle={rail.subtitle}
             items={rail.items}
+            captions={rail.captions}
             busyUrl={busyUrl}
             onOpen={openItem}
             onFocusItem={setFocused}
@@ -387,6 +393,7 @@ export function TvApp() {
           stream={zs.player.stream}
           series={zs.player.series}
           episode={zs.player.episode}
+          historyItem={zs.player.item}
           initialIndex={zs.player.startIndex}
           loadingEpisodeUrl={zs.loadingEpisodeUrl}
           onEpisodeSelect={ep => zs.player?.series && void zs.playEpisode(zs.player.series, ep, true)}
