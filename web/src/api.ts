@@ -71,6 +71,8 @@ export const api = {
   movieStream: (item: MediaItem) => invoke<StreamResult | null>('extract_movie_stream', {item}),
   episodeStream: (series: MediaItem, episode: EpisodeItem) =>
     invoke<StreamResult | null>('extract_episode_stream', {series, episode}),
+  /** Panic key that hides the app ("F9"); null on Android or if none could be registered. */
+  panicShortcut: () => invoke<string | null>('panic_shortcut'),
 };
 
 /** Sources with at least one playable URL, falling back to the top-level stream. */

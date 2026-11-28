@@ -8,7 +8,8 @@ import {Token} from '@astryxdesign/core/Token';
 import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
 import {useToast} from '@astryxdesign/core/Toast';
-import {ArrowLeft, Stack as StackIcon} from '@phosphor-icons/react';
+import {Button} from '@astryxdesign/core/Button';
+import {ArrowLeft, Shuffle, Stack as StackIcon} from '@phosphor-icons/react';
 
 import HlsPlayer from './player/HlsPlayer.tsx';
 import PlayerStage from './player/PlayerStage.tsx';
@@ -18,6 +19,7 @@ import type {SettingsSection} from './player/PlayerSettings.tsx';
 import type {EpisodeItem, MediaItem, StreamResult, StreamVariant} from './api';
 import {playableSources} from './api';
 import {recordProgress, resumePosition} from './history';
+import {usePanicPause, usePanicShortcut} from './panic';
 import {formatTime} from './player/playerUtils';
 
 interface PlayerProps {
@@ -30,6 +32,10 @@ interface PlayerProps {
   historyItem: MediaItem | null;
   /** Source picked before playback. */
   initialIndex?: number;
+  /** Random mode: start at this fraction of the runtime and offer "Başka bir tane". */
+  randomStart?: number;
+  onShuffle?: () => void;
+  isShuffling?: boolean;
   loadingEpisodeUrl: string | null;
   onEpisodeSelect: (episode: EpisodeItem) => void;
   onClose: () => void;
@@ -38,6 +44,7 @@ interface PlayerProps {
 type LoadMode = 'hls' | 'file';
 
 const SAVE_INTERVAL_MS = 5000;
+const RANDOM_RECORD_AFTER_S = 180;
 
 function looksLikeHls(variant: StreamVariant): boolean {
   if (variant.isHls) return true;
@@ -75,6 +82,9 @@ export function Player({
   episode,
   historyItem,
   initialIndex = 0,
+  randomStart,
+  onShuffle,
+  isShuffling = false,
   loadingEpisodeUrl,
   onEpisodeSelect,
   onClose,
@@ -82,6 +92,8 @@ export function Player({
   const showToast = useToast();
   const sources = useMemo(() => playableSources(stream), [stream]);
   const playerRef = useRef<PlayerHandle | null>(null);
+  usePanicPause(playerRef);
+  const panicShortcut = usePanicShortcut();
 
   const firstIndex = Math.min(Math.max(initialIndex, 0), Math.max(sources.length - 1, 0));
   const [variantIndex, setVariantIndex] = useState(firstIndex);
@@ -90,13 +102,16 @@ export function Player({
   );
   const [triedModes, setTriedModes] = useState<LoadMode[]>([]);
   // Opens where the user left off last time (0 when new or already finished).
-  const [resumeAt, setResumeAt] = useState(() => resumePosition(historyItem, episode));
+  // Random mode starts at a random point instead.
+  const [resumeAt, setResumeAt] = useState(() => (randomStart ? 0 : resumePosition(historyItem, episode)));
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const variant = sources[Math.min(variantIndex, Math.max(sources.length - 1, 0))];
 
   useEffect(() => {
-    if (resumeAt > 0) {
+    if (randomStart) {
+      showToast({body: `Rastgele: ${title}. Beğenmezsen “Başka bir tane”.`, uniqueID: 'player-resume'});
+    } else if (resumeAt > 0) {
       showToast({body: `Kaldığın yerden devam ediliyor (${formatTime(resumeAt)})`, uniqueID: 'player-resume'});
     }
     // Only for the position the player opened with, not for source switches.
@@ -104,14 +119,20 @@ export function Player({
   }, []);
 
   // Watch history: saved every few seconds, on pause and when the player closes.
-  const lastPosition = useRef({time: 0, duration: 0, savedAt: 0});
+  // Random mode only records once the user has actually stayed a while, so
+  // channel surfing does not fill "Kaldığın yerden devam et".
+  const lastPosition = useRef({time: 0, duration: 0, savedAt: 0, watched: 0});
   const saveProgress = useCallback(() => {
-    const {time, duration} = lastPosition.current;
-    if (historyItem) recordProgress(historyItem, episode, time, duration);
+    const {time, duration, watched} = lastPosition.current;
+    if (historyItem && (!randomStart || watched >= RANDOM_RECORD_AFTER_S)) {
+      recordProgress(historyItem, episode, time, duration);
+    }
     lastPosition.current.savedAt = Date.now();
-  }, [historyItem, episode]);
+  }, [historyItem, episode, randomStart]);
   const onTimeUpdate = useCallback(
     (time: number, duration: number) => {
+      const delta = time - lastPosition.current.time;
+      if (delta > 0 && delta < 5) lastPosition.current.watched += delta;
       lastPosition.current.time = time;
       lastPosition.current.duration = duration;
       if (Date.now() - lastPosition.current.savedAt >= SAVE_INTERVAL_MS) saveProgress();
@@ -270,6 +291,7 @@ export function Player({
         onTimeUpdate={onTimeUpdate}
         onStateChange={onStateChange}
         startAt={resumeAt}
+        startAtFraction={randomStart}
       />
     </PlayerStage>
   );
@@ -290,10 +312,26 @@ export function Player({
                       {title}
                     </Heading>
                     <Text type="supporting" color="secondary" maxLines={1}>
-                      {`${variant.label} • ${mode === 'hls' ? 'HLS' : 'MP4'}${sources.length > 1 ? ` • ${sources.length} kaynak` : ''}`}
+                      {[
+                        variant.label,
+                        mode === 'hls' ? 'HLS' : 'MP4',
+                        sources.length > 1 ? `${sources.length} kaynak` : null,
+                        panicShortcut ? `Gizlemek için ${panicShortcut}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' • ')}
                     </Text>
                   </VStack>
                 </StackItem>
+                {onShuffle && (
+                  <Button
+                    label="Başka bir tane"
+                    variant="secondary"
+                    icon={<Icon icon={Shuffle} />}
+                    isLoading={isShuffling}
+                    onClick={onShuffle}
+                  />
+                )}
                 <Token label={variant.quality || 'HD'} size="sm" />
               </HStack>
             </LayoutHeader>

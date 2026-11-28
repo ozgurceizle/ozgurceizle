@@ -16,9 +16,12 @@ import {Spinner} from '@astryxdesign/core/Spinner';
 import {Skeleton} from '@astryxdesign/core/Skeleton';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {Banner} from '@astryxdesign/core/Banner';
+import {Button} from '@astryxdesign/core/Button';
 import {
+  BookmarkSimple,
   FilmSlate,
   House,
+  Shuffle,
   ListBullets,
   MagnifyingGlass,
   Play,
@@ -37,8 +40,9 @@ import {Player} from './Player';
 import {SourcePicker} from './SourcePicker';
 import {useOzgurceizle} from './useOzgurceizle';
 import {remoteNavigated} from './tv';
+import {listItems, useLists} from './lists';
 
-type View = 'home' | 'movie' | 'series' | 'search' | 'robot';
+type View = 'home' | 'movie' | 'series' | 'lists' | 'search' | 'robot';
 
 const CARD_WIDTH = 140;
 const HERO_POSTER_WIDTH = 92;
@@ -207,6 +211,11 @@ export function TvApp() {
   const [view, setView] = useState<View>('home');
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState<MediaItem | null>(null);
+  const lists = useLists();
+  const filledLists = useMemo(
+    () => lists.filter(l => l.entries.length > 0).map(l => ({list: l, items: listItems(l, catalog)})),
+    [lists, catalog],
+  );
 
   const continueRail = useContinueRail(catalog);
   const catalogRails = useMemo(() => buildRails(catalog), [catalog]);
@@ -253,7 +262,15 @@ export function TvApp() {
 
   const heroItem =
     focused ??
-    (view === 'movie' ? movies[0] : view === 'series' ? series[0] : view === 'search' ? results[0] : rails[0]?.items[0]) ??
+    (view === 'movie'
+      ? movies[0]
+      : view === 'series'
+        ? series[0]
+        : view === 'search'
+          ? results[0]
+          : view === 'lists'
+            ? filledLists[0]?.items[0]
+            : rails[0]?.items[0]) ??
     null;
 
   const changeView = (next: string) => {
@@ -261,7 +278,8 @@ export function TvApp() {
     setFocused(null);
   };
 
-  const showHero = view !== 'robot' && !(view === 'search' && results.length === 0);
+  const showHero =
+    view !== 'robot' && !(view === 'search' && results.length === 0) && !(view === 'lists' && filledLists.length === 0);
 
   let body;
   if (isLoading && catalog.length === 0) {
@@ -291,6 +309,29 @@ export function TvApp() {
     body = (
       <TvGrid items={view === 'movie' ? movies : series} busyUrl={busyUrl} onOpen={openItem} onFocusItem={setFocused} />
     );
+  } else if (view === 'lists') {
+    body =
+      filledLists.length === 0 ? (
+        <EmptyState
+          icon={<Icon icon={BookmarkSimple} size="lg" />}
+          title="Listelerin boş"
+          description="Bir filmi açınca çıkan pencerede ya da dizi sayfasında “Listeye ekle” ile ekleyebilirsin."
+        />
+      ) : (
+        <VStack gap={6}>
+          {filledLists.map(({list, items}) => (
+            <TvRow
+              key={list.id}
+              title={list.name}
+              subtitle={`${items.length} içerik`}
+              items={items}
+              busyUrl={busyUrl}
+              onOpen={openItem}
+              onFocusItem={setFocused}
+            />
+          ))}
+        </VStack>
+      );
   } else if (view === 'search') {
     body = (
       <VStack gap={6}>
@@ -343,10 +384,20 @@ export function TvApp() {
                     <Tab value="home" label="Ana sayfa" icon={<Icon icon={House} />} />
                     <Tab value="movie" label="Filmler" icon={<Icon icon={FilmSlate} />} />
                     <Tab value="series" label="Diziler" icon={<Icon icon={Television} />} />
+                    <Tab value="lists" label="Listelerim" icon={<Icon icon={BookmarkSimple} />} />
                     <Tab value="search" label="Ara" icon={<Icon icon={MagnifyingGlass} />} />
                     <Tab value="robot" label="Robot" icon={<Icon icon={Robot} />} />
                   </TabList>
                 </StackItem>
+                <Button
+                  label="Rastgele"
+                  variant="secondary"
+                  size="lg"
+                  icon={<Icon icon={Shuffle} />}
+                  isLoading={zs.isRandomLoading}
+                  isDisabled={catalog.length === 0}
+                  onClick={() => void zs.playRandom()}
+                />
                 <Text type="large" color="secondary" hasTabularNumbers>
                   {clock}
                 </Text>
@@ -381,6 +432,7 @@ export function TvApp() {
           title={zs.picker.title}
           stream={zs.picker.stream}
           isLoading={zs.picker.isLoading}
+          item={zs.picker.item}
           onChoose={zs.chooseSource}
           onClose={zs.closePicker}
         />
@@ -395,6 +447,9 @@ export function TvApp() {
           episode={zs.player.episode}
           historyItem={zs.player.item}
           initialIndex={zs.player.startIndex}
+          randomStart={zs.player.randomStart}
+          onShuffle={zs.player.randomStart ? () => void zs.playRandom(zs.player?.item?.url) : undefined}
+          isShuffling={zs.isRandomLoading}
           loadingEpisodeUrl={zs.loadingEpisodeUrl}
           onEpisodeSelect={ep => zs.player?.series && void zs.playEpisode(zs.player.series, ep, true)}
           onClose={() => zs.setPlayer(null)}

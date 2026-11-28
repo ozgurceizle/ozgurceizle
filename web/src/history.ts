@@ -189,6 +189,12 @@ export function continueEpisode(entry: HistoryEntry | null): {episode: EpisodeIt
   return null;
 }
 
+/** Film bitmiş ya da dizinin son bölümü de izlenmiş mi? */
+export function isWatched(item: MediaItem): boolean {
+  const entry = store[historyKey(item)];
+  return entry ? !isUnfinished(entry) : false;
+}
+
 /** "Devam et" satırında gösterilecek kayıtlar, en yeniden eskiye. */
 export function isUnfinished(entry: HistoryEntry): boolean {
   return entry.episode ? continueEpisode(entry) !== null : !entry.finished;

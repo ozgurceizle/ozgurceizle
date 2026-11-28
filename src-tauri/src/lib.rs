@@ -160,6 +160,72 @@ async fn latest_release() -> Result<LatestRelease, String> {
     })
 }
 
+/// The registered panic shortcut ("F9"), shown in the UI; `None` on mobile or
+/// when no shortcut could be registered.
+#[derive(Default)]
+pub struct PanicShortcut(std::sync::Mutex<Option<String>>);
+
+#[tauri::command]
+fn panic_shortcut(state: State<'_, PanicShortcut>) -> Option<String> {
+    state.0.lock().ok().and_then(|s| s.clone())
+}
+
+/// Panic key: hides the whole app at once and brings it back on the next press.
+/// The webview gets a `panic` event first so it can pause and later resume.
+#[cfg(desktop)]
+mod panic_key {
+    use tauri::{AppHandle, Emitter, Manager, Runtime};
+    use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+
+    /// F9 first: one key, rarely used by other programs. Ctrl+Shift+F9 if F9 is taken.
+    fn candidates() -> [Shortcut; 2] {
+        [
+            Shortcut::new(None, Code::F9),
+            Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::F9),
+        ]
+    }
+
+    pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
+        tauri_plugin_global_shortcut::Builder::new()
+            .with_handler(|app, _shortcut, event| {
+                if event.state() == ShortcutState::Pressed {
+                    toggle(app);
+                }
+            })
+            .build()
+    }
+
+    pub fn register<R: Runtime>(app: &AppHandle<R>) {
+        let shortcuts = app.global_shortcut();
+        for shortcut in candidates() {
+            match shortcuts.register(shortcut) {
+                Ok(()) => {
+                    if let Ok(mut slot) = app.state::<super::PanicShortcut>().0.lock() {
+                        *slot = Some(shortcut.to_string());
+                    }
+                    return;
+                }
+                Err(err) => eprintln!("panik kısayolu {shortcut} kaydedilemedi: {err}"),
+            }
+        }
+    }
+
+    fn toggle<R: Runtime>(app: &AppHandle<R>) {
+        let Some(window) = app.get_webview_window("main") else { return };
+        let visible = window.is_visible().unwrap_or(true);
+        if visible {
+            // Pause first so the sound stops with the picture.
+            let _ = window.emit("panic", true);
+            let _ = window.hide();
+        } else {
+            let _ = window.show();
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+            let _ = window.emit("panic", false);
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let proxy = tauri::async_runtime::block_on(StreamProxy::start())
@@ -169,9 +235,15 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init());
+        .plugin(tauri_plugin_process::init())
+        .plugin(panic_key::plugin())
+        .setup(|app| {
+            panic_key::register(app.handle());
+            Ok(())
+        });
 
     builder
+        .manage(PanicShortcut::default())
         .manage(AppState {
             aggregator: Arc::new(Aggregator::new()),
             proxy,
@@ -183,7 +255,8 @@ pub fn run() {
             get_media_details,
             extract_movie_stream,
             extract_episode_stream,
-            latest_release
+            latest_release,
+            panic_shortcut
         ])
         .run(tauri::generate_context!())
         .expect("Özgürce İzle başlatılırken hata oluştu");

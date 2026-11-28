@@ -10,8 +10,21 @@ import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Banner} from '@astryxdesign/core/Banner';
 import {Token} from '@astryxdesign/core/Token';
+import {Button} from '@astryxdesign/core/Button';
+import {EmptyState} from '@astryxdesign/core/EmptyState';
+import {DropdownMenu} from '@astryxdesign/core/DropdownMenu';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
-import {ArrowsClockwise, Compass, FilmSlate, SquaresFour, Television} from '@phosphor-icons/react';
+import {
+  ArrowsClockwise,
+  BookmarkSimple,
+  Shuffle,
+  Compass,
+  FilmSlate,
+  ListBullets,
+  Plus,
+  SquaresFour,
+  Television,
+} from '@phosphor-icons/react';
 
 import type {MediaItem} from './api';
 import {useOzgurceizle} from './useOzgurceizle';
@@ -21,10 +34,14 @@ import {ContentRobot} from './ContentRobot';
 import {SeriesDialog} from './SeriesDialog';
 import {Player} from './Player';
 import {SourcePicker} from './SourcePicker';
+import {ListNameDialog} from './ListMenu';
+import {WATCH_LATER_ID, createList, deleteList, listItems, renameList, useLists} from './lists';
 
-type Section = 'discover' | 'all' | 'movie' | 'series';
+type BrowseSection = 'discover' | 'all' | 'movie' | 'series';
+/** A browse section, or one of the user's lists (`list:<id>`). */
+type Section = BrowseSection | `list:${string}`;
 
-const SECTION_TITLES: Record<Section, string> = {
+const SECTION_TITLES: Record<BrowseSection, string> = {
   discover: 'Keşfet',
   all: 'Tüm içerikler',
   movie: 'Filmler',
@@ -48,6 +65,14 @@ export function App() {
   const [section, setSection] = useState<Section>('discover');
   const [providerFilter, setProviderFilter] = useState('all');
   const [query, setQuery] = useState('');
+  const lists = useLists();
+  const [naming, setNaming] = useState<null | {mode: 'new'} | {mode: 'rename'; id: string; name: string}>(null);
+  const activeList = section.startsWith('list:') ? lists.find(l => `list:${l.id}` === section) ?? null : null;
+  // A deleted list falls back to Discover.
+  useEffect(() => {
+    if (section.startsWith('list:') && !activeList) setSection('discover');
+  }, [section, activeList]);
+  const activeListItems = useMemo(() => (activeList ? listItems(activeList, catalog) : []), [activeList, catalog]);
 
   // Debounced search as the user types.
   useEffect(() => {
@@ -103,8 +128,13 @@ export function App() {
   };
 
   const showDiscover = section === 'discover' && !isSearchView;
-  const heading = isSearchView ? `“${activeQuery}” sonuçları` : SECTION_TITLES[section];
-  const count = showDiscover ? discoverItems.length : gridItems.length;
+  const showList = activeList !== null && !isSearchView;
+  const heading = isSearchView
+    ? `“${activeQuery}” sonuçları`
+    : activeList
+      ? activeList.name
+      : SECTION_TITLES[section as BrowseSection];
+  const count = showDiscover ? discoverItems.length : showList ? activeListItems.length : gridItems.length;
   const busy = isLoading || isSearching;
   const refresh = () => (isSearchView ? void runSearch(activeQuery) : void loadPopular(true));
 
@@ -126,6 +156,25 @@ export function App() {
             <SideNavItem label="Filmler" icon={FilmSlate} isSelected={section === 'movie'} onClick={() => goTo('movie')} />
             <SideNavItem label="Diziler" icon={Television} isSelected={section === 'series'} onClick={() => goTo('series')} />
           </SideNavSection>
+          <SideNavSection title="Listelerim">
+            {lists.map(list => (
+              <SideNavItem
+                key={list.id}
+                label={list.name}
+                icon={list.id === WATCH_LATER_ID ? BookmarkSimple : ListBullets}
+                endContent={
+                  list.entries.length > 0 ? (
+                    <Text type="supporting" color="secondary" hasTabularNumbers>
+                      {list.entries.length}
+                    </Text>
+                  ) : undefined
+                }
+                isSelected={section === `list:${list.id}`}
+                onClick={() => goTo(`list:${list.id}`)}
+              />
+            ))}
+            <SideNavItem label="Yeni liste" icon={Plus} onClick={() => setNaming({mode: 'new'})} />
+          </SideNavSection>
         </SideNav>
       }>
       <Layout
@@ -139,6 +188,35 @@ export function App() {
                     {!busy && <Token label={`${count} içerik`} size="sm" />}
                   </HStack>
                 </StackItem>
+                {showList && activeList.id !== WATCH_LATER_ID && (
+                  <DropdownMenu
+                    button={{label: 'Liste', variant: 'ghost'}}
+                    alignment="end"
+                    items={[
+                      {
+                        label: 'Yeniden adlandır',
+                        onClick: () => setNaming({mode: 'rename', id: activeList.id, name: activeList.name}),
+                      },
+                      {
+                        label: 'Listeyi sil',
+                        variant: 'destructive',
+                        onClick: () => {
+                          deleteList(activeList.id);
+                          goTo('discover');
+                        },
+                      },
+                    ]}
+                  />
+                )}
+                <Button
+                  label="Rastgele film"
+                  variant="secondary"
+                  icon={<Icon icon={Shuffle} />}
+                  tooltip="Rastgele bir filmi rastgele bir yerinden aç"
+                  isLoading={zs.isRandomLoading}
+                  isDisabled={catalog.length === 0}
+                  onClick={() => void zs.playRandom()}
+                />
                 <IconButton
                   label="Yenile"
                   tooltip="Sağlayıcıları yenile"
@@ -182,7 +260,22 @@ export function App() {
           <LayoutContent padding={6}>
             <VStack gap={6}>
               {error && <Banner status="error" title="İçerikler yüklenemedi" description={error} collapsible={false} />}
-              {showDiscover ? (
+              {showList && activeListItems.length === 0 ? (
+                <EmptyState
+                  icon={<Icon icon={BookmarkSimple} size="lg" />}
+                  title="Bu liste boş"
+                  description="Bir filmin kaynak seçme penceresinde ya da dizi sayfasında “Listeye ekle” düğmesiyle ekleyebilirsin."
+                />
+              ) : showList ? (
+                <MediaGrid
+                  items={activeListItems}
+                  isLoading={false}
+                  busyUrl={busyUrl}
+                  query=""
+                  onOpen={openItem}
+                  onRetry={refresh}
+                />
+              ) : showDiscover ? (
                 <Discover
                   robot={isWide ? null : <ContentRobot catalog={catalog} busyUrl={busyUrl} onOpen={openItem} />}
                   items={discoverItems}
@@ -214,6 +307,19 @@ export function App() {
         }
       />
 
+      {naming && (
+        <ListNameDialog
+          title={naming.mode === 'new' ? 'Yeni liste' : 'Listeyi yeniden adlandır'}
+          initialName={naming.mode === 'rename' ? naming.name : ''}
+          confirmLabel={naming.mode === 'new' ? 'Oluştur' : 'Kaydet'}
+          onConfirm={name => {
+            if (naming.mode === 'rename') renameList(naming.id, name);
+            else goTo(`list:${createList(name)}`);
+          }}
+          onClose={() => setNaming(null)}
+        />
+      )}
+
       {series && (
         <SeriesDialog
           item={series}
@@ -230,6 +336,7 @@ export function App() {
           title={zs.picker.title}
           stream={zs.picker.stream}
           isLoading={zs.picker.isLoading}
+          item={zs.picker.item}
           onChoose={zs.chooseSource}
           onClose={zs.closePicker}
         />
@@ -244,6 +351,9 @@ export function App() {
           episode={player.episode}
           historyItem={player.item}
           initialIndex={player.startIndex}
+          randomStart={player.randomStart}
+          onShuffle={player.randomStart ? () => void zs.playRandom(player.item?.url) : undefined}
+          isShuffling={zs.isRandomLoading}
           loadingEpisodeUrl={loadingEpisodeUrl}
           onEpisodeSelect={ep => player.series && void playEpisode(player.series, ep, true)}
           onClose={() => setPlayer(null)}

@@ -3,6 +3,7 @@ import {useToast} from '@astryxdesign/core/Toast';
 
 import {api, errorText, episodeTitle, playableSources} from './api';
 import type {EpisodeItem, MediaItem, ProviderInfo, StreamResult} from './api';
+import {isWatched} from './history';
 
 export interface PlayerState {
   title: string;
@@ -13,6 +14,8 @@ export interface PlayerState {
   episode: EpisodeItem | null;
   /** Source chosen in the picker. */
   startIndex: number;
+  /** Random mode: start at this fraction of the runtime (0–1). */
+  randomStart?: number;
 }
 
 /** The source picker shown before playback; `stream` is null while resolving. */
@@ -195,6 +198,57 @@ export function useOzgurceizle() {
     [],
   );
 
+  /**
+   * Random mode: a random movie from the catalog, opened straight away (no
+   * picker) at a random point between 10% and 85% of its runtime. Movies
+   * already watched are skipped; a title without a working source is
+   * replaced by another, a few times at most.
+   */
+  const [isRandomLoading, setIsRandomLoading] = useState(false);
+  const playRandom = useCallback(
+    async (excludeUrl?: string) => {
+      const pool = catalog.filter(i => i.mediaType === 'movie' && i.url !== excludeUrl && !isWatched(i));
+      const candidates = pool.length > 0 ? pool : catalog.filter(i => i.mediaType === 'movie');
+      if (candidates.length === 0) {
+        showToast({body: 'Rastgele seçecek film yok; katalog henüz yüklenmedi.', type: 'error'});
+        return;
+      }
+      const id = ++extractId.current;
+      setIsRandomLoading(true);
+      const tried = new Set<string>();
+      try {
+        for (let attempt = 0; attempt < 4 && tried.size < candidates.length; attempt += 1) {
+          let pick = candidates[Math.floor(Math.random() * candidates.length)];
+          while (tried.has(pick.url)) pick = candidates[Math.floor(Math.random() * candidates.length)];
+          tried.add(pick.url);
+          setBusyUrl(pick.url);
+          setStatus(`Rastgele: ${pick.title} hazırlanıyor…`);
+          let stream: StreamResult | null = null;
+          try {
+            stream = await api.movieStream(pick);
+          } catch {
+            stream = null;
+          }
+          if (id !== extractId.current) return;
+          if (playableSources(stream).length === 0 || !stream) continue;
+          const randomStart = 0.1 + Math.random() * 0.75;
+          setSeries(null);
+          setPicker(null);
+          setPlayer({title: pick.title, stream, item: pick, series: null, episode: null, startIndex: 0, randomStart});
+          setStatus(`Rastgele: ${pick.title}`);
+          return;
+        }
+        showToast({body: 'Rastgele seçilen filmlerin kaynakları açılmadı, bir daha dene.', type: 'error'});
+      } finally {
+        if (id === extractId.current) {
+          setBusyUrl(null);
+          setIsRandomLoading(false);
+        }
+      }
+    },
+    [catalog, showToast],
+  );
+
   const closePicker = useCallback(() => {
     extractId.current += 1;
     setBusyUrl(null);
@@ -226,6 +280,8 @@ export function useOzgurceizle() {
     openMovie,
     openItem,
     playEpisode,
+    playRandom,
+    isRandomLoading,
   };
 }
 

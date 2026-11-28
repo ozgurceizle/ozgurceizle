@@ -20,6 +20,7 @@ import {CheckCircle, PlayCircle, Play, Star, Television} from '@phosphor-icons/r
 import {api, episodeTitle, errorText} from './api';
 import type {EpisodeItem, MediaItem} from './api';
 import {continueEpisode, episodeKey, remainingLabel, useHistoryEntry} from './history';
+import {AddToListButton} from './ListMenu';
 
 interface SeriesDialogProps {
   item: MediaItem;
@@ -182,6 +183,7 @@ export function SeriesDialog({
                     isDisabled={isLoading}
                     onClick={() => void playFirst()}
                   />
+                  <AddToListButton item={item} />
                 </HStack>
               </VStack>
             </StackItem>

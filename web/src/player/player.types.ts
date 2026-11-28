@@ -101,6 +101,8 @@ export interface HlsPlayerProps extends PlayerEventProps {
   onPlaybackError?: (message: string) => void;
   /** Özgürce İzle: başlangıç konumu (kaynak değiştirirken kalınan saniye). */
   startAt?: number;
+  /** Özgürce İzle (rastgele mod): `startAt` yoksa sürenin bu oranından başlar (0–1). */
+  startAtFraction?: number;
 }
 
 export interface PlayerStageProps {

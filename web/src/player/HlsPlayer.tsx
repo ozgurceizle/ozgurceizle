@@ -157,6 +157,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   extraSections,
   onPlaybackError,
   startAt = 0,
+  startAtFraction = 0,
 }, ref) => {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -171,6 +172,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   callbacksRef.current = { onStateChange, onTimeUpdate, onReady, onSeek, onNativeFullscreenChange, onFullscreenToggle, onPlaybackError };
   const startAtRef = useRef(startAt);
   startAtRef.current = startAt;
+  const startFractionRef = useRef(startAtFraction);
+  startFractionRef.current = startAtFraction;
 
   const [status, setStatusState] = useState<Status>('loading');
   const setStatus = useCallback((next: Status) => { statusRef.current = next; setStatusState(next); }, []);
@@ -457,6 +460,19 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       setStatus('ready');
       if (startAtRef.current > 1) {
         try { element.currentTime = startAtRef.current; } catch { /* meta veri hazır değil */ }
+      } else if (startFractionRef.current > 0) {
+        /* Rastgele mod: süre belli olunca o orana atla (HLS'te süre biraz sonra gelebilir). */
+        const fraction = startFractionRef.current;
+        const jump = () => {
+          const total = element.duration;
+          if (!Number.isFinite(total) || total <= 0) return false;
+          try { element.currentTime = total * fraction; } catch { /* meta veri hazır değil */ }
+          return true;
+        };
+        if (!jump()) {
+          const retry = () => { if (!cancelled && jump()) element.removeEventListener('durationchange', retry); };
+          element.addEventListener('durationchange', retry);
+        }
       }
       /* Özgürce İzle: kaynak seçilince kullanıcı bekletilmeden oynatma başlar. */
       element.play().catch(() => {});
