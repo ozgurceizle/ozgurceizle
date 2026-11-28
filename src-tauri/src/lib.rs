@@ -1,5 +1,6 @@
 pub mod aggregator;
 pub mod dns;
+pub mod live;
 pub mod models;
 pub mod net;
 pub mod providers;
@@ -102,6 +103,27 @@ async fn extract_episode_stream(
         Some(res) => Ok(Some(state.proxify_stream(res).await)),
         None => Ok(None),
     }
+}
+
+/// Free-to-air Turkish live channels; stream and logo URLs go through the
+/// local proxy like everything else (CORS, Referer, HLS rewriting).
+#[tauri::command]
+async fn live_channels(
+    state: State<'_, AppState>,
+    force_refresh: Option<bool>,
+) -> Result<Vec<live::LiveChannel>, String> {
+    let list = live::channels(force_refresh.unwrap_or(false)).await?;
+    Ok(list
+        .into_iter()
+        .map(|mut c| {
+            let referer = if c.referer.is_empty() { None } else { Some(c.referer.as_str()) };
+            c.url = state.proxy.proxy_stream_url(&c.url, referer);
+            if !c.logo.is_empty() {
+                c.logo = state.proxy.proxy_image_url(&c.logo, None);
+            }
+            c
+        })
+        .collect())
 }
 
 /// Where releases are published; the update check reads the newest one.
@@ -256,7 +278,8 @@ pub fn run() {
             extract_movie_stream,
             extract_episode_stream,
             latest_release,
-            panic_shortcut
+            panic_shortcut,
+            live_channels
         ])
         .run(tauri::generate_context!())
         .expect("Özgürce İzle başlatılırken hata oluştu");

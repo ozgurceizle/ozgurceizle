@@ -1,8 +1,8 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useToast} from '@astryxdesign/core/Toast';
 
-import {api, errorText, episodeTitle, playableSources} from './api';
-import type {EpisodeItem, MediaItem, ProviderInfo, StreamResult} from './api';
+import {api, errorText, episodeTitle, liveStream, playableSources} from './api';
+import type {EpisodeItem, LiveChannel, MediaItem, ProviderInfo, StreamResult} from './api';
 import {isWatched} from './history';
 
 export interface PlayerState {
@@ -16,6 +16,8 @@ export interface PlayerState {
   startIndex: number;
   /** Random mode: start at this fraction of the runtime (0–1). */
   randomStart?: number;
+  /** Live TV channel (no history, no episodes). */
+  isLive?: boolean;
 }
 
 /** The source picker shown before playback; `stream` is null while resolving. */
@@ -249,6 +251,21 @@ export function useOzgurceizle() {
     [catalog, showToast],
   );
 
+  const playLive = useCallback((channel: LiveChannel) => {
+    setSeries(null);
+    setPicker(null);
+    setPlayer({
+      title: channel.name,
+      stream: liveStream(channel),
+      item: null,
+      series: null,
+      episode: null,
+      startIndex: 0,
+      isLive: true,
+    });
+    setStatus(`${channel.name} canlı yayını açılıyor`);
+  }, []);
+
   const closePicker = useCallback(() => {
     extractId.current += 1;
     setBusyUrl(null);
@@ -282,6 +299,7 @@ export function useOzgurceizle() {
     playEpisode,
     playRandom,
     isRandomLoading,
+    playLive,
   };
 }
 

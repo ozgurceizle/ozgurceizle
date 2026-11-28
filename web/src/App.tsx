@@ -17,6 +17,7 @@ import {useMediaQuery} from '@astryxdesign/core/hooks';
 import {
   ArrowsClockwise,
   BookmarkSimple,
+  Broadcast,
   Shuffle,
   Compass,
   FilmSlate,
@@ -35,9 +36,10 @@ import {SeriesDialog} from './SeriesDialog';
 import {Player} from './Player';
 import {SourcePicker} from './SourcePicker';
 import {ListNameDialog} from './ListMenu';
+import {LiveTv} from './LiveTv';
 import {WATCH_LATER_ID, createList, deleteList, listItems, renameList, useLists} from './lists';
 
-type BrowseSection = 'discover' | 'all' | 'movie' | 'series';
+type BrowseSection = 'discover' | 'all' | 'movie' | 'series' | 'live';
 /** A browse section, or one of the user's lists (`list:<id>`). */
 type Section = BrowseSection | `list:${string}`;
 
@@ -46,6 +48,7 @@ const SECTION_TITLES: Record<BrowseSection, string> = {
   all: 'Tüm içerikler',
   movie: 'Filmler',
   series: 'Diziler',
+  live: 'Canlı TV',
 };
 
 const SEARCH_DEBOUNCE_MS = 450;
@@ -129,6 +132,7 @@ export function App() {
 
   const showDiscover = section === 'discover' && !isSearchView;
   const showList = activeList !== null && !isSearchView;
+  const showLive = section === 'live' && !isSearchView;
   const heading = isSearchView
     ? `“${activeQuery}” sonuçları`
     : activeList
@@ -155,6 +159,7 @@ export function App() {
             <SideNavItem label="Tüm içerikler" icon={SquaresFour} isSelected={section === 'all'} onClick={() => goTo('all')} />
             <SideNavItem label="Filmler" icon={FilmSlate} isSelected={section === 'movie'} onClick={() => goTo('movie')} />
             <SideNavItem label="Diziler" icon={Television} isSelected={section === 'series'} onClick={() => goTo('series')} />
+            <SideNavItem label="Canlı TV" icon={Broadcast} isSelected={section === 'live'} onClick={() => goTo('live')} />
           </SideNavSection>
           <SideNavSection title="Listelerim">
             {lists.map(list => (
@@ -185,7 +190,7 @@ export function App() {
                 <StackItem size="fill">
                   <HStack gap={3} vAlign="center">
                     <Heading level={1}>{heading}</Heading>
-                    {!busy && <Token label={`${count} içerik`} size="sm" />}
+                    {!busy && !showLive && <Token label={`${count} içerik`} size="sm" />}
                   </HStack>
                 </StackItem>
                 {showList && activeList.id !== WATCH_LATER_ID && (
@@ -260,7 +265,9 @@ export function App() {
           <LayoutContent padding={6}>
             <VStack gap={6}>
               {error && <Banner status="error" title="İçerikler yüklenemedi" description={error} collapsible={false} />}
-              {showList && activeListItems.length === 0 ? (
+              {showLive ? (
+                <LiveTv onPlay={zs.playLive} />
+              ) : showList && activeListItems.length === 0 ? (
                 <EmptyState
                   icon={<Icon icon={BookmarkSimple} size="lg" />}
                   title="Bu liste boş"

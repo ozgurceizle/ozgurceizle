@@ -19,6 +19,7 @@ import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
 import {
   BookmarkSimple,
+  Broadcast,
   FilmSlate,
   House,
   Shuffle,
@@ -41,8 +42,9 @@ import {SourcePicker} from './SourcePicker';
 import {useOzgurceizle} from './useOzgurceizle';
 import {remoteNavigated} from './tv';
 import {listItems, useLists} from './lists';
+import {LiveTvRows} from './LiveTv';
 
-type View = 'home' | 'movie' | 'series' | 'lists' | 'search' | 'robot';
+type View = 'home' | 'movie' | 'series' | 'live' | 'lists' | 'search' | 'robot';
 
 const CARD_WIDTH = 140;
 const HERO_POSTER_WIDTH = 92;
@@ -279,7 +281,7 @@ export function TvApp() {
   };
 
   const showHero =
-    view !== 'robot' && !(view === 'search' && results.length === 0) && !(view === 'lists' && filledLists.length === 0);
+    view !== 'robot' && view !== 'live' && !(view === 'search' && results.length === 0) && !(view === 'lists' && filledLists.length === 0);
 
   let body;
   if (isLoading && catalog.length === 0) {
@@ -309,6 +311,8 @@ export function TvApp() {
     body = (
       <TvGrid items={view === 'movie' ? movies : series} busyUrl={busyUrl} onOpen={openItem} onFocusItem={setFocused} />
     );
+  } else if (view === 'live') {
+    body = <LiveTvRows onPlay={zs.playLive} cardWidth={CARD_WIDTH + 60} />;
   } else if (view === 'lists') {
     body =
       filledLists.length === 0 ? (
@@ -384,6 +388,7 @@ export function TvApp() {
                     <Tab value="home" label="Ana sayfa" icon={<Icon icon={House} />} />
                     <Tab value="movie" label="Filmler" icon={<Icon icon={FilmSlate} />} />
                     <Tab value="series" label="Diziler" icon={<Icon icon={Television} />} />
+                    <Tab value="live" label="Canlı TV" icon={<Icon icon={Broadcast} />} />
                     <Tab value="lists" label="Listelerim" icon={<Icon icon={BookmarkSimple} />} />
                     <Tab value="search" label="Ara" icon={<Icon icon={MagnifyingGlass} />} />
                     <Tab value="robot" label="Robot" icon={<Icon icon={Robot} />} />
