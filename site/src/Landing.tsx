@@ -28,6 +28,7 @@ import {
   Robot,
   ShieldCheck,
   Television,
+  UsersThree,
   WindowsLogo,
 } from '@phosphor-icons/react';
 
@@ -35,6 +36,9 @@ import {REPO_URL, RELEASES_URL, detectPlatform, useLatestRelease} from './releas
 import type {Platform} from './release';
 
 const BASE = import.meta.env.BASE_URL;
+/** Content column (plus side padding) every section is centered in. */
+const PAGE_WIDTH = 1216;
+const BIRLIKTE_URL = 'https://birlikteizlee.com/';
 
 const FEATURES: {icon: IconType; title: string; text: string}[] = [
   {
@@ -84,21 +88,31 @@ export default function Landing() {
 
   const header = (
     <LayoutHeader hasDivider padding={0}>
-      <TopNav
-        label="Ana menü"
-        heading={
-          <HStack gap={2} vAlign="center">
-            <img src={`${BASE}logo.svg`} alt="" width={28} height={28} />
-            <Heading level={4}>Özgürce İzle</Heading>
-          </HStack>
-        }
-        endContent={
-          <HStack gap={2}>
-            <Button label="İndir" variant="ghost" href="#indir" />
-            <Button label="GitHub" variant="secondary" href={REPO_URL} icon={<Icon icon={GithubLogo} />} />
-          </HStack>
-        }
-      />
+      <VStack hAlign="center">
+        <Section variant="transparent" width="100%" maxWidth={PAGE_WIDTH} paddingInline={8} paddingBlock={0}>
+          <TopNav
+            label="Ana menü"
+            heading={
+              <Link href={BASE} label="Özgürce İzle ana sayfa">
+                <HStack gap={1} vAlign="center">
+                  <Heading level={4} weight="bold">
+                    özgürce
+                  </Heading>
+                  <Heading level={4} weight="normal" color="secondary">
+                    izle
+                  </Heading>
+                </HStack>
+              </Link>
+            }
+            endContent={
+              <HStack gap={2}>
+                <Button label="İndir" variant="ghost" href="#indir" />
+                <Button label="GitHub" variant="secondary" href={REPO_URL} icon={<Icon icon={GithubLogo} />} />
+              </HStack>
+            }
+          />
+        </Section>
+      </VStack>
     </LayoutHeader>
   );
 
@@ -107,9 +121,9 @@ export default function Landing() {
       header={header}
       content={
         <LayoutContent role="main" padding={0}>
-          <VStack gap={0}>
+          <VStack gap={0} hAlign="center">
             {/* Hero */}
-            <Section variant="transparent" paddingInline={6} paddingBlockStart={10} paddingBlockEnd={8}>
+            <Section variant="transparent" width="100%" maxWidth={PAGE_WIDTH} paddingInline={8} paddingBlockStart={10} paddingBlockEnd={8}>
               <VStack gap={10} hAlign="center">
                 <VStack gap={6} hAlign="center">
                   <HStack gap={2} hAlign="center" wrap="wrap">
@@ -148,7 +162,7 @@ export default function Landing() {
                     <Icon icon={Television} color="secondary" />
                   </HStack>
                 </VStack>
-                <Card padding={0} elevation="high" maxWidth={1200} width="100%">
+                <Card padding={0} elevation="high" width="100%">
                   <AspectRatio ratio={16 / 9} fit="cover">
                     <img src={`${BASE}screenshot.png`} alt="Özgürce İzle Keşfet ekranı" />
                   </AspectRatio>
@@ -157,8 +171,8 @@ export default function Landing() {
             </Section>
 
             {/* Features */}
-            <Section variant="transparent" paddingInline={6} paddingBlock={10}>
-              <VStack gap={8} maxWidth={1200} width="100%">
+            <Section variant="transparent" width="100%" maxWidth={PAGE_WIDTH} paddingInline={8} paddingBlock={10}>
+              <VStack gap={8}>
                 <VStack gap={2} hAlign="center">
                   <Heading level={2} type="display-3" justify="center">
                     İzlemeye odaklan, gerisini uygulama halletsin
@@ -167,7 +181,7 @@ export default function Landing() {
                     Kaynak aramak, bozuk linkle uğraşmak ya da reklam kapatmak yok.
                   </Text>
                 </VStack>
-                <Grid columns={{minWidth: 300, max: 3}} gap={4}>
+                <Grid columns={{minWidth: 260, max: 3}} gap={4}>
                   {FEATURES.map(f => (
                     <Card key={f.title} padding={6} height="100%">
                       <VStack gap={3}>
@@ -182,7 +196,8 @@ export default function Landing() {
             </Section>
 
             {/* Downloads */}
-            <Section variant="muted" paddingInline={6} paddingBlock={10}>
+            <Section variant="transparent" width="100%" maxWidth={PAGE_WIDTH} paddingInline={8} paddingBlock={4}>
+              <Card variant="muted" padding={8}>
               <VStack gap={8} hAlign="center">
                 <VStack gap={2} hAlign="center">
                   <Heading level={2} type="display-3" justify="center" id="indir">
@@ -194,7 +209,7 @@ export default function Landing() {
                       : 'En son sürüm GitHub Releases sayfasında.'}
                   </Text>
                 </VStack>
-                <Grid columns={{minWidth: 260, max: 4}} gap={4} maxWidth={1200} width="100%">
+                <Grid columns={{minWidth: 220, max: 4}} gap={4} width="100%">
                   {release.downloads.map(d => (
                     <Card key={d.platform} padding={6} height="100%">
                       <VStack gap={4}>
@@ -226,10 +241,11 @@ export default function Landing() {
                   Bütün sürümler ve dosyalar
                 </Link>
               </VStack>
+              </Card>
             </Section>
 
             {/* Android TV */}
-            <Section variant="transparent" paddingInline={6} paddingBlock={10}>
+            <Section variant="transparent" width="100%" maxWidth={PAGE_WIDTH} paddingInline={8} paddingBlock={10}>
               <HStack gap={8} vAlign="center" wrap="wrap" hAlign="center">
                 <StackItem size="fill">
                   <VStack gap={3} maxWidth={520}>
@@ -269,7 +285,7 @@ export default function Landing() {
             </Section>
 
             {/* Contribute */}
-            <Section variant="transparent" paddingInline={6} paddingBlockEnd={10}>
+            <Section variant="transparent" width="100%" maxWidth={PAGE_WIDTH} paddingInline={8} paddingBlockEnd={10}>
               <Card padding={8} variant="muted">
                 <VStack gap={4} hAlign="center">
                   <Icon icon={Code} size="lg" color="accent" />
@@ -298,9 +314,45 @@ export default function Landing() {
               </Card>
             </Section>
 
+            {/* Birlikte İzle */}
+            <Section variant="transparent" width="100%" maxWidth={PAGE_WIDTH} paddingInline={8} paddingBlockEnd={10}>
+              <Card padding={0} elevation="low">
+                <Grid columns={{minWidth: 260, max: 2}} gap={0} align="center">
+                  <AspectRatio ratio={1200 / 630} fit="cover">
+                    <img src="https://birlikteizlee.com/opengraph-image" alt="Birlikte İzle" loading="lazy" />
+                  </AspectRatio>
+                  <Section variant="transparent" padding={8}>
+                    <VStack gap={4}>
+                      <HStack gap={2}>
+                        <Token label="Aynı altyapı" size="sm" color="blue" />
+                        <Token label="Ücretsiz" size="sm" />
+                      </HStack>
+                      <Heading level={2} type="display-3">
+                        Arkadaşınla aynı anda izle
+                      </Heading>
+                      <Text color="secondary">
+                        Birlikte İzle, Özgürce İzle’nin oynatıcısını kullanan kardeş projemiz. Uzaktaki arkadaşınla ya
+                        da sevgilinle YouTube’u aynı saniyede izle, ekranını sesiyle paylaş, sesli sohbet et. Kurulum
+                        yok, tarayıcıdan çalışır.
+                      </Text>
+                      <HStack gap={3} wrap="wrap">
+                        <Button
+                          label="birlikteizlee.com’a git"
+                          variant="primary"
+                          href={BIRLIKTE_URL}
+                          target="_blank"
+                          icon={<Icon icon={UsersThree} />}
+                        />
+                      </HStack>
+                    </VStack>
+                  </Section>
+                </Grid>
+              </Card>
+            </Section>
+
             {/* Footer */}
             <Divider />
-            <Section variant="transparent" paddingInline={6} paddingBlock={6}>
+            <Section variant="transparent" width="100%" maxWidth={PAGE_WIDTH} paddingInline={8} paddingBlock={6}>
               <VStack gap={2} hAlign="center">
                 <Text type="supporting" color="secondary" justify="center" textWrap="balance">
                   Özgürce İzle hiçbir içerik barındırmaz ve yayınlamaz; yalnızca herkese açık sayfaları cihazında okuyan
@@ -310,6 +362,7 @@ export default function Landing() {
                   <Link href={REPO_URL}>GitHub</Link>
                   <Link href={`${REPO_URL}/blob/main/LICENSE`}>MIT lisansı</Link>
                   <Link href={RELEASES_URL}>Sürümler</Link>
+                  <Link href={BIRLIKTE_URL}>Birlikte İzle</Link>
                 </HStack>
               </VStack>
             </Section>
