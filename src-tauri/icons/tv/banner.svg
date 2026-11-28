@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180">
+  <rect width="320" height="180" fill="#2a2a2c"/>
+  <rect x="34" y="62" width="56" height="56" rx="14" fill="#3c3c3e"/>
+  <path d="M55.9 76.8v26.4a1.7 1.7 0 0 0 2.6 1.45l20.9-13.2a1.7 1.7 0 0 0 0-2.9L58.5 75.35a1.7 1.7 0 0 0-2.6 1.45Z" fill="#f4f4f5"/>
+  <text x="106" y="101" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="600" fill="#f4f4f5" letter-spacing="0.3">Özgürce İzle</text>
+</svg>

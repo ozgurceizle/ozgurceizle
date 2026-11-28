@@ -1,0 +1,111 @@
+/**
+ * Oynatıcı sözleşmesi — birlikteizle'nin `player.types.ts` dosyasından,
+ * Özgürce İzle için izleme odası (soket, YouTube, ekran paylaşımı) kısımları
+ * çıkarılarak sadeleştirildi.
+ */
+import type { ReactNode } from 'react';
+import type { SettingsSection } from './PlayerSettings.tsx';
+
+export interface SubtitleTrack {
+  file: string;
+  label: string;
+  language?: string;
+  default?: boolean;
+}
+
+export interface ContentInfo {
+  title: string;
+  poster?: string;
+  backdrop?: string;
+  type?: 'movie' | 'series';
+  episodes?: Array<{ title: string; url: string; season?: number; episode?: number }>;
+}
+
+export interface Media {
+  sourceUrl: string;
+  playbackUrl: string;
+  title: string;
+  poster: string;
+  backdrop?: string;
+  tracks: SubtitleTrack[];
+  audioTracks?: AudioTrackInfo[];
+  /** Doğrudan dosya (MP4/WebM) ise 'file'; yoksa HLS. */
+  format?: 'file';
+}
+
+export type FullscreenMode = 'native' | 'video-native' | 'fallback' | null;
+
+export type Episode = NonNullable<ContentInfo['episodes']>[number];
+
+export interface AudioTrackInfo {
+  id?: number;
+  name?: string;
+  lang?: string;
+  label?: string;
+}
+
+export type QualityLevel = string | { index: number; label: string };
+
+export interface PlayerHandle {
+  play: () => void;
+  pause: () => void;
+  seekTo: (seconds: number) => void;
+  getCurrentTime: () => number;
+  getDuration: () => number;
+  setVolume: (volume: number) => void;
+  mute: () => void;
+  unMute: () => void;
+  isMuted: () => boolean;
+  getFullscreenElement: () => FullscreenTarget | null;
+  isPlaying?: () => boolean;
+  getVolume?: () => number;
+  getPlaybackRate?: () => number;
+  setPlaybackRate?: (rate: number) => void;
+  getQualityLevels?: () => QualityLevel[];
+  selectAudioTrack?: (index: number) => void;
+  selectSubtitleTrack?: (index: number) => void;
+  togglePictureInPicture?: () => Promise<void>;
+  getVideoElement?: () => HTMLVideoElement | null;
+}
+
+export type FullscreenTarget = HTMLElement & {
+  webkitEnterFullscreen?: () => void;
+  webkitExitFullscreen?: () => void;
+  webkitRequestFullscreen?: () => Promise<void> | void;
+};
+
+export type StateChangeHandler = (playing: boolean, time: number) => void;
+export type TimeUpdateHandler = (time: number, duration: number) => void;
+export type SeekHandler = (time: number) => void;
+
+export interface PlayerEventProps {
+  onStateChange?: StateChangeHandler;
+  onTimeUpdate?: TimeUpdateHandler;
+  onReady?: (target?: unknown) => void;
+  onSeek?: SeekHandler;
+  onFullscreenToggle?: () => void;
+  onNativeFullscreenChange?: (active: boolean) => void;
+  fullscreenActive?: boolean;
+}
+
+export interface HlsPlayerProps extends PlayerEventProps {
+  media: Media;
+  contentInfo?: ContentInfo | null;
+  currentSourceUrl?: string;
+  onEpisodeSelect?: (episode: Episode) => void;
+  loadingEpisode?: string;
+  cinemaMode?: boolean;
+  /** Özgürce İzle: ayar menüsünün başına eklenen bölümler (ör. kaynak/dublaj seçimi). */
+  extraSections?: SettingsSection[];
+  /** Özgürce İzle: yayın açılamadığında çağrılır; üst katman sıradaki kaynağı dener. */
+  onPlaybackError?: (message: string) => void;
+  /** Özgürce İzle: başlangıç konumu (kaynak değiştirirken kalınan saniye). */
+  startAt?: number;
+}
+
+export interface PlayerStageProps {
+  children?: ReactNode;
+  controls?: ReactNode;
+  label?: string;
+  fullscreenMode?: FullscreenMode;
+}

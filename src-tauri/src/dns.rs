@@ -1,0 +1,110 @@
+//! DNS-over-HTTPS resolver for the shared HTTP client.
+//!
+//! Some ISPs answer queries for streaming CDNs with NXDOMAIN or a block page,
+//! even though the hosts resolve on public resolvers. Like a browser's
+//! "secure DNS" setting, names are resolved over HTTPS (Cloudflare, then
+//! Google), cached, and the system resolver is the last resort.
+
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use once_cell::sync::Lazy;
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
+use serde_json::Value;
+
+const DOH_TIMEOUT: Duration = Duration::from_secs(4);
+const MIN_TTL: u64 = 60;
+const MAX_TTL: u64 = 600;
+
+/// DoH endpoints addressed by IP, so they never depend on the system resolver.
+const DOH_ENDPOINTS: [&str; 2] = ["https://1.1.1.1/dns-query", "https://8.8.8.8/resolve"];
+
+static DOH_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
+    reqwest::Client::builder()
+        .timeout(DOH_TIMEOUT)
+        .connect_timeout(Duration::from_secs(3))
+        .build()
+        .expect("failed to build DoH client")
+});
+
+static CACHE: Lazy<Mutex<HashMap<String, (Vec<IpAddr>, Instant)>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct DohResolver;
+
+async fn doh_lookup(host: &str) -> Option<(Vec<IpAddr>, u64)> {
+    for endpoint in DOH_ENDPOINTS {
+        let res = DOH_CLIENT
+            .get(endpoint)
+            .query(&[("name", host), ("type", "A")])
+            .header("accept", "application/dns-json")
+            .send()
+            .await;
+        let Ok(res) = res else { continue };
+        let Ok(json) = res.json::<Value>().await else { continue };
+        let answers = json.get("Answer").and_then(|a| a.as_array()).cloned().unwrap_or_default();
+        let mut ttl = MAX_TTL;
+        let ips: Vec<IpAddr> = answers
+            .iter()
+            .filter(|a| a.get("type").and_then(|t| t.as_u64()) == Some(1))
+            .filter_map(|a| {
+                if let Some(t) = a.get("TTL").and_then(|t| t.as_u64()) {
+                    ttl = ttl.min(t);
+                }
+                a.get("data")?.as_str()?.parse().ok()
+            })
+            .collect();
+        if !ips.is_empty() {
+            return Some((ips, ttl.clamp(MIN_TTL, MAX_TTL)));
+        }
+        // NXDOMAIN from a public resolver is authoritative enough; try the next
+        // endpoint only when this one gave no usable answer at all.
+        if json.get("Status").and_then(|s| s.as_u64()) == Some(3) {
+            return None;
+        }
+    }
+    None
+}
+
+async fn system_lookup(host: &str) -> Option<Vec<IpAddr>> {
+    let addrs = tokio::net::lookup_host((host, 0)).await.ok()?;
+    let ips: Vec<IpAddr> = addrs.map(|a| a.ip()).collect();
+    (!ips.is_empty()).then_some(ips)
+}
+
+pub async fn resolve_host(host: &str) -> Option<Vec<IpAddr>> {
+    let key = host.to_ascii_lowercase();
+    if let Some((ips, expires)) = CACHE.lock().ok()?.get(&key).cloned() {
+        if Instant::now() < expires {
+            return Some(ips);
+        }
+    }
+    if key == "localhost" || key.ends_with(".localhost") {
+        return system_lookup(host).await;
+    }
+    let (ips, ttl) = match doh_lookup(&key).await {
+        Some(found) => found,
+        None => (system_lookup(host).await?, MIN_TTL),
+    };
+    if let Ok(mut cache) = CACHE.lock() {
+        cache.insert(key, (ips.clone(), Instant::now() + Duration::from_secs(ttl)));
+    }
+    Some(ips)
+}
+
+impl Resolve for DohResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            match resolve_host(&host).await {
+                Some(ips) => {
+                    let addrs: Addrs = Box::new(ips.into_iter().map(|ip| SocketAddr::new(ip, 0)));
+                    Ok(addrs)
+                }
+                None => Err(format!("could not resolve {host}").into()),
+            }
+        })
+    }
+}

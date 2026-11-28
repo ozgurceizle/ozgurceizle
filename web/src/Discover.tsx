@@ -1,0 +1,117 @@
+import {Fragment, useMemo} from 'react';
+import type {ReactNode} from 'react';
+import {Card} from '@astryxdesign/core/Card';
+import {Carousel} from '@astryxdesign/core/Carousel';
+import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
+import {Heading, Text} from '@astryxdesign/core/Text';
+import {Button} from '@astryxdesign/core/Button';
+
+import type {MediaItem} from './api';
+import {MediaCard, MediaGrid} from './MediaGrid';
+import {ratingOf, seededShuffle, todaySeed, yearOf} from './robot';
+
+const RAIL_SIZE = 16;
+const CARD_WIDTH = 168;
+
+export interface Rail {
+  id: string;
+  title: string;
+  subtitle: string;
+  items: MediaItem[];
+  /** Sidebar section the "Tümü" button jumps to. */
+  target?: 'movie' | 'series';
+}
+
+interface DiscoverProps {
+  /** Content robot shown inline (narrow screens / TV) after the first rail. */
+  robot?: ReactNode;
+  items: MediaItem[];
+  isLoading: boolean;
+  busyUrl: string | null;
+  onOpen: (item: MediaItem) => void;
+  onRetry: () => void;
+  onShowAll: (target: 'movie' | 'series') => void;
+}
+
+/** Curated rails built from the merged popular catalog (shared with the TV layout). */
+export function buildRails(items: MediaItem[]): Rail[] {
+  {
+    const currentYear = new Date().getFullYear();
+    const movies = items.filter(i => i.mediaType === 'movie');
+    const series = items.filter(i => i.mediaType === 'series');
+    const list: Rail[] = [
+      {
+        id: 'pick',
+        title: 'Robotun bugünkü seçimi',
+        subtitle: 'Her gün yenilenen karışık seçki',
+        items: seededShuffle(items, todaySeed()).slice(0, RAIL_SIZE),
+      },
+      {
+        id: 'new',
+        title: 'Yeni çıkanlar',
+        subtitle: `${currentYear - 1}–${currentYear} yapımları`,
+        items: items.filter(i => yearOf(i) >= currentYear - 1).slice(0, RAIL_SIZE),
+      },
+      {
+        id: 'top',
+        title: 'Yüksek puanlılar',
+        subtitle: 'IMDb puanı 7 ve üzeri',
+        items: items.filter(i => ratingOf(i) >= 7).sort((a, b) => ratingOf(b) - ratingOf(a)).slice(0, RAIL_SIZE),
+      },
+      {
+        id: 'multi',
+        title: 'Dublaj ve altyazı seçenekli',
+        subtitle: 'Birden çok kaynakta bulunanlar',
+        items: items
+          .filter(i => i.alternateMatches.length > 0)
+          .sort((a, b) => b.alternateMatches.length - a.alternateMatches.length)
+          .slice(0, RAIL_SIZE),
+      },
+      {id: 'series', title: 'Popüler diziler', subtitle: `${series.length} dizi`, items: series.slice(0, RAIL_SIZE), target: 'series'},
+      {id: 'movies', title: 'Popüler filmler', subtitle: `${movies.length} film`, items: movies.slice(0, RAIL_SIZE), target: 'movie'},
+    ];
+    return list.filter(r => r.items.length > 0);
+  }
+}
+
+export function Discover({robot, items, isLoading, busyUrl, onOpen, onRetry, onShowAll}: DiscoverProps) {
+  const rails = useMemo(() => buildRails(items), [items]);
+
+  if (isLoading || items.length === 0) {
+    return <MediaGrid items={items} isLoading={isLoading} busyUrl={busyUrl} query="" onOpen={onOpen} onRetry={onRetry} />;
+  }
+
+  return (
+    <VStack gap={8}>
+      {rails.map((rail, index) => (
+        <Fragment key={rail.id}>
+        <VStack gap={3}>
+          <HStack gap={3} vAlign="end">
+            <StackItem size="fill">
+              <VStack gap={0.5}>
+                <Heading level={2}>{rail.title}</Heading>
+                <Text type="supporting" color="secondary">
+                  {rail.subtitle}
+                </Text>
+              </VStack>
+            </StackItem>
+            {rail.target && (
+              <Button label="Tümü" variant="ghost" size="sm" onClick={() => onShowAll(rail.target as 'movie' | 'series')} />
+            )}
+          </HStack>
+          <Carousel gap={3} aria-label={rail.title}>
+            {rail.items.map(item => (
+              <MediaCard key={item.url} item={item} width={CARD_WIDTH} isBusy={busyUrl === item.url} onOpen={onOpen} />
+            ))}
+          </Carousel>
+        </VStack>
+        {index === 0 && robot && (
+          <Card padding={0} height={560}>
+            {robot}
+          </Card>
+        )}
+        </Fragment>
+      ))}
+    </VStack>
+  );
+}

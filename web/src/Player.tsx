@@ -1,0 +1,254 @@
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {getCurrentWindow} from '@tauri-apps/api/window';
+import {Dialog} from '@astryxdesign/core/Dialog';
+import {Layout, LayoutContent, LayoutHeader} from '@astryxdesign/core/Layout';
+import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
+import {Heading, Text} from '@astryxdesign/core/Text';
+import {Token} from '@astryxdesign/core/Token';
+import {IconButton} from '@astryxdesign/core/IconButton';
+import {Icon} from '@astryxdesign/core/Icon';
+import {useToast} from '@astryxdesign/core/Toast';
+import {ArrowLeft, Stack as StackIcon} from '@phosphor-icons/react';
+
+import HlsPlayer from './player/HlsPlayer.tsx';
+import PlayerStage from './player/PlayerStage.tsx';
+import type {ContentInfo, Episode, Media, PlayerHandle} from './player/player.types.ts';
+import type {SettingsSection} from './player/PlayerSettings.tsx';
+
+import type {EpisodeItem, MediaItem, StreamResult, StreamVariant} from './api';
+import {playableSources} from './api';
+
+interface PlayerProps {
+  title: string;
+  stream: StreamResult;
+  /** Series context: enables the episode menu and previous/next buttons. */
+  series: MediaItem | null;
+  episode: EpisodeItem | null;
+  loadingEpisodeUrl: string | null;
+  onEpisodeSelect: (episode: EpisodeItem) => void;
+  onClose: () => void;
+}
+
+type LoadMode = 'hls' | 'file';
+
+function looksLikeHls(variant: StreamVariant): boolean {
+  if (variant.isHls) return true;
+  const u = variant.streamUrl.toLowerCase();
+  return u.includes('.m3u8') || u.includes('%2fmt%2f') || u.includes('%2fmi%2f');
+}
+
+function subtitlesFor(variant: StreamVariant, stream: StreamResult) {
+  const seen = new Set<string>();
+  const forced = (label: string) => /zorunlu|forced/i.test(label);
+  const list = [...variant.subtitles, ...stream.subtitles].filter(t => {
+    if (!t.file || seen.has(t.file)) return false;
+    seen.add(t.file);
+    return true;
+  });
+  // A full Turkish track is preferred over a forced one (which only covers foreign lines).
+  const preferred = list.findIndex(t => t.language === 'tr' && !forced(t.label));
+  return list.map((t, i) => ({
+    file: t.file,
+    label: t.label || t.language.toUpperCase(),
+    language: t.language || 'tr',
+    default: preferred >= 0 ? i === preferred : t.default || t.language === 'tr',
+  }));
+}
+
+/**
+ * Özgürce İzle' player shell: birlikteizle's HlsPlayer inside a fullscreen
+ * Astryx dialog. Adds source/dub switching and automatic fallback
+ * (HLS ↔ file, then the next source) on top of the original player.
+ */
+export function Player({title, stream, series, episode, loadingEpisodeUrl, onEpisodeSelect, onClose}: PlayerProps) {
+  const showToast = useToast();
+  const sources = useMemo(() => playableSources(stream), [stream]);
+  const playerRef = useRef<PlayerHandle | null>(null);
+
+  const [variantIndex, setVariantIndex] = useState(0);
+  const [mode, setMode] = useState<LoadMode>(() => (sources[0] && !looksLikeHls(sources[0]) ? 'file' : 'hls'));
+  const [triedModes, setTriedModes] = useState<LoadMode[]>([]);
+  const [resumeAt, setResumeAt] = useState(0);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const variant = sources[Math.min(variantIndex, Math.max(sources.length - 1, 0))];
+
+  const activateVariant = useCallback(
+    (index: number, keepPosition: boolean) => {
+      const next = sources[index];
+      if (!next) return;
+      setResumeAt(keepPosition ? playerRef.current?.getCurrentTime() ?? 0 : 0);
+      setTriedModes([]);
+      setMode(looksLikeHls(next) ? 'hls' : 'file');
+      setVariantIndex(index);
+    },
+    [sources],
+  );
+
+  const onPlaybackError = useCallback(
+    (message: string) => {
+      const tried = [...triedModes, mode];
+      const other: LoadMode = mode === 'hls' ? 'file' : 'hls';
+      if (!tried.includes(other)) {
+        // The backend sniffs the content type, but a misreported stream still
+        // gets a second chance in the other mode before we give up on it.
+        setTriedModes(tried);
+        setResumeAt(playerRef.current?.getCurrentTime() ?? 0);
+        setMode(other);
+        return;
+      }
+      if (variantIndex + 1 < sources.length) {
+        const next = sources[variantIndex + 1];
+        showToast({body: `${variant?.label ?? 'Kaynak'} açılamadı, “${next.label}” deneniyor…`, uniqueID: 'player-fallback'});
+        activateVariant(variantIndex + 1, true);
+        return;
+      }
+      showToast({body: `Video akışı oynatılamadı: ${message}`, type: 'error', uniqueID: 'player-fallback'});
+    },
+    [triedModes, mode, variantIndex, sources, variant, showToast, activateVariant],
+  );
+
+  const media = useMemo<Media | null>(() => {
+    if (!variant) return null;
+    return {
+      sourceUrl: episode?.url ?? variant.streamUrl,
+      playbackUrl: variant.streamUrl,
+      title,
+      poster: series?.poster ?? '',
+      tracks: subtitlesFor(variant, stream),
+      format: mode === 'file' ? 'file' : undefined,
+    };
+  }, [variant, episode, title, series, stream, mode]);
+
+  const contentInfo = useMemo<ContentInfo | null>(
+    () =>
+      series
+        ? {
+            title: series.title,
+            poster: series.poster,
+            type: 'series',
+            episodes: series.episodes.map(e => ({title: e.title, url: e.url, season: e.season, episode: e.episode})),
+          }
+        : null,
+    [series],
+  );
+
+  const sourceSections = useMemo<SettingsSection[]>(
+    () =>
+      sources.length > 1
+        ? [
+            {
+              id: 'source',
+              label: 'Kaynak / dublaj',
+              icon: <Icon icon={StackIcon} />,
+              value: String(variantIndex),
+              options: sources.map((s, i) => ({
+                value: String(i),
+                label: s.label,
+                description: `${s.quality || 'HD'} • ${looksLikeHls(s) ? 'HLS' : 'MP4'}`,
+              })),
+              onChange: (value: string) => activateVariant(Number(value), true),
+            },
+          ]
+        : [],
+    [sources, variantIndex, activateVariant],
+  );
+
+  const toggleFullscreen = useCallback(async () => {
+    try {
+      const win = getCurrentWindow();
+      const next = !(await win.isFullscreen());
+      await win.setFullscreen(next);
+      setIsFullscreen(next);
+    } catch {
+      setIsFullscreen(v => !v);
+    }
+  }, []);
+
+  const close = useCallback(async () => {
+    if (isFullscreen) {
+      try {
+        await getCurrentWindow().setFullscreen(false);
+      } catch {
+        /* not running inside Tauri */
+      }
+    }
+    onClose();
+  }, [isFullscreen, onClose]);
+
+  // Escape leaves fullscreen first, then closes the player.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !isFullscreen) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void toggleFullscreen();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [isFullscreen, toggleFullscreen]);
+
+  const selectEpisode = useCallback(
+    (ep: Episode) => {
+      const match = series?.episodes.find(e => e.url === ep.url);
+      if (match) onEpisodeSelect(match);
+    },
+    [series, onEpisodeSelect],
+  );
+
+  if (!media || !variant) return null;
+
+  const stage = (
+    <PlayerStage label={`${title} oynatıcısı`} fullscreenMode={isFullscreen ? 'fallback' : null}>
+      <HlsPlayer
+        key={`${variant.streamUrl}|${mode}`}
+        ref={playerRef}
+        media={media}
+        contentInfo={contentInfo}
+        currentSourceUrl={episode?.url}
+        onEpisodeSelect={selectEpisode}
+        loadingEpisode={loadingEpisodeUrl ?? undefined}
+        fullscreenActive={isFullscreen}
+        onFullscreenToggle={() => void toggleFullscreen()}
+        extraSections={sourceSections}
+        onPlaybackError={onPlaybackError}
+        startAt={resumeAt}
+      />
+    </PlayerStage>
+  );
+
+  return (
+    <Dialog isOpen variant="fullscreen" padding={0} onOpenChange={open => !open && void close()}>
+      {isFullscreen ? (
+        stage
+      ) : (
+        <Layout
+          header={
+            <LayoutHeader hasDivider padding={3}>
+              <HStack gap={3} vAlign="center">
+                <IconButton label="Geri" variant="ghost" icon={<Icon icon={ArrowLeft} />} onClick={() => void close()} />
+                <StackItem size="fill">
+                  <VStack gap={0.5}>
+                    <Heading level={3} maxLines={1}>
+                      {title}
+                    </Heading>
+                    <Text type="supporting" color="secondary" maxLines={1}>
+                      {`${variant.label} • ${mode === 'hls' ? 'HLS' : 'MP4'}${sources.length > 1 ? ` • ${sources.length} kaynak` : ''}`}
+                    </Text>
+                  </VStack>
+                </StackItem>
+                <Token label={variant.quality || 'HD'} size="sm" />
+              </HStack>
+            </LayoutHeader>
+          }
+          content={
+            <LayoutContent padding={0} isScrollable={false}>
+              {/* The stage grows with `flex: 1`, so it needs a flex column parent. */}
+              <VStack height="100%">{stage}</VStack>
+            </LayoutContent>
+          }
+        />
+      )}
+    </Dialog>
+  );
+}

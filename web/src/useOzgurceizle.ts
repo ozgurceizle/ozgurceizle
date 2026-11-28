@@ -1,0 +1,177 @@
+import {useCallback, useEffect, useRef, useState} from 'react';
+import {useToast} from '@astryxdesign/core/Toast';
+
+import {api, errorText, episodeTitle, playableSources} from './api';
+import type {EpisodeItem, MediaItem, ProviderInfo, StreamResult} from './api';
+
+export interface PlayerState {
+  title: string;
+  stream: StreamResult;
+  series: MediaItem | null;
+  episode: EpisodeItem | null;
+}
+
+/**
+ * Catalog, search and playback state shared by the desktop and TV layouts.
+ * The layouts only decide how things look; this hook talks to the backend.
+ */
+export function useOzgurceizle() {
+  const showToast = useToast();
+
+  const [providers, setProviders] = useState<ProviderInfo[]>([]);
+  const [catalog, setCatalog] = useState<MediaItem[]>([]);
+  const [results, setResults] = useState<MediaItem[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSearching, setIsSearching] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState('Popüler içerikler yükleniyor…');
+  const [activeQuery, setActiveQuery] = useState('');
+
+  const [series, setSeries] = useState<MediaItem | null>(null);
+  const [busyUrl, setBusyUrl] = useState<string | null>(null);
+  const [loadingEpisodeUrl, setLoadingEpisodeUrl] = useState<string | null>(null);
+  const [player, setPlayer] = useState<PlayerState | null>(null);
+
+  const requestId = useRef(0);
+  const extractId = useRef(0);
+
+  const loadPopular = useCallback(async (forceRefresh: boolean) => {
+    const id = ++requestId.current;
+    setIsLoading(true);
+    setError(null);
+    setStatus(forceRefresh ? 'Sağlayıcılar yenileniyor…' : 'Popüler içerikler yükleniyor…');
+    try {
+      const list = await api.popular(forceRefresh);
+      if (id !== requestId.current) return;
+      setCatalog(list);
+      setStatus(`${list.length} içerik hazır`);
+    } catch (err) {
+      if (id !== requestId.current) return;
+      setError(errorText(err));
+    } finally {
+      if (id === requestId.current) setIsLoading(false);
+    }
+  }, []);
+
+  const runSearch = useCallback(async (q: string) => {
+    const trimmed = q.trim();
+    setActiveQuery(trimmed);
+    if (!trimmed) {
+      setResults([]);
+      return;
+    }
+    const id = ++requestId.current;
+    setIsSearching(true);
+    setError(null);
+    setStatus(`'${trimmed}' tüm sağlayıcılarda aranıyor…`);
+    try {
+      const list = await api.search(trimmed);
+      if (id !== requestId.current) return;
+      setResults(list);
+      setStatus(`'${trimmed}' için ${list.length} sonuç`);
+    } catch (err) {
+      if (id !== requestId.current) return;
+      setResults([]);
+      setError(errorText(err));
+    } finally {
+      if (id === requestId.current) setIsSearching(false);
+    }
+  }, []);
+
+  const clearSearch = useCallback(() => {
+    setActiveQuery('');
+    setResults([]);
+  }, []);
+
+  useEffect(() => {
+    api.providers().then(setProviders, () => setProviders([]));
+    void loadPopular(false);
+  }, [loadPopular]);
+
+  const startPlayer = useCallback(
+    (title: string, stream: StreamResult | null, ctx: {series: MediaItem | null; episode: EpisodeItem | null}) => {
+      if (!stream || playableSources(stream).length === 0) {
+        showToast({body: `${title} için oynatılabilir akış bulunamadı.`, type: 'error'});
+        return false;
+      }
+      setPlayer({title, stream, series: ctx.series, episode: ctx.episode});
+      return true;
+    },
+    [showToast],
+  );
+
+  const openMovie = useCallback(
+    async (item: MediaItem) => {
+      const id = ++extractId.current;
+      setBusyUrl(item.url);
+      setStatus(`${item.title} için kaynaklar çözümleniyor…`);
+      try {
+        const stream = await api.movieStream(item);
+        if (id !== extractId.current) return;
+        setStatus(
+          startPlayer(item.title, stream, {series: null, episode: null})
+            ? `${item.title} oynatılıyor`
+            : `${item.title} için akış bulunamadı`,
+        );
+      } catch (err) {
+        if (id === extractId.current) showToast({body: `Akış çözümleme hatası: ${errorText(err)}`, type: 'error'});
+      } finally {
+        if (id === extractId.current) setBusyUrl(null);
+      }
+    },
+    [startPlayer, showToast],
+  );
+
+  const openItem = useCallback(
+    (item: MediaItem) => {
+      if (item.mediaType === 'series') setSeries(item);
+      else void openMovie(item);
+    },
+    [openMovie],
+  );
+
+  const playEpisode = useCallback(
+    async (show: MediaItem, ep: EpisodeItem) => {
+      const id = ++extractId.current;
+      const label = `${show.title} • ${episodeTitle(ep)}`;
+      setLoadingEpisodeUrl(ep.url);
+      setStatus(`${label} çözümleniyor…`);
+      try {
+        const stream = await api.episodeStream(show, ep);
+        if (id !== extractId.current) return false;
+        return startPlayer(label, stream, {series: show, episode: ep});
+      } catch (err) {
+        if (id === extractId.current) showToast({body: `Bölüm oynatma hatası: ${errorText(err)}`, type: 'error'});
+        return false;
+      } finally {
+        if (id === extractId.current) setLoadingEpisodeUrl(null);
+      }
+    },
+    [startPlayer, showToast],
+  );
+
+  return {
+    providers,
+    catalog,
+    results,
+    isLoading,
+    isSearching,
+    error,
+    status,
+    activeQuery,
+    loadPopular,
+    runSearch,
+    clearSearch,
+    series,
+    setSeries,
+    busyUrl,
+    loadingEpisodeUrl,
+    player,
+    setPlayer,
+    openMovie,
+    openItem,
+    playEpisode,
+  };
+}
+
+export type Ozgurceizle = ReturnType<typeof useOzgurceizle>;

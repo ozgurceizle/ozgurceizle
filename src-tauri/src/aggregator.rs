@@ -1,0 +1,740 @@
+//! Runs all providers in parallel, merges duplicate titles into a single card
+//! (`alternate_matches`), combines stream variants across providers and keeps
+//! only reachable sources.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use futures::future::join_all;
+use reqwest::header::{ORIGIN, RANGE, REFERER};
+use tokio::sync::Mutex;
+use url::Url;
+
+use crate::models::{
+    AlternateMatch, EpisodeItem, MediaItem, MediaType, ProviderInfo, StreamResult, StreamVariant,
+};
+use crate::net;
+use crate::providers::trait_def::MediaProvider;
+use crate::providers::{
+    dizifon::DizifonProvider, dizilla::DizillaProvider, dizipub::DizipubProvider,
+    diziyou::DiziyouProvider, drfilm::DrfilmProvider, filmizle::FilmizleProvider,
+    filmmodu::FilmmoduProvider, fullhdfilm::FullhdfilmProvider, hdfilmizle::HdfilmizleProvider,
+    hdfilmvip::HdfilmVipProvider, jetfilm::JetfilmProvider, kultfilmler::KultfilmlerProvider,
+};
+
+const POPULAR_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(8);
+const POPULAR_TIMEOUT: Duration = Duration::from_secs(10);
+const EXTRACT_TIMEOUT: Duration = Duration::from_secs(20);
+const REACH_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_MERGED_PROVIDERS: usize = 4;
+
+type Provider = Arc<dyn MediaProvider>;
+
+pub struct Aggregator {
+    providers: Vec<Provider>,
+    popular_cache: Mutex<Option<(Instant, Vec<MediaItem>)>>,
+}
+
+impl Default for Aggregator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Aggregator {
+    pub fn new() -> Self {
+        let mut providers: Vec<Provider> = vec![
+            Arc::new(KultfilmlerProvider),
+            Arc::new(FullhdfilmProvider),
+            Arc::new(JetfilmProvider),
+            Arc::new(FilmmoduProvider),
+            Arc::new(HdfilmVipProvider),
+            Arc::new(DrfilmProvider),
+            Arc::new(DiziyouProvider),
+            Arc::new(HdfilmizleProvider),
+            Arc::new(FilmizleProvider),
+            Arc::new(DizifonProvider),
+            Arc::new(DizipubProvider),
+            Arc::new(DizillaProvider),
+        ];
+        // Stable sort keeps the declared order inside each priority tier.
+        providers.sort_by_key(|p| p.priority());
+        Self {
+            providers,
+            popular_cache: Mutex::new(None),
+        }
+    }
+
+    pub fn provider_infos(&self) -> Vec<ProviderInfo> {
+        self.providers
+            .iter()
+            .map(|p| ProviderInfo {
+                id: p.id().into(),
+                name: p.name().into(),
+                supports_series: p.supports_series(),
+            })
+            .collect()
+    }
+
+    fn find(&self, id_or_name: &str) -> Option<Provider> {
+        let key = id_or_name.trim();
+        self.providers
+            .iter()
+            .find(|p| p.id().eq_ignore_ascii_case(key) || p.name().eq_ignore_ascii_case(key))
+            .cloned()
+    }
+
+    fn provider_for(&self, provider_id: &str, provider_name: &str) -> Option<Provider> {
+        self.find(provider_id).or_else(|| self.find(provider_name))
+    }
+
+    // ---------------------------------------------------------------- listing
+
+    pub async fn search_all(&self, query: &str) -> Vec<MediaItem> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let tasks = self.providers.iter().map(|p| {
+            let p = p.clone();
+            async move {
+                let items = tokio::time::timeout(SEARCH_TIMEOUT, p.search(query))
+                    .await
+                    .unwrap_or_default();
+                tag(items, &p)
+            }
+        });
+        let query_norm = net::normalize_title(query);
+        let lists: Vec<Vec<MediaItem>> = join_all(tasks)
+            .await
+            .into_iter()
+            .filter(|list| !is_filler(list, &query_norm))
+            .collect();
+        let mut merged = merge_lists(lists);
+        rank_by_query(&mut merged, query);
+        merged
+    }
+
+    pub async fn popular_all(&self, force_refresh: bool) -> Vec<MediaItem> {
+        if !force_refresh {
+            if let Some((at, items)) = self.popular_cache.lock().await.as_ref() {
+                if at.elapsed() < POPULAR_CACHE_TTL && !items.is_empty() {
+                    return items.clone();
+                }
+            }
+        }
+        let tasks = self.providers.iter().map(|p| {
+            let p = p.clone();
+            async move {
+                let items = tokio::time::timeout(POPULAR_TIMEOUT, p.get_popular())
+                    .await
+                    .unwrap_or_default();
+                tag(items, &p)
+            }
+        });
+        let combined = merge_lists(join_all(tasks).await);
+        if !combined.is_empty() {
+            *self.popular_cache.lock().await = Some((Instant::now(), combined.clone()));
+        }
+        combined
+    }
+
+    // ---------------------------------------------------------------- details
+
+    pub async fn details(&self, item: &MediaItem) -> Option<MediaItem> {
+        let primary = self.provider_for(&item.provider_id, &item.provider_name);
+        let mut result = match &primary {
+            Some(p) => tokio::time::timeout(EXTRACT_TIMEOUT, p.get_details(&item.url))
+                .await
+                .ok()
+                .flatten()
+                .map(|d| tag_one(d, p)),
+            None => None,
+        };
+
+        // If a series has no episodes on its own provider, borrow them from an alternate.
+        let needs_episodes = item.media_type == MediaType::Series
+            && result.as_ref().map(|r| r.episodes.is_empty()).unwrap_or(true);
+        if needs_episodes {
+            for alt in &item.alternate_matches {
+                let Some(p) = self.provider_for(&alt.provider_id, &alt.provider_name) else {
+                    continue;
+                };
+                if !p.supports_series() {
+                    continue;
+                }
+                let alt_details = tokio::time::timeout(EXTRACT_TIMEOUT, p.get_details(&alt.url))
+                    .await
+                    .ok()
+                    .flatten();
+                if let Some(d) = alt_details.filter(|d| !d.episodes.is_empty()) {
+                    let mut d = tag_one(d, &p);
+                    if let Some(orig) = &result {
+                        if d.description.is_none() {
+                            d.description = orig.description.clone();
+                        }
+                    }
+                    // Keep the original card as an alternate so the UI still lists it.
+                    let mut alts: Vec<AlternateMatch> = item
+                        .alternate_matches
+                        .iter()
+                        .filter(|a| !a.url.eq_ignore_ascii_case(&alt.url))
+                        .cloned()
+                        .collect();
+                    alts.insert(0, alternate_of(item));
+                    d.alternate_matches = alts;
+                    result = Some(d);
+                    break;
+                }
+            }
+        }
+
+        let mut out = result?;
+        if out.alternate_matches.is_empty() {
+            out.alternate_matches = item.alternate_matches.clone();
+        }
+        if out.poster.is_empty() {
+            out.poster = item.poster.clone();
+        }
+        if out.title.trim().is_empty() {
+            out.title = item.title.clone();
+        }
+        if out.year.is_none() {
+            out.year = item.year.clone();
+        }
+        if out.rating.is_none() {
+            out.rating = item.rating.clone();
+        }
+        Some(out)
+    }
+
+    // ---------------------------------------------------------------- streams
+
+    async fn extract_with(&self, p: &Provider, url: &str) -> Option<StreamResult> {
+        let mut res = tokio::time::timeout(EXTRACT_TIMEOUT, p.extract_stream(url))
+            .await
+            .ok()
+            .flatten()?;
+        res.ensure_primary_source(p.name());
+        (!res.sources.is_empty()).then_some(res)
+    }
+
+    /// Movie (or episode-less series) playback: the item's own provider plus
+    /// its alternate matches are resolved in parallel and merged.
+    pub async fn movie_stream(&self, item: &MediaItem) -> Option<StreamResult> {
+        let mut targets: Vec<(Provider, String)> = Vec::new();
+        if let Some(p) = self.provider_for(&item.provider_id, &item.provider_name) {
+            targets.push((p, item.url.clone()));
+        }
+        for alt in &item.alternate_matches {
+            if let Some(p) = self.provider_for(&alt.provider_id, &alt.provider_name) {
+                if !targets.iter().any(|(t, _)| t.id() == p.id()) {
+                    targets.push((p, alt.url.clone()));
+                }
+            }
+        }
+        targets.truncate(MAX_MERGED_PROVIDERS);
+
+        if let Some(res) = self.resolve_targets(targets).await {
+            return Some(res);
+        }
+
+        // Fallback: search the title on providers that were not tried yet.
+        let tried: HashSet<String> = [item.provider_id.to_lowercase(), item.provider_name.to_lowercase()]
+            .into_iter()
+            .chain(item.alternate_matches.iter().flat_map(|a| {
+                [a.provider_id.to_lowercase(), a.provider_name.to_lowercase()]
+            }))
+            .filter(|s| !s.is_empty())
+            .collect();
+        let wanted = net::normalize_title(&item.title);
+        if wanted.is_empty() {
+            return None;
+        }
+        let candidates = self
+            .providers
+            .iter()
+            .filter(|p| !tried.contains(&p.id().to_lowercase()) && !tried.contains(&p.name().to_lowercase()))
+            .filter(|p| item.media_type != MediaType::Series || p.supports_series())
+            .cloned()
+            .collect::<Vec<_>>();
+        let searches = candidates.into_iter().map(|p| {
+            let wanted = wanted.clone();
+            let title = item.title.clone();
+            let media_type = item.media_type;
+            async move {
+                let list = tokio::time::timeout(SEARCH_TIMEOUT, p.search(&title))
+                    .await
+                    .unwrap_or_default();
+                let hit = list
+                    .iter()
+                    .find(|x| x.media_type == media_type && net::normalize_title(&x.title) == wanted)
+                    .or_else(|| list.iter().find(|x| net::normalize_title(&x.title) == wanted))
+                    .map(|x| x.url.clone());
+                hit.map(|u| (p, u))
+            }
+        });
+        let found: Vec<(Provider, String)> = join_all(searches)
+            .await
+            .into_iter()
+            .flatten()
+            .take(MAX_MERGED_PROVIDERS)
+            .collect();
+        self.resolve_targets(found).await
+    }
+
+    /// Episode playback: the series' own provider first; if that fails, the
+    /// same season/episode is looked up on alternate providers.
+    pub async fn episode_stream(&self, series: &MediaItem, episode: &EpisodeItem) -> Option<StreamResult> {
+        if let Some(p) = self.provider_for(&series.provider_id, &series.provider_name) {
+            if let Some(res) = self.resolve_targets(vec![(p, episode.url.clone())]).await {
+                return Some(res);
+            }
+        }
+
+        let alts = series.alternate_matches.iter().filter_map(|alt| {
+            let p = self.provider_for(&alt.provider_id, &alt.provider_name)?;
+            if !p.supports_series() || p.id().eq_ignore_ascii_case(&series.provider_id) {
+                return None;
+            }
+            Some((p, alt.url.clone()))
+        });
+        let lookups = alts.map(|(p, url)| async move {
+            let d = tokio::time::timeout(EXTRACT_TIMEOUT, p.get_details(&url)).await.ok().flatten()?;
+            let ep = d
+                .episodes
+                .iter()
+                .find(|e| e.season == episode.season && e.episode == episode.episode)?;
+            Some((p, ep.url.clone()))
+        });
+        let targets: Vec<(Provider, String)> = join_all(lookups)
+            .await
+            .into_iter()
+            .flatten()
+            .take(MAX_MERGED_PROVIDERS)
+            .collect();
+        self.resolve_targets(targets).await
+    }
+
+    async fn resolve_targets(&self, targets: Vec<(Provider, String)>) -> Option<StreamResult> {
+        if targets.is_empty() {
+            return None;
+        }
+        let multi = targets.len() > 1;
+        let tasks = targets.iter().map(|(p, url)| async move {
+            let res = self.extract_with(p, url).await?;
+            Some((p.name(), res))
+        });
+        let results: Vec<(&'static str, StreamResult)> =
+            join_all(tasks).await.into_iter().flatten().collect();
+        if results.is_empty() {
+            return None;
+        }
+        let providers_with_results: HashSet<&str> = results.iter().map(|(n, _)| *n).collect();
+        let prefix = multi && providers_with_results.len() > 1;
+
+        let mut variants: Vec<StreamVariant> = Vec::new();
+        let mut seen = HashSet::new();
+        for (name, res) in results {
+            for mut v in res.sources {
+                if v.subtitles.is_empty() {
+                    v.subtitles = res.subtitles.clone();
+                }
+                if v.referer.is_empty() {
+                    v.referer = res.referer.clone();
+                }
+                if v.quality.is_empty() {
+                    v.quality = res.quality.clone();
+                }
+                if prefix {
+                    v.label = format!("[{name}] {}", if v.label.is_empty() { "Kaynak" } else { &v.label });
+                } else if v.label.is_empty() {
+                    v.label = name.to_string();
+                }
+                if seen.insert(v.stream_url.to_lowercase()) {
+                    variants.push(v);
+                }
+            }
+        }
+
+        let checks = variants.iter().map(|v| probe_stream(&v.stream_url, &v.referer));
+        let probes = join_all(checks).await;
+        let mut reachable: Vec<StreamVariant> = variants
+            .into_iter()
+            .zip(probes)
+            .filter_map(|(mut v, probe)| {
+                let kind = probe?;
+                // The URL alone is not reliable (e.g. `/list/<id>` playlists),
+                // so the sniffed content decides how the player loads it.
+                match kind {
+                    StreamKind::Hls => v.is_hls = true,
+                    StreamKind::Progressive => v.is_hls = false,
+                    StreamKind::Unknown => {}
+                }
+                Some(v)
+            })
+            .collect();
+
+        // A playlist can load while its segments are dead (an error page in
+        // place of video). Follow HLS sources down to their first segment:
+        // broken ones are dropped, verified ones go first.
+        let verdicts = join_all(reachable.iter().map(|v| async move {
+            if v.is_hls {
+                verify_hls(&v.stream_url, &v.referer).await
+            } else {
+                Verdict::Ok
+            }
+        }))
+        .await;
+        let mut ranked: Vec<(Verdict, StreamVariant)> = verdicts
+            .into_iter()
+            .zip(reachable.drain(..))
+            .filter(|(verdict, _)| *verdict != Verdict::Broken)
+            .collect();
+        ranked.sort_by_key(|(verdict, _)| *verdict != Verdict::Ok);
+        let reachable: Vec<StreamVariant> = ranked.into_iter().map(|(_, v)| v).collect();
+
+        let first = reachable.first()?.clone();
+        Some(StreamResult {
+            stream_url: first.stream_url.clone(),
+            referer: first.referer.clone(),
+            quality: first.quality.clone(),
+            is_hls: first.is_hls,
+            subtitles: first.subtitles.clone(),
+            sources: reachable,
+        })
+    }
+}
+
+// -------------------------------------------------------------------- helpers
+
+fn tag_one(mut item: MediaItem, p: &Provider) -> MediaItem {
+    item.provider_id = p.id().into();
+    item.provider_name = p.name().into();
+    item
+}
+
+fn tag(items: Vec<MediaItem>, p: &Provider) -> Vec<MediaItem> {
+    items.into_iter().map(|i| tag_one(i, p)).collect()
+}
+
+fn alternate_of(item: &MediaItem) -> AlternateMatch {
+    AlternateMatch {
+        provider_id: item.provider_id.clone(),
+        provider_name: item.provider_name.clone(),
+        url: item.url.clone(),
+        title: item.title.clone(),
+        media_type: item.media_type,
+    }
+}
+
+/// Normalized title variants of an item: the full title, its original title and
+/// each half of bilingual titles such as "Inception – Başlangıç".
+fn title_variants(item: &MediaItem) -> Vec<String> {
+    let mut raw: Vec<&str> = vec![item.title.as_str()];
+    if let Some(o) = item.original_title.as_deref() {
+        raw.push(o);
+    }
+    let mut out: Vec<String> = Vec::new();
+    for r in raw {
+        let full = net::normalize_title(r);
+        if !full.is_empty() && !out.contains(&full) {
+            out.push(full);
+        }
+        // Bilingual titles ("Inception – Başlangıç"). A colon is not a separator:
+        // "Joker: Folie à Deux" must not collapse into "Joker".
+        let parts: Vec<&str> = r.split(['–', '—', '|']).flat_map(|p| p.split(" - ")).collect();
+        if parts.len() > 1 {
+            for p in parts {
+                let n = net::normalize_title(p);
+                if n.chars().count() >= 4 && !out.contains(&n) {
+                    out.push(n);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn year_of(item: &MediaItem) -> Option<i32> {
+    item.year.as_deref().and_then(|y| y.trim().get(..4)).and_then(|y| y.parse().ok())
+}
+
+/// Different releases share titles (remakes, "Dune" 1984/2021); a year gap of
+/// more than one means they are not the same work. Unknown years are compatible.
+fn years_compatible(a: &MediaItem, b: &MediaItem) -> bool {
+    match (year_of(a), year_of(b)) {
+        (Some(x), Some(y)) => (x - y).abs() <= 1,
+        _ => true,
+    }
+}
+
+fn merge_keys(item: &MediaItem) -> Vec<String> {
+    let kind = match item.media_type {
+        MediaType::Movie => "m",
+        MediaType::Series => "s",
+    };
+    title_variants(item).into_iter().map(|n| format!("{kind}:{n}")).collect()
+}
+
+/// 0 = exact title, 1 = all query words, 2 = some query word, 3 = unrelated.
+fn relevance(item: &MediaItem, query_norm: &str) -> u8 {
+    let words: Vec<&str> = query_norm.split_whitespace().filter(|w| w.chars().count() >= 2).collect();
+    let mut best = 3;
+    let mut titles = title_variants(item);
+    titles.extend(item.alternate_matches.iter().map(|a| net::normalize_title(&a.title)));
+    for t in &titles {
+        let score = if t == query_norm {
+            0
+        } else if !words.is_empty() && words.iter().all(|w| t.contains(w)) {
+            1
+        } else if words.iter().any(|w| w.chars().count() >= 3 && t.contains(w)) {
+            2
+        } else {
+            3
+        };
+        best = best.min(score);
+    }
+    best
+}
+
+/// Some sites answer a search they cannot match with their "latest" list. A
+/// long list without a single relevant title is that filler. Short lists are
+/// kept: a site may only know the Turkish title ("Baba" for "The Godfather").
+fn is_filler(list: &[MediaItem], query_norm: &str) -> bool {
+    const FILLER_MIN: usize = 6;
+    !query_norm.is_empty() && list.len() >= FILLER_MIN && list.iter().all(|i| relevance(i, query_norm) >= 3)
+}
+
+/// Stable-sorts search results so matches come before the filler some sites
+/// return for unknown queries.
+fn rank_by_query(items: &mut [MediaItem], query: &str) {
+    let q = net::normalize_title(query);
+    if q.is_empty() {
+        return;
+    }
+    items.sort_by_cached_key(|i| relevance(i, &q));
+}
+
+/// Interleaves provider lists round-robin and folds duplicate titles into the
+/// first card's `alternate_matches`.
+fn merge_lists(lists: Vec<Vec<MediaItem>>) -> Vec<MediaItem> {
+    let mut out: Vec<MediaItem> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
+    let mut seen_urls: HashSet<String> = HashSet::new();
+    let mut iters: Vec<std::vec::IntoIter<MediaItem>> = lists.into_iter().map(|l| l.into_iter()).collect();
+
+    loop {
+        let mut progressed = false;
+        for it in iters.iter_mut() {
+            let Some(item) = it.next() else { continue };
+            progressed = true;
+            if item.title.trim().is_empty() || item.url.is_empty() || !seen_urls.insert(item.url.to_lowercase()) {
+                continue;
+            }
+            let keys = merge_keys(&item);
+            if keys.is_empty() {
+                continue;
+            }
+            let matched = keys.iter().find_map(|k| index.get(k).copied());
+            // Same work = compatible years and a provider the card does not have yet.
+            // A provider listing two titles under one key (sequels, remakes) keeps both.
+            let merge_into = matched.filter(|&pos| {
+                let existing = &out[pos];
+                let dup_provider = existing.provider_id == item.provider_id
+                    || existing.alternate_matches.iter().any(|a| a.provider_id == item.provider_id);
+                years_compatible(existing, &item) && !dup_provider
+            });
+            if merge_into.is_none() {
+                if let Some(pos) = matched {
+                    let existing = &out[pos];
+                    let exact_dup = existing.provider_id == item.provider_id
+                        && net::normalize_title(&existing.title) == net::normalize_title(&item.title)
+                        && years_compatible(existing, &item);
+                    if exact_dup {
+                        continue;
+                    }
+                }
+            }
+            match merge_into {
+                Some(pos) => {
+                    let existing = &mut out[pos];
+                    if existing.poster.is_empty() && !item.poster.is_empty() {
+                        existing.poster = item.poster.clone();
+                    }
+                    if existing.year.is_none() {
+                        existing.year = item.year.clone();
+                    }
+                    if existing.rating.is_none() {
+                        existing.rating = item.rating.clone();
+                    }
+                    existing.alternate_matches.push(alternate_of(&item));
+                    for k in keys {
+                        index.entry(k).or_insert(pos);
+                    }
+                }
+                None => {
+                    let pos = out.len();
+                    for k in keys {
+                        index.entry(k).or_insert(pos);
+                    }
+                    out.push(item);
+                }
+            }
+        }
+        if !progressed {
+            break;
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StreamKind {
+    Hls,
+    Progressive,
+    Unknown,
+}
+
+/// Classifies a stream from its first bytes and content type.
+fn sniff_kind(head: &[u8], content_type: &str) -> StreamKind {
+    let text = String::from_utf8_lossy(head);
+    let trimmed = text.trim_start_matches('\u{feff}').trim_start();
+    if trimmed.starts_with("#EXTM3U") {
+        return StreamKind::Hls;
+    }
+    let ct = content_type.to_ascii_lowercase();
+    let is_mp4_box = head.len() >= 8 && &head[4..8] == b"ftyp";
+    let is_webm = head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]);
+    let is_ts = head.first() == Some(&0x47);
+    if is_mp4_box || is_webm || ct.starts_with("video/mp4") || ct.starts_with("video/webm") {
+        return StreamKind::Progressive;
+    }
+    if is_ts || ct.contains("mpegurl") {
+        return StreamKind::Hls;
+    }
+    StreamKind::Unknown
+}
+
+/// Returns `None` when the stream is unreachable, otherwise its sniffed kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Ok,
+    Broken,
+    /// Could not tell in time; kept, after the verified sources.
+    Unknown,
+}
+
+const VERIFY_TIMEOUT: Duration = Duration::from_secs(7);
+const MAX_PLAYLIST: usize = 2 * 1024 * 1024;
+
+fn with_referer(req: reqwest::RequestBuilder, referer: &str) -> reqwest::RequestBuilder {
+    if referer.trim().is_empty() {
+        return req;
+    }
+    let mut req = req.header(REFERER, referer);
+    if let Ok(r) = Url::parse(referer) {
+        let origin = r.origin().ascii_serialization();
+        if origin != "null" {
+            req = req.header(ORIGIN, origin);
+        }
+    }
+    req
+}
+
+async fn read_limited(url: &Url, referer: &str, limit: usize) -> Option<(Url, Vec<u8>)> {
+    let mut res = with_referer(net::client().get(url.clone()), referer).send().await.ok()?;
+    if !res.status().is_success() {
+        return Some((res.url().clone(), Vec::new()));
+    }
+    let final_url = res.url().clone();
+    let mut buf = Vec::new();
+    while buf.len() < limit {
+        match res.chunk().await {
+            Ok(Some(c)) => buf.extend_from_slice(&c),
+            _ => break,
+        }
+    }
+    Some((final_url, buf))
+}
+
+fn first_media_uri(playlist: &str) -> Option<&str> {
+    playlist.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#'))
+}
+
+/// Walks master → media playlist → first segment and checks for real video.
+async fn verify_hls(stream_url: &str, referer: &str) -> Verdict {
+    let fut = async {
+        let Ok(mut url) = Url::parse(stream_url) else { return Verdict::Broken };
+        for _ in 0..3 {
+            let Some((final_url, body)) = read_limited(&url, referer, MAX_PLAYLIST).await else {
+                return Verdict::Unknown;
+            };
+            if body.is_empty() {
+                return Verdict::Broken;
+            }
+            let text = String::from_utf8_lossy(&body);
+            if !text.trim_start_matches('\u{feff}').trim_start().starts_with("#EXTM3U") {
+                return Verdict::Broken;
+            }
+            let Some(uri) = first_media_uri(&text) else { return Verdict::Broken };
+            let Ok(next) = final_url.join(uri) else { return Verdict::Broken };
+            if text.contains("#EXT-X-STREAM-INF") {
+                url = next; // master playlist: descend into the first rendition
+                continue;
+            }
+            if text.lines().any(|l| l.starts_with("#EXT-X-KEY") && !l.contains("METHOD=NONE")) {
+                return Verdict::Ok; // encrypted segments are opaque by design
+            }
+            let Some((_, seg)) = read_limited(&next, referer, 4096).await else {
+                return Verdict::Unknown;
+            };
+            if seg.is_empty() {
+                return Verdict::Broken;
+            }
+            let looks_like_media = seg[0] == 0x47
+                || seg.starts_with(b"ID3")
+                || (seg.len() >= 8 && matches!(&seg[4..8], b"ftyp" | b"styp" | b"moof" | b"sidx"))
+                || (seg.len() > 189 && seg[188] == 0x47); // TS behind a short disguise header
+            if looks_like_media {
+                return Verdict::Ok;
+            }
+            // An error page or file path where video should be.
+            let is_text = seg.iter().take(64).all(|b| b.is_ascii_graphic() || b.is_ascii_whitespace());
+            return if is_text { Verdict::Broken } else { Verdict::Unknown };
+        }
+        Verdict::Unknown
+    };
+    tokio::time::timeout(VERIFY_TIMEOUT, fut).await.unwrap_or(Verdict::Unknown)
+}
+
+async fn probe_stream(stream_url: &str, referer: &str) -> Option<StreamKind> {
+    let fut = async {
+        let parsed = Url::parse(stream_url).ok()?;
+        let mut req = net::client().get(parsed).header(RANGE, "bytes=0-511");
+        if !referer.trim().is_empty() {
+            req = req.header(REFERER, referer);
+            if let Ok(r) = Url::parse(referer) {
+                let origin = r.origin().ascii_serialization();
+                if origin != "null" {
+                    req = req.header(ORIGIN, origin);
+                }
+            }
+        }
+        let mut res = req.send().await.ok()?;
+        if !res.status().is_success() {
+            return None;
+        }
+        let ct = res
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        let head = res.chunk().await.ok().flatten().unwrap_or_default();
+        Some(sniff_kind(&head, &ct))
+    };
+    tokio::time::timeout(REACH_TIMEOUT, fut).await.ok().flatten()
+}

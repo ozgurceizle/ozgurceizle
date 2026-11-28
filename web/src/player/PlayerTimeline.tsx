@@ -1,0 +1,137 @@
+import { memo, useCallback, useRef, useState } from 'react';
+import type { CSSProperties, KeyboardEvent, PointerEvent } from 'react';
+import { ARROW_SEEK_STEP, SEEK_STEP, clamp, finiteOr, formatTime, spokenTime } from './playerUtils.ts';
+import styles from './player.module.css';
+
+export interface PlayerTimelineProps {
+  currentTime: number;
+  duration: number;
+  /** Arabelleğe alınmış son saniye. */
+  buffered?: number;
+  /** Sürükleme bırakıldığında ya da klavyeyle konum değişince. */
+  onSeek: (time: number) => void;
+  /** Sürüklerken (önizleme); kontrollerin gizlenmesini ertelemek için. */
+  onScrub?: (time: number | null) => void;
+  isDisabled?: boolean;
+  label?: string;
+}
+
+/**
+ * İlerleme çubuğu. Görünen çizgi ince, dokunma hedefi 44 px yüksekliğinde;
+ * çubuğun herhangi bir yerine basmak oraya atlar, sürüklemek önizleme gösterir,
+ * bırakınca sarar. Klavye: ←/→ 5 sn, Shift ile 10 sn, Home/End.
+ */
+function PlayerTimeline({
+  currentTime, duration, buffered = 0, onSeek, onScrub, isDisabled = false, label = 'Oynatma konumu',
+}: PlayerTimelineProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ id: number; time: number } | null>(null);
+  const [dragTime, setDragTime] = useState<number | null>(null);
+  const [hover, setHover] = useState<{ time: number; ratio: number } | null>(null);
+
+  const total = Math.max(0, finiteOr(duration));
+  const disabled = isDisabled || total <= 0;
+  const shown = clamp(dragTime ?? finiteOr(currentTime), 0, total || 0);
+  const ratio = total > 0 ? shown / total : 0;
+  const bufferedRatio = total > 0 ? clamp(Math.max(finiteOr(buffered), shown) / total, 0, 1) : 0;
+
+  const timeAt = useCallback((clientX: number) => {
+    const rect = ref.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return { time: 0, ratio: 0 };
+    const r = clamp((clientX - rect.left) / rect.width, 0, 1);
+    return { time: r * total, ratio: r };
+  }, [total]);
+
+  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (disabled || event.isPrimary === false) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const { time } = timeAt(event.clientX);
+    dragRef.current = { id: event.pointerId, time };
+    setDragTime(time);
+    onScrub?.(time);
+    try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* isteğe bağlı */ }
+  };
+
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const next = timeAt(event.clientX);
+    if (event.pointerType === 'mouse' && !disabled) setHover(next);
+    const drag = dragRef.current;
+    if (!drag || drag.id !== event.pointerId) return;
+    drag.time = next.time;
+    setDragTime(next.time);
+    onScrub?.(next.time);
+  };
+
+  const finish = (event: PointerEvent<HTMLDivElement>, commit: boolean) => {
+    const drag = dragRef.current;
+    if (!drag || drag.id !== event.pointerId) return;
+    dragRef.current = null;
+    const final = commit ? timeAt(event.clientX).time : drag.time;
+    setDragTime(null);
+    onScrub?.(null);
+    try {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch { /* tarayıcı zaten bıraktı */ }
+    if (commit) onSeek(final);
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (disabled) return;
+    const step = event.shiftKey ? SEEK_STEP : ARROW_SEEK_STEP;
+    let next: number | null = null;
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') next = shown - step;
+    else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') next = shown + step;
+    else if (event.key === 'PageDown') next = shown - total * 0.1;
+    else if (event.key === 'PageUp') next = shown + total * 0.1;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = total;
+    if (next == null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onSeek(clamp(next, 0, total));
+  };
+
+  const preview = dragTime != null ? { time: dragTime, ratio } : hover;
+  const style = {
+    '--progress': `${(ratio * 100).toFixed(3)}%`,
+    '--buffered': `${(bufferedRatio * 100).toFixed(3)}%`,
+    '--preview-left': preview ? `clamp(var(--spacing-8), ${(preview.ratio * 100).toFixed(2)}%, calc(100% - var(--spacing-8)))` : undefined,
+  } as CSSProperties;
+
+  return (
+    <div
+      ref={ref}
+      className={styles.timeline}
+      style={style}
+      role="slider"
+      tabIndex={disabled ? -1 : 0}
+      aria-label={label}
+      aria-disabled={disabled || undefined}
+      aria-valuemin={0}
+      aria-valuemax={Math.round(total)}
+      aria-valuenow={Math.round(shown)}
+      aria-valuetext={`${spokenTime(shown)} / ${spokenTime(total)}`}
+      data-dragging={dragTime != null}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={(event) => finish(event, true)}
+      onPointerCancel={(event) => finish(event, false)}
+      onLostPointerCapture={(event) => finish(event, false)}
+      onPointerLeave={() => setHover(null)}
+      onKeyDown={onKeyDown}
+    >
+      <div className={styles.track} aria-hidden="true">
+        <div className={styles.buffered} />
+        <div className={styles.played} />
+      </div>
+      <div className={styles.thumb} aria-hidden="true" />
+      {preview && !disabled && (
+        <div className={styles.timePreview} aria-hidden="true">{formatTime(preview.time)}</div>
+      )}
+    </div>
+  );
+}
+
+export default memo(PlayerTimeline);

@@ -1,0 +1,699 @@
+/*
+ * Oynatıcı yüzeyi. Renk/boşluk/köşe değerleri Astryx token'larından gelir;
+ * video üstü karartmalar `color-mix` ile zemin renginden türetilir.
+ */
+
+/* ------------------------------------------------------------ yüzey */
+
+.surface {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--color-background-body);
+  color: var(--color-text-primary);
+  font-family: var(--font-family-body);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  outline: none;
+}
+
+.surface:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--color-accent);
+}
+
+.video {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  background: transparent;
+}
+
+/* Oynatma başlamadan önce backdrop; ilk kare çizilince yumuşakça kaybolur. */
+.artwork {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background-position: center;
+  background-size: cover;
+  opacity: 1;
+  transition: opacity var(--duration-medium) ease, visibility 0s linear 0s;
+  pointer-events: none;
+}
+
+.artwork::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg,
+    color-mix(in srgb, var(--color-background-body) 16%, transparent),
+    color-mix(in srgb, var(--color-background-body) 46%, transparent));
+}
+
+.artwork[data-hidden='true'] {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--duration-medium) ease, visibility 0s linear var(--duration-medium);
+}
+
+/* Jest katmanı kontrollerin altında; dikey kaydırma sayfaya kalır. */
+.gestures {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  touch-action: pan-y;
+  cursor: pointer;
+}
+
+.surface[data-fullscreen='true'] .gestures {
+  touch-action: none;
+}
+
+.surface[data-idle='true'],
+.surface[data-idle='true'] .gestures {
+  cursor: none;
+}
+
+/* ---------------------------------------------------------- altyazı */
+
+.subtitles {
+  position: absolute;
+  z-index: 4;
+  left: 4%;
+  right: 4%;
+  bottom: calc(var(--sub-position, 18%) + var(--sub-lift, 0px));
+  display: flex;
+  justify-content: center;
+  color: var(--sub-color, var(--color-text-primary));
+  font-size: clamp(0.9rem, calc(2.05vw * var(--sub-scale, 1)), calc(2.1rem * var(--sub-scale, 1)));
+  font-weight: var(--sub-weight, 800);
+  line-height: 1.34;
+  text-align: center;
+  text-shadow: 0 2px 4px var(--color-shadow), 0 0 12px var(--color-shadow);
+  pointer-events: none;
+  transition: bottom var(--duration-medium) ease;
+}
+
+.subtitles > span {
+  padding: 0.16em 0.42em 0.22em;
+  border-radius: 0.28em;
+  background: color-mix(in srgb, var(--color-background-body) var(--sub-bg, 62%), transparent);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  white-space: pre-line;
+}
+
+.surface[data-controls='true'] .subtitles {
+  --sub-lift: var(--spacing-12);
+}
+
+@media (max-width: 560px) {
+  .subtitles {
+    left: 3%;
+    right: 3%;
+    font-size: clamp(0.85rem, calc(4.25vw * var(--sub-scale, 1)), calc(1.5rem * var(--sub-scale, 1)));
+  }
+}
+
+/* -------------------------------------------------- kontrol katmanı */
+
+.chrome {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity var(--duration-fast) ease;
+}
+
+.chrome[data-visible='false'] {
+  opacity: 0;
+}
+
+.chrome[data-visible='false'] * {
+  pointer-events: none !important;
+}
+
+.chrome::before,
+.chrome::after {
+  display: none !important;
+}
+
+.top,
+.bottom {
+  position: relative;
+  pointer-events: auto;
+  min-width: 0;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding: var(--spacing-3) var(--spacing-4);
+}
+
+.bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0 var(--spacing-3) var(--spacing-2);
+}
+
+.surface[data-fullscreen='true'] .top {
+  padding-top: max(var(--spacing-3), env(safe-area-inset-top));
+  padding-left: max(var(--spacing-4), env(safe-area-inset-left));
+  padding-right: max(var(--spacing-4), env(safe-area-inset-right));
+}
+
+.surface[data-fullscreen='true'] .bottom {
+  padding-bottom: max(var(--spacing-3), env(safe-area-inset-bottom));
+  padding-left: max(var(--spacing-3), env(safe-area-inset-left));
+  padding-right: max(var(--spacing-3), env(safe-area-inset-right));
+}
+
+
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  min-width: 0;
+}
+
+.spacer {
+  flex: 1 1 auto;
+  min-width: var(--spacing-1);
+}
+
+.time {
+  flex: 0 0 auto;
+  padding: 0 var(--spacing-1);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.time strong {
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-semibold);
+}
+
+.live {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  padding: 0 var(--spacing-1);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-bold);
+}
+
+.live::before {
+  content: '';
+  width: var(--spacing-2);
+  height: var(--spacing-2);
+  border-radius: var(--radius-full);
+  background: var(--color-error);
+  box-shadow: 0 0 0 3px var(--color-error-muted);
+}
+
+/* Video üstündeki ikon düğmeleri: koyu cam, dokunmatikte 44 px hedef. */
+.control {
+  color: var(--color-text-primary);
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .control {
+    min-width: var(--spacing-11);
+    min-height: var(--spacing-11);
+  }
+}
+
+.rate {
+  min-width: var(--spacing-8);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Telefonda ses donanım tuşlarıyla; kaydırıcı yalnızca fareyle. */
+.volume {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+
+.volumeSlider {
+  width: calc(var(--spacing-12) * 2);
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .volumeSlider { display: none; }
+}
+
+@media (max-width: 520px) {
+  .hideCompact { display: none; }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .hideTouch { display: none; }
+}
+
+/* ---------------------------------------------------- ortadaki düğmeler */
+
+.center {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(var(--spacing-6), 10vw, var(--spacing-12));
+  pointer-events: none;
+}
+
+.center > * {
+  pointer-events: auto;
+}
+
+.center[data-visible='false'] {
+  opacity: 0;
+}
+
+.center[data-visible='false'] > * {
+  pointer-events: none;
+}
+
+.center {
+  transition: opacity var(--duration-fast) ease;
+}
+
+.bigButton {
+  display: grid;
+  place-items: center;
+  width: calc(var(--spacing-12) + var(--spacing-6));
+  height: calc(var(--spacing-12) + var(--spacing-6));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--color-background-body) 70%, transparent);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  transition: transform var(--duration-fast) ease, background var(--duration-fast) ease;
+}
+
+.bigButton:hover { background: color-mix(in srgb, var(--color-background-body) 35%, transparent); }
+.bigButton:active { transform: scale(0.94); }
+.bigButton:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
+
+.bigButton[data-primary='true'] {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  border-color: transparent;
+}
+
+.bigButton[data-primary='true']:hover { background: var(--color-accent); transform: scale(1.05); }
+
+.stepButton {
+  width: var(--spacing-12);
+  height: var(--spacing-12);
+  font-size: var(--font-size-3xs);
+}
+
+/* Sarma düğmeleri yalnızca dokunmatikte ortada; masaüstünde alt çubukta. */
+@media (hover: hover) and (pointer: fine) {
+  .stepButton { display: none; }
+}
+
+/* ------------------------------------------------------- ilerleme çubuğu */
+
+.timeline {
+  position: relative;
+  width: 100%;
+  height: var(--spacing-11);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  touch-action: none;
+  outline: none;
+  --progress: 0%;
+  --buffered: 0%;
+}
+
+.timeline[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.track {
+  position: relative;
+  width: 100%;
+  height: var(--spacing-1);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--color-text-primary) 22%, transparent);
+  overflow: hidden;
+  transition: height var(--duration-fast) ease;
+}
+
+.buffered,
+.played {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+}
+
+.buffered {
+  width: var(--buffered);
+  background: color-mix(in srgb, var(--color-text-primary) 42%, transparent);
+}
+
+.played {
+  width: var(--progress);
+  background: var(--color-accent);
+}
+
+.thumb {
+  position: absolute;
+  top: 50%;
+  left: var(--progress);
+  width: var(--spacing-3-5, 0.875rem);
+  height: var(--spacing-3-5, 0.875rem);
+  margin: calc(var(--spacing-3-5, 0.875rem) / -2) 0 0 calc(var(--spacing-3-5, 0.875rem) / -2);
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent) 22%, transparent), var(--shadow-med);
+  transform: scale(0);
+  transition: transform var(--duration-fast) ease;
+  pointer-events: none;
+}
+
+.timeline:hover .track,
+.timeline:focus-visible .track,
+.timeline[data-dragging='true'] .track {
+  height: var(--spacing-1-5);
+}
+
+.timeline:hover .thumb,
+.timeline:focus-visible .thumb,
+.timeline[data-dragging='true'] .thumb {
+  transform: scale(1);
+}
+
+.timeline:focus-visible .track {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 55%, transparent);
+}
+
+/* Dokunmatikte başparmak hep görünür ve daha büyük. */
+@media (hover: none) and (pointer: coarse) {
+  .thumb {
+    --spacing-3-5: 1.125rem;
+    transform: scale(1);
+  }
+  .timeline[data-dragging='true'] .thumb { transform: scale(1.25); }
+}
+
+.timePreview {
+  position: absolute;
+  bottom: calc(100% - var(--spacing-2));
+  left: var(--preview-left, 50%);
+  transform: translateX(-50%);
+  padding: var(--spacing-1) var(--spacing-2);
+  border: 1px solid var(--color-border-emphasized);
+  border-radius: var(--radius-inner);
+  background: var(--color-background-popover);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: var(--shadow-med);
+}
+
+/* ------------------------------------------------------- jest geri bildirimi */
+
+.ripple {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 5;
+  width: 38%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-1);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+  pointer-events: none;
+  background: color-mix(in srgb, var(--color-text-primary) 10%, transparent);
+  animation: ripple-in var(--duration-medium) ease-out both;
+}
+
+.ripple[data-side='left'] { left: 0; border-radius: 0 50% 50% 0 / 0 50% 50% 0; }
+.ripple[data-side='right'] { right: 0; border-radius: 50% 0 0 50% / 50% 0 0 50%; }
+
+.ripple svg { width: var(--spacing-7); height: var(--spacing-7); }
+
+@keyframes ripple-in {
+  from { opacity: 0; transform: scale(0.92); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.pill {
+  position: absolute;
+  top: var(--spacing-6);
+  left: 50%;
+  z-index: 7;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  padding: var(--spacing-1-5) var(--spacing-3);
+  border: 1px solid var(--color-border-emphasized);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--color-background-body) 72%, transparent);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.pill small {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* ------------------------------------------------------------ durumlar */
+
+.status {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-3);
+  padding: var(--spacing-6);
+  text-align: center;
+  pointer-events: none;
+}
+
+.status[data-opaque='true'] {
+  background: radial-gradient(circle, var(--color-background-surface), var(--color-background-body) 70%);
+  pointer-events: auto;
+}
+
+.status > * { pointer-events: auto; }
+
+.statusText {
+  max-width: 40ch;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+}
+
+.statusHint {
+  max-width: 44ch;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+}
+
+.statusIcon {
+  width: var(--spacing-8);
+  height: var(--spacing-8);
+  color: var(--color-text-secondary);
+}
+
+.statusActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--spacing-2);
+}
+
+/* --------------------------------------------------------- ekran paylaşımı */
+
+.badge {
+  position: absolute;
+  top: var(--spacing-3);
+  left: var(--spacing-3);
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  max-width: calc(100% - var(--spacing-6));
+  padding: var(--spacing-1-5) var(--spacing-3);
+  border: 1px solid var(--color-border-emphasized);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--color-background-body) 62%, transparent);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.badge::before {
+  content: '';
+  flex: 0 0 auto;
+  width: var(--spacing-2);
+  height: var(--spacing-2);
+  border-radius: var(--radius-full);
+  background: var(--color-error);
+  box-shadow: 0 0 0 3px var(--color-error-muted);
+}
+
+.cornerAction {
+  position: absolute;
+  right: var(--spacing-3);
+  bottom: var(--spacing-3);
+  z-index: 6;
+}
+
+.surface[data-fullscreen='true'] .cornerAction {
+  right: max(var(--spacing-3), env(safe-area-inset-right));
+  bottom: max(var(--spacing-3), env(safe-area-inset-bottom));
+}
+
+/* ---------------------------------------------------------- YouTube */
+
+.ytFrame {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+}
+
+.ytFrame > iframe,
+.ytFrame > div {
+  width: 100% !important;
+  height: 100% !important;
+  border: 0 !important;
+}
+
+/* Shorts dikey: 9:16 kutu, yüksekliğe sığar. */
+.ytFrame[data-shorts='true'] > iframe,
+.ytFrame[data-shorts='true'] > div {
+  width: auto !important;
+  height: 100% !important;
+  max-width: 100%;
+  aspect-ratio: 9 / 16;
+}
+
+/* --------------------------------------------------------- azaltılmış hareket */
+
+@media (prefers-reduced-motion: reduce) {
+  .artwork,
+  .artwork[data-hidden='true'],
+  .chrome,
+  .center,
+  .subtitles,
+  .track,
+  .thumb,
+  .bigButton {
+    transition: none;
+  }
+  .ripple { animation: none; }
+}
+
+/* Metinli küçük düğme (hız göstergesi gibi). */
+.textButton {
+  display: inline-grid;
+  place-items: center;
+  height: var(--size-element-lg);
+  padding: 0 var(--spacing-2);
+  border: 0;
+  border-radius: var(--radius-element);
+  background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.textButton:hover { background: var(--color-overlay-hover); }
+.textButton:active { background: var(--color-overlay-pressed); }
+.textButton:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+
+@media (hover: hover) and (pointer: fine) {
+  .hideFine { display: none; }
+}
+
+.bottom[data-player-controls] {
+  padding: 0;
+}
+
+/* Alt sayfa gövdesi. Astryx'in katmanlı dolgusu küresel sıfırlamayla ezilse de okunur kalsın. */
+.sheetBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  padding: var(--spacing-5) var(--spacing-2) calc(var(--spacing-3) + env(safe-area-inset-bottom));
+}
+
+.sheetBody li > button,
+.sheetBody li > a {
+  min-height: var(--spacing-11);
+  padding-inline: var(--spacing-3);
+}
+
+.sheetTitle {
+  padding: 0 var(--spacing-3) var(--spacing-1);
+}
+
+/* Bağlantı alanı: düğme küçülmesin, alan esnesin. */
+.urlRow {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+
+.urlField {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.urlButton {
+  flex: 0 0 auto;
+}

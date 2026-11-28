@@ -1,0 +1,237 @@
+/**
+ * Android TV / uzaktan kumanda desteği.
+ *
+ * - D-pad yön tuşları odağı ekrandaki en yakın odaklanabilir öğeye taşır
+ *   (WebView'de yerleşik uzamsal gezinme yok).
+ * - Geri tuşu: açık menü/diyalog/oynatıcıyı kapatır (Escape gibi davranır).
+ * - Kumandanın oynat/duraklat tuşları videoyu yönetir.
+ *
+ * Masaüstünde de çalışır ama yalnızca odak zaten bir kontroldeyken devreye
+ * girer; oynatıcının kendi ok tuşu kısayolları (sarma, ses) korunur.
+ */
+import {exit, onBackButtonPress} from '@tauri-apps/api/app';
+
+type Direction = 'left' | 'right' | 'up' | 'down';
+
+const KEY_DIRECTION: Record<string, Direction> = {
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+};
+
+const FOCUSABLE = [
+  'button:not([disabled])',
+  'a[href]',
+  'input:not([disabled]):not([type="hidden"])',
+  'textarea:not([disabled])',
+  '[contenteditable="true"]',
+  '[tabindex]:not([tabindex="-1"])',
+  '[role="menuitem"]',
+  '[role="menuitemradio"]',
+  '[role="option"]',
+  '[role="tab"]',
+  '[role="slider"]',
+].join(',');
+
+export const isAndroid = /android/i.test(navigator.userAgent);
+
+/** True once the remote has moved focus; until then the TV start screen may re-seat it. */
+export let remoteNavigated = false;
+
+/**
+ * The Android build is the TV app, so remote navigation is always on there
+ * (touch keeps working too). Desktop only navigates once a control has focus.
+ */
+export const isTv = isAndroid;
+
+/**
+ * Astryx cards (ClickableCard) focus a visually hidden 1×1 button; the card
+ * around it is what the user sees, so its box stands in for the button.
+ */
+function rectFor(el: Element): DOMRect {
+  const r = el.getBoundingClientRect();
+  if (r.width >= 2 && r.height >= 2) return r;
+  const card = el.closest('[data-pressable-container]');
+  return card ? card.getBoundingClientRect() : r;
+}
+
+function isVisible(el: Element): boolean {
+  const r = rectFor(el);
+  if (r.width < 2 || r.height < 2) return false;
+  const style = getComputedStyle(el);
+  return style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) > 0.05;
+}
+
+/** The top-most open layer: a modal dialog or popover menu, else the page. */
+function activeScope(): ParentNode {
+  const menus = [...document.querySelectorAll('[role="menu"], [role="listbox"]')].filter(isVisible);
+  if (menus.length) return menus[menus.length - 1];
+  const dialogs = [...document.querySelectorAll('dialog[open]')];
+  if (dialogs.length) return dialogs[dialogs.length - 1];
+  return document;
+}
+
+function candidates(scope: ParentNode): HTMLElement[] {
+  const all = [...scope.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+    el => isVisible(el) && !el.closest('[inert], [aria-hidden="true"]'),
+  );
+  // Scroll regions (e.g. a Carousel) are focusable too; land on their items instead.
+  return all.filter(el => !all.some(other => other !== el && el.contains(other)));
+}
+
+function center(r: DOMRect) {
+  return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+}
+
+/** Picks the nearest element in `dir`, preferring ones aligned with the current row/column. */
+function nearest(from: DOMRect, dir: Direction, list: HTMLElement[], self: Element | null): HTMLElement | null {
+  const a = center(from);
+  let best: HTMLElement | null = null;
+  let bestScore = Infinity;
+  for (const el of list) {
+    if (el === self || el.contains(self) || (self && self.contains(el))) continue;
+    const r = rectFor(el);
+    const b = center(r);
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const forward = dir === 'left' ? -dx : dir === 'right' ? dx : dir === 'up' ? -dy : dy;
+    if (forward <= 4) continue;
+    // Edge-to-edge gap: the next row/column wins over something far away
+    // that merely lines up (e.g. a top tab above a card row).
+    const gap = Math.max(
+      0,
+      dir === 'left'
+        ? from.left - r.right
+        : dir === 'right'
+          ? r.left - from.right
+          : dir === 'up'
+            ? from.top - r.bottom
+            : r.top - from.bottom,
+    );
+    const overlaps =
+      dir === 'left' || dir === 'right'
+        ? r.bottom > from.top && r.top < from.bottom
+        : r.right > from.left && r.left < from.right;
+    const across = overlaps ? 0 : dir === 'left' || dir === 'right' ? Math.abs(dy) : Math.abs(dx);
+    const score = gap * 2 + across * 0.5 + forward * 0.1;
+    if (score < bestScore) {
+      bestScore = score;
+      best = el;
+    }
+  }
+  return best;
+}
+
+function isTextEntry(el: Element | null): el is HTMLInputElement | HTMLTextAreaElement | HTMLElement {
+  if (!el) return false;
+  if (el instanceof HTMLTextAreaElement) return true;
+  if (el instanceof HTMLInputElement) return !['button', 'checkbox', 'radio', 'range', 'submit'].includes(el.type);
+  return (el as HTMLElement).isContentEditable;
+}
+
+/** Lets the caret move inside text fields; only leaves the field at its edges. */
+function caretAtEdge(el: Element, dir: Direction): boolean {
+  if (dir === 'up' || dir === 'down') return true;
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+    const pos = el.selectionStart ?? 0;
+    return dir === 'left' ? pos === 0 && el.selectionEnd === 0 : pos >= el.value.length;
+  }
+  return (el.textContent ?? '').length === 0;
+}
+
+function moveFocus(dir: Direction): boolean {
+  const current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const scope = activeScope();
+  const list = candidates(scope);
+  if (list.length === 0) return false;
+  const inScope = current && current !== document.body && (scope === document || (scope as Element).contains(current));
+  const target = inScope
+    ? nearest(rectFor(current), dir, list, current)
+    : list[0];
+  if (!target) return false;
+  // `focusVisible` keeps the focus ring on for remote navigation (Chromium/WebView).
+  target.focus({preventScroll: true, focusVisible: true} as FocusOptions);
+  const visual = target.closest('[data-pressable-container]') ?? target;
+  visual.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'smooth'});
+  return true;
+}
+
+/**
+ * Astryx's layer stack listens for Escape on the document and dismisses the
+ * top-most layer (menu, dialog, player), marking the event as handled.
+ */
+function closeTopLayer(): boolean {
+  const target = document.activeElement ?? document.body;
+  const esc = new KeyboardEvent('keydown', {key: 'Escape', code: 'Escape', bubbles: true, cancelable: true});
+  target.dispatchEvent(esc);
+  return esc.defaultPrevented;
+}
+
+function togglePlayback() {
+  const video = document.querySelector('video');
+  if (!video) return;
+  if (video.paused) void video.play().catch(() => undefined);
+  else video.pause();
+}
+
+export function installTvNavigation(): () => void {
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+
+    if (e.key === 'MediaPlayPause' || e.key === 'MediaPlay' || e.key === 'MediaPause') {
+      e.preventDefault();
+      togglePlayback();
+      return;
+    }
+
+    const dir = KEY_DIRECTION[e.key];
+    if (!dir) return;
+    const active = document.activeElement;
+    const playerOpen = document.querySelector('video') !== null;
+    const onControl = active instanceof HTMLElement && active !== document.body && active.matches(FOCUSABLE);
+
+    if (isTextEntry(active) && !caretAtEdge(active, dir)) return;
+    // Sliders (seek, volume) use left/right themselves.
+    if (active?.getAttribute('role') === 'slider' && (dir === 'left' || dir === 'right')) return;
+
+    if (playerOpen && !onControl) {
+      // In the player, left/right seek. Down (TV) brings up the control bar.
+      if (!isTv || dir !== 'down') return;
+    } else if (!isTv && !onControl) {
+      // On desktop, arrows only navigate once a control already has focus.
+      return;
+    }
+
+    const moved = moveFocus(dir);
+    if (moved) remoteNavigated = true;
+    // On TV, also swallow arrows that lead nowhere (top row, last card):
+    // otherwise the WebView's own D-pad navigation jumps somewhere unexpected.
+    if (moved || (isTv && !playerOpen)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  };
+
+  window.addEventListener('keydown', onKeyDown, true);
+
+  let unlistenBack: (() => void) | undefined;
+  if (isAndroid) {
+    void onBackButtonPress(() => {
+      if (!closeTopLayer()) {
+        // Nothing to close: leave the app like a native TV app would.
+        void exit(0).catch(() => undefined);
+      }
+    })
+      .then(listener => {
+        unlistenBack = () => void listener.unregister();
+      })
+      .catch(() => undefined);
+  }
+
+
+  return () => {
+    window.removeEventListener('keydown', onKeyDown, true);
+    unlistenBack?.();
+  };
+}

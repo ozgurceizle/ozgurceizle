@@ -1,0 +1,33 @@
+# Node / Tauri CLI
+node_modules/
+npm-debug.log*
+
+# Rust / Cargo build artifacts
+src-tauri/target/
+**/*.rs.bk
+*.pdb
+
+# Bundler outputs
+*.exe
+*.msi
+*.dmg
+*.app
+*.AppImage
+*.deb
+*.rpm
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.log
+release/
+
+# Build output & signing
+dist/
+*.jks
+*.keystore
+keystore.properties

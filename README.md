@@ -1,0 +1,96 @@
+# Özgürce İzle
+
+Açık kaynaklı, reklamsız film ve dizi istemcisi. Windows, macOS, Linux ve Android TV'de çalışır.
+Rust (Tauri v2) ile yazıldı, arayüzü React ve [Astryx](https://astryx.atmeta.com/) ile yapıldı.
+
+[![Release](https://github.com/zersjs/ozgurceizle/actions/workflows/release.yml/badge.svg)](https://github.com/zersjs/ozgurceizle/actions/workflows/release.yml)
+[![Lisans: MIT](https://img.shields.io/badge/lisans-MIT-lightgrey.svg)](LICENSE)
+
+## İndir
+
+Son sürüm [Releases](https://github.com/zersjs/ozgurceizle/releases/latest) sayfasında:
+
+| Platform | Dosya |
+| --- | --- |
+| Windows | `.msi` veya `.exe` kurulum |
+| macOS (Apple Silicon / Intel) | `.dmg` |
+| Linux | `.AppImage`, `.deb`, `.rpm` |
+| Android TV | `Ozgurceizle-AndroidTV-*.apk` |
+
+Android TV'ye kurmak için APK'yı bir USB belleğe ya da "Send files to TV" gibi bir uygulamayla
+televizyona atın ve bir dosya yöneticisiyle açın (bilinmeyen kaynaklara izin vermeniz gerekir).
+
+## Özellikler
+
+- **Tek arama, çok kaynak.** Arama ve keşfet listeleri birden çok sitede aynı anda çalışır; aynı
+  film tek kartta birleşir.
+- **Çalışan kaynak önce.** Her kaynak oynatılmadan önce denetlenir; bozuk olanlar elenir, açılmayan
+  bir kaynakta sıradakine kendiliğinden geçilir.
+- **Yerel akış vekili.** `127.0.0.1` üzerinde çalışan küçük bir sunucu, HLS listelerini, altyazıları
+  (Türkçe karakterler korunarak WebVTT'ye çevrilir) ve afişleri sitelerin istediği başlıklarla getirir.
+- **DNS engeline takılmaz.** Alan adları DNS-over-HTTPS (Cloudflare, ardından Google) ile çözülür.
+- **İçerik robotu.** "Bu akşam güldürecek bir şey" gibi isteklerden öneri listesi çıkarır.
+- **Televizyon arayüzü.** Android TV'de kumandayla gezilen, televizyon uygulaması düzeninde ayrı bir
+  arayüz açılır.
+
+## Geliştirme
+
+Gerekenler: Node.js 22, Rust (stable) ve [Tauri ön koşulları](https://tauri.app/start/prerequisites/).
+
+```sh
+npm ci
+npx tauri dev       # masaüstünde geliştirme
+npx tauri build     # kurulum dosyası üretir
+```
+
+Android TV için Android SDK, NDK ve Java 17 gerekir:
+
+```sh
+npx tauri android build --apk --target aarch64 armv7 x86_64
+```
+
+Windows'ta Geliştirici Modu kapalıysa `scripts/build-android.ps1` aynı işi sembolik bağlantı
+kullanmadan yapar.
+
+Kaynak oynatma testleri:
+
+```sh
+cd src-tauri
+cargo run --release --example massprobe -- 10 5 out.json            # sağlayıcı bazında
+cargo run --release --example massprobe -- 0 0 out.json user "Inception" "Breaking Bad"   # arama ile
+```
+
+### Proje yapısı
+
+```
+src-tauri/src/
+  aggregator.rs   arama, birleştirme, kaynak doğrulama
+  providers/      site başına kazıyıcılar (MediaProvider)
+  proxy.rs        yerel akış / altyazı / görsel vekili
+  dns.rs          DNS-over-HTTPS çözücü
+web/src/
+  App.tsx         masaüstü arayüzü
+  TvApp.tsx       Android TV arayüzü, tv.ts kumanda gezintisi
+  player/         HLS oynatıcı
+```
+
+## Sürüm çıkarmak
+
+`src-tauri/tauri.conf.json` ve `src-tauri/Cargo.toml` içindeki sürümü artırıp etiket gönderin:
+
+```sh
+git tag v1.0.1 && git push origin v1.0.1
+```
+
+GitHub Actions bütün platformları derler, dosyaları sürüme ekler ve `release` ortamına bir
+dağıtım (Deployments) kaydı düşer.
+
+## Sorumluluk reddi
+
+Özgürce İzle hiçbir içerik barındırmaz ve yayınlamaz; yalnızca herkese açık web sitelerindeki
+sayfaları cihazınızda okuyan bir istemcidir. İçeriklerin hakları sahiplerine aittir. Uygulamayı
+bulunduğunuz ülkenin yasalarına uygun biçimde kullanmak sizin sorumluluğunuzdadır.
+
+## Lisans
+
+[MIT](LICENSE)

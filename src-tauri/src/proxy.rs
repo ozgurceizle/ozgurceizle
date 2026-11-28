@@ -1,0 +1,727 @@
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::extract::{Query, Request, State};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::Router;
+use once_cell::sync::Lazy;
+use regex::{Captures, Regex};
+use reqwest::header::{ACCEPT, ORIGIN, RANGE, REFERER};
+use serde::Deserialize;
+use tokio::sync::RwLock;
+use url::Url;
+
+use futures::StreamExt;
+
+use crate::net;
+
+const IMG_CACHE_MAX_ENTRIES: usize = 160;
+const IMG_CACHE_MAX_ITEM_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Clone)]
+struct CachedImage {
+    content_type: String,
+    bytes: Vec<u8>,
+}
+
+#[derive(Default)]
+struct ImageCache {
+    map: HashMap<String, CachedImage>,
+    order: VecDeque<String>,
+}
+
+impl ImageCache {
+    fn get(&self, key: &str) -> Option<CachedImage> {
+        self.map.get(key).cloned()
+    }
+
+    fn insert(&mut self, key: String, item: CachedImage) {
+        if item.bytes.len() > IMG_CACHE_MAX_ITEM_BYTES {
+            return;
+        }
+        if !self.map.contains_key(&key) {
+            while self.map.len() >= IMG_CACHE_MAX_ENTRIES {
+                if let Some(oldest) = self.order.pop_front() {
+                    self.map.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
+            self.order.push_back(key.clone());
+        }
+        self.map.insert(key, item);
+    }
+}
+
+#[derive(Clone)]
+struct ProxyState {
+    port: u16,
+    active_referer: Arc<RwLock<String>>,
+    img_cache: Arc<RwLock<ImageCache>>,
+}
+
+#[derive(Clone)]
+pub struct StreamProxy {
+    port: u16,
+    active_referer: Arc<RwLock<String>>,
+}
+
+impl StreamProxy {
+    pub async fn start() -> Result<Self, std::io::Error> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let port = listener.local_addr()?.port();
+        let active_referer = Arc::new(RwLock::new(String::new()));
+
+        let state = ProxyState {
+            port,
+            active_referer: Arc::clone(&active_referer),
+            img_cache: Arc::new(RwLock::new(ImageCache::default())),
+        };
+
+        let app = Router::new()
+            .route(
+                "/proxy",
+                get(handle_stream_proxy)
+                    .head(handle_stream_proxy)
+                    .options(handle_options),
+            )
+            .route("/sub", get(handle_subtitle_proxy).options(handle_options))
+            .route("/img", get(handle_image_proxy).options(handle_options))
+            .layer(axum::middleware::from_fn(cors_middleware))
+            .with_state(state);
+
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        Ok(Self {
+            port,
+            active_referer,
+        })
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    pub async fn set_active_referer(&self, referer: &str) {
+        let mut guard = self.active_referer.write().await;
+        *guard = referer.to_string();
+    }
+
+    pub fn proxy_stream_url(&self, target_url: &str, referer: Option<&str>) -> String {
+        build_proxied_url(self.port, "proxy", target_url, referer)
+    }
+
+    pub fn proxy_subtitle_url(&self, subtitle_url: &str, referer: Option<&str>) -> String {
+        build_proxied_url(self.port, "sub", subtitle_url, referer)
+    }
+
+    pub fn proxy_image_url(&self, image_url: &str, referer: Option<&str>) -> String {
+        build_proxied_url(self.port, "img", image_url, referer)
+    }
+}
+
+fn build_proxied_url(port: u16, route: &str, target_url: &str, referer: Option<&str>) -> String {
+    let trimmed = target_url.trim();
+    if trimmed.is_empty() || port == 0 {
+        return String::new();
+    }
+    if trimmed.starts_with(&format!("http://127.0.0.1:{port}/")) {
+        return trimmed.to_string();
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+        return trimmed.to_string();
+    }
+    let encoded_u = urlencoding::encode(trimmed);
+    match referer.map(str::trim).filter(|r| !r.is_empty()) {
+        Some(r) => format!(
+            "http://127.0.0.1:{port}/{route}?u={encoded_u}&r={}",
+            urlencoding::encode(r)
+        ),
+        None => format!("http://127.0.0.1:{port}/{route}?u={encoded_u}"),
+    }
+}
+
+#[derive(Deserialize)]
+struct ProxyQuery {
+    u: Option<String>,
+    r: Option<String>,
+}
+
+async fn cors_middleware(req: Request, next: Next) -> Response {
+    if req.method() == Method::OPTIONS {
+        return apply_cors_headers(StatusCode::NO_CONTENT.into_response());
+    }
+    let resp = next.run(req).await;
+    apply_cors_headers(resp)
+}
+
+fn apply_cors_headers(mut resp: Response) -> Response {
+    let headers = resp.headers_mut();
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static("*"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static("GET, HEAD, OPTIONS"),
+    );
+    resp
+}
+
+async fn handle_options() -> StatusCode {
+    StatusCode::NO_CONTENT
+}
+
+fn parse_http_url(raw: Option<&str>) -> Option<Url> {
+    let s = raw?.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let u = Url::parse(s).ok()?;
+    if matches!(u.scheme(), "http" | "https") {
+        Some(u)
+    } else {
+        None
+    }
+}
+
+fn apply_referer_and_origin(
+    mut req: reqwest::RequestBuilder,
+    referer: &str,
+) -> reqwest::RequestBuilder {
+    if !referer.trim().is_empty() {
+        if let Ok(hv) = HeaderValue::from_str(referer) {
+            req = req.header(REFERER, hv);
+        }
+        if let Ok(ref_url) = Url::parse(referer) {
+            let origin = ref_url.origin().ascii_serialization();
+            if origin != "null" {
+                if let Ok(ohv) = HeaderValue::from_str(&origin) {
+                    req = req.header(ORIGIN, ohv);
+                }
+            }
+        }
+    }
+    req
+}
+
+async fn handle_stream_proxy(
+    State(state): State<ProxyState>,
+    method: Method,
+    req_headers: HeaderMap,
+    Query(query): Query<ProxyQuery>,
+) -> Response {
+    let Some(target_uri) = parse_http_url(query.u.as_deref()) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let target_str = target_uri.as_str().to_string();
+
+    let referer = match query.r.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(r) => r.to_string(),
+        None => state.active_referer.read().await.clone(),
+    };
+
+    let req_method = if method == Method::HEAD {
+        reqwest::Method::HEAD
+    } else {
+        reqwest::Method::GET
+    };
+
+    let mut req = net::client()
+        .request(req_method.clone(), target_uri.clone())
+        .header(ACCEPT, "*/*");
+    req = apply_referer_and_origin(req, &referer);
+
+    if let Some(range_val) = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+        if !range_val.is_empty() {
+            req = req.header(RANGE, range_val);
+        }
+    }
+
+    // One retry on a connection-level failure (reset, timeout): CDNs drop
+    // connections now and then, and a single failed playlist stalls playback.
+    let retry = req.try_clone();
+    let mut upstream = match req.send().await {
+        Ok(r) => r,
+        Err(_) => {
+            let Some(retry) = retry else {
+                return StatusCode::BAD_GATEWAY.into_response();
+            };
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            match retry.send().await {
+                Ok(r) => r,
+                Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
+            }
+        }
+    };
+    // Same for a 5xx from the edge: one more attempt before giving up.
+    if upstream.status().is_server_error() {
+        let mut again = net::client()
+            .request(req_method.clone(), target_uri.clone())
+            .header(ACCEPT, "*/*");
+        again = apply_referer_and_origin(again, &referer);
+        if let Some(range_val) = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+            again = again.header(RANGE, range_val);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        if let Ok(r) = again.send().await {
+            if !r.status().is_server_error() {
+                upstream = r;
+            }
+        }
+    }
+
+    let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let final_uri = upstream.url().clone();
+    let content_type = upstream
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_string();
+    let content_range = upstream
+        .headers()
+        .get(header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let accept_ranges = upstream
+        .headers()
+        .get(header::ACCEPT_RANGES)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let content_length = upstream.content_length();
+
+    let target_lower = target_str.to_ascii_lowercase();
+    let ct_lower = content_type.to_ascii_lowercase();
+    let is_m3u8_candidate = req_method == reqwest::Method::GET
+        && (target_lower.contains(".m3u8")
+            || ct_lower.contains("mpegurl")
+            || target_lower.contains("/mt/")
+            || target_lower.contains("/mi/"));
+
+    if is_m3u8_candidate {
+        let Ok(raw_bytes) = upstream.bytes().await else {
+            return StatusCode::BAD_GATEWAY.into_response();
+        };
+
+        if is_genuine_hls_playlist(&raw_bytes) {
+            return playlist_response(&raw_bytes, &final_uri, state.port, &referer, status);
+        }
+
+        let resolved_ct =
+            if raw_bytes.first() == Some(&0x47) || target_lower.contains(".ts") {
+                "video/mp2t".to_string()
+            } else {
+                content_type
+            };
+
+        let mut resp = Response::new(Body::from(raw_bytes));
+        *resp.status_mut() = status;
+        if let Ok(hv) = HeaderValue::from_str(&resolved_ct) {
+            resp.headers_mut().insert(header::CONTENT_TYPE, hv);
+        }
+        copy_range_headers(resp.headers_mut(), content_range.as_deref(), accept_ranges.as_deref());
+        return resp;
+    }
+
+    // Some hosts serve playlists from extension-less URLs as text/plain or
+    // octet-stream. Peek at the first chunk: a playlist must be rewritten, or
+    // its nested URLs would bypass the proxy (and fail CORS in the webview).
+    let body = if req_method == reqwest::Method::HEAD {
+        Body::empty()
+    } else {
+        let first = match upstream.chunk().await {
+            Ok(chunk) => chunk,
+            Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
+        };
+        if let Some(first_chunk) = first.as_ref().filter(|c| is_genuine_hls_playlist(c)) {
+            let mut raw = first_chunk.to_vec();
+            while let Ok(Some(chunk)) = upstream.chunk().await {
+                raw.extend_from_slice(&chunk);
+                if raw.len() > MAX_PLAYLIST_BYTES {
+                    return StatusCode::BAD_GATEWAY.into_response();
+                }
+            }
+            return playlist_response(&raw, &final_uri, state.port, &referer, status);
+        }
+        match first {
+            Some(first_chunk) => Body::from_stream(
+                futures::stream::once(async move { Ok::<_, reqwest::Error>(first_chunk) })
+                    .chain(upstream.bytes_stream()),
+            ),
+            None => Body::empty(),
+        }
+    };
+
+    let mut resp = Response::new(body);
+    *resp.status_mut() = status;
+    if let Ok(hv) = HeaderValue::from_str(&content_type) {
+        resp.headers_mut().insert(header::CONTENT_TYPE, hv);
+    }
+    if let Some(len) = content_length {
+        if let Ok(hv) = HeaderValue::from_str(&len.to_string()) {
+            resp.headers_mut().insert(header::CONTENT_LENGTH, hv);
+        }
+    }
+    copy_range_headers(
+        resp.headers_mut(),
+        content_range.as_deref(),
+        accept_ranges.as_deref(),
+    );
+    resp
+}
+
+fn copy_range_headers(
+    headers: &mut HeaderMap,
+    content_range: Option<&str>,
+    accept_ranges: Option<&str>,
+) {
+    if let Some(cr) = content_range {
+        if let Ok(hv) = HeaderValue::from_str(cr) {
+            headers.insert(header::CONTENT_RANGE, hv);
+        }
+    }
+    if let Some(ar) = accept_ranges {
+        if let Ok(hv) = HeaderValue::from_str(ar) {
+            headers.insert(header::ACCEPT_RANGES, hv);
+        }
+    }
+}
+
+async fn handle_subtitle_proxy(
+    State(state): State<ProxyState>,
+    Query(query): Query<ProxyQuery>,
+) -> Response {
+    let Some(target_uri) = parse_http_url(query.u.as_deref()) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+
+    let mut referer = query
+        .r
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_default();
+
+    if referer.is_empty() {
+        referer = state.active_referer.read().await.clone();
+    }
+    if referer.is_empty() {
+        let origin = target_uri.origin().ascii_serialization();
+        if origin != "null" {
+            referer = format!("{origin}/");
+        }
+    }
+
+    let mut req = net::client()
+        .get(target_uri)
+        .header(ACCEPT, "text/vtt, text/plain, */*");
+    req = apply_referer_and_origin(req, &referer);
+
+    let Ok(upstream) = req.send().await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if !upstream.status().is_success() {
+        let status =
+            StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::NOT_FOUND);
+        return status.into_response();
+    }
+
+    let Ok(raw_bytes) = upstream.bytes().await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    let decoded = decode_subtitle_bytes(&raw_bytes);
+    let vtt = ensure_webvtt(&decoded);
+
+    let mut resp = Response::new(Body::from(vtt.into_bytes()));
+    *resp.status_mut() = StatusCode::OK;
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/vtt; charset=utf-8"),
+    );
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=3600"),
+    );
+    resp
+}
+
+async fn handle_image_proxy(
+    State(state): State<ProxyState>,
+    Query(query): Query<ProxyQuery>,
+) -> Response {
+    let Some(target_uri) = parse_http_url(query.u.as_deref()) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    let referer = query
+        .r
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            let origin = target_uri.origin().ascii_serialization();
+            if origin != "null" {
+                format!("{origin}/")
+            } else {
+                String::new()
+            }
+        });
+
+    let cache_key = format!("{}\n{}", target_uri.as_str(), referer);
+    if let Some(hit) = state.img_cache.read().await.get(&cache_key) {
+        let mut resp = Response::new(Body::from(hit.bytes));
+        *resp.status_mut() = StatusCode::OK;
+        if let Ok(hv) = HeaderValue::from_str(&hit.content_type) {
+            resp.headers_mut().insert(header::CONTENT_TYPE, hv);
+        }
+        resp.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=86400"),
+        );
+        return resp;
+    }
+
+    let mut req = net::client().get(target_uri).header(
+        ACCEPT,
+        "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+    );
+    if !referer.is_empty() {
+        if let Ok(hv) = HeaderValue::from_str(&referer) {
+            req = req.header(REFERER, hv);
+        }
+    }
+
+    let Ok(upstream) = req.send().await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::NOT_FOUND);
+    let content_type = upstream
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("image/jpeg")
+        .to_string();
+
+    let Ok(bytes) = upstream.bytes().await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    if status.is_success() && !bytes.is_empty() {
+        state.img_cache.write().await.insert(
+            cache_key,
+            CachedImage {
+                content_type: content_type.clone(),
+                bytes: bytes.to_vec(),
+            },
+        );
+    }
+
+    let mut resp = Response::new(Body::from(bytes));
+    *resp.status_mut() = status;
+    if let Ok(hv) = HeaderValue::from_str(&content_type) {
+        resp.headers_mut().insert(header::CONTENT_TYPE, hv);
+    }
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=86400"),
+    );
+    resp
+}
+
+/// Largest playlist the proxy buffers for rewriting (a long film's VOD playlist is ~1 MB).
+const MAX_PLAYLIST_BYTES: usize = 8 * 1024 * 1024;
+
+fn playlist_response(raw_bytes: &[u8], final_uri: &Url, port: u16, referer: &str, status: StatusCode) -> Response {
+    let offset = if raw_bytes.starts_with(&[0xEF, 0xBB, 0xBF]) { 3 } else { 0 };
+    let text = String::from_utf8_lossy(&raw_bytes[offset..]);
+    let manifest = text.trim_start_matches(['\u{FEFF}', ' ', '\t', '\r', '\n']);
+    let ref_opt = Some(referer).filter(|r| !r.trim().is_empty());
+    let rewritten = rewrite_m3u8(manifest, final_uri, port, ref_opt);
+
+    let mut resp = Response::new(Body::from(rewritten.into_bytes()));
+    *resp.status_mut() = status;
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/vnd.apple.mpegurl; charset=utf-8"),
+    );
+    resp
+}
+
+pub fn is_genuine_hls_playlist(raw_bytes: &[u8]) -> bool {
+    if raw_bytes.is_empty() || raw_bytes[0] == 0x47 {
+        return false;
+    }
+    let mut offset = if raw_bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        3
+    } else {
+        0
+    };
+    while offset < raw_bytes.len() && matches!(raw_bytes[offset], b' ' | b'\t' | b'\r' | b'\n') {
+        offset += 1;
+    }
+    raw_bytes[offset..].starts_with(b"#EXTM3U")
+}
+
+pub fn rewrite_m3u8(manifest: &str, base_url: &Url, port: u16, referer: Option<&str>) -> String {
+    static RE_URI_ATTR: Lazy<Regex> = Lazy::new(|| Regex::new(r#"URI="([^"]+)""#).unwrap());
+
+    let r_param = match referer.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(r) => format!("&r={}", urlencoding::encode(r)),
+        None => String::new(),
+    };
+
+    let mut out = String::with_capacity(manifest.len() * 2);
+    for line in manifest.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            out.push('\n');
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            let rewritten = RE_URI_ATTR.replace_all(trimmed, |caps: &Captures| {
+                if let Ok(abs) = base_url.join(&caps[1]) {
+                    format!(
+                        "URI=\"http://127.0.0.1:{port}/proxy?u={}{}\"",
+                        urlencoding::encode(abs.as_str()),
+                        r_param
+                    )
+                } else {
+                    caps[0].to_string()
+                }
+            });
+            out.push_str(&rewritten);
+            out.push('\n');
+        } else if let Ok(abs) = base_url.join(trimmed) {
+            out.push_str(&format!(
+                "http://127.0.0.1:{port}/proxy?u={}{}\n",
+                urlencoding::encode(abs.as_str()),
+                r_param
+            ));
+        } else {
+            out.push_str(trimmed);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+pub fn decode_subtitle_bytes(bytes: &[u8]) -> String {
+    if bytes.is_empty() {
+        return String::new();
+    }
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return String::from_utf8_lossy(&bytes[3..]).into_owned();
+    }
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        let (cow, _) = encoding_rs::UTF_16LE.decode_without_bom_handling(&bytes[2..]);
+        return cow.into_owned();
+    }
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        let (cow, _) = encoding_rs::UTF_16BE.decode_without_bom_handling(&bytes[2..]);
+        return cow.into_owned();
+    }
+    if let Ok(utf8) = std::str::from_utf8(bytes) {
+        return utf8.to_string();
+    }
+    let (cow, _) = encoding_rs::WINDOWS_1254.decode_without_bom_handling(bytes);
+    cow.into_owned()
+}
+
+pub fn ensure_webvtt(raw: &str) -> String {
+    static RE_SRT_FULL: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"^(\d{1,2}:\d{2}:\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,2}:\d{2}:\d{2})[,.](\d{1,3})(.*)$").unwrap()
+    });
+    static RE_SRT_SHORT: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"^(\d{2}:\d{2})[,.](\d{1,3})\s*-->\s*(\d{2}:\d{2})[,.](\d{1,3})(.*)$").unwrap()
+    });
+
+    fn pad_hours(hms: &str) -> String {
+        if hms.find(':') == Some(1) {
+            format!("0{hms}")
+        } else {
+            hms.to_string()
+        }
+    }
+
+    fn pad_ms(ms: &str) -> String {
+        let mut s = ms.to_string();
+        while s.len() < 3 {
+            s.push('0');
+        }
+        s
+    }
+
+    let normalized = raw
+        .trim_start_matches('\u{FEFF}')
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    let trimmed = normalized.trim();
+    if trimmed.is_empty() {
+        return "WEBVTT\n\n".to_string();
+    }
+
+    let lines: Vec<&str> = trimmed.lines().collect();
+    let already_vtt = lines
+        .first()
+        .map(|l| l.trim_start().to_ascii_uppercase().starts_with("WEBVTT"))
+        .unwrap_or(false);
+
+    let mut out = String::with_capacity(trimmed.len() + 32);
+    if !already_vtt {
+        out.push_str("WEBVTT\n\n");
+    }
+
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim();
+        if !already_vtt
+            && t.chars().all(|c| c.is_ascii_digit())
+            && !t.is_empty()
+            && i + 1 < lines.len()
+        {
+            let next_t = lines[i + 1].trim();
+            if RE_SRT_FULL.is_match(next_t) || RE_SRT_SHORT.is_match(next_t) {
+                continue;
+            }
+        }
+
+        if let Some(m) = RE_SRT_FULL.captures(t) {
+            let t1 = pad_hours(&m[1]);
+            let ms1 = pad_ms(&m[2]);
+            let t2 = pad_hours(&m[3]);
+            let ms2 = pad_ms(&m[4]);
+            let rest = &m[5];
+            out.push_str(&format!("{t1}.{ms1} --> {t2}.{ms2}{rest}\n"));
+            continue;
+        }
+        if let Some(m) = RE_SRT_SHORT.captures(t) {
+            let t1 = &m[1];
+            let ms1 = pad_ms(&m[2]);
+            let t2 = &m[3];
+            let ms2 = pad_ms(&m[4]);
+            let rest = &m[5];
+            out.push_str(&format!("00:{t1}.{ms1} --> 00:{t2}.{ms2}{rest}\n"));
+            continue;
+        }
+
+        out.push_str(line);
+        out.push('\n');
+    }
+
+    out
+}
