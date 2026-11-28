@@ -16,10 +16,12 @@ import type {ContentInfo, Episode, Media, PlayerHandle} from './player/player.ty
 import type {SettingsSection} from './player/PlayerSettings.tsx';
 
 import type {EpisodeItem, MediaItem, StreamResult, StreamVariant} from './api';
-import {playableSources} from './api';
+import {episodeTitle, playableSources} from './api';
+import {getResumeTime, markWatched, saveWatchProgress} from './watchHistory';
 
 interface PlayerProps {
   title: string;
+  mediaUrl?: string;
   stream: StreamResult;
   /** Series context: enables the episode menu and previous/next buttons. */
   series: MediaItem | null;
@@ -62,10 +64,12 @@ function subtitlesFor(variant: StreamVariant, stream: StreamResult) {
  * Astryx dialog. Adds source/dub switching and automatic fallback
  * (HLS ↔ file, then the next source) on top of the original player.
  */
-export function Player({title, stream, series, episode, initialIndex = 0, loadingEpisodeUrl, onEpisodeSelect, onClose}: PlayerProps) {
+export function Player({title, mediaUrl, stream, series, episode, initialIndex = 0, loadingEpisodeUrl, onEpisodeSelect, onClose}: PlayerProps) {
   const showToast = useToast();
   const sources = useMemo(() => playableSources(stream), [stream]);
   const playerRef = useRef<PlayerHandle | null>(null);
+  const progressKey = mediaUrl ?? episode?.url ?? title;
+  const lastSavedRef = useRef(0);
 
   const firstIndex = Math.min(Math.max(initialIndex, 0), Math.max(sources.length - 1, 0));
   const [variantIndex, setVariantIndex] = useState(firstIndex);
@@ -73,7 +77,7 @@ export function Player({title, stream, series, episode, initialIndex = 0, loadin
     sources[firstIndex] && !looksLikeHls(sources[firstIndex]) ? 'file' : 'hls',
   );
   const [triedModes, setTriedModes] = useState<LoadMode[]>([]);
-  const [resumeAt, setResumeAt] = useState(0);
+  const [resumeAt, setResumeAt] = useState(() => getResumeTime(progressKey));
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const variant = sources[Math.min(variantIndex, Math.max(sources.length - 1, 0))];
@@ -201,6 +205,37 @@ export function Player({title, stream, series, episode, initialIndex = 0, loadin
     [series, onEpisodeSelect],
   );
 
+  const handleTimeUpdate = useCallback(
+    (time: number, duration: number) => {
+      const now = Date.now();
+      if (now - lastSavedRef.current < 4000) return;
+      lastSavedRef.current = now;
+      saveWatchProgress(progressKey, time, duration);
+    },
+    [progressKey],
+  );
+
+  const handleStateChange = useCallback(
+    (playing: boolean, time: number) => {
+      if (!playing) {
+        lastSavedRef.current = Date.now();
+        saveWatchProgress(progressKey, time, playerRef.current?.getDuration() ?? 0);
+      }
+    },
+    [progressKey],
+  );
+
+  const handleEnded = useCallback(() => {
+    markWatched(progressKey, playerRef.current?.getDuration() ?? 0);
+    if (!series || !episode) return;
+    const sorted = [...series.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode);
+    const idx = sorted.findIndex(e => e.url === episode.url);
+    const next = idx >= 0 ? sorted[idx + 1] : undefined;
+    if (!next) return;
+    showToast({body: `Sonraki bölüme geçiliyor: ${episodeTitle(next)}`, uniqueID: 'player-next-episode'});
+    onEpisodeSelect(next);
+  }, [progressKey, series, episode, showToast, onEpisodeSelect]);
+
   if (!media || !variant) return null;
 
   const stage = (
@@ -215,6 +250,9 @@ export function Player({title, stream, series, episode, initialIndex = 0, loadin
         loadingEpisode={loadingEpisodeUrl ?? undefined}
         fullscreenActive={isFullscreen}
         onFullscreenToggle={() => void toggleFullscreen()}
+        onTimeUpdate={handleTimeUpdate}
+        onStateChange={handleStateChange}
+        onEnded={handleEnded}
         extraSections={sourceSections}
         onPlaybackError={onPlaybackError}
         startAt={resumeAt}
