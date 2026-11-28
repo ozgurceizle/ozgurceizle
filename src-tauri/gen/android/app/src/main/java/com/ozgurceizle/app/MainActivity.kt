@@ -1,20 +1,29 @@
 package com.ozgurceizle.app
 
+import android.app.DownloadManager
 import android.app.UiModeManager
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import androidx.core.content.FileProvider
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import java.io.File
 
 /**
  * One APK for TVs, phones and tablets. On a TV the app is landscape and
@@ -52,6 +61,78 @@ class MainActivity : TauriActivity() {
     super.onWebViewCreate(webView)
     val marker = if (isTv) " OzgurceizleTV" else " OzgurceizleMobile"
     webView.settings.userAgentString = webView.settings.userAgentString + marker
+    webView.addJavascriptInterface(UpdateBridge(), "OzgurceizleAndroid")
+  }
+
+  /**
+   * Self-update for the Android build: the page finds the newest release,
+   * this downloads its APK (only from this project's GitHub releases) and
+   * hands it to the system installer.
+   */
+  inner class UpdateBridge {
+    private val downloads by lazy { getSystemService(DOWNLOAD_SERVICE) as DownloadManager }
+    private val dir: File? get() = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+
+    @JavascriptInterface
+    fun abi(): String = Build.SUPPORTED_ABIS.firstOrNull() ?: ""
+
+    @JavascriptInterface
+    fun canInstall(): Boolean =
+      Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
+
+    @JavascriptInterface
+    fun openInstallSettings() {
+      runOnUiThread {
+        runCatching {
+          startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+        }
+      }
+    }
+
+    /** Starts the download; returns its id, or -1 when the URL is not ours. */
+    @JavascriptInterface
+    fun download(url: String, name: String): Long {
+      if (!url.startsWith(RELEASE_PREFIX) || name.contains('/') || !name.endsWith(".apk")) return -1
+      File(dir ?: return -1, name).delete()
+      val request = DownloadManager.Request(Uri.parse(url))
+        .setTitle("Özgürce İzle güncellemesi")
+        .setMimeType("application/vnd.android.package-archive")
+        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
+        .setDestinationInExternalFilesDir(this@MainActivity, Environment.DIRECTORY_DOWNLOADS, name)
+      return downloads.enqueue(request)
+    }
+
+    /** 0–99 while downloading, 100 when done, -1 on failure. */
+    @JavascriptInterface
+    fun progress(id: Long): Int {
+      downloads.query(DownloadManager.Query().setFilterById(id))?.use { c ->
+        if (!c.moveToFirst()) return -1
+        val status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+        if (status == DownloadManager.STATUS_SUCCESSFUL) return 100
+        if (status == DownloadManager.STATUS_FAILED) return -1
+        val done = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+        val total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+        return if (total > 0) ((done * 99) / total).toInt() else 0
+      }
+      return -1
+    }
+
+    @JavascriptInterface
+    fun install(name: String): Boolean {
+      if (name.contains('/')) return false
+      val file = File(dir ?: return false, name)
+      if (!file.exists()) return false
+      val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", file)
+      val intent = Intent(Intent.ACTION_VIEW)
+        .setDataAndType(uri, "application/vnd.android.package-archive")
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+      runOnUiThread { runCatching { startActivity(intent) } }
+      return true
+    }
+  }
+
+  companion object {
+    private const val RELEASE_PREFIX = "https://github.com/zersjs/ozgurceizle/releases/download/"
   }
 
   override fun onConfigurationChanged(newConfig: Configuration) {

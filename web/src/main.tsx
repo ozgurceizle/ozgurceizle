@@ -7,6 +7,7 @@ import {Theme} from '@astryxdesign/core/theme';
 import {themes, defaultThemeSlug} from './astryx-themes';
 import {App} from './App';
 import {TvApp} from './TvApp';
+import {UpdateNotice} from './UpdateNotice';
 import {installTvNavigation, isTv} from './tv';
 
 installTvNavigation();
@@ -21,6 +22,7 @@ if (root) {
     <StrictMode>
       <Theme theme={themes[defaultThemeSlug]} mode="dark">
         {useTvLayout ? <TvApp /> : <App />}
+        <UpdateNotice />
       </Theme>
     </StrictMode>,
   );

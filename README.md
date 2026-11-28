@@ -30,6 +30,8 @@ televizyona atın ve bir dosya yöneticisiyle açın (bilinmeyen kaynaklara izin
   film tek kartta birleşir.
 - **İzlemeden önce kaynak seç.** Her içerik için çalışan kaynaklar dublaj/altyazı, kalite ve site
   bilgisiyle listelenir; tek tıkla önerilen kaynak ya da istediğin kaynak açılır.
+- **Kendini günceller.** GitHub'a yeni sürüm gelince uygulama haber verir ve güncellemeyi arka planda
+  indirir. Masaüstünde tek tıkla yeniden başlar, Android'de sistem kurulum ekranı açılır.
 - **Takılmadan oynatma.** Yerel vekil sıradaki video parçalarını önceden indirir; oynatıcı geniş bir
   tampon tutar, bağlantı kopmalarında kendiliğinden yeniden dener.
 - **Çalışan kaynak önce.** Her kaynak oynatılmadan önce denetlenir; bozuk olanlar elenir, açılmayan
@@ -92,6 +94,9 @@ git tag v1.0.1 && git push origin v1.0.1
 
 GitHub Actions bütün platformları derler, dosyaları sürüme ekler ve `release` ortamına bir
 dağıtım (Deployments) kaydı düşer.
+
+Güncellemeler imzalıdır: masaüstü uygulaması yalnızca `TAURI_SIGNING_PRIVATE_KEY` gizli anahtarıyla
+imzalanmış paketleri kurar, Android APK'ları da aynı sürüm anahtarıyla imzalanır.
 
 ## Sorumluluk reddi
 

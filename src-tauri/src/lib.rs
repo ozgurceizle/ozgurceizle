@@ -104,12 +104,74 @@ async fn extract_episode_stream(
     }
 }
 
+/// Where releases are published; the update check reads the newest one.
+const RELEASES_API: &str = "https://api.github.com/repos/zersjs/ozgurceizle/releases/latest";
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReleaseAsset {
+    name: String,
+    url: String,
+    size: u64,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LatestRelease {
+    version: String,
+    notes: String,
+    page_url: String,
+    assets: Vec<ReleaseAsset>,
+}
+
+/// The newest published GitHub release. Android uses it to find the APK to
+/// install; desktop updates go through the signed Tauri updater instead.
+#[tauri::command]
+async fn latest_release() -> Result<LatestRelease, String> {
+    let resp = net::client()
+        .get(RELEASES_API)
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", "Ozgurceizle-Updater")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("GitHub {}", resp.status()));
+    }
+    let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let text = |key: &str| json[key].as_str().unwrap_or_default().to_string();
+    let assets = json["assets"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .map(|a| ReleaseAsset {
+                    name: a["name"].as_str().unwrap_or_default().to_string(),
+                    url: a["browser_download_url"].as_str().unwrap_or_default().to_string(),
+                    size: a["size"].as_u64().unwrap_or_default(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(LatestRelease {
+        version: text("tag_name").trim_start_matches('v').to_string(),
+        notes: text("body"),
+        page_url: text("html_url"),
+        assets,
+    })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let proxy = tauri::async_runtime::block_on(StreamProxy::start())
         .expect("yerel akış proxy'si başlatılamadı");
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init());
+
+    builder
         .manage(AppState {
             aggregator: Arc::new(Aggregator::new()),
             proxy,
@@ -120,7 +182,8 @@ pub fn run() {
             search_media,
             get_media_details,
             extract_movie_stream,
-            extract_episode_stream
+            extract_episode_stream,
+            latest_release
         ])
         .run(tauri::generate_context!())
         .expect("Özgürce İzle başlatılırken hata oluştu");
