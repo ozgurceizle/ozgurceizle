@@ -21,6 +21,7 @@ import {api, episodeTitle, errorText} from './api';
 import type {EpisodeItem, MediaItem} from './api';
 import {continueEpisode, episodeKey, remainingLabel, useHistoryEntry} from './history';
 import {AddToListButton} from './ListMenu';
+import {markSeen} from './follow';
 
 interface SeriesDialogProps {
   item: MediaItem;
@@ -79,6 +80,11 @@ export function SeriesDialog({
     [item.episodes],
   );
   const seasons = useMemo(() => [...new Set(episodes.map(e => e.season))], [episodes]);
+
+  // Opening the series page clears its "Yeni bölüm" mark.
+  useEffect(() => {
+    if (episodes.length > 0) markSeen(item, episodes);
+  }, [item, episodes]);
 
   // Watch history: where to continue, matched against this provider's episode list.
   const history = useHistoryEntry(item);

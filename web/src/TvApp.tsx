@@ -34,7 +34,7 @@ import {
 import type {MediaItem} from './api';
 import {providerSummary} from './api';
 import {MediaCard} from './MediaGrid';
-import {buildRails, useContinueRail} from './Discover';
+import {buildRails, useContinueRail, useNewEpisodesRail} from './Discover';
 import {ContentRobot} from './ContentRobot';
 import {SeriesDialog} from './SeriesDialog';
 import {Player} from './Player';
@@ -220,8 +220,12 @@ export function TvApp() {
   );
 
   const continueRail = useContinueRail(catalog);
+  const newEpisodesRail = useNewEpisodesRail(catalog);
   const catalogRails = useMemo(() => buildRails(catalog), [catalog]);
-  const rails = useMemo(() => (continueRail ? [continueRail, ...catalogRails] : catalogRails), [continueRail, catalogRails]);
+  const rails = useMemo(
+    () => [...(newEpisodesRail ? [newEpisodesRail] : []), ...(continueRail ? [continueRail] : []), ...catalogRails],
+    [newEpisodesRail, continueRail, catalogRails],
+  );
 
   // Like a TV launcher, start on the first poster. The Android WebView focuses
   // its first element (the "Ana sayfa" tab) by itself when the view gains

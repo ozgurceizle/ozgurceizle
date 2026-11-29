@@ -5,6 +5,7 @@ import {api, errorText, episodeTitle, liveStream, playableSources} from './api';
 import type {EpisodeItem, LiveChannel, MediaItem, ProviderInfo, StreamResult} from './api';
 import {isWatched, resumePosition} from './history';
 import {playNatively} from './nativePlayer';
+import {checkFollowedSeries} from './follow';
 
 export interface PlayerState {
   title: string;
@@ -110,6 +111,32 @@ export function useOzgurceizle() {
     api.providers().then(setProviders, () => setProviders([]));
     void loadPopular(false);
   }, [loadPopular]);
+
+  // Series tracking: once the catalog is in, check followed series for new
+  // episodes in the background, then again every hour (each series at most every 6 h).
+  const catalogReady = catalog.length > 0;
+  const toldNewCount = useRef(0);
+  useEffect(() => {
+    if (!catalogReady) return undefined;
+    const run = () =>
+      void checkFollowedSeries().then(count => {
+        // Only speak up when there is something the user has not been told about yet.
+        const isNews = count > toldNewCount.current;
+        toldNewCount.current = count;
+        if (isNews) {
+          showToast({
+            body: count === 1 ? 'Takip ettiğin bir diziye yeni bölüm geldi' : `Takip ettiğin ${count} diziye yeni bölüm geldi`,
+            uniqueID: 'new-episodes',
+          });
+        }
+      });
+    const first = window.setTimeout(run, 8000);
+    const hourly = window.setInterval(run, 60 * 60 * 1000);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(hourly);
+    };
+  }, [catalogReady, showToast]);
 
   const startPlayer = useCallback(
     (title: string, stream: StreamResult | null, ctx: {mediaUrl: string; series: MediaItem | null; episode: EpisodeItem | null}) => {

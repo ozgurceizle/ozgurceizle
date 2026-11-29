@@ -18,6 +18,7 @@ import type {MediaItem} from './api';
 import {providerSummary} from './api';
 import {continueEpisode, progressRatio, useHistoryEntry} from './history';
 import {dragItemProps} from './dnd';
+import {newEpisodeCount, useFollowState} from './follow';
 import type {HistoryEntry, Progress} from './history';
 
 const GRID_COLUMNS = {minWidth: 168, max: 10} as const;
@@ -97,6 +98,7 @@ export const MediaCard = memo(function MediaCard({
 }) {
   const meta = caption ?? [item.year, item.mediaType === 'series' ? 'Dizi' : 'Film'].filter(Boolean).join(' • ');
   const watch = watchState(useHistoryEntry(item));
+  const newEpisodes = newEpisodeCount(useFollowState(item.mediaType === 'series' ? item : null));
 
   return (
     <ClickableCard
@@ -150,6 +152,10 @@ export const MediaCard = memo(function MediaCard({
                 Kaynaklar hazırlanıyor…
               </Text>
             </HStack>
+          ) : newEpisodes > 0 ? (
+            <Text type="supporting" color="accent" weight="semibold" maxLines={1}>
+              {newEpisodes === 1 ? 'Yeni bölüm' : `${newEpisodes} yeni bölüm`}
+            </Text>
           ) : watch.isWatched ? (
             <HStack gap={1} vAlign="center">
               <Icon icon={CheckCircle} size="xsm" color="success" />
