@@ -13,6 +13,7 @@ import {Token} from '@astryxdesign/core/Token';
 import {Button} from '@astryxdesign/core/Button';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {DropdownMenu} from '@astryxdesign/core/DropdownMenu';
+import {useToast} from '@astryxdesign/core/Toast';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
 import {
   ArrowsClockwise,
@@ -40,7 +41,9 @@ import {ListNameDialog} from './ListMenu';
 import {LiveTv} from './LiveTv';
 import {PanicSettings} from './PanicSettings';
 import {initPanicShortcut, usePanicShortcut} from './panic';
-import {WATCH_LATER_ID, createList, deleteList, listItems, renameList, useLists} from './lists';
+import {useDraggedItem, useDropTarget} from './dnd';
+import type {UserList} from './lists';
+import {WATCH_LATER_ID, addToList, createList, deleteList, listItems, renameList, useLists} from './lists';
 
 type BrowseSection = 'discover' | 'all' | 'movie' | 'series' | 'live';
 /** A browse section, or one of the user's lists (`list:<id>`). */
@@ -59,6 +62,51 @@ const ROBOT_PANEL_WIDTH = 400;
 /** Below this width (TV WebViews are ~960 CSS px) the robot moves into the page. */
 const WIDE_QUERY = '(min-width: 1180px)';
 
+/** A list in the sidebar; while a card is being dragged it is also a drop target. */
+function ListNavItem({list, isSelected, onSelect}: {list: UserList; isSelected: boolean; onSelect: () => void}) {
+  const showToast = useToast();
+  const dragged = useDraggedItem();
+  const {isOver, props} = useDropTarget(item => {
+    addToList(list.id, item);
+    showToast({body: `${item.title} → “${list.name}”`, uniqueID: 'list-toggle'});
+  });
+  return (
+    <SideNavItem
+      label={list.name}
+      icon={list.id === WATCH_LATER_ID ? BookmarkSimple : ListBullets}
+      endContent={
+        dragged ? (
+          <Text type="supporting" color="accent">
+            {isOver ? 'Bırak' : 'Buraya'}
+          </Text>
+        ) : list.entries.length > 0 ? (
+          <Text type="supporting" color="secondary" hasTabularNumbers>
+            {list.entries.length}
+          </Text>
+        ) : undefined
+      }
+      isSelected={isSelected || isOver}
+      onClick={onSelect}
+      {...props}
+    />
+  );
+}
+
+/** "Yeni liste": click to name one, or drop a card on it to make a list holding that card. */
+function NewListNavItem({onCreate}: {onCreate: (withItem: MediaItem | null) => void}) {
+  const dragged = useDraggedItem();
+  const {isOver, props} = useDropTarget(item => onCreate(item));
+  return (
+    <SideNavItem
+      label={dragged ? 'Yeni listeye bırak' : 'Yeni liste'}
+      icon={Plus}
+      isSelected={isOver}
+      onClick={() => onCreate(null)}
+      {...props}
+    />
+  );
+}
+
 export function App() {
   const isWide = useMediaQuery(WIDE_QUERY, true);
   const zs = useOzgurceizle();
@@ -75,7 +123,9 @@ export function App() {
   const panic = usePanicShortcut();
   const [isPanicOpen, setIsPanicOpen] = useState(false);
   useEffect(() => initPanicShortcut(), []);
-  const [naming, setNaming] = useState<null | {mode: 'new'} | {mode: 'rename'; id: string; name: string}>(null);
+  const [naming, setNaming] = useState<
+    null | {mode: 'new'; withItem: MediaItem | null} | {mode: 'rename'; id: string; name: string}
+  >(null);
   const activeList = section.startsWith('list:') ? lists.find(l => `list:${l.id}` === section) ?? null : null;
   // A deleted list falls back to Discover.
   useEffect(() => {
@@ -169,22 +219,14 @@ export function App() {
           </SideNavSection>
           <SideNavSection title="Listelerim">
             {lists.map(list => (
-              <SideNavItem
+              <ListNavItem
                 key={list.id}
-                label={list.name}
-                icon={list.id === WATCH_LATER_ID ? BookmarkSimple : ListBullets}
-                endContent={
-                  list.entries.length > 0 ? (
-                    <Text type="supporting" color="secondary" hasTabularNumbers>
-                      {list.entries.length}
-                    </Text>
-                  ) : undefined
-                }
+                list={list}
                 isSelected={section === `list:${list.id}`}
-                onClick={() => goTo(`list:${list.id}`)}
+                onSelect={() => goTo(`list:${list.id}`)}
               />
             ))}
-            <SideNavItem label="Yeni liste" icon={Plus} onClick={() => setNaming({mode: 'new'})} />
+            <NewListNavItem onCreate={withItem => setNaming({mode: 'new', withItem})} />
           </SideNavSection>
           {panic.isAvailable && (
             <SideNavSection title="Ayarlar">
@@ -342,8 +384,13 @@ export function App() {
           initialName={naming.mode === 'rename' ? naming.name : ''}
           confirmLabel={naming.mode === 'new' ? 'Oluştur' : 'Kaydet'}
           onConfirm={name => {
-            if (naming.mode === 'rename') renameList(naming.id, name);
-            else goTo(`list:${createList(name)}`);
+            if (naming.mode === 'rename') {
+              renameList(naming.id, name);
+              return;
+            }
+            const id = createList(name);
+            if (naming.withItem) addToList(id, naming.withItem);
+            else goTo(`list:${id}`);
           }}
           onClose={() => setNaming(null)}
         />
