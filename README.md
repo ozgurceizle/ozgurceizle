@@ -87,14 +87,22 @@ web/src/
 
 ## Sürüm çıkarmak
 
-`src-tauri/tauri.conf.json` ve `src-tauri/Cargo.toml` içindeki sürümü artırıp etiket gönderin:
+PR'ların merge edilmesi tek başına sürüm çıkarmaz; sürüm ne zaman istenirse o zaman çıkar.
+
+**Tek tıkla (önerilen):** GitHub'da **Actions → Yeni sürüm çıkar → Run workflow**. `patch`
+(1.4.0 → 1.4.1), `minor` (→ 1.5.0) ya da `major` (→ 2.0.0) seçin veya tam numarayı yazın. İş akışı
+sürümü bütün dosyalarda yükseltir (`package.json`, `package-lock.json`, `tauri.conf.json`,
+`Cargo.toml`, `Cargo.lock`), `main`'e commit eder, `v*` etiketini oluşturur ve sürüm derlemesini başlatır.
+
+**Elle:** aynı dosyalardaki sürümü artırıp etiket gönderin:
 
 ```sh
-git tag v1.0.1 && git push origin v1.0.1
+git tag v1.4.1 && git push origin v1.4.1
 ```
 
 GitHub Actions bütün platformları derler, dosyaları sürüme ekler ve `release` ortamına bir
-dağıtım (Deployments) kaydı düşer.
+dağıtım (Deployments) kaydı düşer. Sürüm numarası artmazsa uygulamalardaki otomatik güncelleme
+yeni sürümü görmez.
 
 Güncellemeler imzalıdır: masaüstü uygulaması yalnızca `TAURI_SIGNING_PRIVATE_KEY` gizli anahtarıyla
 imzalanmış paketleri kurar, Android APK'ları da aynı sürüm anahtarıyla imzalanır.

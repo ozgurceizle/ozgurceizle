@@ -1,0 +1,106 @@
+name: Yeni sürüm çıkar
+
+# Actions → "Yeni sürüm çıkar" → Run workflow. Sürüm numarasını bütün
+# dosyalarda yükseltir (package.json, package-lock.json, tauri.conf.json,
+# Cargo.toml, Cargo.lock), main'e commit eder, `v*` etiketini oluşturur ve
+# Release iş akışını başlatır. PR'ları merge ettikten sonra tek tıkla sürüm.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Sürüm artışı (patch: 1.4.0 → 1.4.1 · minor: 1.4.0 → 1.5.0 · major: 1.4.0 → 2.0.0)'
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      version:
+        description: 'Ya da tam sürüm numarası (ör. 1.6.0). Doluysa yukarıdaki seçim yok sayılır.'
+        type: string
+        required: false
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: bump-release
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Yeni sürüm numarasını hesapla
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+          EXPLICIT: ${{ inputs.version }}
+        run: |
+          current=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          if [ -n "$EXPLICIT" ]; then
+            next="${EXPLICIT#v}"
+          else
+            next=$(CURRENT="$current" node -e '
+              const [ma, mi, pa] = process.env.CURRENT.split(".").map(Number);
+              const b = process.env.BUMP;
+              console.log(b === "major" ? `${ma + 1}.0.0` : b === "minor" ? `${ma}.${mi + 1}.0` : `${ma}.${mi}.${pa + 1}`);
+            ')
+          fi
+          if ! echo "$next" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Geçersiz sürüm numarası: $next (örnek: 1.4.1)"; exit 1
+          fi
+          if [ "$(printf '%s\n%s\n' "$current" "$next" | sort -V | tail -1)" != "$next" ] || [ "$current" = "$next" ]; then
+            echo "::error::Yeni sürüm ($next) mevcut sürümden ($current) büyük olmalı; yoksa uygulamalar güncellemeyi görmez."; exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v$next" >/dev/null 2>&1; then
+            echo "::error::v$next etiketi zaten var."; exit 1
+          fi
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          echo "next=$next" >> "$GITHUB_OUTPUT"
+          echo "### $current → $next" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Dosyalardaki sürümü yükselt
+        env:
+          NEXT: ${{ steps.version.outputs.next }}
+        run: |
+          npm version "$NEXT" --no-git-tag-version --allow-same-version
+          node -e '
+            const fs = require("fs");
+            const p = "src-tauri/tauri.conf.json";
+            const conf = JSON.parse(fs.readFileSync(p, "utf8"));
+            conf.version = process.env.NEXT;
+            fs.writeFileSync(p, JSON.stringify(conf, null, 2) + "\n");
+          '
+          # Cargo.toml: [package] bölümündeki ilk version satırı.
+          sed -i "0,/^version = \".*\"/s//version = \"$NEXT\"/" src-tauri/Cargo.toml
+          # Cargo.lock: yalnızca uygulamanın kendi paket kaydı (CI --locked ile denetler).
+          awk -v v="$NEXT" '
+            /^name = "ozgurceizle"$/ { print; getline; print "version = \"" v "\""; next }
+            { print }
+          ' src-tauri/Cargo.lock > Cargo.lock.tmp && mv Cargo.lock.tmp src-tauri/Cargo.lock
+          git diff --stat
+
+      - name: Commit, etiket ve sürüm derlemesi
+        env:
+          NEXT: ${{ steps.version.outputs.next }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+          git commit -m "Sürüm $NEXT"
+          git push origin HEAD:main
+          git tag -a "v$NEXT" -m "Özgürce İzle $NEXT"
+          git push origin "v$NEXT"
+          # GITHUB_TOKEN ile gönderilen etiket diğer iş akışlarını tetiklemez
+          # (GitHub kuralı); Release iş akışı bu yüzden doğrudan başlatılır.
+          gh workflow run release.yml --ref "v$NEXT"
+          echo "Sürüm derlemesi başlatıldı: v$NEXT — Actions → Release" >> "$GITHUB_STEP_SUMMARY"
