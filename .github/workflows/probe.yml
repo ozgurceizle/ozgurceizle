@@ -1,0 +1,81 @@
+name: Haftalık kaynak testi
+
+# Her pazartesi bütün kaynakları dener (massprobe): içerik listesi geliyor mu,
+# birkaç film/bölüm gerçekten oynuyor mu. Bozuk kaynak varsa "kaynak-testi"
+# etiketli bir Issue açar (zaten açıksa yorum ekler); hepsi düzelince Issue'yu
+# kapatır. Elle çalıştırmak için: Actions → Haftalık kaynak testi → Run workflow.
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: probe
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: probe
+
+      - name: Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev
+
+      # Kaynak başına 2 film ve 1 dizi bölümü; sonuç probe.json'a yazılır.
+      - name: Kaynakları dene
+        working-directory: src-tauri
+        run: cargo run --example massprobe -- 2 1 "$GITHUB_WORKSPACE/probe.json"
+
+      - name: Rapor
+        id: report
+        run: |
+          broken=$(node .github/scripts/probe-report.mjs probe.json report.md)
+          echo "broken=$broken" >> "$GITHUB_OUTPUT"
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe
+          path: |
+            probe.json
+            report.md
+
+      - name: Issue aç / güncelle / kapat
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BROKEN: ${{ steps.report.outputs.broken }}
+        run: |
+          label="kaynak-testi"
+          gh label create "$label" --color D93F0B --description "Haftalık kaynak testinin açtığı kayıtlar" 2>/dev/null || true
+          open=$(gh issue list --label "$label" --state open --json number --jq '.[0].number // empty')
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          printf '\n[İş akışı çıktısı](%s)\n' "$run_url" >> report.md
+          if [ "$BROKEN" -gt 0 ]; then
+            title="Kaynak testi: $BROKEN kaynak çalışmıyor"
+            if [ -n "$open" ]; then
+              gh issue edit "$open" --title "$title"
+              gh issue comment "$open" --body-file report.md
+            else
+              gh issue create --title "$title" --label "$label" --body-file report.md
+            fi
+          elif [ -n "$open" ]; then
+            gh issue comment "$open" --body-file report.md
+            gh issue close "$open" --reason completed
+          fi
