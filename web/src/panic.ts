@@ -28,6 +28,10 @@ export function usePanicPause(playerRef: RefObject<PlayerHandle | null>) {
       if (event.payload) {
         wasPlaying = player.isPlaying?.() ?? true;
         player.pause();
+        // The mini window (picture-in-picture) is its own window: hiding the
+        // app does not hide it, so close it too. It cannot be reopened
+        // without a click, so on return playback continues in the app.
+        if (document.pictureInPictureElement) void document.exitPictureInPicture().catch(() => {});
       } else if (wasPlaying) {
         player.play();
       }

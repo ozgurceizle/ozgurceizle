@@ -426,8 +426,9 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       showNativeTrack(active);
       callbacksRef.current.onNativeFullscreenChange?.(active);
     };
-    const enterPip = () => setPipActive(true);
-    const leavePip = () => setPipActive(false);
+    /* Özgürce İzle: kendi altyazı katmanımız küçük pencereye taşınmaz; orada yerel izi göster. */
+    const enterPip = () => { setPipActive(true); showNativeTrack(true); };
+    const leavePip = () => { setPipActive(false); showNativeTrack(false); };
 
     const listeners: Array<[string, () => void]> = [
       ['timeupdate', onTime], ['seeked', onSeeked], ['play', onPlay], ['pause', onPause], ['playing', onPlaying],
@@ -618,8 +619,9 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   /* Altyazı: <track> modlarını ayarla ve VTT'yi kendi katmanımız için ayrıştır. */
   useEffect(() => {
     const element = videoRef.current;
+    const inPip = Boolean(element && document.pictureInPictureElement === element);
     Array.from(element?.textTracks || []).forEach((track, index) => {
-      track.mode = index === selectedSubtitle ? 'hidden' : 'disabled';
+      track.mode = index === selectedSubtitle ? (inPip ? 'showing' : 'hidden') : 'disabled';
     });
     const trackInfo = selectedSubtitle >= 0 ? media.tracks?.[selectedSubtitle] : undefined;
     if (!trackInfo?.file) { setCues([]); return undefined; }
