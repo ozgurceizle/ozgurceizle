@@ -22,6 +22,7 @@ import {
   Shuffle,
   Compass,
   EyeSlash,
+  FilmReel,
   FilmSlate,
   ListBullets,
   Plus,
@@ -40,6 +41,9 @@ import {SourcePicker} from './SourcePicker';
 import {ListNameDialog} from './ListMenu';
 import {LiveTv} from './LiveTv';
 import {PanicSettings} from './PanicSettings';
+import {QualitySettings} from './QualitySettings';
+import {qualityLabel, useMaxVideoHeight} from './quality';
+import {hasNativePlayer} from './nativePlayer';
 import {initPanicShortcut, usePanicShortcut} from './panic';
 import {useDraggedItem, useDropTarget} from './dnd';
 import type {UserList} from './lists';
@@ -122,6 +126,10 @@ export function App() {
   const lists = useLists();
   const panic = usePanicShortcut();
   const [isPanicOpen, setIsPanicOpen] = useState(false);
+  const [isQualityOpen, setIsQualityOpen] = useState(false);
+  const maxHeight = useMaxVideoHeight();
+  // The quality cap applies to Android's native player.
+  const hasQualitySetting = hasNativePlayer();
   useEffect(() => initPanicShortcut(), []);
   const [naming, setNaming] = useState<
     null | {mode: 'new'; withItem: MediaItem | null} | {mode: 'rename'; id: string; name: string}
@@ -228,18 +236,32 @@ export function App() {
             ))}
             <NewListNavItem onCreate={withItem => setNaming({mode: 'new', withItem})} />
           </SideNavSection>
-          {panic.isAvailable && (
+          {(panic.isAvailable || hasQualitySetting) && (
             <SideNavSection title="Ayarlar">
-              <SideNavItem
-                label="Panik tuşu"
-                icon={EyeSlash}
-                endContent={
-                  <Text type="supporting" color="secondary">
-                    {panic.shortcut ?? 'Kapalı'}
-                  </Text>
-                }
-                onClick={() => setIsPanicOpen(true)}
-              />
+              {hasQualitySetting && (
+                <SideNavItem
+                  label="Video kalitesi"
+                  icon={FilmReel}
+                  endContent={
+                    <Text type="supporting" color="secondary">
+                      {qualityLabel(maxHeight)}
+                    </Text>
+                  }
+                  onClick={() => setIsQualityOpen(true)}
+                />
+              )}
+              {panic.isAvailable && (
+                <SideNavItem
+                  label="Panik tuşu"
+                  icon={EyeSlash}
+                  endContent={
+                    <Text type="supporting" color="secondary">
+                      {panic.shortcut ?? 'Kapalı'}
+                    </Text>
+                  }
+                  onClick={() => setIsPanicOpen(true)}
+                />
+              )}
             </SideNavSection>
           )}
         </SideNav>
@@ -377,6 +399,7 @@ export function App() {
       />
 
       {isPanicOpen && <PanicSettings onClose={() => setIsPanicOpen(false)} />}
+      {isQualityOpen && <QualitySettings onClose={() => setIsQualityOpen(false)} />}
 
       {naming && (
         <ListNameDialog
