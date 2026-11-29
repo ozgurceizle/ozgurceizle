@@ -18,6 +18,7 @@ import {useToast} from '@astryxdesign/core/Toast';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
 import {
   ArrowsClockwise,
+  ArrowsLeftRight,
   BookmarkSimple,
   ChartBar,
   Broadcast,
@@ -46,6 +47,7 @@ import {LiveTv} from './LiveTv';
 import {PanicSettings} from './PanicSettings';
 import {QualitySettings} from './QualitySettings';
 import {StatsDialog} from './StatsDialog';
+import {TransferDialog} from './TransferDialog';
 import {qualityLabel, useMaxVideoHeight} from './quality';
 import {hasNativePlayer} from './nativePlayer';
 import {initPanicShortcut, usePanicShortcut} from './panic';
@@ -163,6 +165,7 @@ export function App() {
   const [isPanicOpen, setIsPanicOpen] = useState(false);
   const [isQualityOpen, setIsQualityOpen] = useState(false);
   const [isStatsOpen, setIsStatsOpen] = useState(false);
+  const [isTransferOpen, setIsTransferOpen] = useState(false);
   const maxHeight = useMaxVideoHeight();
   // The quality cap applies to Android's native player.
   const hasQualitySetting = hasNativePlayer();
@@ -274,6 +277,7 @@ export function App() {
           </SideNavSection>
           <SideNavSection title="Ayarlar">
             <SideNavItem label="İzleme istatistikleri" icon={ChartBar} onClick={() => setIsStatsOpen(true)} />
+            <SideNavItem label="Cihazlar arası taşı" icon={ArrowsLeftRight} onClick={() => setIsTransferOpen(true)} />
             {hasQualitySetting && (
               <SideNavItem
                 label="Video kalitesi"
@@ -474,6 +478,7 @@ export function App() {
       {isPanicOpen && <PanicSettings onClose={() => setIsPanicOpen(false)} />}
       {isQualityOpen && <QualitySettings onClose={() => setIsQualityOpen(false)} />}
       {isStatsOpen && <StatsDialog onClose={() => setIsStatsOpen(false)} />}
+      {isTransferOpen && <TransferDialog onClose={() => setIsTransferOpen(false)} />}
 
       {naming && (
         <ListNameDialog

@@ -1,6 +1,7 @@
 pub mod aggregator;
 pub mod dns;
 pub mod live;
+pub mod transfer;
 pub mod models;
 pub mod net;
 pub mod providers;
@@ -124,6 +125,27 @@ async fn live_channels(
             c
         })
         .collect())
+}
+
+/// Device-to-device transfer on the local network (see transfer.rs).
+#[tauri::command]
+async fn transfer_receive_start() -> Result<transfer::ReceiveInfo, String> {
+    transfer::receive_start().await
+}
+
+#[tauri::command]
+async fn transfer_receive_poll() -> Option<String> {
+    transfer::receive_poll().await
+}
+
+#[tauri::command]
+async fn transfer_receive_stop() {
+    transfer::receive_stop().await
+}
+
+#[tauri::command]
+async fn transfer_send(code: String, payload: String) -> Result<(), String> {
+    transfer::send(&code, payload).await
 }
 
 /// Where releases are published; the update check reads the newest one.
@@ -331,7 +353,11 @@ pub fn run() {
             latest_release,
             panic_shortcut,
             set_panic_shortcut,
-            live_channels
+            live_channels,
+            transfer_receive_start,
+            transfer_receive_poll,
+            transfer_receive_stop,
+            transfer_send
         ])
         .run(tauri::generate_context!())
         .expect("Özgürce İzle başlatılırken hata oluştu");

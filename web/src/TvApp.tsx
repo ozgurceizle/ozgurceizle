@@ -18,6 +18,7 @@ import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
 import {
+  ArrowsLeftRight,
   BookmarkSimple,
   Broadcast,
   FilmSlate,
@@ -43,6 +44,7 @@ import {useOzgurceizle} from './useOzgurceizle';
 import {remoteNavigated} from './tv';
 import {listItems, useLists} from './lists';
 import {LiveTvRows} from './LiveTv';
+import {TransferDialog} from './TransferDialog';
 
 type View = 'home' | 'movie' | 'series' | 'live' | 'lists' | 'search' | 'robot';
 
@@ -213,6 +215,7 @@ export function TvApp() {
   const [view, setView] = useState<View>('home');
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState<MediaItem | null>(null);
+  const [isTransferOpen, setIsTransferOpen] = useState(false);
   const lists = useLists();
   const filledLists = useMemo(
     () => lists.filter(l => l.entries.length > 0).map(l => ({list: l, items: listItems(l, catalog)})),
@@ -407,6 +410,13 @@ export function TvApp() {
                   isDisabled={catalog.length === 0}
                   onClick={() => void zs.playRandom()}
                 />
+                <Button
+                  label="Taşı"
+                  variant="ghost"
+                  size="lg"
+                  icon={<Icon icon={ArrowsLeftRight} />}
+                  onClick={() => setIsTransferOpen(true)}
+                />
                 <Text type="large" color="secondary" hasTabularNumbers>
                   {clock}
                 </Text>
@@ -424,6 +434,8 @@ export function TvApp() {
           </LayoutContent>
         }
       />
+
+      {isTransferOpen && <TransferDialog onClose={() => setIsTransferOpen(false)} />}
 
       {zs.series && (
         <SeriesDialog

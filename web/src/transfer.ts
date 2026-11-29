@@ -1,0 +1,110 @@
+/**
+ * Cihazlar arası taşıma: listeler, izleme geçmişi, takip edilen diziler ve
+ * favori kanallar tek bir pakette gider. Alan cihazda mevcut verilerin
+ * üstüne yazılmaz, birleştirilir: geçmişte daha yeni olan kalır, listelerde
+ * aynı adlı liste birleşir, favoriler toplanır. Ardından sayfa yenilenir.
+ */
+import {invoke} from '@tauri-apps/api/core';
+
+const KEYS = {
+  history: 'ozgurceizle.history.v1',
+  lists: 'ozgurceizle.lists.v1',
+  follow: 'ozgurceizle.follow.v1',
+  favorites: 'ozgurceizle.liveFavorites',
+} as const;
+
+const FORMAT = 'ozgurceizle-transfer';
+
+interface Packet {
+  format: typeof FORMAT;
+  version: 1;
+  createdAt: number;
+  data: Partial<Record<keyof typeof KEYS, unknown>>;
+}
+
+function read(key: string): unknown {
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildPacket(): string {
+  const data: Packet['data'] = {};
+  for (const [name, key] of Object.entries(KEYS) as [keyof typeof KEYS, string][]) {
+    const value = read(key);
+    if (value !== null) data[name] = value;
+  }
+  const packet: Packet = {format: FORMAT, version: 1, createdAt: Date.now(), data};
+  return JSON.stringify(packet);
+}
+
+type Rec = Record<string, {updatedAt?: number; checkedAt?: number}>;
+
+function mergeByTime(mine: unknown, theirs: unknown, field: 'updatedAt' | 'checkedAt'): Rec {
+  const a = (mine && typeof mine === 'object' ? mine : {}) as Rec;
+  const b = (theirs && typeof theirs === 'object' ? theirs : {}) as Rec;
+  const out: Rec = {...a};
+  for (const [k, v] of Object.entries(b)) {
+    if (!out[k] || (v?.[field] ?? 0) > (out[k]?.[field] ?? 0)) out[k] = v;
+  }
+  return out;
+}
+
+interface ListLike {
+  id: string;
+  name: string;
+  createdAt: number;
+  entries: {key: string; addedAt: number}[];
+}
+
+const sameName = (a: string, b: string) => a.trim().toLocaleLowerCase('tr-TR') === b.trim().toLocaleLowerCase('tr-TR');
+
+function mergeLists(mine: unknown, theirs: unknown): ListLike[] {
+  const a = Array.isArray(mine) ? (mine as ListLike[]) : [];
+  const b = Array.isArray(theirs) ? (theirs as ListLike[]) : [];
+  const out = a.map(l => ({...l, entries: [...l.entries]}));
+  for (const list of b) {
+    // Same list (same id, e.g. "Sonra izle", or same name): add the missing titles.
+    const target = out.find(l => l.id === list.id || sameName(l.name, list.name));
+    if (!target) {
+      out.push(list);
+      continue;
+    }
+    for (const entry of list.entries) {
+      if (!target.entries.some(e => e.key === entry.key)) target.entries.push(entry);
+    }
+    target.entries.sort((x, y) => y.addedAt - x.addedAt);
+  }
+  return out;
+}
+
+/** Merges a received packet into this device and returns what came in. Throws on a foreign packet. */
+export function applyPacket(raw: string): {titles: number; lists: number} {
+  const packet = JSON.parse(raw) as Packet;
+  if (packet?.format !== FORMAT || !packet.data) throw new Error('Bu bir Özgürce İzle aktarımı değil');
+  const {data} = packet;
+  const history = mergeByTime(read(KEYS.history), data.history, 'updatedAt');
+  const lists = mergeLists(read(KEYS.lists), data.lists);
+  const follow = mergeByTime(read(KEYS.follow), data.follow, 'checkedAt');
+  const mineFav = (read(KEYS.favorites) as string[] | null) ?? [];
+  const theirFav = Array.isArray(data.favorites) ? (data.favorites as string[]) : [];
+  const favorites = [...new Set([...mineFav, ...theirFav])];
+  window.localStorage.setItem(KEYS.history, JSON.stringify(history));
+  window.localStorage.setItem(KEYS.lists, JSON.stringify(lists));
+  window.localStorage.setItem(KEYS.follow, JSON.stringify(follow));
+  window.localStorage.setItem(KEYS.favorites, JSON.stringify(favorites));
+  return {
+    titles: Object.keys((data.history as object | undefined) ?? {}).length,
+    lists: Array.isArray(data.lists) ? data.lists.length : 0,
+  };
+}
+
+export const transferApi = {
+  receiveStart: () => invoke<{code: string; address: string}>('transfer_receive_start'),
+  receivePoll: () => invoke<string | null>('transfer_receive_poll'),
+  receiveStop: () => invoke<void>('transfer_receive_stop'),
+  send: (code: string) => invoke<void>('transfer_send', {code, payload: buildPacket()}),
+};
