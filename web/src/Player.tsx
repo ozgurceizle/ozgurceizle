@@ -9,7 +9,7 @@ import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
 import {useToast} from '@astryxdesign/core/Toast';
 import {Button} from '@astryxdesign/core/Button';
-import {ArrowLeft, Shuffle, Stack as StackIcon} from '@phosphor-icons/react';
+import {ArrowLeft, Moon, Shuffle, Stack as StackIcon} from '@phosphor-icons/react';
 
 import HlsPlayer from './player/HlsPlayer.tsx';
 import PlayerStage from './player/PlayerStage.tsx';
@@ -20,6 +20,7 @@ import type {EpisodeItem, MediaItem, StreamResult} from './api';
 import {episodeTitle, looksLikeHls, playableSources, subtitlesFor} from './api';
 import {recordProgress, resumePosition} from './history';
 import {usePanicPause, usePanicShortcut} from './panic';
+import {SLEEP_MINUTES, getSleepTimer, setSleepTimer, sleepLabel, useSleepTimer} from './sleep';
 import {formatTime} from './player/playerUtils';
 
 interface PlayerProps {
@@ -186,9 +187,44 @@ export function Player({
     [series],
   );
 
+  // Sleep timer: checked every few seconds; the header shows what is left.
+  const sleep = useSleepTimer();
+  const [, setClock] = useState(0);
+  useEffect(() => {
+    if (sleep.mode !== 'time') return undefined;
+    const t = window.setInterval(() => {
+      setClock(c => c + 1);
+      if (Date.now() < sleep.until) return;
+      playerRef.current?.pause();
+      setSleepTimer({mode: 'off'});
+      showToast({body: 'Uyku zamanlayıcısı: oynatma durduruldu', uniqueID: 'player-sleep'});
+    }, 5000);
+    return () => window.clearInterval(t);
+  }, [sleep, showToast]);
+
+  const sleepSection = useMemo<SettingsSection>(
+    () => ({
+      id: 'sleep',
+      label: 'Uyku zamanlayıcısı',
+      icon: <Icon icon={Moon} />,
+      value: sleep.mode === 'time' ? String(sleep.minutes) : sleep.mode,
+      options: [
+        {value: 'off', label: 'Kapalı'},
+        ...SLEEP_MINUTES.map(m => ({value: String(m), label: `${m} dakika sonra durdur`})),
+        {value: 'end', label: series && episode ? 'Bu bölüm bitince durdur' : 'Film bitince durdur'},
+      ],
+      onChange: (value: string) => {
+        if (value === 'off') setSleepTimer({mode: 'off'});
+        else if (value === 'end') setSleepTimer({mode: 'end'});
+        else setSleepTimer({mode: 'time', minutes: Number(value), until: Date.now() + Number(value) * 60_000});
+      },
+    }),
+    [sleep, series, episode],
+  );
+
   const sourceSections = useMemo<SettingsSection[]>(
-    () =>
-      sources.length > 1
+    () => [
+      ...(sources.length > 1
         ? [
             {
               id: 'source',
@@ -203,8 +239,10 @@ export function Player({
               onChange: (value: string) => activateVariant(Number(value), true),
             },
           ]
-        : [],
-    [sources, variantIndex, activateVariant],
+        : []),
+      sleepSection,
+    ],
+    [sources, variantIndex, activateVariant, sleepSection],
   );
 
   const toggleFullscreen = useCallback(async () => {
@@ -254,6 +292,11 @@ export function Player({
     if (historyItem && duration > 0) {
       lastPosition.current = {...lastPosition.current, time: duration, duration, savedAt: Date.now()};
       recordProgress(historyItem, episode, duration, duration);
+    }
+    if (getSleepTimer().mode === 'end') {
+      setSleepTimer({mode: 'off'});
+      showToast({body: 'Uyku zamanlayıcısı: bittiği için durduruldu', uniqueID: 'player-sleep'});
+      return;
     }
     if (!series || !episode) return;
     const sorted = [...series.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode);
@@ -309,6 +352,7 @@ export function Player({
                         variant.label,
                         mode === 'hls' ? 'HLS' : 'MP4',
                         sources.length > 1 ? `${sources.length} kaynak` : null,
+                        sleepLabel(sleep),
                         panicShortcut ? `Gizlemek için ${panicShortcut}` : null,
                       ]
                         .filter(Boolean)
