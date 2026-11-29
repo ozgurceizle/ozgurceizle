@@ -24,8 +24,12 @@ jobs:
     outputs:
       release_id: ${{ steps.release.outputs.release_id }}
       tag: ${{ steps.release.outputs.tag }}
+      notes: ${{ steps.release.outputs.notes }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          # Full history and tags: the notes list what changed since the previous tag.
+          fetch-depth: 0
       - name: Create release
         id: release
         env:
@@ -33,17 +37,28 @@ jobs:
         run: |
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           tag="v${version}"
+          # What changed since the previous tag; shown on the release page and in
+          # the apps' update window (latest.json "notes").
+          node .github/scripts/release-notes.mjs "$tag" > notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
           id=$(gh release view "$tag" --json databaseId --jq .databaseId 2>/dev/null || true)
           if [ -z "$id" ]; then
             id=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases" \
               -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -F draft=true \
               -f name="Özgürce İzle ${tag}" \
-              -f body="Özgürce İzle ${tag} — Windows, macOS, Linux ve Android TV sürümleri." \
+              -F body=@notes.md \
               --jq .id)
+          else
+            gh release edit "$tag" --notes-file notes.md
           fi
           test -n "$id"
           echo "release_id=$id" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          {
+            echo "notes<<NOTES_EOF"
+            cat notes.md
+            echo "NOTES_EOF"
+          } >> "$GITHUB_OUTPUT"
 
   desktop:
     needs: create-release
@@ -109,6 +124,8 @@ jobs:
           # latest.json in the release is what installed apps poll for updates.
           includeUpdaterJson: true
           releaseId: ${{ needs.create-release.outputs.release_id }}
+          # Becomes "notes" in latest.json, which the desktop update window shows.
+          releaseBody: ${{ needs.create-release.outputs.notes }}
           args: ${{ matrix.args }}
 
   android:
