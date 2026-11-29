@@ -40,6 +40,8 @@ class PlayerActivity : Activity() {
   private var index = 0
   private var retriedSame = false
   private var title = ""
+  /** Highest video height to pick (720 = up to 720p); 0 = no limit. Set from the app's quality setting. */
+  private var maxHeight = 0
 
   private data class Subtitle(val url: String, val label: String, val language: String, val isDefault: Boolean)
   private data class Source(val label: String, val url: String, val isHls: Boolean, val subtitles: List<Subtitle>)
@@ -56,6 +58,7 @@ class PlayerActivity : Activity() {
       return
     }
     title = payload.optString("title")
+    maxHeight = payload.optInt("maxHeight", 0).coerceAtLeast(0)
     sources = parseSources(payload.optJSONArray("sources"))
     index = payload.optInt("startIndex", 0).coerceIn(0, (sources.size - 1).coerceAtLeast(0))
     if (sources.isEmpty()) {
@@ -108,10 +111,13 @@ class PlayerActivity : Activity() {
       .setSeekBackIncrementMs(10_000)
       .setSeekForwardIncrementMs(10_000)
       .build()
-    exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+    // A height cap keeps weak phone connections on a lighter stream. When a
+    // stream offers nothing under the cap, ExoPlayer still plays the lowest one.
+    val params = exo.trackSelectionParameters.buildUpon()
       .setPreferredAudioLanguages("tr")
       .setPreferredTextLanguages("tr")
-      .build()
+    if (maxHeight > 0) params.setMaxVideoSize(Int.MAX_VALUE, maxHeight)
+    exo.trackSelectionParameters = params.build()
     exo.addListener(object : Player.Listener {
       override fun onPlayerError(error: PlaybackException) = recover(error)
     })

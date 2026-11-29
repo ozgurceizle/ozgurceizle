@@ -1,5 +1,6 @@
 import {looksLikeHls, playableSources, subtitlesFor} from './api';
 import type {StreamResult} from './api';
+import {maxVideoHeight} from './quality';
 
 /** Native side of the Android build (MainActivity.PlayerBridge → PlayerActivity). */
 interface PlayerBridge {
@@ -34,5 +35,5 @@ export function playNatively(title: string, stream: StreamResult, startIndex = 0
     })),
   }));
   if (sources.length === 0) return false;
-  return native.play(JSON.stringify({title, startIndex, startAt, sources}));
+  return native.play(JSON.stringify({title, startIndex, startAt, sources, maxHeight: maxVideoHeight()}));
 }

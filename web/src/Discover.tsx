@@ -10,6 +10,7 @@ import type {MediaItem} from './api';
 import {MediaCard, MediaGrid} from './MediaGrid';
 import {ratingOf, seededShuffle, todaySeed, yearOf} from './robot';
 import {continueEpisode, remainingLabel, useContinueWatching} from './history';
+import {listItems, useLists} from './lists';
 
 const RAIL_SIZE = 16;
 const CARD_WIDTH = 168;
@@ -104,7 +105,26 @@ export function buildRails(items: MediaItem[]): Rail[] {
 export function Discover({robot, items, isLoading, busyUrl, onOpen, onRetry, onShowAll}: DiscoverProps) {
   const continueRail = useContinueRail(items);
   const catalogRails = useMemo(() => buildRails(items), [items]);
-  const rails = useMemo(() => (continueRail ? [continueRail, ...catalogRails] : catalogRails), [continueRail, catalogRails]);
+  // The user's own lists right under "Devam et": on a phone the sidebar with
+  // "Listelerim" sits behind the menu button, so they would be easy to miss.
+  const lists = useLists();
+  const listRails = useMemo<Rail[]>(
+    () =>
+      lists
+        .filter(l => l.entries.length > 0)
+        .map(l => ({
+          id: `list-${l.id}`,
+          title: l.name,
+          subtitle: `Listen • ${l.entries.length} içerik`,
+          items: listItems(l, items).slice(0, RAIL_SIZE),
+        })),
+    [lists, items],
+  );
+  const rails = useMemo(
+    () => [...(continueRail ? [continueRail] : []), ...listRails, ...catalogRails],
+    [continueRail, listRails, catalogRails],
+  );
+  const robotAfter = (continueRail ? 1 : 0) + listRails.length;
 
   if (isLoading || items.length === 0) {
     return <MediaGrid items={items} isLoading={isLoading} busyUrl={busyUrl} query="" onOpen={onOpen} onRetry={onRetry} />;
@@ -141,7 +161,7 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onRetry, onS
             ))}
           </Carousel>
         </VStack>
-        {index === (continueRail ? 1 : 0) && robot && (
+        {index === robotAfter && robot && (
           <Card padding={0} height={560}>
             {robot}
           </Card>
