@@ -11,6 +11,7 @@ import {MediaCard, MediaGrid} from './MediaGrid';
 import {ratingOf, seededShuffle, todaySeed, yearOf} from './robot';
 import {continueEpisode, remainingLabel, useContinueWatching} from './history';
 import {listItems, useLists} from './lists';
+import {useNewEpisodeSeries} from './follow';
 
 const RAIL_SIZE = 16;
 const CARD_WIDTH = 168;
@@ -24,6 +25,26 @@ export interface Rail {
   target?: 'movie' | 'series';
   /** Per-card caption by item URL (replaces the year/type line). */
   captions?: Record<string, string>;
+}
+
+/** Followed series that got new episodes since the user last opened them. */
+export function useNewEpisodesRail(catalog: MediaItem[]): Rail | null {
+  const series = useNewEpisodeSeries(catalog);
+  return useMemo(() => {
+    if (series.length === 0) return null;
+    const captions: Record<string, string> = {};
+    for (const s of series) {
+      const last = s.latest ? ` • son: ${s.latest.season}x${String(s.latest.episode).padStart(2, '0')}` : '';
+      captions[s.item.url] = `${s.count} yeni bölüm${last}`;
+    }
+    return {
+      id: 'new-episodes',
+      title: 'Yeni bölümler',
+      subtitle: 'İzlediğin dizilere yeni bölüm geldi',
+      items: series.map(s => s.item),
+      captions,
+    };
+  }, [series]);
 }
 
 /** "Devam et" rail from the watch history; null when there is nothing to resume. */
@@ -104,6 +125,7 @@ export function buildRails(items: MediaItem[]): Rail[] {
 
 export function Discover({robot, items, isLoading, busyUrl, onOpen, onRetry, onShowAll}: DiscoverProps) {
   const continueRail = useContinueRail(items);
+  const newEpisodesRail = useNewEpisodesRail(items);
   const catalogRails = useMemo(() => buildRails(items), [items]);
   // The user's own lists right under "Devam et": on a phone the sidebar with
   // "Listelerim" sits behind the menu button, so they would be easy to miss.
@@ -121,10 +143,15 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onRetry, onS
     [lists, items],
   );
   const rails = useMemo(
-    () => [...(continueRail ? [continueRail] : []), ...listRails, ...catalogRails],
-    [continueRail, listRails, catalogRails],
+    () => [
+      ...(newEpisodesRail ? [newEpisodesRail] : []),
+      ...(continueRail ? [continueRail] : []),
+      ...listRails,
+      ...catalogRails,
+    ],
+    [newEpisodesRail, continueRail, listRails, catalogRails],
   );
-  const robotAfter = (continueRail ? 1 : 0) + listRails.length;
+  const robotAfter = (newEpisodesRail ? 1 : 0) + (continueRail ? 1 : 0) + listRails.length;
 
   if (isLoading || items.length === 0) {
     return <MediaGrid items={items} isLoading={isLoading} busyUrl={busyUrl} query="" onOpen={onOpen} onRetry={onRetry} />;

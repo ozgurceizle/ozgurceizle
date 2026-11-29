@@ -12,10 +12,15 @@ import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {Button} from '@astryxdesign/core/Button';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {TabList, Tab} from '@astryxdesign/core/TabList';
-import {Broadcast, WarningCircle} from '@phosphor-icons/react';
+import {IconButton} from '@astryxdesign/core/IconButton';
+import {Broadcast, Star, WarningCircle} from '@phosphor-icons/react';
 
 import {api, errorText} from './api';
 import type {LiveChannel} from './api';
+import {toggleFavorite, useFavoriteIds} from './liveFavorites';
+
+/** Plays a channel; `list` is what the remote's channel up / down steps through. */
+export type PlayChannel = (channel: LiveChannel, list: LiveChannel[]) => void;
 
 /** Order of the category tabs; anything else falls under "Genel". */
 const GROUP_ORDER = ['Genel', 'Haber', 'Spor', 'Film ve dizi', 'Çocuk', 'Belgesel', 'Müzik', 'Ekonomi', 'Dini', 'Eğitim', 'Meclis'];
@@ -52,10 +57,12 @@ export function useLiveChannels() {
 export const ChannelCard = memo(function ChannelCard({
   channel,
   width,
+  isFavorite,
   onPlay,
 }: {
   channel: LiveChannel;
   width?: number;
+  isFavorite: boolean;
   onPlay: (channel: LiveChannel) => void;
 }) {
   const [logoFailed, setLogoFailed] = useState(false);
@@ -79,7 +86,16 @@ export const ChannelCard = memo(function ChannelCard({
             <Text type="supporting" color="secondary" maxLines={1}>
               {[channel.group, channel.quality].filter(Boolean).join(' • ')}
             </Text>
-            {channel.isPartTime && <Token label="Saatli" size="sm" />}
+            <HStack gap={1} vAlign="center">
+              {channel.isPartTime && <Token label="Saatli" size="sm" />}
+              <IconButton
+                label={isFavorite ? 'Favorilerden çıkar' : 'Favorilere ekle'}
+                variant="ghost"
+                size="sm"
+                icon={<Star weight={isFavorite ? 'fill' : 'regular'} />}
+                onClick={() => toggleFavorite(channel.id)}
+              />
+            </HStack>
           </HStack>
         </VStack>
       </VStack>
@@ -88,9 +104,11 @@ export const ChannelCard = memo(function ChannelCard({
 });
 
 /** Desktop "Canlı TV" page: category tabs, a name filter and the channel grid. */
-export function LiveTv({onPlay}: {onPlay: (channel: LiveChannel) => void}) {
+export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
   const {channels, isLoading, error, reload} = useLiveChannels();
-  const [group, setGroup] = useState('all');
+  const favoriteIds = useFavoriteIds();
+  const favorites = useMemo(() => channels.filter(c => favoriteIds.includes(c.id)), [channels, favoriteIds]);
+  const [group, setGroup] = useState(() => (favoriteIds.length > 0 ? 'fav' : 'all'));
   const [filter, setFilter] = useState('');
 
   const groups = useMemo(() => {
@@ -101,9 +119,11 @@ export function LiveTv({onPlay}: {onPlay: (channel: LiveChannel) => void}) {
   const visible = useMemo(() => {
     const needle = filter.trim().toLocaleLowerCase('tr-TR');
     return channels.filter(
-      c => (group === 'all' || c.group === group) && (!needle || c.name.toLocaleLowerCase('tr-TR').includes(needle)),
+      c =>
+        (group === 'all' || (group === 'fav' ? favoriteIds.includes(c.id) : c.group === group)) &&
+        (!needle || c.name.toLocaleLowerCase('tr-TR').includes(needle)),
     );
-  }, [channels, group, filter]);
+  }, [channels, group, filter, favoriteIds]);
 
   if (isLoading && channels.length === 0) {
     return (
@@ -142,17 +162,27 @@ export function LiveTv({onPlay}: {onPlay: (channel: LiveChannel) => void}) {
         <Button label="Listeyi yenile" variant="ghost" isLoading={isLoading} onClick={reload} />
       </HStack>
       <TabList value={group} onChange={setGroup} hasDivider>
+        {favorites.length > 0 && <Tab value="fav" label={`Favoriler (${favorites.length})`} />}
         <Tab value="all" label={`Tümü (${channels.length})`} />
         {groups.map(g => (
           <Tab key={g} value={g} label={g} />
         ))}
       </TabList>
       {visible.length === 0 ? (
-        <EmptyState isCompact title="Kanal yok" description="Bu filtreye uyan kanal bulunamadı." />
+        <EmptyState
+          isCompact
+          title="Kanal yok"
+          description={group === 'fav' ? 'Kanal kartındaki yıldızla favori ekleyebilirsin.' : 'Bu filtreye uyan kanal bulunamadı.'}
+        />
       ) : (
         <Grid columns={{minWidth: 200, max: 8}} gap={4}>
           {visible.map(c => (
-            <ChannelCard key={c.id + c.url} channel={c} onPlay={onPlay} />
+            <ChannelCard
+              key={c.id + c.url}
+              channel={c}
+              isFavorite={favoriteIds.includes(c.id)}
+              onPlay={ch => onPlay(ch, visible)}
+            />
           ))}
         </Grid>
       )}
@@ -165,12 +195,16 @@ export function LiveTv({onPlay}: {onPlay: (channel: LiveChannel) => void}) {
 }
 
 /** TV layout: one row per category. */
-export function LiveTvRows({onPlay, cardWidth}: {onPlay: (channel: LiveChannel) => void; cardWidth: number}) {
+export function LiveTvRows({onPlay, cardWidth}: {onPlay: PlayChannel; cardWidth: number}) {
   const {channels, isLoading, error, reload} = useLiveChannels();
+  const favoriteIds = useFavoriteIds();
   const rows = useMemo(
     () =>
-      GROUP_ORDER.map(g => ({group: g, items: channels.filter(c => c.group === g)})).filter(r => r.items.length > 0),
-    [channels],
+      [
+        {group: 'Favoriler', items: channels.filter(c => favoriteIds.includes(c.id))},
+        ...GROUP_ORDER.map(g => ({group: g, items: channels.filter(c => c.group === g)})),
+      ].filter(r => r.items.length > 0),
+    [channels, favoriteIds],
   );
 
   if (isLoading && channels.length === 0) {
@@ -197,7 +231,12 @@ export function LiveTvRows({onPlay, cardWidth}: {onPlay: (channel: LiveChannel) 
           <Heading level={2}>{row.group}</Heading>
           <Grid columns={{minWidth: cardWidth, max: 10}} gap={3}>
             {row.items.map(c => (
-              <ChannelCard key={c.id + c.url} channel={c} onPlay={onPlay} />
+              <ChannelCard
+                key={c.id + c.url}
+                channel={c}
+                isFavorite={favoriteIds.includes(c.id)}
+                onPlay={ch => onPlay(ch, row.items)}
+              />
             ))}
           </Grid>
         </VStack>

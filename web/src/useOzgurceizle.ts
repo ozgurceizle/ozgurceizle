@@ -5,6 +5,7 @@ import {api, errorText, episodeTitle, liveStream, playableSources} from './api';
 import type {EpisodeItem, LiveChannel, MediaItem, ProviderInfo, StreamResult} from './api';
 import {isWatched, resumePosition} from './history';
 import {playNatively} from './nativePlayer';
+import {checkFollowedSeries} from './follow';
 
 export interface PlayerState {
   title: string;
@@ -20,6 +21,9 @@ export interface PlayerState {
   randomStart?: number;
   /** Live TV channel (no history, no episodes). */
   isLive?: boolean;
+  /** Live TV: the channels channel up / down steps through, and where this one is. */
+  liveList?: LiveChannel[];
+  liveIndex?: number;
 }
 
 /** The source picker shown before playback; `stream` is null while resolving. */
@@ -110,6 +114,32 @@ export function useOzgurceizle() {
     api.providers().then(setProviders, () => setProviders([]));
     void loadPopular(false);
   }, [loadPopular]);
+
+  // Series tracking: once the catalog is in, check followed series for new
+  // episodes in the background, then again every hour (each series at most every 6 h).
+  const catalogReady = catalog.length > 0;
+  const toldNewCount = useRef(0);
+  useEffect(() => {
+    if (!catalogReady) return undefined;
+    const run = () =>
+      void checkFollowedSeries().then(count => {
+        // Only speak up when there is something the user has not been told about yet.
+        const isNews = count > toldNewCount.current;
+        toldNewCount.current = count;
+        if (isNews) {
+          showToast({
+            body: count === 1 ? 'Takip ettiğin bir diziye yeni bölüm geldi' : `Takip ettiğin ${count} diziye yeni bölüm geldi`,
+            uniqueID: 'new-episodes',
+          });
+        }
+      });
+    const first = window.setTimeout(run, 8000);
+    const hourly = window.setInterval(run, 60 * 60 * 1000);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(hourly);
+    };
+  }, [catalogReady, showToast]);
 
   const startPlayer = useCallback(
     (title: string, stream: StreamResult | null, ctx: {mediaUrl: string; series: MediaItem | null; episode: EpisodeItem | null}) => {
@@ -262,7 +292,7 @@ export function useOzgurceizle() {
     [catalog, showToast],
   );
 
-  const playLive = useCallback((channel: LiveChannel) => {
+  const playLive = useCallback((channel: LiveChannel, list: LiveChannel[] = [channel]) => {
     setSeries(null);
     setPicker(null);
     setPlayer({
@@ -274,6 +304,8 @@ export function useOzgurceizle() {
       episode: null,
       startIndex: 0,
       isLive: true,
+      liveList: list,
+      liveIndex: Math.max(0, list.findIndex(c => c.id === channel.id && c.url === channel.url)),
     });
     setStatus(`${channel.name} canlı yayını açılıyor`);
   }, []);
@@ -312,6 +344,13 @@ export function useOzgurceizle() {
     playRandom,
     isRandomLoading,
     playLive,
+    /** Live TV: next (+1) or previous (-1) channel, wrapping around. */
+    stepChannel: (delta: number) => {
+      const list = player?.liveList;
+      if (!player?.isLive || !list || list.length < 2) return;
+      const next = list[((player.liveIndex ?? 0) + delta + list.length) % list.length];
+      playLive(next, list);
+    },
   };
 }
 

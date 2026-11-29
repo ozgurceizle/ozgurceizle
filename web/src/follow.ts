@@ -1,0 +1,140 @@
+/**
+ * Dizi takibi: izlenen dizilerin bölüm listesi arka planda ara ara yeniden
+ * okunur; son bilinen bölümden sonra bölüm geldiyse dizi "yeni bölüm" diye
+ * işaretlenir. Dizi sayfası açılınca işaret kalkar. Cihazda saklanır.
+ */
+import {useMemo, useSyncExternalStore} from 'react';
+
+import {api} from './api';
+import type {EpisodeItem, MediaItem} from './api';
+import {historyEntries, historyKey} from './history';
+import {readStorage, writeStorage} from './player/playerUtils';
+
+const STORAGE_KEY = 'ozgurceizle.follow.v1';
+/** A series is checked again at most this often. */
+const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+/** Only series watched within this window are followed. */
+const FOLLOW_WINDOW_MS = 120 * 24 * 60 * 60 * 1000;
+const MAX_CHECKS_PER_RUN = 20;
+
+export interface FollowState {
+  /** Episode count last seen by the user (on the series page or when first followed). */
+  seenCount: number;
+  /** Episode count found by the last check. */
+  latestCount: number;
+  /** Newest episode found by the last check. */
+  latest: EpisodeItem | null;
+  checkedAt: number;
+  /** The series as recorded (no episode list). */
+  item: MediaItem;
+}
+
+type Store = Record<string, FollowState>;
+
+let store: Store = readStorage<Store>(
+  STORAGE_KEY,
+  raw => {
+    const v: unknown = JSON.parse(raw);
+    return v && typeof v === 'object' ? (v as Store) : undefined;
+  },
+  {},
+);
+const listeners = new Set<() => void>();
+function commit(next: Store) {
+  store = next;
+  writeStorage(STORAGE_KEY, JSON.stringify(next));
+  listeners.forEach(fn => fn());
+}
+function subscribe(fn: () => void) {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+}
+
+function newest(episodes: EpisodeItem[]): EpisodeItem | null {
+  return episodes.reduce<EpisodeItem | null>(
+    (best, e) => (!best || e.season > best.season || (e.season === best.season && e.episode > best.episode) ? e : best),
+    null,
+  );
+}
+
+export function newEpisodeCount(state: FollowState | undefined): number {
+  return state ? Math.max(0, state.latestCount - state.seenCount) : 0;
+}
+
+/** Called when the series page shows the full episode list: the user has now seen what exists. */
+export function markSeen(item: MediaItem, episodes: EpisodeItem[]) {
+  if (episodes.length === 0) return;
+  const key = historyKey(item);
+  const prev = store[key];
+  if (!prev) return;
+  if (prev.seenCount === episodes.length && prev.latestCount === episodes.length) return;
+  commit({
+    ...store,
+    [key]: {...prev, seenCount: episodes.length, latestCount: episodes.length, latest: newest(episodes), checkedAt: Date.now()},
+  });
+}
+
+let running = false;
+/**
+ * Re-reads the episode lists of recently watched series (a few at a time,
+ * each at most every 6 hours). Returns how many series have new episodes.
+ */
+export async function checkFollowedSeries(): Promise<number> {
+  if (running) return 0;
+  running = true;
+  try {
+    const now = Date.now();
+    const series = historyEntries()
+      .filter(e => e.episode && e.item.mediaType === 'series' && now - e.updatedAt < FOLLOW_WINDOW_MS)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    const due = series.filter(e => now - (store[e.key]?.checkedAt ?? 0) > CHECK_EVERY_MS).slice(0, MAX_CHECKS_PER_RUN);
+    for (const entry of due) {
+      let details: MediaItem | null = null;
+      try {
+        details = await api.details(entry.item);
+      } catch {
+        details = null;
+      }
+      const episodes = details?.episodes ?? [];
+      if (episodes.length === 0) continue;
+      const prev = store[entry.key];
+      commit({
+        ...store,
+        [entry.key]: {
+          // First time: everything that exists now counts as already seen.
+          seenCount: prev ? prev.seenCount : episodes.length,
+          latestCount: episodes.length,
+          latest: newest(episodes),
+          checkedAt: Date.now(),
+          item: {...entry.item, episodes: []},
+        },
+      });
+    }
+    return Object.values(store).filter(s => newEpisodeCount(s) > 0).length;
+  } finally {
+    running = false;
+  }
+}
+
+export function useFollowState(item: MediaItem | null): FollowState | undefined {
+  const key = item ? historyKey(item) : '';
+  return useSyncExternalStore(subscribe, () => (key ? store[key] : undefined));
+}
+
+const PROXY_ORIGIN = /^http:\/\/127\.0\.0\.1:\d+\//;
+
+/** Series with new episodes, newest check first, posters moved to this session's proxy port. */
+export function useNewEpisodeSeries(catalog: MediaItem[]): {item: MediaItem; count: number; latest: EpisodeItem | null}[] {
+  const snapshot = useSyncExternalStore(subscribe, () => store);
+  const origin = useMemo(() => catalog.map(i => PROXY_ORIGIN.exec(i.poster)?.[0]).find(Boolean), [catalog]);
+  return useMemo(() => Object.values(snapshot)
+    .filter(s => newEpisodeCount(s) > 0)
+    .sort((a, b) => b.checkedAt - a.checkedAt)
+    .map(s => ({
+      item: origin && PROXY_ORIGIN.test(s.item.poster) ? {...s.item, poster: s.item.poster.replace(PROXY_ORIGIN, origin)} : s.item,
+      count: newEpisodeCount(s),
+      latest: s.latest,
+    })), [snapshot, origin]);
+}

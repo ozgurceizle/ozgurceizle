@@ -18,6 +18,7 @@ import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
 import {
+  ArrowsLeftRight,
   BookmarkSimple,
   Broadcast,
   FilmSlate,
@@ -34,7 +35,7 @@ import {
 import type {MediaItem} from './api';
 import {providerSummary} from './api';
 import {MediaCard} from './MediaGrid';
-import {buildRails, useContinueRail} from './Discover';
+import {buildRails, useContinueRail, useNewEpisodesRail} from './Discover';
 import {ContentRobot} from './ContentRobot';
 import {SeriesDialog} from './SeriesDialog';
 import {Player} from './Player';
@@ -43,6 +44,7 @@ import {useOzgurceizle} from './useOzgurceizle';
 import {remoteNavigated} from './tv';
 import {listItems, useLists} from './lists';
 import {LiveTvRows} from './LiveTv';
+import {TransferDialog} from './TransferDialog';
 
 type View = 'home' | 'movie' | 'series' | 'live' | 'lists' | 'search' | 'robot';
 
@@ -213,6 +215,7 @@ export function TvApp() {
   const [view, setView] = useState<View>('home');
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState<MediaItem | null>(null);
+  const [isTransferOpen, setIsTransferOpen] = useState(false);
   const lists = useLists();
   const filledLists = useMemo(
     () => lists.filter(l => l.entries.length > 0).map(l => ({list: l, items: listItems(l, catalog)})),
@@ -220,8 +223,12 @@ export function TvApp() {
   );
 
   const continueRail = useContinueRail(catalog);
+  const newEpisodesRail = useNewEpisodesRail(catalog);
   const catalogRails = useMemo(() => buildRails(catalog), [catalog]);
-  const rails = useMemo(() => (continueRail ? [continueRail, ...catalogRails] : catalogRails), [continueRail, catalogRails]);
+  const rails = useMemo(
+    () => [...(newEpisodesRail ? [newEpisodesRail] : []), ...(continueRail ? [continueRail] : []), ...catalogRails],
+    [newEpisodesRail, continueRail, catalogRails],
+  );
 
   // Like a TV launcher, start on the first poster. The Android WebView focuses
   // its first element (the "Ana sayfa" tab) by itself when the view gains
@@ -403,6 +410,13 @@ export function TvApp() {
                   isDisabled={catalog.length === 0}
                   onClick={() => void zs.playRandom()}
                 />
+                <Button
+                  label="Taşı"
+                  variant="ghost"
+                  size="lg"
+                  icon={<Icon icon={ArrowsLeftRight} />}
+                  onClick={() => setIsTransferOpen(true)}
+                />
                 <Text type="large" color="secondary" hasTabularNumbers>
                   {clock}
                 </Text>
@@ -420,6 +434,8 @@ export function TvApp() {
           </LayoutContent>
         }
       />
+
+      {isTransferOpen && <TransferDialog onClose={() => setIsTransferOpen(false)} />}
 
       {zs.series && (
         <SeriesDialog
@@ -456,6 +472,7 @@ export function TvApp() {
           randomStart={zs.player.randomStart}
           onShuffle={zs.player.randomStart ? () => void zs.playRandom(zs.player?.item?.url) : undefined}
           isShuffling={zs.isRandomLoading}
+          onChannelStep={zs.player.isLive ? zs.stepChannel : undefined}
           loadingEpisodeUrl={zs.loadingEpisodeUrl}
           onEpisodeSelect={ep => zs.player?.series && void zs.playEpisode(zs.player.series, ep, true)}
           onClose={() => zs.setPlayer(null)}

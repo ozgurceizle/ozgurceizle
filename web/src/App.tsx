@@ -6,6 +6,7 @@ import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
 import {Heading, Text} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {Selector} from '@astryxdesign/core/Selector';
+import {Switch} from '@astryxdesign/core/Switch';
 import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Banner} from '@astryxdesign/core/Banner';
@@ -17,7 +18,9 @@ import {useToast} from '@astryxdesign/core/Toast';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
 import {
   ArrowsClockwise,
+  ArrowsLeftRight,
   BookmarkSimple,
+  ChartBar,
   Broadcast,
   Shuffle,
   Compass,
@@ -32,6 +35,7 @@ import {
 
 import type {MediaItem} from './api';
 import {useOzgurceizle} from './useOzgurceizle';
+import {ratingOf, yearOf} from './robot';
 import {MediaGrid} from './MediaGrid';
 import {Discover} from './Discover';
 import {ContentRobot} from './ContentRobot';
@@ -42,6 +46,8 @@ import {ListNameDialog} from './ListMenu';
 import {LiveTv} from './LiveTv';
 import {PanicSettings} from './PanicSettings';
 import {QualitySettings} from './QualitySettings';
+import {StatsDialog} from './StatsDialog';
+import {TransferDialog} from './TransferDialog';
 import {qualityLabel, useMaxVideoHeight} from './quality';
 import {hasNativePlayer} from './nativePlayer';
 import {initPanicShortcut, usePanicShortcut} from './panic';
@@ -62,6 +68,22 @@ const SECTION_TITLES: Record<BrowseSection, string> = {
 };
 
 const SEARCH_DEBOUNCE_MS = 450;
+
+/** Search / grid filters. Dub info is only known once a title's sources are resolved, so the closest filter is "several sources" (usually dub + subtitles). */
+const YEAR_FILTERS = [
+  {value: 'all', label: 'Her yıl'},
+  {value: String(new Date().getFullYear() - 1), label: `${new Date().getFullYear() - 1} ve sonrası`},
+  {value: '2020', label: '2020 ve sonrası'},
+  {value: '2010', label: '2010 ve sonrası'},
+  {value: '2000', label: '2000 ve sonrası'},
+  {value: 'old', label: '2000 öncesi'},
+];
+const RATING_FILTERS = [
+  {value: '0', label: 'Her puan'},
+  {value: '6', label: 'IMDb 6+'},
+  {value: '7', label: 'IMDb 7+'},
+  {value: '8', label: 'IMDb 8+'},
+];
 const ROBOT_PANEL_WIDTH = 400;
 /** Below this width (TV WebViews are ~960 CSS px) the robot moves into the page. */
 const WIDE_QUERY = '(min-width: 1180px)';
@@ -122,11 +144,28 @@ export function App() {
 
   const [section, setSection] = useState<Section>('discover');
   const [providerFilter, setProviderFilter] = useState('all');
+  const [yearFilter, setYearFilter] = useState('all');
+  const [ratingFilter, setRatingFilter] = useState('0');
+  const [multiOnly, setMultiOnly] = useState(false);
+  const hasFilters = yearFilter !== 'all' || ratingFilter !== '0' || multiOnly;
+  const byFilters = useCallback(
+    (item: MediaItem) => {
+      const year = yearOf(item);
+      if (yearFilter === 'old' && !(year > 0 && year < 2000)) return false;
+      if (yearFilter !== 'all' && yearFilter !== 'old' && year < Number(yearFilter)) return false;
+      if (ratingOf(item) < Number(ratingFilter)) return false;
+      if (multiOnly && item.alternateMatches.length === 0) return false;
+      return true;
+    },
+    [yearFilter, ratingFilter, multiOnly],
+  );
   const [query, setQuery] = useState('');
   const lists = useLists();
   const panic = usePanicShortcut();
   const [isPanicOpen, setIsPanicOpen] = useState(false);
   const [isQualityOpen, setIsQualityOpen] = useState(false);
+  const [isStatsOpen, setIsStatsOpen] = useState(false);
+  const [isTransferOpen, setIsTransferOpen] = useState(false);
   const maxHeight = useMaxVideoHeight();
   // The quality cap applies to Android's native player.
   const hasQualitySetting = hasNativePlayer();
@@ -161,9 +200,9 @@ export function App() {
     const source = isSearchView ? results : catalog;
     return source.filter(item => {
       if (!isSearchView && (section === 'movie' || section === 'series') && item.mediaType !== section) return false;
-      return byProvider(item);
+      return byProvider(item) && byFilters(item);
     });
-  }, [isSearchView, results, catalog, section, byProvider]);
+  }, [isSearchView, results, catalog, section, byProvider, byFilters]);
   const discoverItems = useMemo(() => catalog.filter(byProvider), [catalog, byProvider]);
 
   const providerOptions = useMemo(
@@ -236,34 +275,34 @@ export function App() {
             ))}
             <NewListNavItem onCreate={withItem => setNaming({mode: 'new', withItem})} />
           </SideNavSection>
-          {(panic.isAvailable || hasQualitySetting) && (
-            <SideNavSection title="Ayarlar">
-              {hasQualitySetting && (
-                <SideNavItem
-                  label="Video kalitesi"
-                  icon={FilmReel}
-                  endContent={
-                    <Text type="supporting" color="secondary">
-                      {qualityLabel(maxHeight)}
-                    </Text>
-                  }
-                  onClick={() => setIsQualityOpen(true)}
-                />
-              )}
-              {panic.isAvailable && (
-                <SideNavItem
-                  label="Panik tuşu"
-                  icon={EyeSlash}
-                  endContent={
-                    <Text type="supporting" color="secondary">
-                      {panic.shortcut ?? 'Kapalı'}
-                    </Text>
-                  }
-                  onClick={() => setIsPanicOpen(true)}
-                />
-              )}
-            </SideNavSection>
-          )}
+          <SideNavSection title="Ayarlar">
+            <SideNavItem label="İzleme istatistikleri" icon={ChartBar} onClick={() => setIsStatsOpen(true)} />
+            <SideNavItem label="Cihazlar arası taşı" icon={ArrowsLeftRight} onClick={() => setIsTransferOpen(true)} />
+            {hasQualitySetting && (
+              <SideNavItem
+                label="Video kalitesi"
+                icon={FilmReel}
+                endContent={
+                  <Text type="supporting" color="secondary">
+                    {qualityLabel(maxHeight)}
+                  </Text>
+                }
+                onClick={() => setIsQualityOpen(true)}
+              />
+            )}
+            {panic.isAvailable && (
+              <SideNavItem
+                label="Panik tuşu"
+                icon={EyeSlash}
+                endContent={
+                  <Text type="supporting" color="secondary">
+                    {panic.shortcut ?? 'Kapalı'}
+                  </Text>
+                }
+                onClick={() => setIsPanicOpen(true)}
+              />
+            )}
+          </SideNavSection>
         </SideNav>
       }>
       <Layout
@@ -339,6 +378,44 @@ export function App() {
                   onChange={v => setProviderFilter(v ?? 'all')}
                 />
               </HStack>
+              {!showDiscover && !showLive && !showList && (
+                <HStack gap={3} vAlign="center" wrap="wrap">
+                  <Selector
+                    label="Yıl"
+                    isLabelHidden
+                    width={190}
+                    options={YEAR_FILTERS}
+                    value={yearFilter}
+                    onChange={v => setYearFilter(v ?? 'all')}
+                  />
+                  <Selector
+                    label="IMDb puanı"
+                    isLabelHidden
+                    width={150}
+                    options={RATING_FILTERS}
+                    value={ratingFilter}
+                    onChange={v => setRatingFilter(v ?? '0')}
+                  />
+                  <Switch
+                    label="Dublaj ve altyazı seçenekli"
+                    description="Birden çok sitede bulunanlar; çoğunda hem dublaj hem altyazı olur"
+                    value={multiOnly}
+                    onChange={setMultiOnly}
+                  />
+                  {hasFilters && (
+                    <Button
+                      label="Filtreleri temizle"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setYearFilter('all');
+                        setRatingFilter('0');
+                        setMultiOnly(false);
+                      }}
+                    />
+                  )}
+                </HStack>
+              )}
               <Text type="supporting" color="secondary">
                 {status}
               </Text>
@@ -400,6 +477,8 @@ export function App() {
 
       {isPanicOpen && <PanicSettings onClose={() => setIsPanicOpen(false)} />}
       {isQualityOpen && <QualitySettings onClose={() => setIsQualityOpen(false)} />}
+      {isStatsOpen && <StatsDialog onClose={() => setIsStatsOpen(false)} />}
+      {isTransferOpen && <TransferDialog onClose={() => setIsTransferOpen(false)} />}
 
       {naming && (
         <ListNameDialog
@@ -454,6 +533,7 @@ export function App() {
           randomStart={player.randomStart}
           onShuffle={player.randomStart ? () => void zs.playRandom(player.item?.url) : undefined}
           isShuffling={zs.isRandomLoading}
+          onChannelStep={player.isLive ? zs.stepChannel : undefined}
           loadingEpisodeUrl={loadingEpisodeUrl}
           onEpisodeSelect={ep => player.series && void playEpisode(player.series, ep, true)}
           onClose={() => setPlayer(null)}

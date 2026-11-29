@@ -112,17 +112,18 @@ const TimeText = memo(function TimeText({ video }: { video: HTMLVideoElement | n
 });
 
 const Subtitles = memo(function Subtitles({
-  video, cues, style,
-}: { video: HTMLVideoElement | null; cues: SubtitleCue[]; style: SubtitleStyle }) {
+  video, cues, style, delay = 0,
+}: { video: HTMLVideoElement | null; cues: SubtitleCue[]; style: SubtitleStyle; delay?: number }) {
   const [text, setText] = useState('');
   useEffect(() => {
     if (!video || !cues.length) { setText(''); return undefined; }
-    const update = () => setText(cueAt(cues, video.currentTime || 0));
+    /* Özgürce İzle: gecikme > 0 altyazıyı geciktirir, < 0 öne alır. */
+    const update = () => setText(cueAt(cues, (video.currentTime || 0) - delay));
     update();
     video.addEventListener('timeupdate', update);
     video.addEventListener('seeked', update);
     return () => { video.removeEventListener('timeupdate', update); video.removeEventListener('seeked', update); };
-  }, [cues, video]);
+  }, [cues, video, delay]);
   if (!text) return null;
   const css = {
     '--sub-position': `${style.position}%`,
@@ -191,6 +192,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   const [selectedSubtitle, setSelectedSubtitle] = useState(-1);
   const [cues, setCues] = useState<SubtitleCue[]>([]);
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle>(DEFAULT_SUBTITLE_STYLE);
+  /* Altyazı sesle kaymışsa düzeltmek için (saniye); her yayın için ayrı, kaydedilmez. */
+  const [subtitleDelay, setSubtitleDelay] = useState(0);
   const [playbackRate, setPlaybackRateState] = useState(1);
   const [boosting, setBoosting] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -775,6 +778,15 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       const set = (patch: Partial<SubtitleStyle>) => setSubtitleStyle((style) => ({ ...style, ...patch }));
       sections.push(
         {
+          id: 'sub-delay', label: 'Altyazı zamanlaması', value: String(subtitleDelay),
+          options: [-5, -3, -2, -1, -0.5, 0, 0.5, 1, 2, 3, 5].map((sec) => ({
+            value: String(sec),
+            label: sec === 0 ? 'Normal' : `${Math.abs(sec).toLocaleString('tr-TR')} sn ${sec > 0 ? 'geç' : 'erken'}`,
+            description: sec > 0 ? 'Altyazı sesten önce geliyorsa' : sec < 0 ? 'Altyazı sesten sonra geliyorsa' : undefined,
+          })),
+          onChange: (value) => setSubtitleDelay(Number(value)),
+        },
+        {
           id: 'sub-size', label: 'Altyazı boyutu', value: String(subtitleStyle.size),
           options: [[85, 'Küçük'], [100, 'Normal'], [125, 'Büyük'], [150, 'Çok büyük']].map(([value, label]) => ({ value: String(value), label: String(label) })),
           onChange: (value) => set({ size: Number(value) }),
@@ -802,7 +814,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     return sections;
   }, [
     audioTracks, changePlaybackRate, cinemaMode, extraSections, playbackRate, qualityLevels, selectAudio, selectQuality,
-    selectSubtitle, selectedAudio, selectedQuality, selectedSubtitle, subtitleStyle, subtitleTracks,
+    selectSubtitle, selectedAudio, selectedQuality, selectedSubtitle, subtitleStyle, subtitleTracks, subtitleDelay,
   ]);
 
   const episodeSections = useMemo<SettingsSection[]>(() => {
@@ -863,7 +875,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         <div className={styles.artwork} style={{ backgroundImage: `url("${previewImage}")` }} data-hidden={started} aria-hidden="true" />
       )}
 
-      {selectedSubtitle >= 0 && <Subtitles video={video} cues={cues} style={subtitleStyle} />}
+      {selectedSubtitle >= 0 && <Subtitles video={video} cues={cues} style={subtitleStyle} delay={subtitleDelay} />}
 
       <div className={styles.gestures} aria-hidden="true" {...gestures.handlers} />
       <GestureFeedbackView feedback={gestures.feedback} />

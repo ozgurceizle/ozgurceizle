@@ -9,7 +9,7 @@ import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
 import {useToast} from '@astryxdesign/core/Toast';
 import {Button} from '@astryxdesign/core/Button';
-import {ArrowLeft, Shuffle, Stack as StackIcon} from '@phosphor-icons/react';
+import {ArrowLeft, CaretDown, CaretUp, Moon, Shuffle, Stack as StackIcon} from '@phosphor-icons/react';
 
 import HlsPlayer from './player/HlsPlayer.tsx';
 import PlayerStage from './player/PlayerStage.tsx';
@@ -20,6 +20,8 @@ import type {EpisodeItem, MediaItem, StreamResult} from './api';
 import {episodeTitle, looksLikeHls, playableSources, subtitlesFor} from './api';
 import {recordProgress, resumePosition} from './history';
 import {usePanicPause, usePanicShortcut} from './panic';
+import {addWatchTime} from './stats';
+import {SLEEP_MINUTES, getSleepTimer, setSleepTimer, sleepLabel, useSleepTimer} from './sleep';
 import {formatTime} from './player/playerUtils';
 
 interface PlayerProps {
@@ -37,6 +39,8 @@ interface PlayerProps {
   randomStart?: number;
   onShuffle?: () => void;
   isShuffling?: boolean;
+  /** Live TV: switch to the next (+1) or previous (-1) channel. */
+  onChannelStep?: (delta: number) => void;
   loadingEpisodeUrl: string | null;
   onEpisodeSelect: (episode: EpisodeItem) => void;
   onClose: () => void;
@@ -62,6 +66,7 @@ export function Player({
   randomStart,
   onShuffle,
   isShuffling = false,
+  onChannelStep,
   loadingEpisodeUrl,
   onEpisodeSelect,
   onClose,
@@ -109,12 +114,15 @@ export function Player({
   const onTimeUpdate = useCallback(
     (time: number, duration: number) => {
       const delta = time - lastPosition.current.time;
-      if (delta > 0 && delta < 5) lastPosition.current.watched += delta;
+      if (delta > 0 && delta < 5) {
+        lastPosition.current.watched += delta;
+        addWatchTime(delta, historyItem ? (episode ? 'series' : 'movie') : 'live', historyItem?.title ?? title);
+      }
       lastPosition.current.time = time;
       lastPosition.current.duration = duration;
       if (Date.now() - lastPosition.current.savedAt >= SAVE_INTERVAL_MS) saveProgress();
     },
-    [saveProgress],
+    [saveProgress, historyItem, episode, title],
   );
   const onStateChange = useCallback(
     (playing: boolean, time: number) => {
@@ -186,9 +194,58 @@ export function Player({
     [series],
   );
 
+  // Live TV: the remote's channel keys (and Page Up / Down on a keyboard) switch channels.
+  useEffect(() => {
+    if (!onChannelStep) return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      const delta = e.key === 'ChannelUp' || e.key === 'PageUp' ? -1 : e.key === 'ChannelDown' || e.key === 'PageDown' ? 1 : 0;
+      if (!delta) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onChannelStep(delta);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onChannelStep]);
+
+  // Sleep timer: checked every few seconds; the header shows what is left.
+  const sleep = useSleepTimer();
+  const [, setClock] = useState(0);
+  useEffect(() => {
+    if (sleep.mode !== 'time') return undefined;
+    const t = window.setInterval(() => {
+      setClock(c => c + 1);
+      if (Date.now() < sleep.until) return;
+      playerRef.current?.pause();
+      setSleepTimer({mode: 'off'});
+      showToast({body: 'Uyku zamanlayıcısı: oynatma durduruldu', uniqueID: 'player-sleep'});
+    }, 5000);
+    return () => window.clearInterval(t);
+  }, [sleep, showToast]);
+
+  const sleepSection = useMemo<SettingsSection>(
+    () => ({
+      id: 'sleep',
+      label: 'Uyku zamanlayıcısı',
+      icon: <Icon icon={Moon} />,
+      value: sleep.mode === 'time' ? String(sleep.minutes) : sleep.mode,
+      options: [
+        {value: 'off', label: 'Kapalı'},
+        ...SLEEP_MINUTES.map(m => ({value: String(m), label: `${m} dakika sonra durdur`})),
+        {value: 'end', label: series && episode ? 'Bu bölüm bitince durdur' : 'Film bitince durdur'},
+      ],
+      onChange: (value: string) => {
+        if (value === 'off') setSleepTimer({mode: 'off'});
+        else if (value === 'end') setSleepTimer({mode: 'end'});
+        else setSleepTimer({mode: 'time', minutes: Number(value), until: Date.now() + Number(value) * 60_000});
+      },
+    }),
+    [sleep, series, episode],
+  );
+
   const sourceSections = useMemo<SettingsSection[]>(
-    () =>
-      sources.length > 1
+    () => [
+      ...(sources.length > 1
         ? [
             {
               id: 'source',
@@ -203,8 +260,10 @@ export function Player({
               onChange: (value: string) => activateVariant(Number(value), true),
             },
           ]
-        : [],
-    [sources, variantIndex, activateVariant],
+        : []),
+      sleepSection,
+    ],
+    [sources, variantIndex, activateVariant, sleepSection],
   );
 
   const toggleFullscreen = useCallback(async () => {
@@ -254,6 +313,11 @@ export function Player({
     if (historyItem && duration > 0) {
       lastPosition.current = {...lastPosition.current, time: duration, duration, savedAt: Date.now()};
       recordProgress(historyItem, episode, duration, duration);
+    }
+    if (getSleepTimer().mode === 'end') {
+      setSleepTimer({mode: 'off'});
+      showToast({body: 'Uyku zamanlayıcısı: bittiği için durduruldu', uniqueID: 'player-sleep'});
+      return;
     }
     if (!series || !episode) return;
     const sorted = [...series.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode);
@@ -309,6 +373,7 @@ export function Player({
                         variant.label,
                         mode === 'hls' ? 'HLS' : 'MP4',
                         sources.length > 1 ? `${sources.length} kaynak` : null,
+                        sleepLabel(sleep),
                         panicShortcut ? `Gizlemek için ${panicShortcut}` : null,
                       ]
                         .filter(Boolean)
@@ -316,6 +381,24 @@ export function Player({
                     </Text>
                   </VStack>
                 </StackItem>
+                {onChannelStep && (
+                  <HStack gap={1}>
+                    <IconButton
+                      label="Önceki kanal"
+                      tooltip="Önceki kanal (Page Up)"
+                      variant="secondary"
+                      icon={<Icon icon={CaretUp} />}
+                      onClick={() => onChannelStep(-1)}
+                    />
+                    <IconButton
+                      label="Sonraki kanal"
+                      tooltip="Sonraki kanal (Page Down)"
+                      variant="secondary"
+                      icon={<Icon icon={CaretDown} />}
+                      onClick={() => onChannelStep(1)}
+                    />
+                  </HStack>
+                )}
                 {onShuffle && (
                   <Button
                     label="Başka bir tane"

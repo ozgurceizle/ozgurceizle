@@ -165,6 +165,11 @@ export function forgetEntry(key: string) {
 
 /* -------------------------------------------------------------- okuma */
 
+/** Bütün kayıtlar (dizi takibi ve istatistikler için). */
+export function historyEntries(): HistoryEntry[] {
+  return Object.values(store);
+}
+
 /** Kaldığı saniye; izlenmemiş, bitmiş ya da çok kısa izlenmişse 0. */
 export function resumePosition(item: MediaItem | null, episode: EpisodeItem | null): number {
   if (!item) return 0;
