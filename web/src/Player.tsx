@@ -9,7 +9,7 @@ import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
 import {useToast} from '@astryxdesign/core/Toast';
 import {Button} from '@astryxdesign/core/Button';
-import {ArrowLeft, Moon, Shuffle, Stack as StackIcon} from '@phosphor-icons/react';
+import {ArrowLeft, CaretDown, CaretUp, Moon, Shuffle, Stack as StackIcon} from '@phosphor-icons/react';
 
 import HlsPlayer from './player/HlsPlayer.tsx';
 import PlayerStage from './player/PlayerStage.tsx';
@@ -38,6 +38,8 @@ interface PlayerProps {
   randomStart?: number;
   onShuffle?: () => void;
   isShuffling?: boolean;
+  /** Live TV: switch to the next (+1) or previous (-1) channel. */
+  onChannelStep?: (delta: number) => void;
   loadingEpisodeUrl: string | null;
   onEpisodeSelect: (episode: EpisodeItem) => void;
   onClose: () => void;
@@ -63,6 +65,7 @@ export function Player({
   randomStart,
   onShuffle,
   isShuffling = false,
+  onChannelStep,
   loadingEpisodeUrl,
   onEpisodeSelect,
   onClose,
@@ -186,6 +189,20 @@ export function Player({
         : null,
     [series],
   );
+
+  // Live TV: the remote's channel keys (and Page Up / Down on a keyboard) switch channels.
+  useEffect(() => {
+    if (!onChannelStep) return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      const delta = e.key === 'ChannelUp' || e.key === 'PageUp' ? -1 : e.key === 'ChannelDown' || e.key === 'PageDown' ? 1 : 0;
+      if (!delta) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onChannelStep(delta);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onChannelStep]);
 
   // Sleep timer: checked every few seconds; the header shows what is left.
   const sleep = useSleepTimer();
@@ -360,6 +377,24 @@ export function Player({
                     </Text>
                   </VStack>
                 </StackItem>
+                {onChannelStep && (
+                  <HStack gap={1}>
+                    <IconButton
+                      label="Önceki kanal"
+                      tooltip="Önceki kanal (Page Up)"
+                      variant="secondary"
+                      icon={<Icon icon={CaretUp} />}
+                      onClick={() => onChannelStep(-1)}
+                    />
+                    <IconButton
+                      label="Sonraki kanal"
+                      tooltip="Sonraki kanal (Page Down)"
+                      variant="secondary"
+                      icon={<Icon icon={CaretDown} />}
+                      onClick={() => onChannelStep(1)}
+                    />
+                  </HStack>
+                )}
                 {onShuffle && (
                   <Button
                     label="Başka bir tane"

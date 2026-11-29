@@ -525,6 +525,7 @@ export function App() {
           randomStart={player.randomStart}
           onShuffle={player.randomStart ? () => void zs.playRandom(player.item?.url) : undefined}
           isShuffling={zs.isRandomLoading}
+          onChannelStep={player.isLive ? zs.stepChannel : undefined}
           loadingEpisodeUrl={loadingEpisodeUrl}
           onEpisodeSelect={ep => player.series && void playEpisode(player.series, ep, true)}
           onClose={() => setPlayer(null)}

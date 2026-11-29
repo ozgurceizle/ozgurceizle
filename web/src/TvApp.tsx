@@ -460,6 +460,7 @@ export function TvApp() {
           randomStart={zs.player.randomStart}
           onShuffle={zs.player.randomStart ? () => void zs.playRandom(zs.player?.item?.url) : undefined}
           isShuffling={zs.isRandomLoading}
+          onChannelStep={zs.player.isLive ? zs.stepChannel : undefined}
           loadingEpisodeUrl={zs.loadingEpisodeUrl}
           onEpisodeSelect={ep => zs.player?.series && void zs.playEpisode(zs.player.series, ep, true)}
           onClose={() => zs.setPlayer(null)}

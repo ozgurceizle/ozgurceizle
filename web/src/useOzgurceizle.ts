@@ -21,6 +21,9 @@ export interface PlayerState {
   randomStart?: number;
   /** Live TV channel (no history, no episodes). */
   isLive?: boolean;
+  /** Live TV: the channels channel up / down steps through, and where this one is. */
+  liveList?: LiveChannel[];
+  liveIndex?: number;
 }
 
 /** The source picker shown before playback; `stream` is null while resolving. */
@@ -289,7 +292,7 @@ export function useOzgurceizle() {
     [catalog, showToast],
   );
 
-  const playLive = useCallback((channel: LiveChannel) => {
+  const playLive = useCallback((channel: LiveChannel, list: LiveChannel[] = [channel]) => {
     setSeries(null);
     setPicker(null);
     setPlayer({
@@ -301,6 +304,8 @@ export function useOzgurceizle() {
       episode: null,
       startIndex: 0,
       isLive: true,
+      liveList: list,
+      liveIndex: Math.max(0, list.findIndex(c => c.id === channel.id && c.url === channel.url)),
     });
     setStatus(`${channel.name} canlı yayını açılıyor`);
   }, []);
@@ -339,6 +344,13 @@ export function useOzgurceizle() {
     playRandom,
     isRandomLoading,
     playLive,
+    /** Live TV: next (+1) or previous (-1) channel, wrapping around. */
+    stepChannel: (delta: number) => {
+      const list = player?.liveList;
+      if (!player?.isLive || !list || list.length < 2) return;
+      const next = list[((player.liveIndex ?? 0) + delta + list.length) % list.length];
+      playLive(next, list);
+    },
   };
 }
 
