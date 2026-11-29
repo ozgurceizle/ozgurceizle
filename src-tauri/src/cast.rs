@@ -57,8 +57,25 @@ pub struct CastStatus {
 
 /* ------------------------------------------------------------ discovery */
 
-/// Looks for Cast devices on the local network for `wait_ms` milliseconds.
+/// Looks for Cast devices on the local network: first mDNS for `wait_ms`
+/// milliseconds, then, if nothing answered, a direct check of port 8009 on
+/// every address of this device's /24 network. The second way is needed on
+/// networks Windows treats as "public": its firewall drops the mDNS replies,
+/// while an outgoing TCP connection is allowed.
 pub async fn discover(wait_ms: u64) -> Result<Vec<CastDevice>, String> {
+    let found = discover_mdns(wait_ms).await.unwrap_or_default();
+    if !found.is_empty() {
+        return Ok(found);
+    }
+    let scanned = scan_subnet().await;
+    if scanned.is_empty() {
+        // Report the mDNS error only when the fallback found nothing either.
+        discover_mdns(0).await?;
+    }
+    Ok(scanned)
+}
+
+async fn discover_mdns(wait_ms: u64) -> Result<Vec<CastDevice>, String> {
     tokio::task::spawn_blocking(move || {
         let daemon = mdns_sd::ServiceDaemon::new().map_err(|e| format!("ağ taraması başlatılamadı: {e}"))?;
         let receiver = daemon.browse(SERVICE).map_err(|e| e.to_string())?;
@@ -96,6 +113,51 @@ pub async fn discover(wait_ms: u64) -> Result<Vec<CastDevice>, String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Tries port 8009 on every address of the local /24 network; for each that
+/// answers, asks the device its name (`/setup/eureka_info` on port 8008).
+async fn scan_subnet() -> Vec<CastDevice> {
+    use futures::stream::{self, StreamExt};
+    let Ok(me) = crate::transfer::lan_ipv4() else { return Vec::new() };
+    let [a, b, c, mine] = me.octets();
+    let open: Vec<std::net::Ipv4Addr> = stream::iter((1u8..=254).filter(|d| *d != mine))
+        .map(|d| async move {
+            let ip = std::net::Ipv4Addr::new(a, b, c, d);
+            let ok = tokio::time::timeout(Duration::from_millis(500), tokio::net::TcpStream::connect((ip, 8009)))
+                .await
+                .map(|r| r.is_ok())
+                .unwrap_or(false);
+            ok.then_some(ip)
+        })
+        .buffer_unordered(64)
+        .filter_map(|ip| async move { ip })
+        .collect()
+        .await;
+
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(3)).no_proxy().build();
+    let mut list = Vec::new();
+    for ip in open {
+        let mut name = String::new();
+        let mut model = String::new();
+        if let Ok(client) = &client {
+            if let Ok(resp) = client.get(format!("http://{ip}:8008/setup/eureka_info?params=name,device_info")).send().await {
+                if let Ok(v) = resp.json::<Value>().await {
+                    name = v["name"].as_str().unwrap_or_default().to_string();
+                    model = v["device_info"]["model_name"].as_str().unwrap_or_default().to_string();
+                }
+            }
+        }
+        list.push(CastDevice {
+            id: ip.to_string(),
+            name: if name.is_empty() { format!("Cast cihazı ({ip})") } else { name },
+            model,
+            host: ip.to_string(),
+            port: 8009,
+        });
+    }
+    list.sort_by(|x, y| x.name.to_lowercase().cmp(&y.name.to_lowercase()));
+    list
 }
 
 /* ------------------------------------------------- CastMessage framing */

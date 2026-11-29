@@ -78,7 +78,7 @@ export function CastDialog({
                   isCompact
                   icon={<Icon icon={Television} size="lg" />}
                   title="Cihaz bulunamadı"
-                  description="Televizyon ya da Chromecast açık ve bu cihazla aynı Wi-Fi ağında olmalı."
+                  description="Televizyon ya da Chromecast açık ve bu cihazla aynı Wi-Fi ağında olmalı. İşyeri ve misafir ağları cihazların birbirini görmesini engelleyebilir."
                 />
               ) : (
                 <List hasDividers>
