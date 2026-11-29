@@ -111,6 +111,9 @@ fn router(state: ProxyState, open_cors: bool) -> Router {
     }
 }
 
+/// Tried in order for the LAN door, so the TV page keeps one address.
+const LAN_PORTS: std::ops::Range<u16> = 47300..47320;
+
 /// LAN door CORS: any origin may read (Cast receivers fetch HLS with XHR).
 async fn any_origin_cors(req: Request, next: Next) -> Response {
     let origin = Some(HeaderValue::from_static("*"));
@@ -157,47 +160,61 @@ impl StreamProxy {
         self.port
     }
 
-    /// Turns one of this proxy's local URLs into one a Cast device on the
-    /// same network can open, starting the LAN door if needed.
+    /// The LAN door (started on first use): a second listener on the local
+    /// network for Cast devices and the TV page. It tries a fixed port range
+    /// first so the TV page address stays the same between app starts.
+    pub async fn lan_door(&self) -> Result<(String, Arc<str>), String> {
+        let mut guard = self.lan.lock().await;
+        if let Some(d) = guard.as_ref() {
+            return Ok((d.base.clone(), d.token.clone()));
+        }
+        let ip = crate::transfer::lan_ipv4()?;
+        let mut listener = None;
+        for port in LAN_PORTS {
+            if let Ok(l) = tokio::net::TcpListener::bind(("0.0.0.0", port)).await {
+                listener = Some(l);
+                break;
+            }
+        }
+        let listener = match listener {
+            Some(l) => l,
+            None => tokio::net::TcpListener::bind(("0.0.0.0", 0))
+                .await
+                .map_err(|e| format!("ağ kapısı açılamadı: {e}"))?,
+        };
+        let lan_port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let door = LanDoor {
+            base: format!("http://{ip}:{lan_port}"),
+            token: Arc::from(new_token().map_err(|e| e.to_string())?),
+        };
+        let state = ProxyState {
+            public_base: door.base.clone(),
+            token: door.token.clone(),
+            active_referer: Arc::clone(&self.active_referer),
+            img_cache: Arc::clone(&self.img_cache),
+            segments: Arc::clone(&self.segments),
+        };
+        // Streams need the token; the TV page has its own code check.
+        let app = router(state, true).merge(crate::tvpage::router());
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        *guard = Some(door.clone());
+        Ok((door.base, door.token))
+    }
+
+    /// Turns one of this proxy's local URLs into one a device on the same
+    /// network can open (Cast device, TV page), starting the LAN door if needed.
     pub async fn lan_url(&self, local_url: &str) -> Result<String, String> {
         let local_base = format!("http://127.0.0.1:{}", self.port);
         let rest = local_url
             .strip_prefix(&local_base)
             .ok_or_else(|| "Bu yayın yerel aktarıcıdan geçmiyor".to_string())?;
-        let door = {
-            let mut guard = self.lan.lock().await;
-            if let Some(d) = guard.as_ref() {
-                d.clone()
-            } else {
-                let ip = crate::transfer::lan_ipv4()?;
-                let listener = tokio::net::TcpListener::bind(("0.0.0.0", 0))
-                    .await
-                    .map_err(|e| format!("ağ kapısı açılamadı: {e}"))?;
-                let lan_port = listener.local_addr().map_err(|e| e.to_string())?.port();
-                let door = LanDoor {
-                    base: format!("http://{ip}:{lan_port}"),
-                    token: Arc::from(new_token().map_err(|e| e.to_string())?),
-                };
-                let state = ProxyState {
-                    public_base: door.base.clone(),
-                    token: door.token.clone(),
-                    active_referer: Arc::clone(&self.active_referer),
-                    img_cache: Arc::clone(&self.img_cache),
-                    segments: Arc::clone(&self.segments),
-                };
-                let app = router(state, true);
-                tokio::spawn(async move {
-                    let _ = axum::serve(listener, app).await;
-                });
-                *guard = Some(door.clone());
-                door
-            }
-        };
+        let (base, token) = self.lan_door().await?;
         // Swap the app's key for the door's.
         let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
-        let kept: Vec<&str> = query.split('&').filter(|p| !p.is_empty() && !p.starts_with("k=")).collect();
-        let mut out = format!("{}{path}?k={}", door.base, door.token);
-        for p in kept {
+        let mut out = format!("{base}{path}?k={token}");
+        for p in query.split('&').filter(|p| !p.is_empty() && !p.starts_with("k=")) {
             out.push('&');
             out.push_str(p);
         }

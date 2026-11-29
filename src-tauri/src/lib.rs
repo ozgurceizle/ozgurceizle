@@ -4,6 +4,7 @@ pub mod dns;
 pub mod live;
 pub mod meta;
 pub mod transfer;
+pub mod tvpage;
 pub mod models;
 pub mod net;
 pub mod providers;
@@ -213,6 +214,68 @@ async fn cast_command(action: String, seconds: Option<f64>) -> Result<(), String
 #[tauri::command]
 async fn cast_status() -> cast::CastStatus {
     cast::status().await
+}
+
+/// TV page: opens the LAN door and returns the address to open on the TV.
+#[tauri::command]
+async fn tv_page_start(state: State<'_, AppState>, code: String) -> Result<String, String> {
+    if code.len() < 4 || !code.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("geçersiz TV kodu".into());
+    }
+    tvpage::set_code(Some(&code)).await;
+    let (base, _) = state.proxy.lan_door().await?;
+    Ok(format!("{base}/tv/{code}"))
+}
+
+/// TV page off: its address stops working.
+#[tauri::command]
+async fn tv_page_stop() {
+    tvpage::set_code(None).await
+}
+
+#[tauri::command]
+async fn tv_page_clients() -> Vec<tvpage::TvClient> {
+    tvpage::clients().await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn tv_page_play(
+    state: State<'_, AppState>,
+    target: String,
+    url: String,
+    title: String,
+    poster: Option<String>,
+    is_hls: bool,
+    is_live: Option<bool>,
+    start_at: Option<f64>,
+) -> Result<(), String> {
+    let lan_url = state.proxy.lan_url(&url).await?;
+    let poster = match poster.filter(|p| !p.is_empty()) {
+        Some(p) => state.proxy.lan_url(&p).await.unwrap_or_default(),
+        None => String::new(),
+    };
+    tvpage::play(tvpage::TvMedia {
+        url: lan_url,
+        title,
+        poster,
+        is_hls,
+        is_live: is_live.unwrap_or(false),
+        start_at: start_at.unwrap_or(0.0),
+        target,
+    })
+    .await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn tv_page_command(action: String, seconds: Option<f64>) {
+    tvpage::command(&action, seconds.unwrap_or(0.0)).await
+}
+
+#[tauri::command]
+async fn tv_page_session() -> serde_json::Value {
+    tvpage::session().await
 }
 
 /// Where releases are published; the update check reads the newest one.
@@ -429,7 +492,13 @@ pub fn run() {
             cast_discover,
             cast_play,
             cast_command,
-            cast_status
+            cast_status,
+            tv_page_start,
+            tv_page_stop,
+            tv_page_clients,
+            tv_page_play,
+            tv_page_command,
+            tv_page_session
         ])
         .run(tauri::generate_context!())
         .expect("Özgürce İzle başlatılırken hata oluştu");

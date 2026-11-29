@@ -18,6 +18,7 @@ import {useMediaQuery} from '@astryxdesign/core/hooks';
 import {
   ArrowsClockwise,
   ArrowsLeftRight,
+  Screencast,
   BookmarkSimple,
   Heart,
   ChartBar,
@@ -61,6 +62,8 @@ import {PersonPage} from './PersonPage';
 import {matchCatalog} from './TmdbCards';
 import type {TmdbTitle} from './TmdbCards';
 import type {TmdbRef} from './artwork';
+import {TvPageDialog} from './TvPageDialog';
+import {initTvPage} from './cast';
 import {qualityLabel, useMaxVideoHeight} from './quality';
 import {hasNativePlayer} from './nativePlayer';
 import {initPanicShortcut, usePanicShortcut} from './panic';
@@ -145,6 +148,8 @@ export function App() {
   const [isQualityOpen, setIsQualityOpen] = useState(false);
   const [isStatsOpen, setIsStatsOpen] = useState(false);
   const [isTransferOpen, setIsTransferOpen] = useState(false);
+  const [isTvPageOpen, setIsTvPageOpen] = useState(false);
+  useEffect(() => initTvPage(), []);
   const maxHeight = useMaxVideoHeight();
   // The quality cap applies to Android's native player.
   const hasQualitySetting = hasNativePlayer();
@@ -278,6 +283,7 @@ export function App() {
   const settingsItems: DropdownMenuOption[] = [
     {id: 'stats', label: 'İzleme istatistikleri', icon: <Icon icon={ChartBar} />, onClick: () => setIsStatsOpen(true)},
     {id: 'transfer', label: 'Cihazlar arası taşı', icon: <Icon icon={ArrowsLeftRight} />, onClick: () => setIsTransferOpen(true)},
+    {id: 'tvpage', label: 'Televizyona gönderme', icon: <Icon icon={Screencast} />, onClick: () => setIsTvPageOpen(true)},
     {id: 'tmdb', label: 'Görseller (TMDB)', icon: <Icon icon={ImageSquare} />, onClick: () => setIsTmdbOpen(true)},
     ...(hasQualitySetting
       ? [{id: 'quality', label: 'Video kalitesi', icon: <Icon icon={FilmReel} />, endContent: qualityLabel(maxHeight), onClick: () => setIsQualityOpen(true)}]
@@ -553,6 +559,7 @@ export function App() {
           onOpenTitle={openTitle}
         />
       )}
+      {isTvPageOpen && <TvPageDialog onClose={() => setIsTvPageOpen(false)} />}
 
       {naming && (
         <ListNameDialog
