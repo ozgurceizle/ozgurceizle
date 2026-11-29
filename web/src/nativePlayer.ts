@@ -2,6 +2,7 @@ import {looksLikeHls, playableSources, subtitlesFor} from './api';
 import type {EpisodeItem, MediaItem, StreamResult} from './api';
 import {recordProgress} from './history';
 import {maxVideoHeight} from './quality';
+import {addWatchTime} from './stats';
 
 /** Native side of the Android build (MainActivity.PlayerBridge → PlayerActivity). */
 interface PlayerBridge {
@@ -33,8 +34,17 @@ export function playNatively(
   // The native player reports its position back (MainActivity.reportProgress);
   // it lands in the same watch history as the web player.
   const target = history?.item ? {item: history.item, episode: history.episode} : null;
+  // Reports come every 5 s; the gap between two of them is time actually watched (a seek makes a jump that is skipped).
+  let last = startAt;
   (window as unknown as {__ozNativeProgress?: (position: number, duration: number) => void}).__ozNativeProgress =
-    target ? (position, duration) => recordProgress(target.item, target.episode, position, duration) : undefined;
+    target
+      ? (position, duration) => {
+          recordProgress(target.item, target.episode, position, duration);
+          const delta = position - last;
+          last = position;
+          if (delta > 0 && delta <= 15) addWatchTime(delta, target.episode ? 'series' : 'movie', target.item.title);
+        }
+      : undefined;
   const sources = playableSources(stream).map(s => ({
     label: s.label,
     url: s.streamUrl,

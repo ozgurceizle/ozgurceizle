@@ -20,6 +20,7 @@ import type {EpisodeItem, MediaItem, StreamResult} from './api';
 import {episodeTitle, looksLikeHls, playableSources, subtitlesFor} from './api';
 import {recordProgress, resumePosition} from './history';
 import {usePanicPause, usePanicShortcut} from './panic';
+import {addWatchTime} from './stats';
 import {SLEEP_MINUTES, getSleepTimer, setSleepTimer, sleepLabel, useSleepTimer} from './sleep';
 import {formatTime} from './player/playerUtils';
 
@@ -113,12 +114,15 @@ export function Player({
   const onTimeUpdate = useCallback(
     (time: number, duration: number) => {
       const delta = time - lastPosition.current.time;
-      if (delta > 0 && delta < 5) lastPosition.current.watched += delta;
+      if (delta > 0 && delta < 5) {
+        lastPosition.current.watched += delta;
+        addWatchTime(delta, historyItem ? (episode ? 'series' : 'movie') : 'live', historyItem?.title ?? title);
+      }
       lastPosition.current.time = time;
       lastPosition.current.duration = duration;
       if (Date.now() - lastPosition.current.savedAt >= SAVE_INTERVAL_MS) saveProgress();
     },
-    [saveProgress],
+    [saveProgress, historyItem, episode, title],
   );
   const onStateChange = useCallback(
     (playing: boolean, time: number) => {

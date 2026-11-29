@@ -19,6 +19,7 @@ import {useMediaQuery} from '@astryxdesign/core/hooks';
 import {
   ArrowsClockwise,
   BookmarkSimple,
+  ChartBar,
   Broadcast,
   Shuffle,
   Compass,
@@ -44,6 +45,7 @@ import {ListNameDialog} from './ListMenu';
 import {LiveTv} from './LiveTv';
 import {PanicSettings} from './PanicSettings';
 import {QualitySettings} from './QualitySettings';
+import {StatsDialog} from './StatsDialog';
 import {qualityLabel, useMaxVideoHeight} from './quality';
 import {hasNativePlayer} from './nativePlayer';
 import {initPanicShortcut, usePanicShortcut} from './panic';
@@ -160,6 +162,7 @@ export function App() {
   const panic = usePanicShortcut();
   const [isPanicOpen, setIsPanicOpen] = useState(false);
   const [isQualityOpen, setIsQualityOpen] = useState(false);
+  const [isStatsOpen, setIsStatsOpen] = useState(false);
   const maxHeight = useMaxVideoHeight();
   // The quality cap applies to Android's native player.
   const hasQualitySetting = hasNativePlayer();
@@ -269,34 +272,33 @@ export function App() {
             ))}
             <NewListNavItem onCreate={withItem => setNaming({mode: 'new', withItem})} />
           </SideNavSection>
-          {(panic.isAvailable || hasQualitySetting) && (
-            <SideNavSection title="Ayarlar">
-              {hasQualitySetting && (
-                <SideNavItem
-                  label="Video kalitesi"
-                  icon={FilmReel}
-                  endContent={
-                    <Text type="supporting" color="secondary">
-                      {qualityLabel(maxHeight)}
-                    </Text>
-                  }
-                  onClick={() => setIsQualityOpen(true)}
-                />
-              )}
-              {panic.isAvailable && (
-                <SideNavItem
-                  label="Panik tuşu"
-                  icon={EyeSlash}
-                  endContent={
-                    <Text type="supporting" color="secondary">
-                      {panic.shortcut ?? 'Kapalı'}
-                    </Text>
-                  }
-                  onClick={() => setIsPanicOpen(true)}
-                />
-              )}
-            </SideNavSection>
-          )}
+          <SideNavSection title="Ayarlar">
+            <SideNavItem label="İzleme istatistikleri" icon={ChartBar} onClick={() => setIsStatsOpen(true)} />
+            {hasQualitySetting && (
+              <SideNavItem
+                label="Video kalitesi"
+                icon={FilmReel}
+                endContent={
+                  <Text type="supporting" color="secondary">
+                    {qualityLabel(maxHeight)}
+                  </Text>
+                }
+                onClick={() => setIsQualityOpen(true)}
+              />
+            )}
+            {panic.isAvailable && (
+              <SideNavItem
+                label="Panik tuşu"
+                icon={EyeSlash}
+                endContent={
+                  <Text type="supporting" color="secondary">
+                    {panic.shortcut ?? 'Kapalı'}
+                  </Text>
+                }
+                onClick={() => setIsPanicOpen(true)}
+              />
+            )}
+          </SideNavSection>
         </SideNav>
       }>
       <Layout
@@ -471,6 +473,7 @@ export function App() {
 
       {isPanicOpen && <PanicSettings onClose={() => setIsPanicOpen(false)} />}
       {isQualityOpen && <QualitySettings onClose={() => setIsQualityOpen(false)} />}
+      {isStatsOpen && <StatsDialog onClose={() => setIsStatsOpen(false)} />}
 
       {naming && (
         <ListNameDialog
