@@ -99,10 +99,20 @@ dağıtım (Deployments) kaydı düşer.
 Güncellemeler imzalıdır: masaüstü uygulaması yalnızca `TAURI_SIGNING_PRIVATE_KEY` gizli anahtarıyla
 imzalanmış paketleri kurar, Android APK'ları da aynı sürüm anahtarıyla imzalanır.
 
+## Yol haritası
+
+Bilinen hatalar, eklenmeyi bekleyen kaynaklar (siteler) ve planlanan özellikler
+[ROADMAP.md](ROADMAP.md) içinde, zorluk derecesiyle birlikte. Öne çıkanlar:
+
+- **TMDB entegrasyonu:** doğru içerik eşleşmesi (aynı adlı farklı filmler karışmasın),
+  Türkçe açıklama, oyuncular, tür ve süre.
+- **Yeni kaynaklar:** Çizgimax, DiziWatch, AnimeciX, Yabancı Dizi ve Filemoon/StreamWish/Voe çözücüleri.
+- **Hatalar:** vizyona girmemiş filmlerin sahte videoları, eksik içerik bilgileri, proxy Range hatası.
+
 ## Katkıda bulunma
 
 Hata bildirimi, yeni kaynak, arayüz iyileştirmesi; her katkı açık. Fork'la, dal aç, `main`'e Pull
-Request gönder. Ayrıntılar [CONTRIBUTING.md](CONTRIBUTING.md) içinde; hata ve öneriler için
+Request gönder. Ayrıntılar [CONTRIBUTING.md](CONTRIBUTING.md) içinde, yapılacak işler [ROADMAP.md](ROADMAP.md)'de; hata ve öneriler için
 [Issues](https://github.com/zersjs/ozgurceizle/issues/new/choose).
 
 ## Sorumluluk reddi
