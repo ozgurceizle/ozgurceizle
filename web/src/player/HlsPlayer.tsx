@@ -159,6 +159,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   extraSections,
   onPlaybackError,
   startAt = 0,
+  startAtFraction = 0,
 }, ref) => {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -173,6 +174,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   callbacksRef.current = { onStateChange, onTimeUpdate, onReady, onSeek, onEnded, onNativeFullscreenChange, onFullscreenToggle, onPlaybackError };
   const startAtRef = useRef(startAt);
   startAtRef.current = startAt;
+  const startFractionRef = useRef(startAtFraction);
+  startFractionRef.current = startAtFraction;
 
   const [status, setStatusState] = useState<Status>('loading');
   const setStatus = useCallback((next: Status) => { statusRef.current = next; setStatusState(next); }, []);
@@ -423,8 +426,9 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       showNativeTrack(active);
       callbacksRef.current.onNativeFullscreenChange?.(active);
     };
-    const enterPip = () => setPipActive(true);
-    const leavePip = () => setPipActive(false);
+    /* Özgürce İzle: kendi altyazı katmanımız küçük pencereye taşınmaz; orada yerel izi göster. */
+    const enterPip = () => { setPipActive(true); showNativeTrack(true); };
+    const leavePip = () => { setPipActive(false); showNativeTrack(false); };
 
     const listeners: Array<[string, () => void]> = [
       ['timeupdate', onTime], ['seeked', onSeeked], ['play', onPlay], ['pause', onPause], ['playing', onPlaying],
@@ -464,6 +468,19 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       setStatus('ready');
       if (startAtRef.current > 1) {
         try { element.currentTime = startAtRef.current; } catch { /* meta veri hazır değil */ }
+      } else if (startFractionRef.current > 0) {
+        /* Rastgele mod: süre belli olunca o orana atla (HLS'te süre biraz sonra gelebilir). */
+        const fraction = startFractionRef.current;
+        const jump = () => {
+          const total = element.duration;
+          if (!Number.isFinite(total) || total <= 0) return false;
+          try { element.currentTime = total * fraction; } catch { /* meta veri hazır değil */ }
+          return true;
+        };
+        if (!jump()) {
+          const retry = () => { if (!cancelled && jump()) element.removeEventListener('durationchange', retry); };
+          element.addEventListener('durationchange', retry);
+        }
       }
       /* Özgürce İzle: kaynak seçilince kullanıcı bekletilmeden oynatma başlar. */
       element.play().catch(() => {});
@@ -602,8 +619,9 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   /* Altyazı: <track> modlarını ayarla ve VTT'yi kendi katmanımız için ayrıştır. */
   useEffect(() => {
     const element = videoRef.current;
+    const inPip = Boolean(element && document.pictureInPictureElement === element);
     Array.from(element?.textTracks || []).forEach((track, index) => {
-      track.mode = index === selectedSubtitle ? 'hidden' : 'disabled';
+      track.mode = index === selectedSubtitle ? (inPip ? 'showing' : 'hidden') : 'disabled';
     });
     const trackInfo = selectedSubtitle >= 0 ? media.tracks?.[selectedSubtitle] : undefined;
     if (!trackInfo?.file) { setCues([]); return undefined; }

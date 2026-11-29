@@ -13,13 +13,16 @@ import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {Lightning, PlayCircle} from '@phosphor-icons/react';
 
 import {playableSources} from './api';
-import type {StreamResult, StreamVariant} from './api';
+import type {MediaItem, StreamResult, StreamVariant} from './api';
+import {AddToListButton} from './ListMenu';
 
 interface SourcePickerProps {
   title: string;
   /** `null` while the sources are being resolved. */
   stream: StreamResult | null;
   isLoading: boolean;
+  /** The movie or series; shows the "Listeye ekle" button. */
+  item?: MediaItem | null;
   onChoose: (index: number) => void;
   onClose: () => void;
 }
@@ -45,7 +48,7 @@ function audioOf(name: string): string | null {
  * (dub / subtitles) and format. The first one is the verified, recommended
  * pick; choosing nothing special is a single click on it.
  */
-export function SourcePicker({title, stream, isLoading, onChoose, onClose}: SourcePickerProps) {
+export function SourcePicker({title, stream, isLoading, item, onChoose, onClose}: SourcePickerProps) {
   const sources = useMemo(() => playableSources(stream), [stream]);
 
   const subtitle = isLoading
@@ -75,13 +78,16 @@ export function SourcePicker({title, stream, isLoading, onChoose, onClose}: Sour
           />
         ) : (
           <VStack gap={4}>
-            <Button
-              label="Önerilen kaynakla hemen izle"
-              variant="primary"
-              size="lg"
-              icon={<Icon icon={Lightning} />}
-              onClick={() => onChoose(0)}
-            />
+            <HStack gap={2} wrap="wrap">
+              <Button
+                label="Önerilen kaynakla hemen izle"
+                variant="primary"
+                size="lg"
+                icon={<Icon icon={Lightning} />}
+                onClick={() => onChoose(0)}
+              />
+              {item && <AddToListButton item={item} />}
+            </HStack>
             <List hasDividers density="compact">
               {sources.map((s, i) => {
                 const {provider, name} = splitLabel(s.label);

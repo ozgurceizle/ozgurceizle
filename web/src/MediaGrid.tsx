@@ -17,6 +17,7 @@ import {CheckCircle, FilmSlate, MagnifyingGlass, Star, Television} from '@phosph
 import type {MediaItem} from './api';
 import {providerSummary} from './api';
 import {continueEpisode, progressRatio, useHistoryEntry} from './history';
+import {dragItemProps} from './dnd';
 import type {HistoryEntry, Progress} from './history';
 
 const GRID_COLUMNS = {minWidth: 168, max: 10} as const;
@@ -103,6 +104,7 @@ export const MediaCard = memo(function MediaCard({
       padding={0}
       width={width}
       onClick={() => onOpen(item)}
+      {...dragItemProps(item)}
       onFocus={onFocusItem ? () => onFocusItem(item) : undefined}>
       <VStack gap={0}>
         {/* No Overlay here: it registers as a nested pressable container,

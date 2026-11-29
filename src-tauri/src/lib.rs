@@ -1,5 +1,6 @@
 pub mod aggregator;
 pub mod dns;
+pub mod live;
 pub mod models;
 pub mod net;
 pub mod providers;
@@ -104,6 +105,27 @@ async fn extract_episode_stream(
     }
 }
 
+/// Free-to-air Turkish live channels; stream and logo URLs go through the
+/// local proxy like everything else (CORS, Referer, HLS rewriting).
+#[tauri::command]
+async fn live_channels(
+    state: State<'_, AppState>,
+    force_refresh: Option<bool>,
+) -> Result<Vec<live::LiveChannel>, String> {
+    let list = live::channels(force_refresh.unwrap_or(false)).await?;
+    Ok(list
+        .into_iter()
+        .map(|mut c| {
+            let referer = if c.referer.is_empty() { None } else { Some(c.referer.as_str()) };
+            c.url = state.proxy.proxy_stream_url(&c.url, referer);
+            if !c.logo.is_empty() {
+                c.logo = state.proxy.proxy_image_url(&c.logo, None);
+            }
+            c
+        })
+        .collect())
+}
+
 /// Where releases are published; the update check reads the newest one.
 const RELEASES_API: &str = "https://api.github.com/repos/zersjs/ozgurceizle/releases/latest";
 
@@ -160,6 +182,123 @@ async fn latest_release() -> Result<LatestRelease, String> {
     })
 }
 
+/// The registered panic shortcut ("F9"), shown in the UI; `None` on mobile or
+/// when no shortcut could be registered.
+#[derive(Default)]
+pub struct PanicShortcut(std::sync::Mutex<Option<String>>);
+
+#[tauri::command]
+fn panic_shortcut(state: State<'_, PanicShortcut>) -> Option<String> {
+    state.0.lock().ok().and_then(|s| s.clone())
+}
+
+/// Replaces the panic shortcut ("Ctrl+Shift+H", "F9"); an empty string turns
+/// it off. Returns the shortcut now in use. On failure the old one stays.
+#[tauri::command]
+fn set_panic_shortcut(
+    app: tauri::AppHandle,
+    state: State<'_, PanicShortcut>,
+    shortcut: String,
+) -> Result<Option<String>, String> {
+    #[cfg(desktop)]
+    {
+        panic_key::replace(&app, &state, &shortcut)
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, state, shortcut);
+        Err("Panik tuşu yalnızca masaüstünde var".into())
+    }
+}
+
+/// Panic key: hides the whole app at once and brings it back on the next press.
+/// The webview gets a `panic` event first so it can pause and later resume.
+#[cfg(desktop)]
+mod panic_key {
+    use tauri::{AppHandle, Emitter, Manager, Runtime};
+    use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+
+    /// F9 first: one key, rarely used by other programs. Ctrl+Shift+F9 if F9 is taken.
+    fn candidates() -> [Shortcut; 2] {
+        [
+            Shortcut::new(None, Code::F9),
+            Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::F9),
+        ]
+    }
+
+    pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
+        tauri_plugin_global_shortcut::Builder::new()
+            .with_handler(|app, _shortcut, event| {
+                if event.state() == ShortcutState::Pressed {
+                    toggle(app);
+                }
+            })
+            .build()
+    }
+
+    pub fn register<R: Runtime>(app: &AppHandle<R>) {
+        let shortcuts = app.global_shortcut();
+        for shortcut in candidates() {
+            match shortcuts.register(shortcut) {
+                Ok(()) => {
+                    if let Ok(mut slot) = app.state::<super::PanicShortcut>().0.lock() {
+                        *slot = Some(shortcut.to_string());
+                    }
+                    return;
+                }
+                Err(err) => eprintln!("panik kısayolu {shortcut} kaydedilemedi: {err}"),
+            }
+        }
+    }
+
+    pub fn replace<R: Runtime>(
+        app: &AppHandle<R>,
+        state: &super::PanicShortcut,
+        wanted: &str,
+    ) -> Result<Option<String>, String> {
+        let shortcuts = app.global_shortcut();
+        let mut slot = state.0.lock().map_err(|_| "panik tuşu ayarı kilitli".to_string())?;
+        let old: Option<Shortcut> = slot.as_deref().and_then(|s| s.parse().ok());
+        let wanted = wanted.trim();
+        let new: Option<Shortcut> = if wanted.is_empty() {
+            None
+        } else {
+            Some(wanted.parse::<Shortcut>().map_err(|e| format!("“{wanted}” geçerli bir kısayol değil: {e}"))?)
+        };
+        if old == new {
+            return Ok(slot.clone());
+        }
+        if let Some(previous) = old {
+            let _ = shortcuts.unregister(previous);
+        }
+        if let Some(next) = new {
+            if let Err(err) = shortcuts.register(next) {
+                if let Some(previous) = old {
+                    let _ = shortcuts.register(previous);
+                }
+                return Err(format!("“{wanted}” kullanılamıyor, başka bir program almış olabilir ({err})"));
+            }
+        }
+        *slot = new.map(|s| s.to_string());
+        Ok(slot.clone())
+    }
+
+    fn toggle<R: Runtime>(app: &AppHandle<R>) {
+        let Some(window) = app.get_webview_window("main") else { return };
+        let visible = window.is_visible().unwrap_or(true);
+        if visible {
+            // Pause first so the sound stops with the picture.
+            let _ = window.emit("panic", true);
+            let _ = window.hide();
+        } else {
+            let _ = window.show();
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+            let _ = window.emit("panic", false);
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let proxy = tauri::async_runtime::block_on(StreamProxy::start())
@@ -169,9 +308,15 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init());
+        .plugin(tauri_plugin_process::init())
+        .plugin(panic_key::plugin())
+        .setup(|app| {
+            panic_key::register(app.handle());
+            Ok(())
+        });
 
     builder
+        .manage(PanicShortcut::default())
         .manage(AppState {
             aggregator: Arc::new(Aggregator::new()),
             proxy,
@@ -183,7 +328,10 @@ pub fn run() {
             get_media_details,
             extract_movie_stream,
             extract_episode_stream,
-            latest_release
+            latest_release,
+            panic_shortcut,
+            set_panic_shortcut,
+            live_channels
         ])
         .run(tauri::generate_context!())
         .expect("Özgürce İzle başlatılırken hata oluştu");
