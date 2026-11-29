@@ -117,7 +117,11 @@ export function useOzgurceizle() {
         showToast({body: `${title} için oynatılabilir akış bulunamadı.`, type: 'error'});
         return false;
       }
-      if (playNatively(title, stream, 0, resumePosition(ctx.series, ctx.episode))) return true;
+      if (
+        playNatively(title, stream, 0, resumePosition(ctx.series, ctx.episode), {item: ctx.series, episode: ctx.episode})
+      ) {
+        return true;
+      }
       setPlayer({title, mediaUrl: ctx.mediaUrl, stream, item: ctx.series, series: ctx.series, episode: ctx.episode, startIndex: 0});
       return true;
     },
@@ -193,7 +197,8 @@ export function useOzgurceizle() {
     if (!current?.stream) return;
     setStatus(`${current.title} oynatılıyor`);
     // Android phones and TVs play in the native player; elsewhere the web player opens.
-    if (playNatively(current.title, current.stream, index, resumePosition(current.item, current.episode))) return;
+    const history = {item: current.item, episode: current.episode};
+    if (playNatively(current.title, current.stream, index, resumePosition(current.item, current.episode), history)) return;
     setPlayer({
       title: current.title,
       mediaUrl: current.mediaUrl,

@@ -24,6 +24,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import java.io.File
+import java.lang.ref.WeakReference
 
 /**
  * One APK for TVs, phones and tablets. On a TV the app is landscape and
@@ -63,6 +64,15 @@ class MainActivity : TauriActivity() {
     webView.settings.userAgentString = webView.settings.userAgentString + marker
     webView.addJavascriptInterface(UpdateBridge(), "OzgurceizleAndroid")
     webView.addJavascriptInterface(PlayerBridge(), "OzgurceizlePlayer")
+    webViewRef = WeakReference(webView)
+  }
+
+  override fun onResume() {
+    super.onResume()
+    // Back from the native player: hand over its last position once more,
+    // in case the page was paused while it played.
+    flushProgress()
+    pendingProgress = null
   }
 
   /** Hands a title's sources to the native player (PlayerActivity). */
@@ -146,6 +156,21 @@ class MainActivity : TauriActivity() {
 
   companion object {
     private const val RELEASE_PREFIX = "https://github.com/zersjs/ozgurceizle/releases/download/"
+
+    private var webViewRef: WeakReference<WebView>? = null
+    @Volatile private var pendingProgress: String? = null
+
+    /** Called by PlayerActivity; the page records it in the watch history (nativePlayer.ts). */
+    fun reportProgress(positionSec: Double, durationSec: Double) {
+      pendingProgress = "window.__ozNativeProgress&&window.__ozNativeProgress($positionSec,$durationSec)"
+      flushProgress()
+    }
+
+    private fun flushProgress() {
+      val js = pendingProgress ?: return
+      val webView = webViewRef?.get() ?: return
+      webView.post { webView.evaluateJavascript(js, null) }
+    }
   }
 
   override fun onConfigurationChanged(newConfig: Configuration) {
