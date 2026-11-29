@@ -80,7 +80,8 @@ Yukarıdaki eşleşme ve eksik bilgi hatalarının çoğunu çözer.
 
 ## 4. Uygulama özellikleri
 
-- [ ] 🟢 Favoriler / izleme listesi (izleme geçmişi zaten var: `web/src/watchHistory.ts`).
+- [x] İzleme geçmişi, listeler, rastgele mod, panik tuşu, canlı TV (topluluk katkıları, PR #1–#3).
+- [ ] 🟢 Listeleri ve izleme geçmişini cihazlar arasında dışa/içe aktarma (JSON dosyası).
 - [ ] 🟡 Dizide "sonraki bölüm" otomatik geçişi (native Android oynatıcıda da).
 - [ ] 🟡 Android oynatıcıda kaynak değiştirme menüsü (şu an yalnızca hata olunca sıradakine geçiyor).
 - [ ] 🟢 Ayarlar ekranı: varsayılan dil (dublaj/altyazı), altyazı boyutu, kapatılacak kaynaklar.
