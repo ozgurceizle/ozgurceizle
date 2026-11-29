@@ -166,6 +166,17 @@ class MainActivity : TauriActivity() {
       flushProgress()
     }
 
+    /**
+     * Called by PlayerActivity when every source failed after long playback:
+     * the host's signed link has most likely expired. The page fetches a fresh
+     * stream and reopens the player at the same second (nativePlayer.ts).
+     */
+    fun requestRefresh(positionSec: Double, sourceIndex: Int) {
+      val webView = webViewRef?.get() ?: return
+      val js = "window.__ozNativeRefresh&&window.__ozNativeRefresh($positionSec,$sourceIndex)"
+      webView.post { webView.evaluateJavascript(js, null) }
+    }
+
     private fun flushProgress() {
       val js = pendingProgress ?: return
       val webView = webViewRef?.get() ?: return

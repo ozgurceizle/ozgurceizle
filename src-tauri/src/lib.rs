@@ -87,8 +87,9 @@ async fn get_media_details(
 async fn extract_movie_stream(
     state: State<'_, AppState>,
     item: MediaItem,
+    force_refresh: Option<bool>,
 ) -> Result<Option<StreamResult>, String> {
-    match state.aggregator.movie_stream(&item).await {
+    match state.aggregator.movie_stream(&item, force_refresh.unwrap_or(false)).await {
         Some(res) => Ok(Some(state.proxify_stream(res).await)),
         None => Ok(None),
     }
@@ -99,8 +100,9 @@ async fn extract_episode_stream(
     state: State<'_, AppState>,
     series: MediaItem,
     episode: EpisodeItem,
+    force_refresh: Option<bool>,
 ) -> Result<Option<StreamResult>, String> {
-    match state.aggregator.episode_stream(&series, &episode).await {
+    match state.aggregator.episode_stream(&series, &episode, force_refresh.unwrap_or(false)).await {
         Some(res) => Ok(Some(state.proxify_stream(res).await)),
         None => Ok(None),
     }

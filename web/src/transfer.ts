@@ -6,6 +6,8 @@
  */
 import {invoke} from '@tauri-apps/api/core';
 
+import {scopedKey} from './profiles';
+
 const KEYS = {
   history: 'ozgurceizle.history.v1',
   lists: 'ozgurceizle.lists.v1',
@@ -24,7 +26,7 @@ interface Packet {
 
 function read(key: string): unknown {
   try {
-    const raw = window.localStorage.getItem(key);
+    const raw = window.localStorage.getItem(scopedKey(key));
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
@@ -92,10 +94,10 @@ export function applyPacket(raw: string): {titles: number; lists: number} {
   const mineFav = (read(KEYS.favorites) as string[] | null) ?? [];
   const theirFav = Array.isArray(data.favorites) ? (data.favorites as string[]) : [];
   const favorites = [...new Set([...mineFav, ...theirFav])];
-  window.localStorage.setItem(KEYS.history, JSON.stringify(history));
-  window.localStorage.setItem(KEYS.lists, JSON.stringify(lists));
-  window.localStorage.setItem(KEYS.follow, JSON.stringify(follow));
-  window.localStorage.setItem(KEYS.favorites, JSON.stringify(favorites));
+  window.localStorage.setItem(scopedKey(KEYS.history), JSON.stringify(history));
+  window.localStorage.setItem(scopedKey(KEYS.lists), JSON.stringify(lists));
+  window.localStorage.setItem(scopedKey(KEYS.follow), JSON.stringify(follow));
+  window.localStorage.setItem(scopedKey(KEYS.favorites), JSON.stringify(favorites));
   return {
     titles: Object.keys((data.history as object | undefined) ?? {}).length,
     lists: Array.isArray(data.lists) ? data.lists.length : 0,

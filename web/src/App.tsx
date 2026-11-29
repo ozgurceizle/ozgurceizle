@@ -20,6 +20,7 @@ import {
   ArrowsClockwise,
   ArrowsLeftRight,
   BookmarkSimple,
+  Heart,
   ChartBar,
   Broadcast,
   Shuffle,
@@ -38,6 +39,7 @@ import {useOzgurceizle} from './useOzgurceizle';
 import {ratingOf, yearOf} from './robot';
 import {MediaGrid} from './MediaGrid';
 import {Discover} from './Discover';
+import {ProfileSwitcher} from './ProfileSwitcher';
 import {ContentRobot} from './ContentRobot';
 import {SeriesDialog} from './SeriesDialog';
 import {Player} from './Player';
@@ -53,7 +55,7 @@ import {hasNativePlayer} from './nativePlayer';
 import {initPanicShortcut, usePanicShortcut} from './panic';
 import {useDraggedItem, useDropTarget} from './dnd';
 import type {UserList} from './lists';
-import {WATCH_LATER_ID, addToList, createList, deleteList, listItems, renameList, useLists} from './lists';
+import {FAVORITES_ID, WATCH_LATER_ID, addToList, createList, deleteList, isBuiltInList, listItems, renameList, useLists} from './lists';
 
 type BrowseSection = 'discover' | 'all' | 'movie' | 'series' | 'live';
 /** A browse section, or one of the user's lists (`list:<id>`). */
@@ -99,7 +101,7 @@ function ListNavItem({list, isSelected, onSelect}: {list: UserList; isSelected: 
   return (
     <SideNavItem
       label={list.name}
-      icon={list.id === WATCH_LATER_ID ? BookmarkSimple : ListBullets}
+      icon={list.id === WATCH_LATER_ID ? BookmarkSimple : list.id === FAVORITES_ID ? Heart : ListBullets}
       endContent={
         dragged ? (
           <Text type="supporting" color="accent">
@@ -250,6 +252,7 @@ export function App() {
       sideNav={
         <SideNav
           collapsible
+          footer={<ProfileSwitcher />}
           header={
             <SideNavHeading
               heading="Özgürce İzle"
@@ -316,7 +319,7 @@ export function App() {
                     {!busy && !showLive && <Token label={`${count} içerik`} size="sm" />}
                   </HStack>
                 </StackItem>
-                {showList && activeList.id !== WATCH_LATER_ID && (
+                {showList && !isBuiltInList(activeList.id) && (
                   <DropdownMenu
                     button={{label: 'Liste', variant: 'ghost'}}
                     alignment="end"

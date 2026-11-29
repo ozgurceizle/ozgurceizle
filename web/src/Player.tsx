@@ -17,7 +17,7 @@ import type {ContentInfo, Episode, Media, PlayerHandle} from './player/player.ty
 import type {SettingsSection} from './player/PlayerSettings.tsx';
 
 import type {EpisodeItem, MediaItem, StreamResult} from './api';
-import {episodeTitle, looksLikeHls, playableSources, subtitlesFor} from './api';
+import {api, episodeTitle, looksLikeHls, playableSources, subtitlesFor} from './api';
 import {recordProgress, resumePosition} from './history';
 import {usePanicPause, usePanicShortcut} from './panic';
 import {addWatchTime} from './stats';
@@ -72,7 +72,11 @@ export function Player({
   onClose,
 }: PlayerProps) {
   const showToast = useToast();
-  const sources = useMemo(() => playableSources(stream), [stream]);
+  // Kaynağın imzalı linki (genelde ~1 saat) dolunca yenisi buraya gelir.
+  const [currentStream, setCurrentStream] = useState(stream);
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  useEffect(() => setCurrentStream(stream), [stream]);
+  const sources = useMemo(() => playableSources(currentStream), [currentStream]);
   const playerRef = useRef<PlayerHandle | null>(null);
   usePanicPause(playerRef);
   const {shortcut: panicShortcut} = usePanicShortcut();
@@ -146,7 +150,64 @@ export function Player({
     [sources],
   );
 
+  /**
+   * Uzun izlemede (çoğunlukla ~1 saat) video sunucusunun imzalı linki dolar ve
+   * parçalar 403 verir. Aynı linki denemek yerine arka uçtan önbelleği atlayarak
+   * taze bir link alınır ve aynı saniyeden devam edilir.
+   */
+  const refreshState = useRef({attempts: 0, lastAt: 0, running: false});
+  const tryRefreshStream = useCallback(async (): Promise<boolean> => {
+    const position = playerRef.current?.getCurrentTime() ?? lastPosition.current.time;
+    const state = refreshState.current;
+    if (state.running) return true;
+    if (Date.now() - state.lastAt > 20 * 60_000) state.attempts = 0;
+    const canRefresh = (series && episode) || (historyItem && !episode);
+    if (!canRefresh || position < 60 || state.attempts >= 2) return false;
+    state.running = true;
+    state.attempts += 1;
+    state.lastAt = Date.now();
+    showToast({body: 'Bağlantı yenileniyor, kaldığın yerden devam edilecek…', uniqueID: 'player-refresh'});
+    try {
+      const fresh = series && episode
+        ? await api.episodeStream(series, episode, true)
+        : await api.movieStream(historyItem as MediaItem, true);
+      const freshSources = playableSources(fresh);
+      if (!fresh || freshSources.length === 0) return false;
+      // Aynı kaynak (etiket) hâlâ varsa onda kal; yoksa ilkine geç.
+      const sameIndex = freshSources.findIndex(v => v.label === variant?.label);
+      const index = sameIndex >= 0 ? sameIndex : 0;
+      setResumeAt(position);
+      setCurrentStream(fresh);
+      setTriedModes([]);
+      setMode(looksLikeHls(freshSources[index]) ? 'hls' : 'file');
+      setVariantIndex(index);
+      setRefreshNonce(n => n + 1);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      state.running = false;
+    }
+  }, [series, episode, historyItem, variant, showToast]);
+
   const onPlaybackError = useCallback(
+    (message: string) => {
+      if (refreshState.current.running) return;
+      const position = playerRef.current?.getCurrentTime() ?? lastPosition.current.time;
+      // Uzun süre sorunsuz oynadıktan sonra gelen hata = süresi dolmuş link.
+      if (position >= 60 && refreshState.current.attempts < 2) {
+        void tryRefreshStream().then(ok => {
+          if (!ok) fallbackAfterError(message);
+        });
+        return;
+      }
+      fallbackAfterError(message);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tryRefreshStream, triedModes, mode, variantIndex, sources, variant, showToast, activateVariant],
+  );
+
+  const fallbackAfterError = useCallback(
     (message: string) => {
       const tried = [...triedModes, mode];
       const other: LoadMode = mode === 'hls' ? 'file' : 'hls';
@@ -176,10 +237,10 @@ export function Player({
       playbackUrl: variant.streamUrl,
       title,
       poster: series?.poster ?? '',
-      tracks: subtitlesFor(variant, stream),
+      tracks: subtitlesFor(variant, currentStream),
       format: mode === 'file' ? 'file' : undefined,
     };
-  }, [variant, episode, title, series, stream, mode]);
+  }, [variant, episode, title, series, currentStream, mode]);
 
   const contentInfo = useMemo<ContentInfo | null>(
     () =>
@@ -333,7 +394,7 @@ export function Player({
   const stage = (
     <PlayerStage label={`${title} oynatıcısı`} fullscreenMode={isFullscreen ? 'fallback' : null}>
       <HlsPlayer
-        key={`${variant.streamUrl}|${mode}`}
+        key={`${variant.streamUrl}|${mode}|${refreshNonce}`}
         ref={playerRef}
         media={media}
         contentInfo={contentInfo}

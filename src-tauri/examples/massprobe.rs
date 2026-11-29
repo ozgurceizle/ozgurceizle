@@ -269,11 +269,11 @@ async fn user_mode(movies_n: usize, series_n: usize, out_path: &str, queries: &[
                 let res = if item.media_type == MediaType::Series {
                     let d = agg.details(&item).await;
                     match d.as_ref().and_then(|d| d.episodes.first().cloned().map(|e| (d.clone(), e))) {
-                        Some((d, e)) => agg.episode_stream(&d, &e).await,
+                        Some((d, e)) => agg.episode_stream(&d, &e, false).await,
                         None => return json!({"stage": "details"}),
                     }
                 } else {
-                    agg.movie_stream(&item).await
+                    agg.movie_stream(&item, false).await
                 };
                 let Some(res) = res else { return json!({"stage": "extract"}) };
                 let sources = check_stream(&proxy, &res).await;

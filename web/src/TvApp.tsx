@@ -45,6 +45,8 @@ import {remoteNavigated} from './tv';
 import {listItems, useLists} from './lists';
 import {LiveTvRows} from './LiveTv';
 import {TransferDialog} from './TransferDialog';
+import {FeaturedHero} from './FeaturedHero';
+import {ProfileSwitcher} from './ProfileSwitcher';
 
 type View = 'home' | 'movie' | 'series' | 'live' | 'lists' | 'search' | 'robot';
 
@@ -225,9 +227,25 @@ export function TvApp() {
   const continueRail = useContinueRail(catalog);
   const newEpisodesRail = useNewEpisodesRail(catalog);
   const catalogRails = useMemo(() => buildRails(catalog), [catalog]);
+  const listRails = useMemo(
+    () =>
+      filledLists.map(({list, items}) => ({
+        id: `list-${list.id}`,
+        title: list.name,
+        subtitle: `${items.length} içerik`,
+        items,
+        captions: undefined as Record<string, string> | undefined,
+      })),
+    [filledLists],
+  );
   const rails = useMemo(
-    () => [...(newEpisodesRail ? [newEpisodesRail] : []), ...(continueRail ? [continueRail] : []), ...catalogRails],
-    [newEpisodesRail, continueRail, catalogRails],
+    () => [
+      ...(continueRail ? [continueRail] : []),
+      ...(newEpisodesRail ? [newEpisodesRail] : []),
+      ...listRails,
+      ...catalogRails,
+    ],
+    [newEpisodesRail, continueRail, listRails, catalogRails],
   );
 
   // Like a TV launcher, start on the first poster. The Android WebView focuses
@@ -417,11 +435,17 @@ export function TvApp() {
                   icon={<Icon icon={ArrowsLeftRight} />}
                   onClick={() => setIsTransferOpen(true)}
                 />
+                <ProfileSwitcher size="lg" />
                 <Text type="large" color="secondary" hasTabularNumbers>
                   {clock}
                 </Text>
               </HStack>
-              {showHero && <TvHero item={heroItem} isBusy={heroItem ? busyUrl === heroItem.url : false} />}
+              {showHero &&
+                (heroItem ? (
+                  <FeaturedHero item={heroItem} isBusy={busyUrl === heroItem.url} variant="tv" />
+                ) : (
+                  <TvHero item={null} isBusy={false} />
+                ))}
             </VStack>
           </LayoutHeader>
         }

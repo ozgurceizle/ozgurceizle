@@ -1,4 +1,5 @@
 /** Oynatıcıların ortak, React'tan bağımsız yardımcıları. */
+import {scopedKey} from '../profiles';
 
 export const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 export type PlaybackRate = (typeof PLAYBACK_RATES)[number];
@@ -146,14 +147,15 @@ export function rateLabel(rate: number): string {
 
 export function readStorage<T>(key: string, parse: (raw: string) => T | undefined, fallback: T): T {
   try {
-    const raw = window.localStorage.getItem(key);
+    // Kişisel veriler (geçmiş, listeler…) seçili profilin anahtarında durur.
+    const raw = window.localStorage.getItem(scopedKey(key));
     if (raw == null) return fallback;
     return parse(raw) ?? fallback;
   } catch { return fallback; }
 }
 
 export function writeStorage(key: string, value: string): void {
-  try { window.localStorage.setItem(key, value); } catch { /* gizli mod / kota */ }
+  try { window.localStorage.setItem(scopedKey(key), value); } catch { /* gizli mod / kota */ }
 }
 
 /* --------------------------------------------------------- ortam tespiti */

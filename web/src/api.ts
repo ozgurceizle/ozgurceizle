@@ -82,9 +82,10 @@ export const api = {
   popular: (forceRefresh = false) => invoke<MediaItem[]>('get_popular', {forceRefresh}),
   search: (query: string) => invoke<MediaItem[]>('search_media', {query}),
   details: (item: MediaItem) => invoke<MediaItem | null>('get_media_details', {item}),
-  movieStream: (item: MediaItem) => invoke<StreamResult | null>('extract_movie_stream', {item}),
-  episodeStream: (series: MediaItem, episode: EpisodeItem) =>
-    invoke<StreamResult | null>('extract_episode_stream', {series, episode}),
+  movieStream: (item: MediaItem, forceRefresh = false) =>
+    invoke<StreamResult | null>('extract_movie_stream', {item, forceRefresh}),
+  episodeStream: (series: MediaItem, episode: EpisodeItem, forceRefresh = false) =>
+    invoke<StreamResult | null>('extract_episode_stream', {series, episode, forceRefresh}),
   /** Panic key that hides the app ("F9"); null on Android or if none could be registered. */
   panicShortcut: () => invoke<string | null>('panic_shortcut'),
   /** "Ctrl+Shift+H" / "F9"; "" turns it off. Returns the shortcut now in use. */

@@ -27,7 +27,7 @@ async fn main() {
 
     if let Some(m) = found.iter().find(|i| i.media_type == MediaType::Movie).or(pop.iter().find(|i| i.media_type == MediaType::Movie)) {
         let t = Instant::now();
-        match agg.movie_stream(m).await {
+        match agg.movie_stream(m, false).await {
             Some(s) => {
                 println!("movie stream for '{}' in {:?}: {} sources", m.title, t.elapsed(), s.sources.len());
                 for v in &s.sources { println!("  - {} | {} | hls={} subs={} | {}", v.label, v.quality, v.is_hls, v.subtitles.len(), &v.stream_url[..v.stream_url.len().min(90)]); }
@@ -43,7 +43,7 @@ async fn main() {
                 println!("series details '{}' [{}]: {} episodes in {:?}", d.title, d.provider_id, d.episodes.len(), t.elapsed());
                 if let Some(ep) = d.episodes.first() {
                     let t = Instant::now();
-                    match agg.episode_stream(&d, ep).await {
+                    match agg.episode_stream(&d, ep, false).await {
                         Some(st) => println!("  episode '{}' stream: {} sources in {:?}, first={}", ep.title, st.sources.len(), t.elapsed(), st.sources[0].label),
                         None => println!("  episode '{}' stream: NONE ({:?})", ep.title, t.elapsed()),
                     }

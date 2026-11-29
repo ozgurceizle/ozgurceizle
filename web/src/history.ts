@@ -7,6 +7,7 @@ import {useMemo, useSyncExternalStore} from 'react';
 
 import type {EpisodeItem, MediaItem} from './api';
 import {readStorage, writeStorage} from './player/playerUtils';
+import {scopedKey} from './profiles';
 
 const STORAGE_KEY = 'ozgurceizle.history.v1';
 const MAX_ENTRIES = 80;
@@ -87,7 +88,7 @@ function subscribe(fn: () => void) {
 // Başka bir pencere (masaüstünde ikinci pencere) yazarsa burası da güncellensin.
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', e => {
-    if (e.key !== STORAGE_KEY) return;
+    if (e.key !== scopedKey(STORAGE_KEY)) return;
     try {
       store = e.newValue ? (JSON.parse(e.newValue) as Store) : {};
     } catch {

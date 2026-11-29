@@ -8,10 +8,17 @@ import {useMemo, useSyncExternalStore} from 'react';
 import type {MediaItem} from './api';
 import {historyKey} from './history';
 import {readStorage, writeStorage} from './player/playerUtils';
+import {scopedKey} from './profiles';
 
 const STORAGE_KEY = 'ozgurceizle.lists.v1';
-/** Silinemeyen, her zaman var olan liste. */
+/** Silinemeyen, her zaman var olan listeler. */
 export const WATCH_LATER_ID = 'later';
+export const FAVORITES_ID = 'favorites';
+const BUILT_IN = new Set([WATCH_LATER_ID, FAVORITES_ID]);
+
+export function isBuiltInList(id: string): boolean {
+  return BUILT_IN.has(id);
+}
 
 export interface ListEntry {
   key: string;
@@ -28,7 +35,21 @@ export interface UserList {
 }
 
 function defaults(): UserList[] {
-  return [{id: WATCH_LATER_ID, name: 'Sonra izle', createdAt: 0, entries: []}];
+  return [
+    {id: WATCH_LATER_ID, name: 'İzlemek istediklerim', createdAt: 0, entries: []},
+    {id: FAVORITES_ID, name: 'Favorilerim', createdAt: 1, entries: []},
+  ];
+}
+
+/** Eksik yerleşik listeleri ekler; eski varsayılan adı ("Sonra izle") yeniler. */
+function withBuiltIns(list: UserList[]): UserList[] {
+  const fixed = list.map(l => (l.id === WATCH_LATER_ID && l.name === 'Sonra izle' ? {...l, name: 'İzlemek istediklerim'} : l));
+  const missing = defaults().filter(d => !fixed.some(l => l.id === d.id));
+  // Yerleşik listeler her zaman başta: önce "İzlemek istediklerim", sonra "Favorilerim".
+  const builtIns = defaults()
+    .map(d => fixed.find(l => l.id === d.id) ?? missing.find(m => m.id === d.id))
+    .filter((l): l is UserList => Boolean(l));
+  return [...builtIns, ...fixed.filter(l => !BUILT_IN.has(l.id))];
 }
 
 let lists: UserList[] = readStorage<UserList[]>(
@@ -36,8 +57,7 @@ let lists: UserList[] = readStorage<UserList[]>(
   raw => {
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return undefined;
-    const list = parsed as UserList[];
-    return list.some(l => l.id === WATCH_LATER_ID) ? list : [...defaults(), ...list];
+    return withBuiltIns(parsed as UserList[]);
   },
   defaults(),
 );
@@ -58,9 +78,9 @@ function subscribe(fn: () => void) {
 
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', e => {
-    if (e.key !== STORAGE_KEY) return;
+    if (e.key !== scopedKey(STORAGE_KEY)) return;
     try {
-      lists = e.newValue ? (JSON.parse(e.newValue) as UserList[]) : defaults();
+      lists = e.newValue ? withBuiltIns(JSON.parse(e.newValue) as UserList[]) : defaults();
     } catch {
       lists = defaults();
     }
@@ -83,7 +103,7 @@ export function renameList(id: string, name: string) {
 }
 
 export function deleteList(id: string) {
-  if (id === WATCH_LATER_ID) return;
+  if (BUILT_IN.has(id)) return;
   commit(lists.filter(l => l.id !== id));
 }
 

@@ -1,0 +1,165 @@
+/**
+ * Profiller ("Kim izliyor?"). Her profilin izleme geçmişi, listeleri,
+ * favorileri, takip ettiği diziler, istatistikleri ve favori kanalları ayrıdır.
+ *
+ * Kişisel veriler localStorage'da profil ekiyle (`anahtar@profilId`) tutulur.
+ * İlk profil ("main") eski anahtarları ekisiz kullanır: profiller gelmeden
+ * önceki geçmiş ve listeler kaybolmadan ona ait olur.
+ *
+ * Bu dosya bilerek hiçbir uygulama modülünü içe aktarmaz: profil seçilmeden
+ * önce mağazalar (history, lists…) yüklenmemeli (bkz. main.tsx).
+ */
+import {useSyncExternalStore} from 'react';
+
+const PROFILES_KEY = 'ozgurceizle.profiles.v1';
+/** Seçili profil yalnızca bu oturumda hatırlanır: her açılışta "Kim izliyor?" sorulur. */
+const ACTIVE_KEY = 'ozgurceizle.activeProfile';
+export const MAIN_PROFILE_ID = 'main';
+export const MAX_PROFILES = 6;
+
+/** Profile özel anahtarlar; geri kalan ayarlar (kalite, panik tuşu…) cihaz geneli. */
+const SCOPED_KEYS = new Set([
+  'ozgurceizle.history.v1',
+  'ozgurceizle.lists.v1',
+  'ozgurceizle.follow.v1',
+  'ozgurceizle.stats.v1',
+  'ozgurceizle.liveFavorites',
+]);
+
+export type AvatarStyle = 'adventurer' | 'bottts' | 'funEmoji' | 'lorelei' | 'thumbs' | 'bigSmile';
+
+export interface Profile {
+  id: string;
+  name: string;
+  avatarStyle: AvatarStyle;
+  avatarSeed: string;
+  createdAt: number;
+}
+
+function read<T>(storage: Storage | undefined, key: string): T | null {
+  try {
+    const raw = storage?.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function write(storage: Storage | undefined, key: string, value: unknown) {
+  try {
+    if (value === null) storage?.removeItem(key);
+    else storage?.setItem(key, JSON.stringify(value));
+  } catch {
+    /* gizli mod / kota */
+  }
+}
+
+const local = typeof window !== 'undefined' ? window.localStorage : undefined;
+const session = typeof window !== 'undefined' ? window.sessionStorage : undefined;
+
+function defaults(): Profile[] {
+  return [{id: MAIN_PROFILE_ID, name: 'Ben', avatarStyle: 'adventurer', avatarSeed: 'ozgurce-1', createdAt: 0}];
+}
+
+let profiles: Profile[] = (() => {
+  const saved = read<Profile[]>(local, PROFILES_KEY);
+  return Array.isArray(saved) && saved.some(p => p.id === MAIN_PROFILE_ID) ? saved : defaults();
+})();
+let activeId: string | null = (() => {
+  const id = read<string>(session, ACTIVE_KEY);
+  return id && profiles.some(p => p.id === id) ? id : null;
+})();
+
+const listeners = new Set<() => void>();
+function emit() {
+  listeners.forEach(fn => fn());
+}
+function subscribe(fn: () => void) {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+}
+function commit(next: Profile[]) {
+  profiles = next;
+  write(local, PROFILES_KEY, next);
+  emit();
+}
+
+/* ------------------------------------------------------------ anahtarlar */
+
+/** Kişisel veri anahtarını seçili profile göre döndürür. */
+export function scopedKey(key: string): string {
+  if (!SCOPED_KEYS.has(key)) return key;
+  const id = activeId ?? MAIN_PROFILE_ID;
+  return id === MAIN_PROFILE_ID ? key : `${key}@${id}`;
+}
+
+/* ---------------------------------------------------------------- okuma */
+
+export function getProfiles(): Profile[] {
+  return profiles;
+}
+
+export function useProfiles(): Profile[] {
+  return useSyncExternalStore(subscribe, () => profiles);
+}
+
+export function useActiveProfile(): Profile | null {
+  const id = useSyncExternalStore(subscribe, () => activeId);
+  const all = useProfiles();
+  return all.find(p => p.id === id) ?? null;
+}
+
+/* ---------------------------------------------------------------- yazma */
+
+/** Profili seçer. Uygulama modülleri ilk kez bundan sonra yüklenir. */
+export function selectProfile(id: string) {
+  if (!profiles.some(p => p.id === id)) return;
+  activeId = id;
+  write(session, ACTIVE_KEY, id);
+  emit();
+}
+
+/**
+ * Profil değiştirir. Mağazalar modül yüklenirken okunduğu için temiz bir
+ * başlangıç gerekir: sayfa yeniden yüklenir ve "Kim izliyor?" açılır.
+ */
+export function switchProfile() {
+  write(session, ACTIVE_KEY, null);
+  window.location.reload();
+}
+
+export function createProfile(name: string, avatarStyle: AvatarStyle, avatarSeed: string): Profile | null {
+  if (profiles.length >= MAX_PROFILES) return null;
+  const profile: Profile = {
+    id: `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    name: name.trim().slice(0, 24) || 'Yeni profil',
+    avatarStyle,
+    avatarSeed,
+    createdAt: Date.now(),
+  };
+  commit([...profiles, profile]);
+  return profile;
+}
+
+export function updateProfile(id: string, patch: Partial<Pick<Profile, 'name' | 'avatarStyle' | 'avatarSeed'>>) {
+  commit(
+    profiles.map(p =>
+      p.id === id ? {...p, ...patch, name: (patch.name ?? p.name).trim().slice(0, 24) || p.name} : p,
+    ),
+  );
+}
+
+/** Profili ve ona ait tüm kişisel verileri siler. Ana profil silinemez. */
+export function deleteProfile(id: string) {
+  if (id === MAIN_PROFILE_ID) return;
+  for (const key of SCOPED_KEYS) {
+    try {
+      local?.removeItem(`${key}@${id}`);
+    } catch {
+      /* noop */
+    }
+  }
+  commit(profiles.filter(p => p.id !== id));
+}

@@ -41,6 +41,10 @@ class PlayerActivity : Activity() {
   private var sources: List<Source> = emptyList()
   private var index = 0
   private var retriedSame = false
+  /** The page can refresh the stream (false for live TV and after too many refreshes). */
+  private var canRefresh = false
+  /** Source the user was on when playback started, reused after a refresh. */
+  private var startIndexForRefresh = 0
   private var title = ""
   /** Highest video height to pick (720 = up to 720p); 0 = no limit. Set from the app's quality setting. */
   private var maxHeight = 0
@@ -72,6 +76,8 @@ class PlayerActivity : Activity() {
     maxHeight = payload.optInt("maxHeight", 0).coerceAtLeast(0)
     sources = parseSources(payload.optJSONArray("sources"))
     index = payload.optInt("startIndex", 0).coerceIn(0, (sources.size - 1).coerceAtLeast(0))
+    startIndexForRefresh = index
+    canRefresh = payload.optBoolean("canRefresh", false)
     if (sources.isEmpty()) {
       finish()
       return
@@ -182,6 +188,15 @@ class PlayerActivity : Activity() {
       play(index + 1, position)
       return
     }
+    // Long playback, then every source fails: the signed link expired (~1 h).
+    // Ask the page for a fresh stream instead of giving up.
+    if (position >= REFRESH_AFTER_MS && canRefresh) {
+      Toast.makeText(this, "Bağlantı yenileniyor, kaldığın yerden devam edilecek…", Toast.LENGTH_SHORT).show()
+      reportProgress()
+      MainActivity.requestRefresh(position / 1000.0, startIndexForRefresh)
+      finish()
+      return
+    }
     Toast.makeText(this, "Bu içerik için çalışan kaynak kalmadı.", Toast.LENGTH_LONG).show()
     finish()
   }
@@ -241,6 +256,7 @@ class PlayerActivity : Activity() {
   companion object {
     const val EXTRA_PAYLOAD = "payload"
     private const val REPORT_INTERVAL_MS = 5_000L
+    private const val REFRESH_AFTER_MS = 60_000L
     private val RETRYABLE = setOf(
       PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
       PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,

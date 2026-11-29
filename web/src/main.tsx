@@ -1,14 +1,20 @@
 import '@astryxdesign/core/reset.css';
 import '@astryxdesign/core/astryx.css';
 
-import {StrictMode} from 'react';
+import {StrictMode, Suspense, lazy} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Theme} from '@astryxdesign/core/theme';
+import {Center} from '@astryxdesign/core/Center';
+import {Spinner} from '@astryxdesign/core/Spinner';
 import {themes, defaultThemeSlug} from './astryx-themes';
-import {App} from './App';
-import {TvApp} from './TvApp';
 import {UpdateNotice} from './UpdateNotice';
+import {ProfileGate} from './ProfileGate';
 import {installTvNavigation, isTv} from './tv';
+
+// Uygulama modülleri (geçmiş, listeler…) yüklenirken localStorage'dan okur.
+// Bu yüzden profil seçilmeden içe aktarılmazlar: önce "Kim izliyor?".
+const App = lazy(() => import('./App').then(m => ({default: m.App})));
+const TvApp = lazy(() => import('./TvApp').then(m => ({default: m.TvApp})));
 
 installTvNavigation();
 
@@ -21,7 +27,18 @@ if (root) {
   createRoot(root).render(
     <StrictMode>
       <Theme theme={themes[defaultThemeSlug]} mode="dark">
-        {useTvLayout ? <TvApp /> : <App />}
+        <ProfileGate>
+          {() => (
+            <Suspense
+              fallback={
+                <Center minHeight="100dvh">
+                  <Spinner size="xl" label="Açılıyor…" />
+                </Center>
+              }>
+              {useTvLayout ? <TvApp /> : <App />}
+            </Suspense>
+          )}
+        </ProfileGate>
         <UpdateNotice />
       </Theme>
     </StrictMode>,

@@ -237,20 +237,26 @@ impl Aggregator {
 
     /// Movie (or episode-less series) playback: the item's own provider plus
     /// its alternate matches are resolved in parallel and merged.
-    pub async fn movie_stream(&self, item: &MediaItem) -> Option<StreamResult> {
+    /// `fresh`: skip the cache. Used when a stream dies mid-playback because the
+    /// host's signed link expired (typically after about an hour).
+    pub async fn movie_stream(&self, item: &MediaItem, fresh: bool) -> Option<StreamResult> {
         let key = format!("movie|{}", item.url);
-        if let Some(hit) = self.cached_stream(&key).await {
-            return Some(hit);
+        if !fresh {
+            if let Some(hit) = self.cached_stream(&key).await {
+                return Some(hit);
+            }
         }
         let res = self.movie_stream_uncached(item).await?;
         self.store_stream(key, &res).await;
         Some(res)
     }
 
-    pub async fn episode_stream(&self, series: &MediaItem, episode: &EpisodeItem) -> Option<StreamResult> {
+    pub async fn episode_stream(&self, series: &MediaItem, episode: &EpisodeItem, fresh: bool) -> Option<StreamResult> {
         let key = format!("episode|{}", episode.url);
-        if let Some(hit) = self.cached_stream(&key).await {
-            return Some(hit);
+        if !fresh {
+            if let Some(hit) = self.cached_stream(&key).await {
+                return Some(hit);
+            }
         }
         let res = self.episode_stream_uncached(series, episode).await?;
         self.store_stream(key, &res).await;

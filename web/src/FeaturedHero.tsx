@@ -1,0 +1,129 @@
+import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
+import {Heading, Text} from '@astryxdesign/core/Text';
+import {Token} from '@astryxdesign/core/Token';
+import {Button} from '@astryxdesign/core/Button';
+import {Icon} from '@astryxdesign/core/Icon';
+import {Spinner} from '@astryxdesign/core/Spinner';
+import {useToast} from '@astryxdesign/core/Toast';
+import {BookmarkSimple, Check, Heart, ListBullets, Play, Star} from '@phosphor-icons/react';
+
+import type {MediaItem} from './api';
+import {providerSummary} from './api';
+import {continueEpisode, progressRatio, useHistoryEntry} from './history';
+import {FAVORITES_ID, WATCH_LATER_ID, toggleInList, useListIdsFor} from './lists';
+import styles from './hero.module.css';
+
+/**
+ * Netflix tarzı vitrin: seçili (ya da öne çıkan) içeriğin afişi bulanık
+ * zemin olarak yayılır; büyük başlık, açıklama ve tek dokunuşla Oynat,
+ * İzlemek istediklerim, Favori düğmeleri.
+ *
+ * TV'de düğmeler gösterilmez: odaklanan kart vitrini günceller, OK oynatır.
+ */
+export function FeaturedHero({
+  item,
+  isBusy,
+  onOpen,
+  variant = 'desktop',
+}: {
+  item: MediaItem;
+  isBusy: boolean;
+  onOpen?: (item: MediaItem) => void;
+  variant?: 'desktop' | 'tv';
+}) {
+  const showToast = useToast();
+  const listIds = useListIdsFor(item);
+  const history = useHistoryEntry(item);
+  const isSeries = item.mediaType === 'series';
+  const inWatchlist = listIds.has(WATCH_LATER_ID);
+  const inFavorites = listIds.has(FAVORITES_ID);
+
+  const progress = history && !history.finished && history.position > 0 ? progressRatio(history) : 0;
+  const resumeEpisode = isSeries ? continueEpisode(history) : null;
+  const playLabel = progress > 0 || resumeEpisode
+    ? resumeEpisode
+      ? `Devam et: ${resumeEpisode.episode.season}. Sezon ${resumeEpisode.episode.episode}. Bölüm`
+      : 'İzlemeye devam et'
+    : isSeries
+      ? 'Bölümler'
+      : 'Oynat';
+
+  const toggle = (listId: string, name: string, isIn: boolean) => {
+    toggleInList(listId, item);
+    showToast({body: isIn ? `${item.title}, “${name}” listesinden çıkarıldı` : `${item.title} → “${name}”`, uniqueID: 'hero-list'});
+  };
+
+  return (
+    <div className={`${styles.hero} ${variant === 'tv' ? styles.tv : ''}`}>
+      {item.poster && <div className={styles.backdrop} style={{backgroundImage: `url("${item.poster}")`}} />}
+      <div className={styles.shade} />
+      <HStack gap={variant === 'tv' ? 6 : 8} vAlign="center" padding={variant === 'tv' ? 4 : 8}>
+        {item.poster && (
+          <div className={styles.poster}>
+            <img src={item.poster} alt={item.title} />
+          </div>
+        )}
+        <StackItem size="fill">
+          <VStack gap={variant === 'tv' ? 2 : 4}>
+            <Heading level={1} type={variant === 'tv' ? 'display-3' : 'display-1'} maxLines={variant === 'tv' ? 1 : 2}>
+              {item.title}
+            </Heading>
+            <HStack gap={2} wrap="wrap" vAlign="center">
+              <Token label={isSeries ? 'Dizi' : 'Film'} color={isSeries ? 'purple' : 'blue'} />
+              {item.year && <Token label={item.year} />}
+              {item.rating && <Token label={`IMDb ${item.rating}`} color="yellow" icon={<Icon icon={Star} />} />}
+              <Token label={providerSummary(item)} />
+            </HStack>
+            {item.description && (
+              <div className={styles.description}>
+                <Text type="large" color="secondary" maxLines={variant === 'tv' ? 2 : 3}>
+                  {item.description}
+                </Text>
+              </div>
+            )}
+            {isBusy ? (
+              <HStack gap={2} vAlign="center">
+                <Spinner size="md" />
+                <Text type="large" color="secondary">
+                  Kaynaklar hazırlanıyor…
+                </Text>
+              </HStack>
+            ) : variant === 'tv' ? (
+              <HStack gap={2} vAlign="center">
+                <Icon icon={isSeries ? ListBullets : Play} color="secondary" />
+                <Text type="large" color="secondary" maxLines={1}>
+                  {progress > 0 ? `OK: kaldığın yerden devam (%${Math.round(progress * 100)})` : isSeries ? 'OK: bölümleri aç' : 'OK: oynat'}
+                </Text>
+              </HStack>
+            ) : (
+              <HStack gap={3} wrap="wrap" vAlign="center">
+                <Button
+                  label={playLabel}
+                  variant="primary"
+                  size="lg"
+                  icon={<Icon icon={isSeries && !resumeEpisode ? ListBullets : Play} />}
+                  onClick={() => onOpen?.(item)}
+                />
+                <Button
+                  label={inWatchlist ? 'Listende' : 'İzlemek istiyorum'}
+                  variant="secondary"
+                  size="lg"
+                  icon={<Icon icon={inWatchlist ? Check : BookmarkSimple} />}
+                  onClick={() => toggle(WATCH_LATER_ID, 'İzlemek istediklerim', inWatchlist)}
+                />
+                <Button
+                  label={inFavorites ? 'Favorilerden çıkar' : 'Favorilere ekle'}
+                  variant={inFavorites ? 'primary' : 'ghost'}
+                  size="lg"
+                  isIconOnly
+                  icon={<Heart weight={inFavorites ? 'fill' : 'regular'} />}
+                  onClick={() => toggle(FAVORITES_ID, 'Favorilerim', inFavorites)}
+                />
+              </HStack>
+            )}
+          </VStack>
+        </StackItem>
+      </HStack>
+    </div>
+  );
+}

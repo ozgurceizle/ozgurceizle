@@ -16,11 +16,11 @@ async fn main() {
         let res = if item.media_type == ozgurceizle_lib::models::MediaType::Series {
             let d = agg.details(item).await;
             match d.as_ref().and_then(|d| d.episodes.first().map(|e| (d.clone(), e.clone()))) {
-                Some((d, e)) => agg.episode_stream(&d, &e).await,
+                Some((d, e)) => agg.episode_stream(&d, &e, false).await,
                 None => None,
             }
         } else {
-            agg.movie_stream(item).await
+            agg.movie_stream(item, false).await
         };
         if let Some(r) = res {
             for v in r.sources {

@@ -28,11 +28,11 @@ async fn main() {
     let popular = agg.popular_all(false).await;
     let movie = popular.iter().find(|i| i.media_type == MediaType::Movie && !i.alternate_matches.is_empty()).cloned()
         .or_else(|| popular.iter().find(|i| i.media_type == MediaType::Movie).cloned()).unwrap();
-    let movie_stream = agg.movie_stream(&movie).await.map(|s| proxify_stream(&proxy, s));
+    let movie_stream = agg.movie_stream(&movie, false).await.map(|s| proxify_stream(&proxy, s));
     let series = popular.iter().find(|i| i.media_type == MediaType::Series).cloned().unwrap();
     let details = agg.details(&series).await;
     let ep_stream = match details.as_ref().and_then(|d| d.episodes.first().map(|e| (d.clone(), e.clone()))) {
-        Some((d, e)) => agg.episode_stream(&d, &e).await.map(|s| proxify_stream(&proxy, s)),
+        Some((d, e)) => agg.episode_stream(&d, &e, false).await.map(|s| proxify_stream(&proxy, s)),
         None => None,
     };
     let search = agg.search_all("inception").await;

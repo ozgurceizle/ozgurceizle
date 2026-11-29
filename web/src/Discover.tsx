@@ -8,6 +8,7 @@ import {Button} from '@astryxdesign/core/Button';
 
 import type {MediaItem} from './api';
 import {MediaCard, MediaGrid} from './MediaGrid';
+import {FeaturedHero} from './FeaturedHero';
 import {ratingOf, seededShuffle, todaySeed, yearOf} from './robot';
 import {continueEpisode, remainingLabel, useContinueWatching} from './history';
 import {listItems, useLists} from './lists';
@@ -152,6 +153,11 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onRetry, onS
     [newEpisodesRail, continueRail, listRails, catalogRails],
   );
   const robotAfter = (newEpisodesRail ? 1 : 0) + (continueRail ? 1 : 0) + listRails.length;
+  // Vitrin: günün seçkisinden afişi ve açıklaması olan ilk içerik (gün boyu sabit).
+  const featured = useMemo(() => {
+    const pool = catalogRails.find(r => r.id === 'pick')?.items ?? items;
+    return pool.find(i => i.poster && i.description) ?? pool.find(i => i.poster) ?? null;
+  }, [catalogRails, items]);
 
   if (isLoading || items.length === 0) {
     return <MediaGrid items={items} isLoading={isLoading} busyUrl={busyUrl} query="" onOpen={onOpen} onRetry={onRetry} />;
@@ -159,6 +165,7 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onRetry, onS
 
   return (
     <VStack gap={8}>
+      {featured && <FeaturedHero item={featured} isBusy={busyUrl === featured.url} onOpen={onOpen} />}
       {rails.map((rail, index) => (
         <Fragment key={rail.id}>
         <VStack gap={3}>
