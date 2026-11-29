@@ -61,11 +61,22 @@ impl ImageCache {
 
 #[derive(Clone)]
 struct ProxyState {
-    port: u16,
+    /// Origin the rewritten playlist URIs point at: `http://127.0.0.1:PORT`
+    /// for the app itself, the LAN address for a Cast device / TV.
+    public_base: String,
+    /// Every request must carry `k=<token>`; rewritten URIs carry it on. The
+    /// LAN door has a token of its own.
     token: Arc<str>,
     active_referer: Arc<RwLock<String>>,
     img_cache: Arc<RwLock<ImageCache>>,
     segments: Arc<Mutex<SegmentCache>>,
+}
+
+/// The proxy's second, LAN-facing listener, opened the first time something is cast.
+#[derive(Clone)]
+struct LanDoor {
+    base: String,
+    token: Arc<str>,
 }
 
 #[derive(Clone)]
@@ -73,6 +84,41 @@ pub struct StreamProxy {
     port: u16,
     token: Arc<str>,
     active_referer: Arc<RwLock<String>>,
+    img_cache: Arc<RwLock<ImageCache>>,
+    segments: Arc<Mutex<SegmentCache>>,
+    lan: Arc<tokio::sync::Mutex<Option<LanDoor>>>,
+}
+
+/// Order matters: CORS wraps the token check, so a refused request from a
+/// foreign page gets no CORS headers and its script cannot read it. The LAN
+/// door (`open_cors`) serves a Cast receiver / TV browser whose origin is not
+/// the app's; there the token alone keeps others out.
+fn router(state: ProxyState, open_cors: bool) -> Router {
+    let app = Router::new()
+        .route(
+            "/proxy",
+            get(handle_stream_proxy)
+                .head(handle_stream_proxy)
+                .options(handle_options),
+        )
+        .route("/sub", get(handle_subtitle_proxy).options(handle_options))
+        .route("/img", get(handle_image_proxy).options(handle_options))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), token_middleware));
+    if open_cors {
+        app.layer(axum::middleware::from_fn(any_origin_cors)).with_state(state)
+    } else {
+        app.layer(axum::middleware::from_fn(cors_middleware)).with_state(state)
+    }
+}
+
+/// LAN door CORS: any origin may read (Cast receivers fetch HLS with XHR).
+async fn any_origin_cors(req: Request, next: Next) -> Response {
+    let origin = Some(HeaderValue::from_static("*"));
+    if req.method() == Method::OPTIONS {
+        return apply_cors_headers(StatusCode::NO_CONTENT.into_response(), origin);
+    }
+    let resp = next.run(req).await;
+    apply_cors_headers(resp, origin)
 }
 
 impl StreamProxy {
@@ -81,29 +127,17 @@ impl StreamProxy {
         let port = listener.local_addr()?.port();
         let token: Arc<str> = new_token()?.into();
         let active_referer = Arc::new(RwLock::new(String::new()));
+        let img_cache = Arc::new(RwLock::new(ImageCache::default()));
+        let segments = Arc::new(Mutex::new(SegmentCache::default()));
 
         let state = ProxyState {
-            port,
+            public_base: format!("http://127.0.0.1:{port}"),
             token: Arc::clone(&token),
             active_referer: Arc::clone(&active_referer),
-            img_cache: Arc::new(RwLock::new(ImageCache::default())),
-            segments: Arc::new(Mutex::new(SegmentCache::default())),
+            img_cache: Arc::clone(&img_cache),
+            segments: Arc::clone(&segments),
         };
-
-        // Order matters: CORS wraps the token check, so a refused request from
-        // a foreign page gets no CORS headers and its script cannot read it.
-        let app = Router::new()
-            .route(
-                "/proxy",
-                get(handle_stream_proxy)
-                    .head(handle_stream_proxy)
-                    .options(handle_options),
-            )
-            .route("/sub", get(handle_subtitle_proxy).options(handle_options))
-            .route("/img", get(handle_image_proxy).options(handle_options))
-            .layer(axum::middleware::from_fn_with_state(state.clone(), token_middleware))
-            .layer(axum::middleware::from_fn(cors_middleware))
-            .with_state(state);
+        let app = router(state, false);
 
         tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
@@ -113,11 +147,61 @@ impl StreamProxy {
             port,
             token,
             active_referer,
+            img_cache,
+            segments,
+            lan: Arc::new(tokio::sync::Mutex::new(None)),
         })
     }
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// Turns one of this proxy's local URLs into one a Cast device on the
+    /// same network can open, starting the LAN door if needed.
+    pub async fn lan_url(&self, local_url: &str) -> Result<String, String> {
+        let local_base = format!("http://127.0.0.1:{}", self.port);
+        let rest = local_url
+            .strip_prefix(&local_base)
+            .ok_or_else(|| "Bu yayın yerel aktarıcıdan geçmiyor".to_string())?;
+        let door = {
+            let mut guard = self.lan.lock().await;
+            if let Some(d) = guard.as_ref() {
+                d.clone()
+            } else {
+                let ip = crate::transfer::lan_ipv4()?;
+                let listener = tokio::net::TcpListener::bind(("0.0.0.0", 0))
+                    .await
+                    .map_err(|e| format!("ağ kapısı açılamadı: {e}"))?;
+                let lan_port = listener.local_addr().map_err(|e| e.to_string())?.port();
+                let door = LanDoor {
+                    base: format!("http://{ip}:{lan_port}"),
+                    token: Arc::from(new_token().map_err(|e| e.to_string())?),
+                };
+                let state = ProxyState {
+                    public_base: door.base.clone(),
+                    token: door.token.clone(),
+                    active_referer: Arc::clone(&self.active_referer),
+                    img_cache: Arc::clone(&self.img_cache),
+                    segments: Arc::clone(&self.segments),
+                };
+                let app = router(state, true);
+                tokio::spawn(async move {
+                    let _ = axum::serve(listener, app).await;
+                });
+                *guard = Some(door.clone());
+                door
+            }
+        };
+        // Swap the app's key for the door's.
+        let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let kept: Vec<&str> = query.split('&').filter(|p| !p.is_empty() && !p.starts_with("k=")).collect();
+        let mut out = format!("{}{path}?k={}", door.base, door.token);
+        for p in kept {
+            out.push('&');
+            out.push_str(p);
+        }
+        Ok(out)
     }
 
     pub async fn set_active_referer(&self, referer: &str) {
@@ -841,7 +925,7 @@ fn playlist_response(state: &ProxyState, raw_bytes: &[u8], final_uri: &Url, refe
     let text = String::from_utf8_lossy(&raw_bytes[offset..]);
     let manifest = text.trim_start_matches(['\u{FEFF}', ' ', '\t', '\r', '\n']);
     let ref_opt = Some(referer).filter(|r| !r.trim().is_empty());
-    let rewritten = rewrite_m3u8(manifest, final_uri, state.port, &state.token, ref_opt);
+    let rewritten = rewrite_playlist(manifest, final_uri, &state.public_base, &state.token, ref_opt);
     remember_segments(&state.segments, media_segments(manifest, final_uri), referer);
 
     let mut resp = Response::new(Body::from(rewritten.into_bytes()));
@@ -869,6 +953,12 @@ pub fn is_genuine_hls_playlist(raw_bytes: &[u8]) -> bool {
 }
 
 pub fn rewrite_m3u8(manifest: &str, base_url: &Url, port: u16, token: &str, referer: Option<&str>) -> String {
+    rewrite_playlist(manifest, base_url, &format!("http://127.0.0.1:{port}"), token, referer)
+}
+
+/// Points every URI in an HLS playlist back at the proxy (`public_base`), so
+/// segments and keys get the site's headers too; each carries the key.
+fn rewrite_playlist(manifest: &str, base_url: &Url, public_base: &str, token: &str, referer: Option<&str>) -> String {
     static RE_URI_ATTR: Lazy<Regex> = Lazy::new(|| Regex::new(r#"URI="([^"]+)""#).unwrap());
 
     let r_param = match referer.map(str::trim).filter(|s| !s.is_empty()) {
@@ -887,7 +977,7 @@ pub fn rewrite_m3u8(manifest: &str, base_url: &Url, port: u16, token: &str, refe
             let rewritten = RE_URI_ATTR.replace_all(trimmed, |caps: &Captures| {
                 if let Ok(abs) = base_url.join(&caps[1]) {
                     format!(
-                        "URI=\"http://127.0.0.1:{port}/proxy?k={token}&u={}{}\"",
+                        "URI=\"{public_base}/proxy?k={token}&u={}{}\"",
                         urlencoding::encode(abs.as_str()),
                         r_param
                     )
@@ -899,7 +989,7 @@ pub fn rewrite_m3u8(manifest: &str, base_url: &Url, port: u16, token: &str, refe
             out.push('\n');
         } else if let Ok(abs) = base_url.join(trimmed) {
             out.push_str(&format!(
-                "http://127.0.0.1:{port}/proxy?k={token}&u={}{}\n",
+                "{public_base}/proxy?k={token}&u={}{}\n",
                 urlencoding::encode(abs.as_str()),
                 r_param
             ));

@@ -1,4 +1,5 @@
 pub mod aggregator;
+pub mod cast;
 pub mod dns;
 pub mod live;
 pub mod meta;
@@ -155,6 +156,63 @@ async fn transfer_send(code: String, payload: String) -> Result<(), String> {
 #[tauri::command]
 async fn media_meta(requests: Vec<meta::MetaRequest>) -> std::collections::HashMap<String, meta::MediaMeta> {
     meta::fetch_many(requests).await
+}
+
+/// Chromecast: devices on the local network.
+#[tauri::command]
+async fn cast_discover() -> Result<Vec<cast::CastDevice>, String> {
+    cast::discover(3500).await
+}
+
+/// Sends a stream (one of the proxy's local URLs) to a Cast device. The URL is
+/// turned into the proxy's LAN door address so the TV can open it.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn cast_play(
+    state: State<'_, AppState>,
+    device: cast::CastDevice,
+    url: String,
+    title: String,
+    poster: Option<String>,
+    is_hls: bool,
+    is_live: Option<bool>,
+    start_at: Option<f64>,
+) -> Result<(), String> {
+    let lan_url = state.proxy.lan_url(&url).await?;
+    let poster = match poster.filter(|p| !p.is_empty()) {
+        Some(p) => state.proxy.lan_url(&p).await.unwrap_or_default(),
+        None => String::new(),
+    };
+    cast::play(
+        device,
+        cast::LoadRequest {
+            url: lan_url,
+            content_type: if is_hls { "application/x-mpegurl".into() } else { "video/mp4".into() },
+            title,
+            poster,
+            is_live: is_live.unwrap_or(false),
+            start_at: start_at.unwrap_or(0.0),
+        },
+    )
+    .await
+}
+
+/// "play", "pause", "stop" or "seek" (with `seconds`).
+#[tauri::command]
+async fn cast_command(action: String, seconds: Option<f64>) -> Result<(), String> {
+    let cmd = match action.as_str() {
+        "play" => cast::Command::Play,
+        "pause" => cast::Command::Pause,
+        "stop" => cast::Command::Stop,
+        "seek" => cast::Command::Seek(seconds.unwrap_or(0.0)),
+        other => return Err(format!("bilinmeyen komut: {other}")),
+    };
+    cast::command(cmd).await
+}
+
+#[tauri::command]
+async fn cast_status() -> cast::CastStatus {
+    cast::status().await
 }
 
 /// Where releases are published; the update check reads the newest one.
@@ -367,7 +425,11 @@ pub fn run() {
             transfer_receive_start,
             transfer_receive_poll,
             transfer_receive_stop,
-            transfer_send
+            transfer_send,
+            cast_discover,
+            cast_play,
+            cast_command,
+            cast_status
         ])
         .run(tauri::generate_context!())
         .expect("Özgürce İzle başlatılırken hata oluştu");

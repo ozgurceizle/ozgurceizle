@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
@@ -56,6 +57,21 @@ class MainActivity : TauriActivity() {
       }
     }
     applySystemBars()
+    // Android drops multicast packets unless an app holds this lock; without it
+    // the Chromecast search (mDNS, in the Rust side) would find nothing.
+    multicastLock = (applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager)
+      ?.createMulticastLock("ozgurceizle-cast")
+      ?.apply {
+        setReferenceCounted(false)
+        runCatching { acquire() }
+      }
+  }
+
+  private var multicastLock: WifiManager.MulticastLock? = null
+
+  override fun onDestroy() {
+    runCatching { multicastLock?.release() }
+    super.onDestroy()
   }
 
   override fun onWebViewCreate(webView: WebView) {

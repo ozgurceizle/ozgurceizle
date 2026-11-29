@@ -40,6 +40,8 @@ import {ContentRobot} from './ContentRobot';
 import {SeriesDialog} from './SeriesDialog';
 import {Player} from './Player';
 import {SourcePicker} from './SourcePicker';
+import {CastBar} from './CastDialog';
+import {resumePosition} from './history';
 import {useOzgurceizle} from './useOzgurceizle';
 import {remoteNavigated} from './tv';
 import {listItems, useLists} from './lists';
@@ -505,6 +507,7 @@ export function TvApp() {
         content={
           <LayoutContent padding={6}>
             <VStack gap={6}>
+              <CastBar />
               {error && <Banner status="error" title="İçerikler yüklenemedi" description={error} collapsible={false} />}
               {body}
             </VStack>
@@ -531,6 +534,7 @@ export function TvApp() {
           stream={zs.picker.stream}
           isLoading={zs.picker.isLoading}
           item={zs.picker.item}
+          castStartAt={resumePosition(zs.picker.item, zs.picker.episode)}
           onChoose={zs.chooseSource}
           onClose={zs.closePicker}
         />
@@ -550,6 +554,7 @@ export function TvApp() {
           onShuffle={zs.player.randomStart ? () => void zs.playRandom(zs.player?.item?.url) : undefined}
           isShuffling={zs.isRandomLoading}
           onChannelStep={zs.player.isLive ? zs.stepChannel : undefined}
+          isLive={zs.player.isLive}
           loadingEpisodeUrl={zs.loadingEpisodeUrl}
           onEpisodeSelect={ep => zs.player?.series && void zs.playEpisode(zs.player.series, ep, true)}
           onClose={() => zs.setPlayer(null)}

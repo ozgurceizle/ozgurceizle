@@ -9,7 +9,9 @@ import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
 import {useToast} from '@astryxdesign/core/Toast';
 import {Button} from '@astryxdesign/core/Button';
-import {ArrowLeft, CaretDown, CaretUp, Moon, Shuffle, Stack as StackIcon} from '@phosphor-icons/react';
+import {ArrowLeft, CaretDown, CaretUp, Moon, Screencast, Shuffle, Stack as StackIcon} from '@phosphor-icons/react';
+import {CastBar, CastDialog} from './CastDialog';
+import {useCastStatus} from './cast';
 
 import HlsPlayer from './player/HlsPlayer.tsx';
 import PlayerStage from './player/PlayerStage.tsx';
@@ -41,6 +43,8 @@ interface PlayerProps {
   isShuffling?: boolean;
   /** Live TV: switch to the next (+1) or previous (-1) channel. */
   onChannelStep?: (delta: number) => void;
+  /** Live TV: tells the TV it is a live stream when casting. */
+  isLive?: boolean;
   loadingEpisodeUrl: string | null;
   onEpisodeSelect: (episode: EpisodeItem) => void;
   onClose: () => void;
@@ -67,6 +71,7 @@ export function Player({
   onShuffle,
   isShuffling = false,
   onChannelStep,
+  isLive = false,
   loadingEpisodeUrl,
   onEpisodeSelect,
   onClose,
@@ -255,6 +260,10 @@ export function Player({
     [series],
   );
 
+  // Chromecast: the stream continues on the TV from where it is here; the app pauses.
+  const [isCastOpen, setIsCastOpen] = useState(false);
+  const cast = useCastStatus();
+
   // Live TV: the remote's channel keys (and Page Up / Down on a keyboard) switch channels.
   useEffect(() => {
     if (!onChannelStep) return undefined;
@@ -415,6 +424,7 @@ export function Player({
   );
 
   return (
+    <>
     <Dialog isOpen variant="fullscreen" padding={0} onOpenChange={open => !open && void close()}>
       {isFullscreen ? (
         stage
@@ -442,6 +452,13 @@ export function Player({
                     </Text>
                   </VStack>
                 </StackItem>
+                <IconButton
+                  label="Televizyona gönder"
+                  tooltip="Chromecast / Google TV'ye gönder"
+                  variant={cast.active ? 'primary' : 'secondary'}
+                  icon={<Icon icon={Screencast} />}
+                  onClick={() => setIsCastOpen(true)}
+                />
                 {onChannelStep && (
                   <HStack gap={1}>
                     <IconButton
@@ -471,6 +488,7 @@ export function Player({
                 )}
                 <Token label={variant.quality || 'HD'} size="sm" />
               </HStack>
+              {(cast.active || cast.error) && <CastBar />}
             </LayoutHeader>
           }
           content={
@@ -482,5 +500,20 @@ export function Player({
         />
       )}
     </Dialog>
+    {isCastOpen && (
+      <CastDialog
+        request={{
+          url: variant.streamUrl,
+          title,
+          poster: series?.poster ?? historyItem?.poster ?? '',
+          isHls: looksLikeHls(variant),
+          isLive,
+          startAt: isLive ? 0 : playerRef.current?.getCurrentTime() ?? 0,
+        }}
+        onStarted={() => playerRef.current?.pause()}
+        onClose={() => setIsCastOpen(false)}
+      />
+    )}
+    </>
   );
 }

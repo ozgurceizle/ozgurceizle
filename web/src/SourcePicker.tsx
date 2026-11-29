@@ -1,4 +1,4 @@
-import {useMemo} from 'react';
+import {useMemo, useState} from 'react';
 import {Dialog, DialogHeader} from '@astryxdesign/core/Dialog';
 import {Section} from '@astryxdesign/core/Section';
 import {HStack, VStack} from '@astryxdesign/core/Stack';
@@ -10,12 +10,13 @@ import {List, ListItem} from '@astryxdesign/core/List';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Spinner} from '@astryxdesign/core/Spinner';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
-import {Lightning, PlayCircle} from '@phosphor-icons/react';
+import {Lightning, PlayCircle, Screencast} from '@phosphor-icons/react';
 
-import {playableSources} from './api';
+import {looksLikeHls, playableSources} from './api';
 import type {MediaItem, StreamResult, StreamVariant} from './api';
 import {AddToListButton} from './ListMenu';
 import {MetaInfo} from './MetaInfo';
+import {CastDialog} from './CastDialog';
 
 interface SourcePickerProps {
   title: string;
@@ -24,6 +25,8 @@ interface SourcePickerProps {
   isLoading: boolean;
   /** The movie or series; shows the "Listeye ekle" button. */
   item?: MediaItem | null;
+  /** Where to start when sent to a TV (the saved position). */
+  castStartAt?: number;
   onChoose: (index: number) => void;
   onClose: () => void;
 }
@@ -49,7 +52,8 @@ function audioOf(name: string): string | null {
  * (dub / subtitles) and format. The first one is the verified, recommended
  * pick; choosing nothing special is a single click on it.
  */
-export function SourcePicker({title, stream, isLoading, item, onChoose, onClose}: SourcePickerProps) {
+export function SourcePicker({title, stream, isLoading, item, castStartAt = 0, onChoose, onClose}: SourcePickerProps) {
+  const [isCastOpen, setIsCastOpen] = useState(false);
   const sources = useMemo(() => playableSources(stream), [stream]);
 
   const subtitle = isLoading
@@ -90,6 +94,13 @@ export function SourcePicker({title, stream, isLoading, item, onChoose, onClose}
                 icon={<Icon icon={Lightning} />}
                 onClick={() => onChoose(0)}
               />
+              <Button
+                label="Televizyonda aç"
+                variant="secondary"
+                size="lg"
+                icon={<Icon icon={Screencast} />}
+                onClick={() => setIsCastOpen(true)}
+              />
               {item && <AddToListButton item={item} />}
             </HStack>
             <List hasDividers density="compact">
@@ -125,6 +136,19 @@ export function SourcePicker({title, stream, isLoading, item, onChoose, onClose}
         )}
         </VStack>
       </Section>
+      {isCastOpen && sources[0] && (
+        <CastDialog
+          request={{
+            url: sources[0].streamUrl,
+            title,
+            poster: item?.poster ?? '',
+            isHls: looksLikeHls(sources[0]),
+            startAt: castStartAt,
+          }}
+          onStarted={onClose}
+          onClose={() => setIsCastOpen(false)}
+        />
+      )}
     </Dialog>
   );
 }

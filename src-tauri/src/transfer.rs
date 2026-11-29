@@ -44,7 +44,7 @@ struct Session {
 static SESSION: Lazy<Arc<Mutex<Option<Session>>>> = Lazy::new(|| Arc::new(Mutex::new(None)));
 
 /// The address this device uses on the local network (no packet is sent).
-fn lan_ipv4() -> Result<Ipv4Addr, String> {
+pub(crate) fn lan_ipv4() -> Result<Ipv4Addr, String> {
     let socket = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
     socket.connect("8.8.8.8:80").map_err(|_| "Bu cihaz bir ağa bağlı görünmüyor".to_string())?;
     match socket.local_addr().map_err(|e| e.to_string())?.ip() {

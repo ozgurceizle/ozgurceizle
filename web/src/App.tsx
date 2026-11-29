@@ -47,6 +47,8 @@ import {ContentRobot} from './ContentRobot';
 import {SeriesDialog} from './SeriesDialog';
 import {Player} from './Player';
 import {SourcePicker} from './SourcePicker';
+import {CastBar} from './CastDialog';
+import {resumePosition} from './history';
 import {ListNameDialog} from './ListMenu';
 import {LiveTv} from './LiveTv';
 import {PanicSettings} from './PanicSettings';
@@ -371,6 +373,7 @@ export function App() {
         />
       }>
       <VStack gap={6}>
+        <CastBar />
         {error && <Banner status="error" title="İçerikler yüklenemedi" description={error} collapsible={false} />}
         {noTitleMatch && (
           <Banner
@@ -586,6 +589,7 @@ export function App() {
           stream={zs.picker.stream}
           isLoading={zs.picker.isLoading}
           item={zs.picker.item}
+          castStartAt={resumePosition(zs.picker.item, zs.picker.episode)}
           onChoose={zs.chooseSource}
           onClose={zs.closePicker}
         />
@@ -605,6 +609,7 @@ export function App() {
           onShuffle={player.randomStart ? () => void zs.playRandom(player.item?.url) : undefined}
           isShuffling={zs.isRandomLoading}
           onChannelStep={player.isLive ? zs.stepChannel : undefined}
+          isLive={player.isLive}
           loadingEpisodeUrl={loadingEpisodeUrl}
           onEpisodeSelect={ep => player.series && void playEpisode(player.series, ep, true)}
           onClose={() => setPlayer(null)}
