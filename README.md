@@ -25,6 +25,16 @@ Hangisini seçeceğini bilmiyorsan `universal` APK'yı indir. Aynı APK telefond
 televizyonda kumandayla gezilen TV arayüzünü açar. Televizyona kurmak için APK'yı bir USB belleğe ya da "Send files to TV" gibi bir uygulamayla
 televizyona atın ve bir dosya yöneticisiyle açın (bilinmeyen kaynaklara izin vermeniz gerekir).
 
+**macOS'ta ilk açılış.** Uygulama Apple'ın ücretli geliştirici imzasını taşımadığı için macOS ilk
+açılışta uyarı verir. Uygulamayı Uygulamalar klasörüne sürükledikten sonra simgesine sağ tıklayıp
+**Aç**'ı seçin, açılan uyarıda yine **Aç**'a basın (ya da Sistem Ayarları > Gizlilik ve Güvenlik >
+**Yine de Aç**). "Hasarlı, Çöp Sepeti'ne taşıyın" uyarısı çıkarsa Terminal'de şunu çalıştırıp
+yeniden açın:
+
+```sh
+xattr -cr /Applications/Ozgurceizle.app
+```
+
 ## Özellikler
 
 - **Tek arama, çok kaynak.** Arama ve keşfet listeleri birden çok sitede aynı anda çalışır; aynı
