@@ -30,7 +30,7 @@ Bu hatalar 29.11.2026 tarihindeki testlerde bulundu (`massprobe` ve arama testle
 - [ ] 🟡 **Proxy, bazı segmentlere gelen Range isteğinde 502 dönüyor** (`proxy.rs` →
   `handle_stream_proxy`). Range isteği önbellekteki segmentten karşılanabilir ya da upstream
   `206` vermediğinde tam yanıt kesilerek döndürülebilir.
-- [ ] 🟢 **Güncelleme penceresinde sürüm notu boş.** `release.yml` sürümü sabit bir metinle
+- [x] 🟢 **Güncelleme penceresinde sürüm notu boş.** `release.yml` sürümü sabit bir metinle
   oluşturuyor; `latest.json` içindeki `notes` boş geliyor. Notlar commit geçmişinden ya da
   `CHANGELOG.md`'den üretilebilir.
 - [ ] 🟢 **Arama "dolgu" sonuçları.** Bir site eşleşme bulamayınca "son eklenenler"
@@ -65,6 +65,21 @@ altında. Yeni sağlayıcı yazma adımları [CONTRIBUTING.md](CONTRIBUTING.md#y
   (Vidrame) kapalı ya da servis sağlayıcılarca engelli. Yeni sunucu adresleri bulunursa geri açılabilir.
 - [ ] 🟢 **Embed çözücüleri:** Filemoon, StreamWish, Voe, Dood. Bunlar `net.rs` →
   `resolve_embed` içine eklenirse birçok sitenin "alternatif" kaynakları da oynar.
+
+### Yasal ve ücretsiz kaynaklar
+
+İçeriği lisanslı ya da kamu malı olan, ücretsiz kaynaklar. Bunlar kaynak listesine
+eklendiğinde uygulama, korsan sitelerin kapanmasından etkilenmeyen bir temel katalog kazanır.
+
+- [ ] 🟢 **Internet Archive** (`archive.org`, `feature_films` ve `classic_tv` koleksiyonları):
+  kamu malı filmler ve diziler; resmî arama API'si (`advancedsearch.php`) ve doğrudan MP4.
+- [ ] 🟡 **YouTube'daki resmî ücretsiz yayınlar:** kanal sahiplerinin kendi yüklediği tam
+  diziler ve filmler (TRT, yapım şirketlerinin resmî kanalları). YouTube Data API ile kanal
+  listesi; oynatma gömülü YouTube oynatıcısıyla.
+- [ ] 🟢 **Ücretsiz yayın (FAST) kanalları:** canlı TV listesine, yayıncıların herkese açık
+  yayınladığı reklamlı kanallar (iptv-org'daki `isGeoBlocked` olmayan, lisanslı FAST yayınları).
+- [ ] 🟡 **Kısa film ve belgesel arşivleri:** NASA, Kültür Bakanlığı ve benzeri kurumların
+  herkese açık video arşivleri.
 
 ## 3. TMDB entegrasyonu ve yeni arayüz
 
@@ -165,9 +180,78 @@ Yukarıdan aşağıya önem sırasıyla:
 - [ ] 🟡 Chromecast / DLNA ile televizyona gönderme.
 - [ ] 🟢 İngilizce arayüz çevirisi.
 
+**İzleme**
+
+- [ ] 🟡 **"Girişi atla" / "Özeti atla".** Dizi başına jenerik başlangıç-bitiş süresi; ilk
+  bölümde kullanıcı işaretler, sonraki bölümlerde düğme çıkar. İleride aynı dizinin bölümleri
+  arasında ses parmak izi karşılaştırmasıyla otomatik bulma.
+- [ ] 🟢 **Jenerikte sıradaki bölüm kartı.** Bitime 30 sn kala köşede "Sıradaki: 2x04" kartı
+  (TMDB bölüm görseli ve adıyla).
+- [ ] 🟢 **Altyazı görünümü:** yazı tipi, boyut, arka plan kutusu, kenar gölgesi; profil başına saklanır.
+- [ ] 🟡 **Dışarıdan altyazı:** dosyadan `.srt`/`.vtt` yükleme ve OpenSubtitles araması
+  (TMDB/IMDb kimliğiyle; Türkçe öncelikli).
+- [ ] 🟢 **Dil tercihi hatırlama:** bir dizide dublaj ya da altyazı seçildiyse sonraki bölümlerde
+  aynı seçenek otomatik açılır.
+- [ ] 🟢 **Uyku zamanlayıcısı ekranı:** "bu bölüm bitince dur", 15/30/60 dk (oynatıcıda
+  `sleep.ts` var, ayar menüsüne ve TV'ye taşınmalı).
+- [ ] 🟢 **Ses normalleştirme:** reklam/kaynak arasında ses seviyesi sıçramalarını yumuşatan
+  Web Audio kompresörü (aç/kapat).
+
+**Keşif ve kişiselleştirme**
+
+- [ ] 🟡 **İzleme geçmişinden öneri.** İzlenenlerin TMDB türleri, oyuncuları ve
+  `recommendations` sonuçları ağırlıklandırılarak "Sana özel" şeridi.
+- [ ] 🟢 **Beğendim / beğenmedim.** İçerik sayfasında iki düğme; öneri ve robot seçkisi bunu
+  hesaba katar, beğenilmeyenler şeritlerden düşer.
+- [ ] 🟢 **"İzlendi olarak işaretle"** (içerik, sezon ya da bölüm) ve geçmişten tek tek silme.
+- [ ] 🟡 **Yayın takvimi.** Takip edilen dizilerin önümüzdeki bölümleri haftalık takvimde
+  (TMDB `next_episode_to_air` ve sezon yayın tarihleri).
+- [ ] 🟢 **Masaüstü bildirimi:** takip edilen diziye yeni bölüm gelince sistem bildirimi
+  (`tauri-plugin-notification`); şu an yalnızca uygulama içi bildirim var.
+- [ ] 🟢 **Arama iyileştirmeleri:** son aramalar, yazarken öneri (TMDB `search/multi`),
+  Türkçe karakter ve yazım hatası toleransı ("kurulus osman").
+- [ ] 🟢 **Gelişmiş filtreler:** tür, ülke, dil, süre aralığı, "dublajlı" (kaynak dil bilgisi
+  geldikçe), sıralama (puan, yıl, eklenme).
+- [ ] 🟢 **"Bugün ne izlesem?" sihirbazı:** ruh hali, süre ve kiminle izlendiği sorulur, robot
+  3 öneri çıkarır.
+
+**Profil ve aile**
+
+- [ ] 🟡 **Çocuk profili / ebeveyn denetimi.** Profil başına yaş sınırı (TMDB `certification`),
+  sınırı aşan içerik gizlenir; profiller arası geçişte isteğe bağlı PIN.
+- [ ] 🟢 **Profil başına ayarlar:** dil, altyazı görünümü, kalite sınırı, otomatik oynatma.
+- [ ] 🟡 **Trakt entegrasyonu:** izleme geçmişini ve listeleri içe aktarma, izlenenleri
+  otomatik işaretleme (scrobble).
+- [ ] 🟢 **Letterboxd / IMDb CSV içe aktarma** (izleme listesi ve puanlar).
+
+**Birlikte izleme ve cihazlar**
+
+- [ ] 🔴 **Birlikte izle.** Aynı içeriği iki cihazda eşzamanlı oynatma (oynat/durdur/sar
+  senkronu, küçük sohbet). Yerel ağda `transfer.rs` altyapısı, uzaktan bir aktarma sunucusu gerekir.
+- [ ] 🟡 **Telefonu kumanda olarak kullanmak:** aynı ağdaki TV/masaüstü uygulamasını
+  telefondan yönetme (arama yazma, oynat/durdur, ses).
+- [ ] 🟢 **Kaldığı yeri cihazlar arasında eşitleme** (şu an elle "Cihazlar arası taşı" ile).
+
+**Erişilebilirlik ve görünüm**
+
+- [ ] 🟢 **Açık tema** ve sistem temasını izleme (Astryx teması zaten açık modu destekliyor).
+- [ ] 🟢 **Klavye kısayolları ekranı** (`?` tuşu): oynatıcı ve gezinme kısayollarının listesi.
+- [ ] 🟢 **Ekran okuyucu kontrolü:** kartlar, oynatıcı denetimleri ve içerik sayfası için
+  etiket ve odak sırası denetimi.
+- [ ] 🟢 **Yoğunluk ayarı:** küçük ekranlar için sıkı, TV için geniş kart ızgarası.
+
+**Güvenilirlik**
+
+- [ ] 🟡 **Kaynak sağlık puanı.** Her kaynağın son 7 gündeki açılma oranı tutulur; kaynak
+  seçici ve otomatik oynatma en sağlıklı kaynakla başlar.
+- [ ] 🟢 **"Bu kaynak çalışmıyor" bildirimi:** oynatıcıdan tek tuşla, hangi site/sunucu
+  olduğu otomatik doldurulmuş GitHub Issue taslağı.
+- [ ] 🟢 **Çevrimdışı durum ekranı:** internet yokken son katalog önbellekten gösterilir,
+  oynatma denemesi açık bir mesajla engellenir.
+
 ## 6. Test ve altyapı
 
-- [ ] 🟢 `massprobe` testini haftada bir GitHub Actions'ta çalıştırıp sonucu Issue olarak açmak;
+- [x] 🟢 `massprobe` testini haftada bir GitHub Actions'ta çalıştırıp sonucu Issue olarak açmak;
   bir site bozulunca hemen fark edilir.
 - [ ] 🟢 Sağlayıcı ayrıştırıcıları için kayıtlı HTML örnekleriyle birim testleri
   (`parse_cards`, `parse_details` gibi saf fonksiyonlar).
