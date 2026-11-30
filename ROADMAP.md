@@ -152,7 +152,7 @@ Yukarıdan aşağıya önem sırasıyla:
   odak hazır bekleyen "▶ Devam et" düğmesi; altında yatay bölüm şeridi (TMDB bölüm görseli,
   adı, açıklaması) ve oyuncu şeridi. Masaüstündeki `DetailPage.tsx` verisini kullanır;
   `TvApp.tsx` şu an eski dizi penceresini (`SeriesDialog`) açıyor.
-- [ ] 🟡 **Sıradaki bölüme otomatik geçiş** (bkz. 5. bölüm): bölüm bitince 10 saniyelik
+- [ ] 🟡 **Sıradaki bölüme otomatik geçiş** (bkz. 6. bölüm): bölüm bitince 10 saniyelik
   sayaç, OK ile hemen geç, Geri ile iptal. TV'de koltuktan kalkmadan dizi izlemenin şartı.
 - [ ] 🟡 **Telefonla eşleştirme (QR).** TV'de QR kod; telefonla okutunca TMDB anahtarı,
   listeler ve geçmiş TV'ye aktarılır. TV klavyesiyle uzun anahtar yazmak pratikte imkânsız.
@@ -170,7 +170,67 @@ Yukarıdan aşağıya önem sırasıyla:
   Ana sayfa, Filmler, Diziler, Canlı TV, Ara olarak kalır.
 - [ ] 🟢 **Tek profilde "Kim izliyor?" ekranını atlamak** (ayarla kapatılabilir).
 
-## 5. Uygulama özellikleri
+## 5. Canlı TV ve IPTV
+
+Bugün canlı TV yalnızca iptv-org'un herkese açık Türkçe listesini gösteriyor (`live.rs`,
+`LiveTv.tsx`); ücretli markalar elenip kanallar bir kez denetleniyor. Hedef: kullanıcının
+**kendi IPTV aboneliğini** (sağlayıcısından aldığı M3U adresi ya da Xtream Codes bilgileri)
+ekleyebildiği, yayın rehberi olan tam bir IPTV oynatıcısı. Uygulama kanal dağıtmaz; listeyi
+kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
+
+**Liste ekleme**
+
+- [ ] 🟡 **Kendi M3U listen.** Ayarlarda "IPTV listesi ekle": adres (`http(s)://…m3u`) ya da
+  dosya. Birden çok liste, her birine ad; listeler profil başına saklanır. Ayrıştırıcı
+  `live.rs` → `parse_m3u` genişletilerek kullanılır (`tvg-id`, `tvg-logo`, `group-title`,
+  `tvg-chno`, `catchup` öznitelikleri).
+- [ ] 🟡 **Xtream Codes girişi.** Sunucu adresi + kullanıcı adı + şifre;
+  `player_api.php` ile canlı kanallar, kategoriler, hesap bitiş tarihi ve aynı anda izleme
+  sınırı gösterilir. Şifre işletim sisteminin anahtar zincirinde saklanır (`keyring`).
+- [ ] 🟡 **Xtream VOD ve diziler.** Abonelikteki film/dizi kütüphanesi ayrı bir kaynak olarak
+  Filmler ve Diziler sayfalarına katılır; TMDB eşleştirmesi ve içerik sayfası aynen çalışır.
+- [ ] 🟢 **Liste yenileme:** açılışta ve elle; değişen kanallar korunur, favoriler kaybolmaz
+  (`tvg-id`, yoksa ad + grup ile eşleştirme).
+- [ ] 🟢 **TV'de QR ile liste ekleme:** uzun M3U adresi telefondan gönderilir (bkz. 4. bölüm,
+  QR eşleştirme).
+
+**Yayın rehberi (EPG)**
+
+- [ ] 🟡 **XMLTV desteği.** M3U'daki `url-tvg` ya da elle girilen XMLTV adresi (`.xml`,
+  `.xml.gz`); Xtream'de `xmltv.php`. Diskte önbellek, günde bir yenileme.
+- [ ] 🟢 **Kanal kartında "şimdi / sonra":** program adı, kalan süre çubuğu.
+- [ ] 🟡 **Rehber ızgarası:** kanallar satırda, saatler sütunda; TV'de kumandayla gezilir,
+  programa basınca kanal açılır ya da hatırlatıcı kurulur.
+- [ ] 🟢 **Program hatırlatıcısı:** başlamadan 5 dk önce bildirim.
+- [ ] 🟡 **Geri izleme (catch-up / timeshift):** listesi destekleyen kanallarda geçmiş
+  programları açma (`catchup="default|append|shift|flussonic"` ve Xtream `timeshift`).
+
+**İzleme**
+
+- [ ] 🟢 **Kanal numarasıyla geçiş:** kumandada rakam tuşları (`tvg-chno` ya da sıra numarası),
+  ekranda yazılan numara 2 sn sonra açılır.
+- [ ] 🟢 **Son kanala dön** (kumandada "Geri"ye uzun bas ya da ayrı tuş) ve kanal geçmişi.
+- [ ] 🟢 **Kanal listesi kaplaması:** oynatıcıdan çıkmadan sol tarafta grup + kanal listesi;
+  OK ile geçiş.
+- [ ] 🟢 **Favori kanallar ve kendi sıralaman;** gizlenen gruplar/kanallar (ör. yabancı dil).
+- [ ] 🟢 **Kanal arama** ve gruba göre filtre (Haber, Spor, Çocuk…), çok listeli kullanımda
+  liste seçici.
+- [ ] 🟡 **Akış ayarları:** kanal başına User-Agent / Referer (`#EXTVLCOPT` satırları),
+  arabellek süresi, yayın donunca otomatik yeniden bağlanma.
+- [ ] 🟡 **Çoklu ekran:** 2 ya da 4 kanalı aynı anda izleme (masaüstü), sesi seçili
+  pencereden.
+- [ ] 🔴 **Kayıt:** izlenen programı ya da rehberden seçilen programı diske kaydetme
+  (yalnızca kullanıcının kendi aboneliğinde; HLS segmentleri birleştirilir).
+
+**Güvenilirlik**
+
+- [ ] 🟢 **Kanal denetimini listeye uygulamak:** şu an yalnızca iptv-org listesi denetleniyor
+  (`CHECK_TIMEOUT`, `CHECK_CONCURRENCY`); kullanıcı listesinde çalışmayan kanallar
+  "Yayın yok" olarak işaretlenir ama gizlenmez.
+- [ ] 🟢 **Yedek adres:** aynı `tvg-id`'li kanal birden çok listede varsa açılmayan adreste
+  sıradakine geçilir.
+
+## 6. Uygulama özellikleri
 
 - [x] İzleme geçmişi, listeler, rastgele mod, panik tuşu, canlı TV (topluluk katkıları, PR #1–#3).
 - [ ] 🟢 Listeleri ve izleme geçmişini cihazlar arasında dışa/içe aktarma (JSON dosyası).
@@ -249,7 +309,7 @@ Yukarıdan aşağıya önem sırasıyla:
 - [ ] 🟢 **Çevrimdışı durum ekranı:** internet yokken son katalog önbellekten gösterilir,
   oynatma denemesi açık bir mesajla engellenir.
 
-## 6. Test ve altyapı
+## 7. Test ve altyapı
 
 - [x] 🟢 `massprobe` testini haftada bir GitHub Actions'ta çalıştırıp sonucu Issue olarak açmak;
   bir site bozulunca hemen fark edilir.
