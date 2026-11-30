@@ -10,7 +10,7 @@ Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor
 ## 1. Bilinen hatalar
 
 Bu hatalar 29.11.2026 tarihindeki testlerde bulundu (`massprobe` ve arama testleri).
-
+- [ ] 🔴 macteki bazı kullanıcılarda çalışmıyor paketlerden bağımsız derlenen bilgisayar haricinde çalışmama sorunu var.
 - [ ] 🔴 **Yanlış içerik eşleşmesi (Dune, Clayface).** Kartlar yalnızca başlığa ve yıla göre
   birleştiriliyor (`aggregator.rs` → `merge_lists`, `years_compatible`).
   - Aynı Türkçe adı taşıyan iki film tek kartta birleşiyor. "Dune: Çöl Gezegeni" adı hem 1984
@@ -18,7 +18,7 @@ Bu hatalar 29.11.2026 tarihindeki testlerde bulundu (`massprobe` ve arama testle
   - Yılı olmayan kaynaklar (ör. DiziPal'in "Dune" kartı) her yıla uyumlu sayılıyor.
   - **Çözüm önerisi:** TMDB eşleştirmesi (aşağıdaki 3. bölüm). TMDB ID'si tutan kartlar
     birleştirilmez; ID yoksa yılı bilinmeyen kaynak yalnızca tek aday varsa eklenir.
-- [ ] 🟡 **Vizyona girmemiş filmler.** Clayface (2026) gibi henüz çıkmamış filmler bazı sitelerde
+- [ ] 🟡 **Vizyona girmemiş filmler.** Clayface (2026) gibi henüz çıkmamış filmler bazı sitelerde 
   sahte ya da başka bir video ile yükleniyor. HDFilm VIP'teki fragman-only sayfalar da kaynak gibi
   görünüyor. TMDB çıkış tarihi gelecekteyse kart "Yakında" olarak işaretlenmeli ve oynatılmamalı.
 - [x] 🟢 **Açıklama, oyuncular, tür eksik.** İçerik sayfasında TMDB'den dolduruluyor (bkz. 3. bölüm). Arama ve keşfet kartlarında `description` hep boş;
