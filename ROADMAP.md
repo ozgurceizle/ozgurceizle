@@ -401,6 +401,33 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
 - [ ] 🔴 **Görüntü keskinleştirme / büyütme.** Düşük çözünürlüklü kaynaklar için WebGL ile
   hafif upscale (FSR benzeri); güçsüz cihazlarda kapalı.
 
+**Oynatıcı arayüzü (Netflix tarzı)**
+
+- [x] 🟢 **Yeni ikonlar.** ±10 sn sarma ikonları tek parça dairesel ok + "10"; diğer denetim ikonları
+  kalın (bold) ağırlıkta.
+- [ ] 🟢 **Zaman çizelgesinde önizleme.** Fareyle üstüne gelince o saniyenin küçük resmi (gizli
+  ikinci `<video>` ile kare yakalama; birkaç yüz kare önbellekte). TV'de sararken de görünür.
+- [ ] 🟢 **Duraklatınca bilgi ekranı.** Birkaç saniye sonra video soluklaşır; başlık, sezon/bölüm adı
+  ve kısa açıklama görünür (TMDB). Herhangi bir tuşla kaybolur.
+- [ ] 🟢 **Yükleme ekranı:** boş siyah yerine içeriğin TMDB arka planı ve logosu, altında
+  "Kaynak hazırlanıyor… (DiziBOX)" ve ilerleme.
+- [ ] 🟢 **Zaman çizelgesinde bölüm işaretleri:** giriş jeneriği, son jenerik ve kaldığın yer
+  çizgi üstünde renkli işaret.
+- [ ] 🟢 **Otomatik sonraki bölüm geri sayımı:** jenerikte 10 sn geri sayım ve "İptal"; 3 bölüm üst
+  üste izlenince "Hâlâ izliyor musun?" sorusu (boşa veri harcamasın).
+- [ ] 🟢 **Tek panelde "Ses ve altyazılar":** dublaj/altyazı seçenekleri yan yana iki sütun
+  (şu an ayrı menüler).
+- [ ] 🟡 **Oynatıcı içinde bölümler paneli:** sağdan açılan sezon seçici ve görselli bölüm listesi;
+  oynatma durmadan bölüm seçme.
+- [ ] 🟢 **Biriken sarma göstergesi:** art arda basınca "+30 sn" gibi toplam gösterilir;
+  çift dokunmada da aynı.
+- [ ] 🟢 **Altyazı konumu:** denetimler açıkken altyazı yukarı kayar, üst üste binmez; elle
+  yukarı/aşağı taşıma.
+- [ ] 🟡 **Android / TV oynatıcısında aynı tasarım.** ExoPlayer'ın varsayılan denetimleri yerine
+  özel düzen (`exo_player_control_view.xml`): aynı ikonlar, ortada büyük oynat ve ±10, kumandayla
+  uzun basınca hızlanan sarma.
+- [ ] 🟢 **Kısayol ipuçları:** ilk açılışta köşede kısa ipucu ("Boşluk: oynat · ←/→: 10 sn · F: tam ekran").
+
 **İndirme ve çevrimdışı**
 
 - [ ] 🔴 **İndirip çevrimdışı izleme.** HLS parçalarını indirip tek dosyada birleştirme,

@@ -1,6 +1,20 @@
 import type { SVGProps } from 'react';
 
-export function SeekBackward10Icon({ size = 20, className, ...props }: SVGProps<SVGSVGElement> & { size?: number }) {
+/**
+ * ±10 sn sarma ikonları: tek parça dairesel ok + ortada kalın "10".
+ * Netflix / YouTube'daki gibi; işaret (+/-) yok, yön oktan anlaşılır.
+ * Çizgi kalınlığı Phosphor "bold" ağırlığıyla uyumlu (24 birimde 2.2).
+ */
+type IconProps = SVGProps<SVGSVGElement> & { size?: number };
+
+function SeekIcon({ size = 24, className, way, ...props }: IconProps & { way: 'back' | 'forward' }) {
+  // Daire: merkez (12, 13), yarıçap 8. Ok tepeden başlar, 300° döner;
+  // boşluk tepenin yanında kalır, ok ucu tepede.
+  const back = way === 'back';
+  const arc = back
+    ? 'M12 5 A8 8 0 1 1 5.07 9'      // saat yönünde → geri sarma oku sola bakar
+    : 'M12 5 A8 8 0 1 0 18.93 9';    // saat yönünün tersine → ileri
+  const head = back ? 'M14.6 2.4 L12 5 L14.6 7.6' : 'M9.4 2.4 L12 5 L9.4 7.6';
   return (
     <svg
       width={size}
@@ -8,64 +22,36 @@ export function SeekBackward10Icon({ size = 20, className, ...props }: SVGProps<
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.8"
+      strokeWidth="2.2"
       strokeLinecap="round"
       strokeLinejoin="round"
       className={className}
       aria-hidden="true"
       {...props}
     >
-      {/* Geri sarma dairesel oku */}
-      <path d="M12 4.5A7.5 7.5 0 1 0 19.5 12" />
-      <polyline points="12 1.5 12 5.5 8 5.5" strokeWidth="1.8" />
-      {/* -10 yazısı */}
+      <path d={arc} />
+      <path d={head} />
       <text
         x="12"
-        y="14.2"
-        fontSize="7.5"
+        y="16.1"
+        fontSize="8.6"
         fontWeight="800"
-        fontFamily="system-ui, sans-serif"
+        fontFamily="Inter, system-ui, -apple-system, 'Segoe UI', sans-serif"
+        letterSpacing="-0.4"
         textAnchor="middle"
         fill="currentColor"
         stroke="none"
       >
-        -10
+        10
       </text>
     </svg>
   );
 }
 
-export function SeekForward10Icon({ size = 20, className, ...props }: SVGProps<SVGSVGElement> & { size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-      {...props}
-    >
-      {/* İleri sarma dairesel oku */}
-      <path d="M12 4.5A7.5 7.5 0 1 1 4.5 12" />
-      <polyline points="12 1.5 12 5.5 16 5.5" strokeWidth="1.8" />
-      {/* +10 yazısı */}
-      <text
-        x="12"
-        y="14.2"
-        fontSize="7.5"
-        fontWeight="800"
-        fontFamily="system-ui, sans-serif"
-        textAnchor="middle"
-        fill="currentColor"
-        stroke="none"
-      >
-        +10
-      </text>
-    </svg>
-  );
+export function SeekBackward10Icon(props: IconProps) {
+  return <SeekIcon {...props} way="back" />;
+}
+
+export function SeekForward10Icon(props: IconProps) {
+  return <SeekIcon {...props} way="forward" />;
 }

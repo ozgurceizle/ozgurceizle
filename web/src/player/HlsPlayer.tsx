@@ -963,7 +963,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         <div className={styles.center} data-visible={!started || chromeVisible}>
           {started && !cinemaMode && (
             <button type="button" className={`${styles.bigButton} ${styles.stepButton}`} onClick={() => commitSeek((videoRef.current?.currentTime || 0) - SEEK_STEP)} aria-label="10 saniye geri sar">
-              <SeekBackward10Icon size={24} aria-hidden="true" />
+              <SeekBackward10Icon size={30} aria-hidden="true" />
             </button>
           )}
           {(!started || !playing || chromeVisible) && (
@@ -979,7 +979,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
           )}
           {started && !cinemaMode && (
             <button type="button" className={`${styles.bigButton} ${styles.stepButton}`} onClick={() => commitSeek((videoRef.current?.currentTime || 0) + SEEK_STEP)} aria-label="10 saniye ileri sar">
-              <SeekForward10Icon size={24} aria-hidden="true" />
+              <SeekForward10Icon size={30} aria-hidden="true" />
             </button>
           )}
         </div>
@@ -1001,13 +1001,13 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
               />
               {!cinemaMode && (
                 <>
-                  <IconButton className={`${styles.control} ${styles.hideTouch}`} variant="ghost" size="lg" label="10 saniye geri (J)" tooltip="10 saniye geri (J)" icon={<SeekBackward10Icon size={20} />} onClick={() => commitSeek((videoRef.current?.currentTime || 0) - SEEK_STEP)} />
-                  <IconButton className={`${styles.control} ${styles.hideTouch}`} variant="ghost" size="lg" label="10 saniye ileri (L)" tooltip="10 saniye ileri (L)" icon={<SeekForward10Icon size={20} />} onClick={() => commitSeek((videoRef.current?.currentTime || 0) + SEEK_STEP)} />
+                  <IconButton className={`${styles.control} ${styles.hideTouch}`} variant="ghost" size="lg" label="10 saniye geri (J)" tooltip="10 saniye geri (J)" icon={<SeekBackward10Icon size={22} />} onClick={() => commitSeek((videoRef.current?.currentTime || 0) - SEEK_STEP)} />
+                  <IconButton className={`${styles.control} ${styles.hideTouch}`} variant="ghost" size="lg" label="10 saniye ileri (L)" tooltip="10 saniye ileri (L)" icon={<SeekForward10Icon size={22} />} onClick={() => commitSeek((videoRef.current?.currentTime || 0) + SEEK_STEP)} />
                 </>
               )}
               {!isAndroid && (
                 <div className={styles.volume}>
-                  <IconButton className={styles.control} variant="ghost" size="lg" label={muted ? 'Sesi aç (M)' : 'Sesi kapat (M)'} tooltip={muted ? 'Sesi aç (M)' : 'Sesi kapat (M)'} icon={<VolumeIcon />} onClick={toggleMute} />
+                  <IconButton className={styles.control} variant="ghost" size="lg" label={muted ? 'Sesi aç (M)' : 'Sesi kapat (M)'} tooltip={muted ? 'Sesi aç (M)' : 'Sesi kapat (M)'} icon={<VolumeIcon weight="bold" />} onClick={toggleMute} />
                   <Slider
                     containerClassName={styles.volumeSlider}
                     label="Ses seviyesi"
@@ -1028,7 +1028,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
                   {previousEpisode && (
                     <IconButton className={`${styles.control} ${styles.hideCompact}`} variant="ghost" size="lg" label="Önceki bölüm" tooltip="Önceki bölüm" icon={<SkipBack weight="fill" />} isDisabled={Boolean(loadingEpisode)} onClick={() => chooseEpisode(previousEpisode)} />
                   )}
-                  <PlayerSettings label="Bölümler" icon={<Playlist />} sections={episodeSections} onOpenChange={onMenuOpenChange} />
+                  <PlayerSettings label="Bölümler" icon={<Playlist weight="bold" />} sections={episodeSections} onOpenChange={onMenuOpenChange} />
                   {nextEpisode && (
                     <IconButton className={styles.control} variant="ghost" size="lg" label="Sonraki bölüm" tooltip="Sonraki bölüm" icon={<SkipForward weight="fill" />} isDisabled={Boolean(loadingEpisode)} isLoading={loadingEpisode === nextEpisode.url} onClick={() => chooseEpisode(nextEpisode)} />
                   )}
@@ -1040,24 +1040,24 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
                   variant="ghost" size="lg"
                   label={selectedSubtitle >= 0 ? 'Altyazıyı kapat (C)' : 'Altyazıyı aç (C)'}
                   tooltip={selectedSubtitle >= 0 ? 'Altyazıyı kapat (C)' : 'Altyazıyı aç (C)'}
-                  icon={<ClosedCaptioning weight={selectedSubtitle >= 0 ? 'fill' : 'regular'} />}
+                  icon={<ClosedCaptioning weight={selectedSubtitle >= 0 ? 'fill' : 'bold'} />}
                   aria-pressed={selectedSubtitle >= 0}
                   onClick={toggleSubtitles}
                 />
               )}
-              <PlayerSettings label="Oynatıcı ayarları" icon={<GearSix />} sections={settingsSections} onOpenChange={onMenuOpenChange} />
+              <PlayerSettings label="Oynatıcı ayarları" icon={<GearSix weight="bold" />} sections={settingsSections} onOpenChange={onMenuOpenChange} />
               {pipSupported && (
-                <IconButton className={`${styles.control} ${styles.hideCompact}`} variant="ghost" size="lg" label={pipActive ? 'Resim içinde resimden çık (P)' : 'Resim içinde resim (P)'} tooltip="Resim içinde resim (P)" icon={<PictureInPicture />} aria-pressed={pipActive} onClick={() => { void togglePictureInPicture(); }} />
+                <IconButton className={`${styles.control} ${styles.hideCompact}`} variant="ghost" size="lg" label={pipActive ? 'Resim içinde resimden çık (P)' : 'Resim içinde resim (P)'} tooltip="Resim içinde resim (P)" icon={<PictureInPicture weight="bold" />} aria-pressed={pipActive} onClick={() => { void togglePictureInPicture(); }} />
               )}
               {remotePlaybackSupported && (
-                <IconButton className={`${styles.control} ${styles.hideCompact}`} variant="ghost" size="lg" label="TV veya AirPlay cihazına aktar" tooltip="Cihaza aktar" icon={<Broadcast />} onClick={() => { void openRemotePlayback(); }} />
+                <IconButton className={`${styles.control} ${styles.hideCompact}`} variant="ghost" size="lg" label="TV veya AirPlay cihazına aktar" tooltip="Cihaza aktar" icon={<Broadcast weight="bold" />} onClick={() => { void openRemotePlayback(); }} />
               )}
               <IconButton
                 className={styles.control}
                 variant="ghost" size="lg"
                 label={fullscreenActive ? 'Tam ekrandan çık (F)' : 'Tam ekran (F)'}
                 tooltip={fullscreenActive ? 'Tam ekrandan çık (F)' : 'Tam ekran (F)'}
-                icon={fullscreenActive ? <ArrowsIn /> : <ArrowsOut />}
+                icon={fullscreenActive ? <ArrowsIn weight="bold" /> : <ArrowsOut weight="bold" />}
                 onClick={() => callbacksRef.current.onFullscreenToggle?.()}
               />
             </div>
