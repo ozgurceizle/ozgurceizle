@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useToast} from '@astryxdesign/core/Toast';
 
 import {api, errorText, episodeTitle, liveStream, playableSources} from './api';
@@ -7,6 +7,9 @@ import {continueEpisode, episodeKey, historyEntryFor, isWatched, resumePosition}
 import {playNatively} from './nativePlayer';
 import {checkFollowedSeries} from './follow';
 import {crawlCatalog} from './meta';
+import {useSettings, withoutHiddenProviders} from './settings';
+import {rememberAudio} from './audioPref';
+import {notifyNewEpisodes} from './notify';
 
 export interface PlayerState {
   title: string;
@@ -134,10 +137,9 @@ export function useOzgurceizle() {
         const isNews = count > toldNewCount.current;
         toldNewCount.current = count;
         if (isNews) {
-          showToast({
-            body: count === 1 ? 'Takip ettiğin bir diziye yeni bölüm geldi' : `Takip ettiğin ${count} diziye yeni bölüm geldi`,
-            uniqueID: 'new-episodes',
-          });
+          const body = count === 1 ? 'Takip ettiğin bir diziye yeni bölüm geldi' : `Takip ettiğin ${count} diziye yeni bölüm geldi`;
+          showToast({body, uniqueID: 'new-episodes'});
+          void notifyNewEpisodes(body);
         }
       });
     const first = window.setTimeout(run, 8000);
@@ -294,6 +296,7 @@ export function useOzgurceizle() {
     setPicker(null);
     if (!current?.stream) return;
     setStatus(`${current.title} oynatılıyor`);
+    if (current.series) rememberAudio(current.series.url, playableSources(current.stream)[index]);
     // Android phones and TVs play in the native player; elsewhere the web player opens.
     const history = {item: current.item, episode: current.episode};
     if (playNatively(current.title, current.stream, index, resumePosition(current.item, current.episode), history)) return;
@@ -385,10 +388,15 @@ export function useOzgurceizle() {
     setPicker(null);
   }, []);
 
+  // Ayarlarda gizlenen siteler hiçbir listede görünmez.
+  const {hiddenProviders} = useSettings();
+  const visibleCatalog = useMemo(() => withoutHiddenProviders(catalog, hiddenProviders), [catalog, hiddenProviders]);
+  const visibleResults = useMemo(() => withoutHiddenProviders(results, hiddenProviders), [results, hiddenProviders]);
+
   return {
     providers,
-    catalog,
-    results,
+    catalog: visibleCatalog,
+    results: visibleResults,
     isLoading,
     isSearching,
     error,

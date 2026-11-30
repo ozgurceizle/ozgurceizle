@@ -63,6 +63,7 @@ import {matchCatalog} from './TmdbCards';
 import type {TmdbTitle} from './TmdbCards';
 import type {TmdbRef} from './artwork';
 import {TvPageDialog} from './TvPageDialog';
+import {SettingsDialog} from './SettingsDialog';
 import {initTvPage} from './cast';
 import {qualityLabel, useMaxVideoHeight} from './quality';
 import {hasNativePlayer} from './nativePlayer';
@@ -149,6 +150,7 @@ export function App() {
   const [isStatsOpen, setIsStatsOpen] = useState(false);
   const [isTransferOpen, setIsTransferOpen] = useState(false);
   const [isTvPageOpen, setIsTvPageOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   useEffect(() => initTvPage(), []);
   const maxHeight = useMaxVideoHeight();
   // The quality cap applies to Android's native player.
@@ -281,6 +283,7 @@ export function App() {
     {id: 'new', label: 'Yeni liste', icon: <Icon icon={Plus} />, onClick: () => setNaming({mode: 'new', withItem: null})},
   ];
   const settingsItems: DropdownMenuOption[] = [
+    {id: 'settings', label: 'Ayarlar', icon: <Icon icon={GearSix} />, onClick: () => setIsSettingsOpen(true)},
     {id: 'stats', label: 'İzleme istatistikleri', icon: <Icon icon={ChartBar} />, onClick: () => setIsStatsOpen(true)},
     {id: 'transfer', label: 'Cihazlar arası taşı', icon: <Icon icon={ArrowsLeftRight} />, onClick: () => setIsTransferOpen(true)},
     {id: 'tvpage', label: 'Televizyona gönderme', icon: <Icon icon={Screencast} />, onClick: () => setIsTvPageOpen(true)},
@@ -560,6 +563,7 @@ export function App() {
         />
       )}
       {isTvPageOpen && <TvPageDialog onClose={() => setIsTvPageOpen(false)} />}
+      {isSettingsOpen && <SettingsDialog providers={zs.providers} onClose={() => setIsSettingsOpen(false)} />}
 
       {naming && (
         <ListNameDialog

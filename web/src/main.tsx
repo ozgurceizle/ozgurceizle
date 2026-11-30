@@ -2,6 +2,7 @@ import '@astryxdesign/core/reset.css';
 import '@astryxdesign/core/astryx.css';
 
 import {StrictMode, Suspense, lazy} from 'react';
+import type {ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Theme} from '@astryxdesign/core/theme';
 import {Center} from '@astryxdesign/core/Center';
@@ -10,6 +11,7 @@ import {themes, defaultThemeSlug} from './astryx-themes';
 import {UpdateNotice} from './UpdateNotice';
 import {ProfileGate} from './ProfileGate';
 import {installTvNavigation, isTv} from './tv';
+import {useThemeMode} from './settings';
 
 // Uygulama modülleri (geçmiş, listeler…) yüklenirken localStorage'dan okur.
 // Bu yüzden profil seçilmeden içe aktarılmazlar: önce "Kim izliyor?".
@@ -22,11 +24,21 @@ installTvNavigation();
 // `?tv` previews the TV layout on desktop.
 const useTvLayout = isTv || new URLSearchParams(window.location.search).has('tv');
 
+/** Ayarlardaki temayı (açık / koyu / sistem) uygular. */
+function ThemedRoot({children}: {children: ReactNode}) {
+  const mode = useThemeMode();
+  return (
+    <Theme theme={themes[defaultThemeSlug]} mode={mode}>
+      {children}
+    </Theme>
+  );
+}
+
 const root = document.getElementById('root');
 if (root) {
   createRoot(root).render(
     <StrictMode>
-      <Theme theme={themes[defaultThemeSlug]} mode="dark">
+      <ThemedRoot>
         <ProfileGate>
           {() => (
             <Suspense
@@ -40,7 +52,7 @@ if (root) {
           )}
         </ProfileGate>
         <UpdateNotice />
-      </Theme>
+      </ThemedRoot>
     </StrictMode>,
   );
 }

@@ -65,9 +65,24 @@ let profiles: Profile[] = (() => {
   const saved = read<Profile[]>(local, PROFILES_KEY);
   return Array.isArray(saved) && saved.some(p => p.id === MAIN_PROFILE_ID) ? saved : defaults();
 })();
+const PICKER_KEY = 'ozgurceizle.profilePicker';
+
+/** "Kim izliyor?" tek profil varken atlanır (ayardan açılabilir ya da profil değiştirilince gösterilir). */
+export function alwaysAskProfile(): boolean {
+  return read<boolean>(local, PICKER_KEY) === true;
+}
+
+export function setAlwaysAskProfile(on: boolean) {
+  write(local, PICKER_KEY, on ? true : null);
+}
+
 let activeId: string | null = (() => {
   const id = read<string>(session, ACTIVE_KEY);
-  return id && profiles.some(p => p.id === id) ? id : null;
+  if (id && profiles.some(p => p.id === id)) return id;
+  const switching = read<boolean>(session, `${PICKER_KEY}.now`) === true;
+  write(session, `${PICKER_KEY}.now`, null);
+  if (profiles.length === 1 && !switching && !alwaysAskProfile()) return profiles[0]!.id;
+  return null;
 })();
 
 const listeners = new Set<() => void>();
@@ -127,6 +142,7 @@ export function selectProfile(id: string) {
  */
 export function switchProfile() {
   write(session, ACTIVE_KEY, null);
+  write(session, `${PICKER_KEY}.now`, true);
   window.location.reload();
 }
 

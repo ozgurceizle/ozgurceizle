@@ -1,4 +1,5 @@
 import {invoke} from '@tauri-apps/api/core';
+import {preferAudio} from './audioPref';
 
 export type MediaType = 'movie' | 'series';
 
@@ -83,9 +84,11 @@ export const api = {
   search: (query: string) => invoke<MediaItem[]>('search_media', {query}),
   details: (item: MediaItem) => invoke<MediaItem | null>('get_media_details', {item}),
   movieStream: (item: MediaItem, forceRefresh = false) =>
-    invoke<StreamResult | null>('extract_movie_stream', {item, forceRefresh}),
+    invoke<StreamResult | null>('extract_movie_stream', {item, forceRefresh}).then(s => preferAudio(s, null)),
   episodeStream: (series: MediaItem, episode: EpisodeItem, forceRefresh = false) =>
-    invoke<StreamResult | null>('extract_episode_stream', {series, episode, forceRefresh}),
+    invoke<StreamResult | null>('extract_episode_stream', {series, episode, forceRefresh}).then(s =>
+      preferAudio(s, series.url),
+    ),
   /** Panic key that hides the app ("F9"); null on Android or if none could be registered. */
   panicShortcut: () => invoke<string | null>('panic_shortcut'),
   /** "Ctrl+Shift+H" / "F9"; "" turns it off. Returns the shortcut now in use. */
