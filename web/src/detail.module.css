@@ -1,7 +1,19 @@
 /* Detay ve oyuncu sayfaları. Renkler ve boşluklar Astryx token'larından. */
 .page {
-  min-height: 100%;
+  /* Tam ekran Dialog içeriği kendisi kaydırmaz: sayfa kendi kaydırma alanı.
+     Fare tekerleği, dokunmatik, klavye ve TV kumandası (odak) bununla kayar. */
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scroll-behavior: smooth;
   background: var(--color-background-body);
+}
+
+/* Sabit yükseklikli sütunda bölümler sıkışmasın; taşan kısım kaydırılır. */
+.page > * {
+  flex-shrink: 0;
 }
 
 .hero {
