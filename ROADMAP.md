@@ -340,6 +340,16 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
 
 Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben alıyorum" yazman yeterli.
 
+**Öncelikli**
+
+- [ ] 🟢 **Discord'da "şu an izliyor" durumu.** Discord Rich Presence ile profilde
+  "Özgürce İzle'de *Clayface* izliyor · 1:12:30 kaldı", dizide sezon/bölüm, afiş görseli ve
+  "Özgürce İzle'yi indir" düğmesi. Ayarlardan aç/kapat (varsayılan kapalı); panik tuşuna
+  basılınca ya da gizli modda hemen temizlenir. Masaüstünde yerel Discord IPC (`discord-rich-presence` crate).
+- [ ] 🟢 **Geliştirici bölümü.** Ayarlar'a "Hakkında / Geliştirici" kısmı: uygulamayı geliştiren
+  **delphierohikmet**, web sitesi [zers.dev](https://zers.dev), GitHub deposu, sürüm numarası ve
+  katkıda bulunanlar listesi (GitHub'dan).
+
 **Ses**
 
 - [ ] 🟢 **Ses yükseltici.** Kaynağın sesi kısıksa %100'ün üstüne çıkarma (%300'e kadar).
@@ -385,7 +395,6 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
 - [ ] 🟡 **"Birlikte izle" düğmesi.** İçerik sayfasından tek tıkla
   [birlikteizlee.com](https://birlikteizlee.com/) odası açıp bağlantıyı paylaşma.
 - [ ] 🟢 **Çocuk profili için günlük süre sınırı** (dakika) ve yatma saati.
-- [ ] 🟢 **Discord'da "şu an izliyor" durumu** (isteğe bağlı, varsayılan kapalı).
 - [ ] 🟢 **Uygulama içinde "Yenilikler" penceresi:** güncellemeden sonra ilk açılışta sürüm notları.
 - [ ] 🟢 **Mini oynatıcı ayarları:** her zaman üstte, boyut ve köşe konumunu hatırlama.
 
