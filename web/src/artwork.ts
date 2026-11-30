@@ -1,0 +1,333 @@
+import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
+import type {RefObject} from 'react';
+import type {MediaItem} from './api';
+
+/**
+ * Yatay arka plan görseli ve logo, TMDB'den. Sağlayıcı siteleri yalnızca
+ * dikey afiş verir; içerik TMDB'de adı ve yılıyla aranır, bulunan kaydın
+ * arka planı ve (varsa) Türkçe, yoksa İngilizce logosu kullanılır.
+ *
+ * Anahtar: derlemede `VITE_TMDB_API_KEY`, ya da uygulamadaki ayardan
+ * girilen anahtar (ikincisi önceliklidir). v3 "API Key" ya da v4 "API Read
+ * Access Token" olabilir. Anahtar yoksa hiç istek atılmaz, kartlar afişe döner.
+ */
+export interface Artwork {
+  backdrop: string | null;
+  logo: string | null;
+}
+
+const API = 'https://api.themoviedb.org/3';
+const IMAGES = 'https://image.tmdb.org/t/p';
+const KEY_STORAGE = 'ozgurceizle:tmdb-key';
+const CACHE_KEY = 'ozgurceizle:tmdb-artwork:v2';
+const MAX_CACHE_ENTRIES = 4000;
+/** Bulunamayan içerik bu kadar süre sonra yeniden denenir. */
+const MISS_RETRY_MS = 7 * 24 * 60 * 60 * 1000;
+const CONCURRENCY = 4;
+
+// ── Anahtar ────────────────────────────────────────────────────────────
+
+const BUILT_IN_KEY = (import.meta.env.VITE_TMDB_API_KEY as string | undefined)?.trim() || '';
+const keyListeners = new Set<() => void>();
+
+function storedKey(): string {
+  try {
+    return localStorage.getItem(KEY_STORAGE)?.trim() || '';
+  } catch {
+    return '';
+  }
+}
+
+export function tmdbKey(): string {
+  return storedKey() || BUILT_IN_KEY;
+}
+
+export function hasBuiltInTmdbKey(): boolean {
+  return BUILT_IN_KEY.length > 0;
+}
+
+/** Ayardan girilen anahtar; boş bırakılırsa derlemedeki anahtara dönülür. */
+export function setTmdbKey(key: string) {
+  try {
+    if (key.trim()) localStorage.setItem(KEY_STORAGE, key.trim());
+    else localStorage.removeItem(KEY_STORAGE);
+  } catch {
+    // Depolama kapalı.
+  }
+  for (const id of Object.keys(cache)) if (typeof cache[id] === 'object' && 'miss' in cache[id]) delete cache[id];
+  keyListeners.forEach(l => l());
+}
+
+export function useTmdbKey(): string {
+  return useSyncExternalStore(
+    l => {
+      keyListeners.add(l);
+      return () => keyListeners.delete(l);
+    },
+    tmdbKey,
+  );
+}
+
+export async function tmdb<T>(path: string, params: Record<string, string | undefined>): Promise<T> {
+  const key = tmdbKey();
+  const query = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v) query.set(k, v);
+  // v4 okuma anahtarı bir JWT'dir ("eyJ…"), başlıkta gider; v3 anahtarı adreste.
+  const isBearer = key.startsWith('eyJ');
+  if (!isBearer) query.set('api_key', key);
+  const res = await fetch(`${API}${path}?${query}`, {
+    headers: isBearer ? {Authorization: `Bearer ${key}`, Accept: 'application/json'} : {Accept: 'application/json'},
+  });
+  if (!res.ok) throw new Error(`TMDB ${res.status}`);
+  return (await res.json()) as T;
+}
+
+/** Anahtarı dener; geçerliyse true. */
+export async function testTmdbKey(key: string): Promise<boolean> {
+  const isBearer = key.startsWith('eyJ');
+  const res = await fetch(`${API}/configuration${isBearer ? '' : `?api_key=${encodeURIComponent(key)}`}`, {
+    headers: isBearer ? {Authorization: `Bearer ${key}`} : {},
+  }).catch(() => null);
+  return res?.ok ?? false;
+}
+
+// ── Önbellek ───────────────────────────────────────────────────────────
+
+/** Bulunan görsellerin TMDB yolları, ya da bulunamadığı zaman. */
+type CacheEntry = {i: number; b: string | null; l: string | null} | {miss: number};
+
+function readCache(): Record<string, CacheEntry> {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, CacheEntry>) : {};
+  } catch {
+    return {};
+  }
+}
+
+const cache = readCache();
+let saveTimer: number | undefined;
+function saveCache() {
+  window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => {
+    try {
+      const keys = Object.keys(cache);
+      for (const key of keys.slice(0, Math.max(0, keys.length - MAX_CACHE_ENTRIES))) delete cache[key];
+      localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
+    } catch {
+      // Depolama dolu ya da kapalı: önbellek yalnızca bu oturumda kalır.
+    }
+  }, 1000);
+}
+
+function normalize(text: string): string {
+  return text
+    .toLocaleLowerCase('tr-TR')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/ı/g, 'i')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function keyOf(item: MediaItem): string {
+  return `${item.mediaType}|${normalize(item.originalTitle || item.title)}|${item.year ?? ''}`;
+}
+
+// ── Arama ──────────────────────────────────────────────────────────────
+
+interface SearchResult {
+  id: number;
+  title?: string;
+  name?: string;
+  original_title?: string;
+  original_name?: string;
+  backdrop_path?: string | null;
+  release_date?: string;
+  first_air_date?: string;
+}
+
+interface ImageList {
+  logos?: Array<{file_path: string; iso_639_1: string | null; vote_average: number; width: number}>;
+  backdrops?: Array<{file_path: string; iso_639_1: string | null; vote_average: number}>;
+}
+
+/**
+ * TMDB'de içeriği bulur. Yıl biliniyorsa yıl filtresiyle, bulunamazsa
+ * yılsız ama sonuç yılı ±1 tutmak şartıyla arar. Yıl bilinmiyorsa adı
+ * birebir tutan sonuç, o da yoksa ilk sonuç alınır.
+ */
+async function find(item: MediaItem): Promise<SearchResult | null> {
+  const isSeries = item.mediaType === 'series';
+  const year = parseInt(item.year ?? '', 10) || 0;
+  const names = [...new Set([item.originalTitle, item.title].filter((n): n is string => !!n?.trim()).map(n => n.trim()))];
+  const wanted = new Set(names.map(normalize));
+  const path = isSeries ? '/search/tv' : '/search/movie';
+  const yearParam = isSeries ? 'first_air_date_year' : 'year';
+  const yearOfResult = (r: SearchResult) => parseInt((isSeries ? r.first_air_date : r.release_date) ?? '', 10) || 0;
+  const nameMatches = (r: SearchResult) =>
+    [r.title, r.name, r.original_title, r.original_name].some(n => n && wanted.has(normalize(n)));
+
+  for (const query of names) {
+    if (year) {
+      const exact = await tmdb<{results: SearchResult[]}>(path, {query, [yearParam]: String(year), language: 'tr-TR'});
+      if (exact.results.length) return exact.results.find(nameMatches) ?? exact.results[0];
+    }
+    const loose = await tmdb<{results: SearchResult[]}>(path, {query, language: 'tr-TR'});
+    const results = year ? loose.results.filter(r => Math.abs(yearOfResult(r) - year) <= 1) : loose.results;
+    const hit = results.find(nameMatches) ?? (year ? results[0] : null);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** Türkçe logo, yoksa İngilizce, yoksa dilsiz; aynı dilde en çok oy alan. */
+function bestLogo(images: ImageList): string | null {
+  const logos = (images.logos ?? []).filter(l => !l.file_path.endsWith('.svg'));
+  for (const lang of ['tr', 'en', null]) {
+    const best = logos.filter(l => l.iso_639_1 === lang).sort((a, b) => b.vote_average - a.vote_average)[0];
+    if (best) return best.file_path;
+  }
+  return null;
+}
+
+/** Yazısız arka plan tercih edilir; yoksa aramadan gelen. */
+function bestBackdrop(images: ImageList, fallback: string | null | undefined): string | null {
+  const clean = (images.backdrops ?? []).filter(b => b.iso_639_1 === null).sort((a, b) => b.vote_average - a.vote_average)[0];
+  return clean?.file_path ?? fallback ?? null;
+}
+
+async function lookup(item: MediaItem): Promise<CacheEntry> {
+  const hit = await find(item);
+  if (!hit) return {miss: Date.now()};
+  const images = await tmdb<ImageList>(`/${item.mediaType === 'series' ? 'tv' : 'movie'}/${hit.id}/images`, {
+    include_image_language: 'tr,en,null',
+  }).catch((): ImageList => ({}));
+  return {i: hit.id, b: bestBackdrop(images, hit.backdrop_path), l: bestLogo(images)};
+}
+
+// Aynı anda en çok CONCURRENCY istek; aynı içerik için tek istek.
+const inflight = new Map<string, Promise<CacheEntry | null>>();
+const queue: Array<() => void> = [];
+let running = 0;
+function schedule<T>(task: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const run = () => {
+      running++;
+      task()
+        .then(resolve, reject)
+        .finally(() => {
+          running--;
+          queue.shift()?.();
+        });
+    };
+    if (running < CONCURRENCY) run();
+    else queue.push(run);
+  });
+}
+
+/** Önbellekteki sonuç; hiç bakılmadıysa ya da yeniden denenecekse undefined. */
+function cached(item: MediaItem): CacheEntry | undefined {
+  const entry = cache[keyOf(item)];
+  if (!entry) return undefined;
+  if ('miss' in entry && Date.now() - entry.miss >= MISS_RETRY_MS) return undefined;
+  return entry;
+}
+
+function resolve(item: MediaItem): Promise<CacheEntry | null> {
+  const known = cached(item);
+  if (known) return Promise.resolve(known);
+  const key = keyOf(item);
+  let pending = inflight.get(key);
+  if (!pending) {
+    pending = schedule(() => lookup(item))
+      .then(entry => {
+        cache[key] = entry;
+        saveCache();
+        return entry;
+      })
+      .catch(() => null) // Ağ ya da anahtar hatası: önbelleğe yazmadan afişe düş.
+      .finally(() => inflight.delete(key));
+    inflight.set(key, pending);
+  }
+  return pending;
+}
+
+export type TmdbType = 'movie' | 'tv';
+export interface TmdbRef {
+  id: number;
+  type: TmdbType;
+}
+
+/** İçeriğin TMDB kimliği; bulunamazsa ya da anahtar yoksa null. */
+export async function resolveTmdbRef(item: MediaItem): Promise<TmdbRef | null> {
+  if (!tmdbKey()) return null;
+  const entry = await resolve(item);
+  if (!entry || 'miss' in entry) return null;
+  return {id: entry.i, type: item.mediaType === 'series' ? 'tv' : 'movie'};
+}
+
+/** TMDB görsel adresi; yol boşsa null. */
+export function tmdbImage(path: string | null | undefined, size: 'w92' | 'w185' | 'w300' | 'w500' | 'w780' | 'w1280' | 'h632' | 'original'): string | null {
+  return path ? `${IMAGES}/${size}${path}` : null;
+}
+
+function toArtwork(entry: CacheEntry | null | undefined, size: 'card' | 'hero'): Artwork | null {
+  if (!entry || 'miss' in entry) return null;
+  return {
+    backdrop: entry.b ? `${IMAGES}/${size === 'hero' ? 'w1280' : 'w780'}${entry.b}` : null,
+    logo: entry.l ? `${IMAGES}/${size === 'hero' ? 'w500' : 'w300'}${entry.l}` : null,
+  };
+}
+
+/**
+ * İçeriğin arka plan görseli ve logosu. `isEnabled` yanlışken istek atılmaz
+ * (ekranda görünmeyen kartlar için). Bulunamazsa ya da anahtar yoksa null.
+ */
+export function useArtwork(item: MediaItem | null, isEnabled = true, size: 'card' | 'hero' = 'card'): Artwork | null {
+  const key = useTmdbKey();
+  const [entry, setEntry] = useState<CacheEntry | null | undefined>(() => (item ? cached(item) : undefined));
+  useEffect(() => {
+    if (!item) {
+      setEntry(undefined);
+      return;
+    }
+    const known = cached(item);
+    setEntry(known);
+    if (known || !isEnabled || !key) return;
+    let isCurrent = true;
+    void resolve(item).then(found => {
+      if (isCurrent) setEntry(found);
+    });
+    return () => {
+      isCurrent = false;
+    };
+  }, [item, isEnabled, key]);
+  return toArtwork(entry, size);
+}
+
+/** Eleman ekrana yaklaşınca true olur (bir kez); kartların görselini tembel yükler. */
+export function useNearViewport<T extends Element>(): [RefObject<T | null>, boolean] {
+  const ref = useRef<T | null>(null);
+  const [isNear, setIsNear] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || isNear) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setIsNear(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      entries => {
+        if (entries.some(e => e.isIntersecting)) {
+          setIsNear(true);
+          observer.disconnect();
+        }
+      },
+      {rootMargin: '400px'},
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isNear]);
+  return [ref, isNear];
+}

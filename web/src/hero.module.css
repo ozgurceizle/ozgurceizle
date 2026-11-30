@@ -1,5 +1,6 @@
-/* Netflix tarzı büyük vitrin: afiş bulanık zemin olarak yayılır, metin
-   soldaki koyu geçişin üstünde okunur. Renkler Astryx token'larından. */
+/* Büyük vitrin: TMDB arka plan görseli kenardan kenara yayılır, logo ve
+   metin soldaki koyu geçişin üstünde okunur. Görsel yoksa afiş bulanık
+   zemin olur. Renkler Astryx token'larından. */
 .hero {
   position: relative;
   overflow: hidden;
@@ -13,6 +14,51 @@
   /* TV'de vitrin sabit başlığın içinde: satırlara yer kalsın diye kompakt. */
   min-height: 0;
   border-radius: var(--radius-container, 12px);
+}
+
+.hasBackdrop {
+  display: flex;
+  align-items: flex-end;
+  min-height: min(62vh, 560px);
+}
+
+.hasBackdrop > * {
+  flex: 1;
+}
+
+.backdropImage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 20%;
+  z-index: -2;
+  animation: fadeIn 400ms ease;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+}
+
+.logo {
+  display: block;
+  width: auto;
+  max-width: min(420px, 70%);
+  max-height: 150px;
+  object-fit: contain;
+  object-position: left bottom;
+  filter: drop-shadow(0 4px 16px rgb(0 0 0 / 0.55));
+}
+
+.tv .logo {
+  max-height: 72px;
+}
+
+.tv.hasBackdrop {
+  min-height: 260px;
 }
 
 .backdrop {
@@ -31,8 +77,8 @@
   inset: 0;
   z-index: -1;
   background:
-    linear-gradient(90deg, rgb(0 0 0 / 0.85) 0%, rgb(0 0 0 / 0.55) 45%, rgb(0 0 0 / 0.1) 100%),
-    linear-gradient(0deg, var(--color-background-body) 0%, transparent 35%);
+    linear-gradient(90deg, rgb(0 0 0 / 0.82) 0%, rgb(0 0 0 / 0.5) 38%, transparent 70%),
+    linear-gradient(0deg, rgb(0 0 0 / 0.6) 0%, transparent 45%);
 }
 
 .poster {
@@ -61,6 +107,15 @@
 @media (max-width: 720px) {
   .hero {
     min-height: 0;
+  }
+  .hasBackdrop {
+    min-height: 380px;
+  }
+  .hasBackdrop .shade {
+    background: linear-gradient(0deg, rgb(0 0 0 / 0.88) 0%, rgb(0 0 0 / 0.55) 55%, rgb(0 0 0 / 0.15) 100%);
+  }
+  .logo {
+    max-height: 90px;
   }
   .poster {
     width: 112px;

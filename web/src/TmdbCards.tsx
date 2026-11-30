@@ -1,0 +1,156 @@
+import {memo} from 'react';
+import {ClickableCard} from '@astryxdesign/core/ClickableCard';
+import {Center} from '@astryxdesign/core/Center';
+import {HStack, VStack} from '@astryxdesign/core/Stack';
+import {Text} from '@astryxdesign/core/Text';
+import {Icon} from '@astryxdesign/core/Icon';
+import {Token} from '@astryxdesign/core/Token';
+import {FilmSlate, Star, Television, User} from '@phosphor-icons/react';
+
+import type {MediaItem} from './api';
+import {tmdbImage} from './artwork';
+import type {TmdbType} from './artwork';
+import cardStyles from './card.module.css';
+import styles from './detail.module.css';
+
+/** TMDB'deki bir yapım (benzer içerik ya da filmografi satırı). */
+export interface TmdbTitle {
+  id: number;
+  type: TmdbType;
+  title: string;
+  originalTitle: string;
+  year: string | null;
+  backdropPath: string | null;
+  posterPath: string | null;
+  rating?: number;
+}
+
+function normalize(text: string): string {
+  return text
+    .toLocaleLowerCase('tr-TR')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/ı/g, 'i')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/**
+ * TMDB yapımını uygulamanın kataloğunda bulur: tür aynı, adlardan biri
+ * birebir ve yıl ±1 (yıl bilinmiyorsa yalnızca ad).
+ */
+export function matchCatalog(catalog: MediaItem[], title: TmdbTitle): MediaItem | null {
+  const names = new Set([title.title, title.originalTitle].filter(Boolean).map(normalize));
+  const year = parseInt(title.year ?? '', 10) || 0;
+  const type = title.type === 'tv' ? 'series' : 'movie';
+  return (
+    catalog.find(item => {
+      if (item.mediaType !== type) return false;
+      if (!names.has(normalize(item.title)) && !(item.originalTitle && names.has(normalize(item.originalTitle)))) return false;
+      const itemYear = parseInt(item.year ?? '', 10) || 0;
+      return !year || !itemYear || Math.abs(itemYear - year) <= 1;
+    }) ?? null
+  );
+}
+
+/** Yatay kart: TMDB arka planı ve adı; kataloğda varsa "Uygulamada" etiketi. */
+export const TmdbTitleCard = memo(function TmdbTitleCard({
+  title,
+  caption,
+  isAvailable,
+  width,
+  onOpen,
+}: {
+  title: TmdbTitle;
+  caption?: string;
+  isAvailable: boolean;
+  width?: number;
+  onOpen: (title: TmdbTitle) => void;
+}) {
+  const image = tmdbImage(title.backdropPath, 'w780') ?? tmdbImage(title.posterPath, 'w500');
+  return (
+    <ClickableCard label={title.title} padding={0} width={width} onClick={() => onOpen(title)}>
+      <VStack gap={0}>
+        <div className={cardStyles.frame}>
+          {image ? (
+            <img
+              className={`${cardStyles.image} ${title.backdropPath ? '' : cardStyles.poster}`}
+              src={image}
+              alt=""
+              loading="lazy"
+              decoding="async"
+            />
+          ) : (
+            <Center>
+              <Icon icon={title.type === 'tv' ? Television : FilmSlate} size="lg" color="tertiary" />
+            </Center>
+          )}
+          <div className={cardStyles.shade} />
+          <div className={cardStyles.brand}>
+            <span className={cardStyles.title}>{title.title}</span>
+          </div>
+          {isAvailable && (
+            <div className={cardStyles.badge}>
+              <Token label="Uygulamada" size="sm" color="green" />
+            </div>
+          )}
+        </div>
+        <HStack gap={2} vAlign="center" justify="between" padding={2}>
+          <Text type="supporting" color="secondary" maxLines={1}>
+            {caption ?? [title.year, title.type === 'tv' ? 'Dizi' : 'Film'].filter(Boolean).join(' • ')}
+          </Text>
+          {!!title.rating && (
+            <HStack gap={0.5} vAlign="center">
+              <Icon icon={Star} size="xsm" color="warning" />
+              <Text type="supporting" color="secondary" hasTabularNumbers>
+                {title.rating.toFixed(1)}
+              </Text>
+            </HStack>
+          )}
+        </HStack>
+      </VStack>
+    </ClickableCard>
+  );
+});
+
+/** Oyuncu kartı: fotoğraf, ad, karakter. */
+export const PersonCard = memo(function PersonCard({
+  id,
+  name,
+  role,
+  profilePath,
+  width = 150,
+  onOpen,
+}: {
+  id: number;
+  name: string;
+  role: string;
+  profilePath: string | null;
+  width?: number;
+  onOpen: (id: number) => void;
+}) {
+  const image = tmdbImage(profilePath, 'w185');
+  return (
+    <ClickableCard label={name} padding={0} width={width} onClick={() => onOpen(id)}>
+      <VStack gap={0}>
+        <div className={styles.person}>
+          {image ? (
+            <img src={image} alt="" loading="lazy" decoding="async" />
+          ) : (
+            <Center height="100%">
+              <Icon icon={User} size="lg" color="tertiary" />
+            </Center>
+          )}
+        </div>
+        <VStack gap={0.5} padding={2}>
+          <Text weight="semibold" maxLines={1}>
+            {name}
+          </Text>
+          <Text type="supporting" color="secondary" maxLines={2}>
+            {role || ' '}
+          </Text>
+        </VStack>
+      </VStack>
+    </ClickableCard>
+  );
+});

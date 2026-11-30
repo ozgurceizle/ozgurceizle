@@ -1,9 +1,8 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {AppShell} from '@astryxdesign/core/AppShell';
-import {SideNav, SideNavHeading, SideNavItem, SideNavSection} from '@astryxdesign/core/SideNav';
-import {Layout, LayoutContent, LayoutHeader, LayoutPanel} from '@astryxdesign/core/Layout';
+import {TopNav, TopNavHeading, TopNavItem} from '@astryxdesign/core/TopNav';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
-import {Heading, Text} from '@astryxdesign/core/Text';
+import {Heading} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {Selector} from '@astryxdesign/core/Selector';
 import {Switch} from '@astryxdesign/core/Switch';
@@ -14,7 +13,7 @@ import {Token} from '@astryxdesign/core/Token';
 import {Button} from '@astryxdesign/core/Button';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {DropdownMenu} from '@astryxdesign/core/DropdownMenu';
-import {useToast} from '@astryxdesign/core/Toast';
+import type {DropdownMenuOption} from '@astryxdesign/core/DropdownMenu';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
 import {
   ArrowsClockwise,
@@ -24,11 +23,14 @@ import {
   ChartBar,
   Broadcast,
   Shuffle,
-  Compass,
   EyeSlash,
   FilmReel,
   FilmSlate,
+  GearSix,
+  House,
+  ImageSquare,
   ListBullets,
+  MagnifyingGlass,
   Plus,
   SquaresFour,
   Television,
@@ -50,11 +52,15 @@ import {PanicSettings} from './PanicSettings';
 import {QualitySettings} from './QualitySettings';
 import {StatsDialog} from './StatsDialog';
 import {TransferDialog} from './TransferDialog';
+import {TmdbSettings} from './TmdbSettings';
+import {DetailPage} from './DetailPage';
+import {PersonPage} from './PersonPage';
+import {matchCatalog} from './TmdbCards';
+import type {TmdbTitle} from './TmdbCards';
+import type {TmdbRef} from './artwork';
 import {qualityLabel, useMaxVideoHeight} from './quality';
 import {hasNativePlayer} from './nativePlayer';
 import {initPanicShortcut, usePanicShortcut} from './panic';
-import {useDraggedItem, useDropTarget} from './dnd';
-import type {UserList} from './lists';
 import {FAVORITES_ID, WATCH_LATER_ID, addToList, createList, deleteList, isBuiltInList, listItems, renameList, useLists} from './lists';
 
 type BrowseSection = 'discover' | 'all' | 'movie' | 'series' | 'live';
@@ -62,7 +68,7 @@ type BrowseSection = 'discover' | 'all' | 'movie' | 'series' | 'live';
 type Section = BrowseSection | `list:${string}`;
 
 const SECTION_TITLES: Record<BrowseSection, string> = {
-  discover: 'Keşfet',
+  discover: 'Ana sayfa',
   all: 'Tüm içerikler',
   movie: 'Filmler',
   series: 'Diziler',
@@ -86,62 +92,25 @@ const RATING_FILTERS = [
   {value: '7', label: 'IMDb 7+'},
   {value: '8', label: 'IMDb 8+'},
 ];
-const ROBOT_PANEL_WIDTH = 400;
-/** Below this width (TV WebViews are ~960 CSS px) the robot moves into the page. */
-const WIDE_QUERY = '(min-width: 1180px)';
+/** Üst üste açılan sayfalar: içerik, kataloğda olmayan yapım, kişi. */
+type Page =
+  | {kind: 'item'; item: MediaItem}
+  | {kind: 'title'; ref: TmdbRef; title: string}
+  | {kind: 'person'; id: number};
 
-/** A list in the sidebar; while a card is being dragged it is also a drop target. */
-function ListNavItem({list, isSelected, onSelect}: {list: UserList; isSelected: boolean; onSelect: () => void}) {
-  const showToast = useToast();
-  const dragged = useDraggedItem();
-  const {isOver, props} = useDropTarget(item => {
-    addToList(list.id, item);
-    showToast({body: `${item.title} → “${list.name}”`, uniqueID: 'list-toggle'});
-  });
-  return (
-    <SideNavItem
-      label={list.name}
-      icon={list.id === WATCH_LATER_ID ? BookmarkSimple : list.id === FAVORITES_ID ? Heart : ListBullets}
-      endContent={
-        dragged ? (
-          <Text type="supporting" color="accent">
-            {isOver ? 'Bırak' : 'Buraya'}
-          </Text>
-        ) : list.entries.length > 0 ? (
-          <Text type="supporting" color="secondary" hasTabularNumbers>
-            {list.entries.length}
-          </Text>
-        ) : undefined
-      }
-      isSelected={isSelected || isOver}
-      onClick={onSelect}
-      {...props}
-    />
-  );
-}
-
-/** "Yeni liste": click to name one, or drop a card on it to make a list holding that card. */
-function NewListNavItem({onCreate}: {onCreate: (withItem: MediaItem | null) => void}) {
-  const dragged = useDraggedItem();
-  const {isOver, props} = useDropTarget(item => onCreate(item));
-  return (
-    <SideNavItem
-      label={dragged ? 'Yeni listeye bırak' : 'Yeni liste'}
-      icon={Plus}
-      isSelected={isOver}
-      onClick={() => onCreate(null)}
-      {...props}
-    />
-  );
-}
+/** Below this width the top menu shows icons only. */
+const NARROW_QUERY = '(max-width: 900px)';
 
 export function App() {
-  const isWide = useMediaQuery(WIDE_QUERY, true);
+  const isNarrow = useMediaQuery(NARROW_QUERY, false);
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [isTmdbOpen, setIsTmdbOpen] = useState(false);
+  const [pages, setPages] = useState<Page[]>([]);
   const zs = useOzgurceizle();
   const {
-    providers, catalog, results, isLoading, isSearching, error, status, activeQuery,
+    providers, catalog, results, isLoading, isSearching, error, activeQuery,
     loadPopular, runSearch, clearSearch, series, setSeries, busyUrl, loadingEpisodeUrl,
-    player, setPlayer, openMovie, openItem, playEpisode,
+    player, setPlayer, openMovie, playEpisode,
   } = zs;
 
   const [section, setSection] = useState<Section>('discover');
@@ -222,7 +191,8 @@ export function App() {
       const target = e.target as HTMLElement | null;
       if (e.key === '/' && target?.tagName !== 'INPUT' && target?.tagName !== 'TEXTAREA' && !target?.isContentEditable) {
         e.preventDefault();
-        searchBox.current?.querySelector('input')?.focus();
+        setIsSearchOpen(true);
+        window.setTimeout(() => searchBox.current?.querySelector('input')?.focus(), 0);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -246,6 +216,20 @@ export function App() {
       return titles.some(t => words.some(w => t.includes(w)));
     });
   }, [isSearchView, results, activeQuery]);
+  const openDetail = useCallback((item: MediaItem) => setPages([{kind: 'item', item}]), []);
+  const pushPage = (page: Page) => setPages(stack => [...stack, page].slice(-12));
+  const openTitle = (title: TmdbTitle) => {
+    const match = matchCatalog(catalog, title);
+    pushPage(match ? {kind: 'item', item: match} : {kind: 'title', ref: {id: title.id, type: title.type}, title: title.title});
+  };
+  const searchFor = (text: string) => {
+    setPages([]);
+    setQuery(text);
+    void runSearch(text);
+  };
+  /** Vitrindeki Oynat: film doğrudan kaynak seçimine, dizi kendi sayfasına. */
+  const playOrOpen = (item: MediaItem) => (item.mediaType === 'series' ? openDetail(item) : void openMovie(item));
+  const topPage = pages[pages.length - 1] ?? null;
 
   const showDiscover = section === 'discover' && !isSearchView;
   const showList = activeList !== null && !isSearchView;
@@ -259,249 +243,298 @@ export function App() {
   const busy = isLoading || isSearching;
   const refresh = () => (isSearchView ? void runSearch(activeQuery) : void loadPopular(true));
 
+  const isSearchVisible = isSearchOpen || query.length > 0;
+  const navItem = (target: BrowseSection, label: string, icon: typeof House) => (
+    <TopNavItem
+      label={label}
+      icon={isNarrow ? <Icon icon={icon} /> : undefined}
+      isIconOnly={isNarrow}
+      isSelected={section === target && !isSearchView}
+      onClick={event => {
+        event.preventDefault();
+        goTo(target);
+      }}
+    />
+  );
+  const listMenuItems: DropdownMenuOption[] = [
+    ...lists.map(list => ({
+      id: list.id,
+      label: list.name,
+      icon: <Icon icon={list.id === WATCH_LATER_ID ? BookmarkSimple : list.id === FAVORITES_ID ? Heart : ListBullets} />,
+      endContent: list.entries.length > 0 ? String(list.entries.length) : undefined,
+      onClick: () => goTo(`list:${list.id}`),
+    })),
+    {type: 'divider'},
+    {id: 'new', label: 'Yeni liste', icon: <Icon icon={Plus} />, onClick: () => setNaming({mode: 'new', withItem: null})},
+  ];
+  const settingsItems: DropdownMenuOption[] = [
+    {id: 'stats', label: 'İzleme istatistikleri', icon: <Icon icon={ChartBar} />, onClick: () => setIsStatsOpen(true)},
+    {id: 'transfer', label: 'Cihazlar arası taşı', icon: <Icon icon={ArrowsLeftRight} />, onClick: () => setIsTransferOpen(true)},
+    {id: 'tmdb', label: 'Görseller (TMDB)', icon: <Icon icon={ImageSquare} />, onClick: () => setIsTmdbOpen(true)},
+    ...(hasQualitySetting
+      ? [{id: 'quality', label: 'Video kalitesi', icon: <Icon icon={FilmReel} />, endContent: qualityLabel(maxHeight), onClick: () => setIsQualityOpen(true)}]
+      : []),
+    ...(panic.isAvailable
+      ? [{id: 'panic', label: 'Panik tuşu', icon: <Icon icon={EyeSlash} />, endContent: panic.shortcut ?? 'Kapalı', onClick: () => setIsPanicOpen(true)}]
+      : []),
+    {type: 'divider'},
+    {id: 'refresh', label: 'İçerikleri yenile', icon: <Icon icon={ArrowsClockwise} />, onClick: refresh},
+  ];
+
   return (
     <AppShell
-      sideNav={
-        <SideNav
-          collapsible
-          footer={<ProfileSwitcher />}
-          header={
-            <SideNavHeading
-              heading="Özgürce İzle"
-              subheading={`${providers.length || 12} kaynak`}
-              icon={<img src="/logo.svg" alt="" width={24} height={24} />}
+      contentPadding={isNarrow ? 3 : 6}
+      topNav={
+        <TopNav
+          label="Ana menü"
+          heading={
+            <TopNavHeading
+              logo={<img src="/logo.svg" alt="" width={28} height={28} />}
+              heading={isNarrow ? undefined : 'Özgürce İzle'}
             />
-          }>
-          <SideNavSection title="Göz at">
-            <SideNavItem label="Keşfet" icon={Compass} isSelected={section === 'discover'} onClick={() => goTo('discover')} />
-            <SideNavItem label="Tüm içerikler" icon={SquaresFour} isSelected={section === 'all'} onClick={() => goTo('all')} />
-            <SideNavItem label="Filmler" icon={FilmSlate} isSelected={section === 'movie'} onClick={() => goTo('movie')} />
-            <SideNavItem label="Diziler" icon={Television} isSelected={section === 'series'} onClick={() => goTo('series')} />
-            <SideNavItem label="Canlı TV" icon={Broadcast} isSelected={section === 'live'} onClick={() => goTo('live')} />
-          </SideNavSection>
-          <SideNavSection title="Listelerim">
-            {lists.map(list => (
-              <ListNavItem
-                key={list.id}
-                list={list}
-                isSelected={section === `list:${list.id}`}
-                onSelect={() => goTo(`list:${list.id}`)}
-              />
-            ))}
-            <NewListNavItem onCreate={withItem => setNaming({mode: 'new', withItem})} />
-          </SideNavSection>
-          <SideNavSection title="Ayarlar">
-            <SideNavItem label="İzleme istatistikleri" icon={ChartBar} onClick={() => setIsStatsOpen(true)} />
-            <SideNavItem label="Cihazlar arası taşı" icon={ArrowsLeftRight} onClick={() => setIsTransferOpen(true)} />
-            {hasQualitySetting && (
-              <SideNavItem
-                label="Video kalitesi"
-                icon={FilmReel}
-                endContent={
-                  <Text type="supporting" color="secondary">
-                    {qualityLabel(maxHeight)}
-                  </Text>
-                }
-                onClick={() => setIsQualityOpen(true)}
-              />
-            )}
-            {panic.isAvailable && (
-              <SideNavItem
-                label="Panik tuşu"
-                icon={EyeSlash}
-                endContent={
-                  <Text type="supporting" color="secondary">
-                    {panic.shortcut ?? 'Kapalı'}
-                  </Text>
-                }
-                onClick={() => setIsPanicOpen(true)}
-              />
-            )}
-          </SideNavSection>
-        </SideNav>
-      }>
-      <Layout
-        header={
-          <LayoutHeader hasDivider padding={6}>
-            <VStack gap={4}>
-              <HStack gap={3} vAlign="center">
-                <StackItem size="fill">
-                  <HStack gap={3} vAlign="center">
-                    <Heading level={1}>{heading}</Heading>
-                    {!busy && !showLive && <Token label={`${count} içerik`} size="sm" />}
-                  </HStack>
-                </StackItem>
-                {showList && !isBuiltInList(activeList.id) && (
-                  <DropdownMenu
-                    button={{label: 'Liste', variant: 'ghost'}}
-                    alignment="end"
-                    items={[
-                      {
-                        label: 'Yeniden adlandır',
-                        onClick: () => setNaming({mode: 'rename', id: activeList.id, name: activeList.name}),
-                      },
-                      {
-                        label: 'Listeyi sil',
-                        variant: 'destructive',
-                        onClick: () => {
-                          deleteList(activeList.id);
-                          goTo('discover');
-                        },
-                      },
-                    ]}
-                  />
-                )}
-                <Button
-                  label="Rastgele film"
-                  variant="secondary"
-                  icon={<Icon icon={Shuffle} />}
-                  tooltip="Rastgele bir filmi rastgele bir yerinden aç"
-                  isLoading={zs.isRandomLoading}
-                  isDisabled={catalog.length === 0}
-                  onClick={() => void zs.playRandom()}
-                />
-                <IconButton
-                  label="Yenile"
-                  tooltip="Sağlayıcıları yenile"
-                  icon={<Icon icon={ArrowsClockwise} />}
-                  isLoading={busy}
-                  onClick={refresh}
-                />
-              </HStack>
-              <HStack gap={3} vAlign="center">
-                <StackItem size="fill" ref={searchBox}>
+          }
+          centerContent={
+            <HStack gap={1} vAlign="center">
+              {isSearchVisible ? (
+                <StackItem ref={searchBox}>
                   <TextInput
                     label="Ara"
                     isLabelHidden
                     type="search"
-                    placeholder="Film veya dizi ara…  ( / )"
+                    placeholder="Film veya dizi ara…"
                     value={query}
                     onChange={setQuery}
                     onEnter={() => void runSearch(query)}
+                    onBlur={() => query.length === 0 && setIsSearchOpen(false)}
                     startIcon="search"
                     hasClear
-                    size="lg"
+                    width={isNarrow ? 180 : 260}
                   />
                 </StackItem>
+              ) : (
+                <IconButton
+                  label="Ara"
+                  tooltip="Ara ( / )"
+                  variant="ghost"
+                  icon={<Icon icon={MagnifyingGlass} />}
+                  onClick={() => {
+                    setIsSearchOpen(true);
+                    window.setTimeout(() => searchBox.current?.querySelector('input')?.focus(), 0);
+                  }}
+                />
+              )}
+              {navItem('discover', 'Ana sayfa', House)}
+              {navItem('series', 'Diziler', Television)}
+              {navItem('movie', 'Filmler', FilmSlate)}
+              {navItem('live', 'Canlı TV', Broadcast)}
+              {!isNarrow && navItem('all', 'Tümü', SquaresFour)}
+              <DropdownMenu
+                button={{
+                  label: 'Listelerim',
+                  variant: activeList && !isSearchView ? 'secondary' : 'ghost',
+                  isIconOnly: isNarrow,
+                  icon: isNarrow ? <Icon icon={ListBullets} /> : undefined,
+                }}
+                hasChevron={!isNarrow}
+                menuWidth={240}
+                items={listMenuItems}
+              />
+            </HStack>
+          }
+          endContent={
+            <HStack gap={1} vAlign="center">
+              <IconButton
+                label="Rastgele film"
+                tooltip="Rastgele bir filmi rastgele bir yerinden aç"
+                variant="ghost"
+                icon={<Icon icon={Shuffle} />}
+                isLoading={zs.isRandomLoading}
+                isDisabled={catalog.length === 0}
+                onClick={() => void zs.playRandom()}
+              />
+              <DropdownMenu
+                button={{label: 'Ayarlar', variant: 'ghost', isIconOnly: true, icon: <Icon icon={GearSix} />}}
+                hasChevron={false}
+                alignment="end"
+                menuWidth={260}
+                items={settingsItems}
+              />
+              <ProfileSwitcher />
+            </HStack>
+          }
+        />
+      }>
+      <VStack gap={6}>
+        {error && <Banner status="error" title="İçerikler yüklenemedi" description={error} collapsible={false} />}
+        {noTitleMatch && (
+          <Banner
+            status="info"
+            title={`“${activeQuery}” için tam eşleşme bulunamadı`}
+            description="Aşağıdakiler sitelerin açıklamalarına göre benzer bulduğu sonuçlar; aradığın içerik olmayabilir."
+            collapsible={false}
+          />
+        )}
+        {!showDiscover && (
+          <VStack gap={4}>
+            <HStack gap={3} vAlign="center" wrap="wrap">
+              <StackItem size="fill">
+                <HStack gap={3} vAlign="center">
+                  <Heading level={1}>{heading}</Heading>
+                  {!busy && !showLive && <Token label={`${count} içerik`} size="sm" />}
+                </HStack>
+              </StackItem>
+              {showList && !isBuiltInList(activeList.id) && (
+                <DropdownMenu
+                  button={{label: 'Liste', variant: 'ghost'}}
+                  alignment="end"
+                  items={[
+                    {
+                      label: 'Yeniden adlandır',
+                      onClick: () => setNaming({mode: 'rename', id: activeList.id, name: activeList.name}),
+                    },
+                    {
+                      label: 'Listeyi sil',
+                      variant: 'destructive',
+                      onClick: () => {
+                        deleteList(activeList.id);
+                        goTo('discover');
+                      },
+                    },
+                  ]}
+                />
+              )}
+              {!showLive && (
                 <Selector
                   label="Kaynak"
                   isLabelHidden
-                  size="lg"
-                  width={240}
+                  width={220}
                   options={providerOptions}
                   value={providerFilter}
                   onChange={v => setProviderFilter(v ?? 'all')}
                 />
+              )}
+            </HStack>
+            {!showLive && !showList && (
+              <HStack gap={3} vAlign="center" wrap="wrap">
+                <Selector
+                  label="Yıl"
+                  isLabelHidden
+                  width={190}
+                  options={YEAR_FILTERS}
+                  value={yearFilter}
+                  onChange={v => setYearFilter(v ?? 'all')}
+                />
+                <Selector
+                  label="IMDb puanı"
+                  isLabelHidden
+                  width={150}
+                  options={RATING_FILTERS}
+                  value={ratingFilter}
+                  onChange={v => setRatingFilter(v ?? '0')}
+                />
+                <Switch
+                  label="Dublaj ve altyazı seçenekli"
+                  value={multiOnly}
+                  onChange={setMultiOnly}
+                />
+                {hasFilters && (
+                  <Button
+                    label="Filtreleri temizle"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setYearFilter('all');
+                      setRatingFilter('0');
+                      setMultiOnly(false);
+                    }}
+                  />
+                )}
               </HStack>
-              {!showDiscover && !showLive && !showList && (
-                <HStack gap={3} vAlign="center" wrap="wrap">
-                  <Selector
-                    label="Yıl"
-                    isLabelHidden
-                    width={190}
-                    options={YEAR_FILTERS}
-                    value={yearFilter}
-                    onChange={v => setYearFilter(v ?? 'all')}
-                  />
-                  <Selector
-                    label="IMDb puanı"
-                    isLabelHidden
-                    width={150}
-                    options={RATING_FILTERS}
-                    value={ratingFilter}
-                    onChange={v => setRatingFilter(v ?? '0')}
-                  />
-                  <Switch
-                    label="Dublaj ve altyazı seçenekli"
-                    description="Birden çok sitede bulunanlar; çoğunda hem dublaj hem altyazı olur"
-                    value={multiOnly}
-                    onChange={setMultiOnly}
-                  />
-                  {hasFilters && (
-                    <Button
-                      label="Filtreleri temizle"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        setYearFilter('all');
-                        setRatingFilter('0');
-                        setMultiOnly(false);
-                      }}
-                    />
-                  )}
-                </HStack>
-              )}
-              <Text type="supporting" color="secondary">
-                {status}
-              </Text>
-            </VStack>
-          </LayoutHeader>
-        }
-        content={
-          <LayoutContent padding={6}>
-            <VStack gap={6}>
-              {error && <Banner status="error" title="İçerikler yüklenemedi" description={error} collapsible={false} />}
-              {noTitleMatch && (
-                <Banner
-                  status="info"
-                  title={`“${activeQuery}” için tam eşleşme bulunamadı`}
-                  description="Aşağıdakiler sitelerin açıklamalarına göre benzer bulduğu sonuçlar; aradığın içerik olmayabilir."
-                  collapsible={false}
-                />
-              )}
-              {showLive ? (
-                <LiveTv onPlay={zs.playLive} />
-              ) : showList && activeListItems.length === 0 ? (
-                <EmptyState
-                  icon={<Icon icon={BookmarkSimple} size="lg" />}
-                  title="Bu liste boş"
-                  description="Bir filmin kaynak seçme penceresinde ya da dizi sayfasında “Listeye ekle” düğmesiyle ekleyebilirsin."
-                />
-              ) : showList ? (
-                <MediaGrid
-                  items={activeListItems}
-                  isLoading={false}
-                  busyUrl={busyUrl}
-                  query=""
-                  onOpen={openItem}
-                  onRetry={refresh}
-                />
-              ) : showDiscover ? (
-                <Discover
-                  robot={isWide ? null : <ContentRobot catalog={catalog} busyUrl={busyUrl} onOpen={openItem} />}
-                  items={discoverItems}
-                  isLoading={isLoading}
-                  busyUrl={busyUrl}
-                  onOpen={openItem}
-                  onRetry={refresh}
-                  onShowAll={target => goTo(target)}
-                />
-              ) : (
-                <MediaGrid
-                  items={gridItems}
-                  isLoading={isSearchView ? isSearching : isLoading}
-                  busyUrl={busyUrl}
-                  query={activeQuery}
-                  onOpen={openItem}
-                  onRetry={refresh}
-                />
-              )}
-            </VStack>
-          </LayoutContent>
-        }
-        end={
-          showDiscover && isWide ? (
-            <LayoutPanel hasDivider width={ROBOT_PANEL_WIDTH} isScrollable={false} label="İçerik robotu">
-              <ContentRobot catalog={catalog} busyUrl={busyUrl} onOpen={openItem} />
-            </LayoutPanel>
-          ) : undefined
-        }
-      />
+            )}
+          </VStack>
+        )}
+        {showLive ? (
+          <LiveTv onPlay={zs.playLive} />
+        ) : showList && activeListItems.length === 0 ? (
+          <EmptyState
+            icon={<Icon icon={BookmarkSimple} size="lg" />}
+            title="Bu liste boş"
+            description="Bir filmin kaynak seçme penceresinde ya da dizi sayfasında “Listeye ekle” düğmesiyle ekleyebilirsin."
+          />
+        ) : showList ? (
+          <MediaGrid
+            items={activeListItems}
+            isLoading={false}
+            busyUrl={busyUrl}
+            query=""
+            onOpen={openDetail}
+            onRetry={refresh}
+          />
+        ) : showDiscover ? (
+          <Discover
+            robot={<ContentRobot catalog={catalog} busyUrl={busyUrl} onOpen={openDetail} />}
+            items={discoverItems}
+            isLoading={isLoading}
+            busyUrl={busyUrl}
+            onOpen={openDetail}
+            onPlay={playOrOpen}
+            onRetry={refresh}
+            onShowAll={target => goTo(target)}
+          />
+        ) : (
+          <MediaGrid
+            items={gridItems}
+            isLoading={isSearchView ? isSearching : isLoading}
+            busyUrl={busyUrl}
+            query={activeQuery}
+            onOpen={openDetail}
+            onRetry={refresh}
+          />
+        )}
+      </VStack>
 
       {isPanicOpen && <PanicSettings onClose={() => setIsPanicOpen(false)} />}
       {isQualityOpen && <QualitySettings onClose={() => setIsQualityOpen(false)} />}
       {isStatsOpen && <StatsDialog onClose={() => setIsStatsOpen(false)} />}
       {isTransferOpen && <TransferDialog onClose={() => setIsTransferOpen(false)} />}
+      {isTmdbOpen && <TmdbSettings onClose={() => setIsTmdbOpen(false)} />}
+
+      {/* Oynatıcı açıkken sayfalar gizlenir, kapanınca kaldığı yerden döner. */}
+      {topPage && !player && topPage.kind !== 'person' && (
+        <DetailPage
+          key={pages.length + (topPage.kind === 'item' ? topPage.item.url : `${topPage.ref.type}:${topPage.ref.id}`)}
+          item={topPage.kind === 'item' ? topPage.item : null}
+          tmdbRef={topPage.kind === 'title' ? topPage.ref : null}
+          fallbackTitle={topPage.kind === 'title' ? topPage.title : undefined}
+          catalog={catalog}
+          busyUrl={busyUrl}
+          loadingEpisodeUrl={loadingEpisodeUrl}
+          canGoBack={pages.length > 1}
+          onBack={() => setPages(stack => stack.slice(0, -1))}
+          onClose={() => setPages([])}
+          onResolved={resolved =>
+            setPages(stack =>
+              stack.map(p => (p.kind === 'item' && p.item.url === resolved.url ? {kind: 'item', item: resolved} : p)),
+            )
+          }
+          onPlayMovie={openMovie}
+          onPlayEpisode={playEpisode}
+          onOpenPerson={id => pushPage({kind: 'person', id})}
+          onOpenTitle={openTitle}
+          onSearch={searchFor}
+        />
+      )}
+      {topPage && !player && topPage.kind === 'person' && (
+        <PersonPage
+          key={`${pages.length}:${topPage.id}`}
+          id={topPage.id}
+          catalog={catalog}
+          canGoBack={pages.length > 1}
+          onBack={() => setPages(stack => stack.slice(0, -1))}
+          onClose={() => setPages([])}
+          onOpenTitle={openTitle}
+        />
+      )}
 
       {naming && (
         <ListNameDialog

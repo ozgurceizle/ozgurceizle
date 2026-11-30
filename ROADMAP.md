@@ -21,7 +21,7 @@ Bu hatalar 29.11.2026 tarihindeki testlerde bulundu (`massprobe` ve arama testle
 - [ ] 🟡 **Vizyona girmemiş filmler.** Clayface (2026) gibi henüz çıkmamış filmler bazı sitelerde
   sahte ya da başka bir video ile yükleniyor. HDFilm VIP'teki fragman-only sayfalar da kaynak gibi
   görünüyor. TMDB çıkış tarihi gelecekteyse kart "Yakında" olarak işaretlenmeli ve oynatılmamalı.
-- [ ] 🟢 **Açıklama, oyuncular, tür eksik.** Arama ve keşfet kartlarında `description` hep boş;
+- [x] 🟢 **Açıklama, oyuncular, tür eksik.** İçerik sayfasında TMDB'den dolduruluyor (bkz. 3. bölüm). Arama ve keşfet kartlarında `description` hep boş;
   detay sayfası da çoğu sağlayıcıda yalnızca kısa açıklama veriyor, oyuncu/yönetmen/tür/süre yok.
   TMDB'den doldurulabilir (bkz. 3. bölüm), ya da sağlayıcıların detay sayfalarındaki
   `itemprop="actor"`, JSON-LD (`actor`, `director`, `genre`, `duration`) alanları okunabilir.
@@ -75,31 +75,252 @@ altında. Yeni sağlayıcı yazma adımları [CONTRIBUTING.md](CONTRIBUTING.md#y
   *Not (30.11.2026):* şu an kayıtlı sitelerin film sayfalarında bu sunucuların hiçbiri geçmiyor; çözücü,
   bunları kullanan bir site (ör. Sezonluk Dizi → Filemoon) eklenirken birlikte yazılmalı.
 
-## 3. TMDB entegrasyonu (öncelikli)
+### Yasal ve ücretsiz kaynaklar
 
-Yukarıdaki eşleşme ve eksik bilgi hatalarının çoğunu çözer.
+İçeriği lisanslı ya da kamu malı olan, ücretsiz kaynaklar. Bunlar kaynak listesine
+eklendiğinde uygulama, korsan sitelerin kapanmasından etkilenmeyen bir temel katalog kazanır.
 
-- [ ] 🟡 Rust tarafında küçük bir TMDB istemcisi (`src-tauri/src/tmdb.rs`): başlık + yıl ile
-  arama, Türkçe (`language=tr-TR`) açıklama, oyuncular, tür, süre, çıkış tarihi, afiş.
-  API anahtarı kullanıcının ayarlarından alınmalı ya da anahtar gerektirmeyen bir ara katman
-  kullanılmalı; anahtar repoya konmamalı.
-- [ ] 🟡 Kart birleştirmede TMDB ID'si kullanmak (`merge_lists`).
-- [ ] 🟢 Detay ekranında oyuncu listesi, tür etiketleri, süre, IMDb/TMDB puanı.
-- [ ] 🟢 Çıkış tarihi gelecekte olan filmleri "Yakında" olarak göstermek.
+- [ ] 🟢 **Internet Archive** (`archive.org`, `feature_films` ve `classic_tv` koleksiyonları):
+  kamu malı filmler ve diziler; resmî arama API'si (`advancedsearch.php`) ve doğrudan MP4.
+- [ ] 🟡 **YouTube'daki resmî ücretsiz yayınlar:** kanal sahiplerinin kendi yüklediği tam
+  diziler ve filmler (TRT, yapım şirketlerinin resmî kanalları). YouTube Data API ile kanal
+  listesi; oynatma gömülü YouTube oynatıcısıyla.
+- [ ] 🟢 **Ücretsiz yayın (FAST) kanalları:** canlı TV listesine, yayıncıların herkese açık
+  yayınladığı reklamlı kanallar (iptv-org'daki `isGeoBlocked` olmayan, lisanslı FAST yayınları).
+- [ ] 🟡 **Kısa film ve belgesel arşivleri:** NASA, Kültür Bakanlığı ve benzeri kurumların
+  herkese açık video arşivleri.
 
-## 4. Uygulama özellikleri
+## 3. TMDB entegrasyonu ve yeni arayüz
+
+İlk aşama arayüz tarafında yapıldı (`web/src/artwork.ts`, `tmdbData.ts`, `DetailPage.tsx`,
+`PersonPage.tsx`). TMDB istekleri şu an tarayıcı tarafından atılıyor; anahtar derlemede
+`VITE_TMDB_API_KEY`'den (GitHub secret `TMDB_API_KEY`) ya da Ayarlar → Görseller (TMDB)
+penceresinden geliyor.
+
+**Yapılanlar**
+
+- [x] Üst menülü yeni masaüstü düzeni (yan menü kaldırıldı; ayarlar dişli menüsünde).
+- [x] Kenardan kenara vitrin: TMDB arka plan görseli + Türkçe/İngilizce logo, yoksa ad.
+- [x] Yatay içerik kartları: arka plan görseli + logo; TMDB'de yoksa afiş.
+- [x] Tam ekran içerik sayfası: tür, süre, yaş sınırı, puan, slogan, Türkçe açıklama
+  (yoksa İngilizce), yaratıcı/yönetmen, senaryo, kanal, yapım şirketi, ülke, dil, seri adı,
+  anahtar kelimeler, sıradaki bölümün yayın tarihi.
+- [x] Dizi bölümleri: sezon seçici; her bölümde TMDB görseli, adı, yayın tarihi, süresi,
+  puanı, açıklaması; sağlayıcıdaki bölümle sezon/bölüm numarasından eşleşir, kaynakta
+  olmayan bölüm "Kaynakta yok", yayınlanmamış olan "Yakında" görünür.
+- [x] Oyuncu kadrosu, fragman/video oynatma (YouTube gömme), benzer içerikler
+  (kataloğda olanlar "Uygulamada" etiketli ve önde).
+- [x] Oyuncu/yönetmen sayfası: fotoğraf, biyografi (Türkçe, yoksa İngilizce), doğum tarihi
+  ve yaşı, doğum yeri, bilinen işleri, fotoğraflar, sekmeli filmografi; tıklanan yapım
+  kataloğdaysa açılır, değilse TMDB sayfası açılır ve "Uygulamada ara" ile aranabilir.
+- [x] Sayfalar arası geri dönme (içerik → oyuncu → başka içerik → geri).
+
+**Kalanlar**
+
+- [ ] 🟡 TMDB isteklerini Rust tarafına taşımak (`src-tauri/src/tmdb.rs`): anahtar
+  uygulama paketinde açıkta durmaz, önbellek diske yazılır, istekler sınırlanır.
+- [ ] 🟡 Kart birleştirmede TMDB ID'si kullanmak (`merge_lists`); 1. bölümdeki Dune hatası.
+- [ ] 🟡 Eşleşmeyi doğrulama: başlık + yılla yapılan TMDB aramasının yanlış içeriği
+  seçtiği durumlar için içerik sayfasında "Yanlış eşleşme mi?" düğmesi ve elle seçim.
+- [ ] 🟢 Çıkış tarihi gelecekte olan filmleri kartlarda da "Yakında" olarak göstermek
+  (içerik sayfasında Oynat düğmesi "Yakında" yazıyor ama yine de açılıyor).
+- [ ] 🟡 Telefonda içerik sayfası: bölüm satırları dar ekranda sıkışıyor; dikey yerleşim
+  ve kaydırılabilir sezon sekmeleri.
+- [ ] 🟢 Oynatıcıda TMDB bölüm adı ve görseli (bölüm seçme menüsünde, "Sıradaki bölüm"
+  kartında), oynatıcı açılırken arka plan görseli.
+- [ ] 🟢 "Devam et" şeridinde bölüm görseli (kaldığın bölümün TMDB görseli).
+- [ ] 🟢 Tür sayfaları: içerik sayfasındaki tür etiketine basınca o türdeki içerikler.
+- [ ] 🟢 Koleksiyon sayfası (ör. bütün "Yüzüklerin Efendisi" filmleri, sıralı).
+- [ ] 🟢 Kartlarda tür etiketleri ve Keşfet'te türe göre şeritler (Aksiyon, Komedi…).
+- [ ] 🟢 Fragmanın Tauri WebView'de açılmadığı durumlar için (YouTube 153 hatası)
+  "YouTube'da aç" seçeneği (`tauri-plugin-opener`).
+- [ ] 🟢 Oyuncu sayfasında sosyal hesaplar (Instagram, X) ve IMDb bağlantısı.
+- [ ] 🟢 İçerik sayfasında kullanıcı yorumları (TMDB reviews) ve "Nerede izlenir"
+  (TMDB watch providers, TR).
+- [ ] 🟢 Logosu karanlık olan içerikler için okunurluk (açık gölge ya da beyaz logo tercihi).
+- [ ] 🟢 Listeye sürükle-bırak: yan menü kalkınca kayboldu; sürükleme başlayınca açılan
+  bir "Listeye bırak" çekmecesi.
+- [ ] 🟢 Arama sonuçlarında TMDB'den kişi araması ("Tom Hanks" yazınca oyuncu kartı).
+
+## 4. TV (kumanda) deneyimi
+
+Amaç: kumandayla izlemeye başlamak için gereken tuş sayısını azaltmak. Şu an bir dizinin
+kaldığı bölümünü açmak 3–4 basış istiyor (kart → dizi penceresi → bölüm → kaynak seçici).
+Yukarıdan aşağıya önem sırasıyla:
+
+- [x] 🟡 **OK ile kaldığı yerden oynatma.** Kartta kısa OK: film kaldığı yerden, dizi
+  kalınan ya da sıradaki bölümden, hiç izlenmemişse ilk bölümden açılır
+  (`useOzgurceizle.ts` → `playDirect`). OK basılı tutulursa (0,55 sn) eski seçenekler açılır:
+  dizide bölüm penceresi, filmde kaynak seçici. Vitrindeki ipucu metni buna göre değişti.
+- [x] 🟡 **TV'de kaynak seçiciyi atlamak.** Kartta OK ile açılınca seçici gösterilmez, ilk
+  kaynak başlar; açılmazsa oynatıcı sıradakine kendisi geçer (web: `Player.tsx` →
+  `fallbackAfterError`, Android: yerel oynatıcı). Seçici, OK basılı tutulunca hâlâ açılır.
+  - [ ] 🟢 Gerçek Android TV kumandasında denenmeli: DPAD_CENTER'ın WebView'de `Enter`
+    olarak geldiği ve basılı tutunca `keydown` tekrarladığı varsayıldı (`TvApp.tsx`).
+- [ ] 🟡 **TV içerik sayfası.** Kartta OK'u basılı tutunca açılır. Üstte arka plan + logo ve
+  odak hazır bekleyen "▶ Devam et" düğmesi; altında yatay bölüm şeridi (TMDB bölüm görseli,
+  adı, açıklaması) ve oyuncu şeridi. Masaüstündeki `DetailPage.tsx` verisini kullanır;
+  `TvApp.tsx` şu an eski dizi penceresini (`SeriesDialog`) açıyor.
+- [ ] 🟡 **Sıradaki bölüme otomatik geçiş** (bkz. 6. bölüm): bölüm bitince 10 saniyelik
+  sayaç, OK ile hemen geç, Geri ile iptal. TV'de koltuktan kalkmadan dizi izlemenin şartı.
+- [ ] 🟡 **Telefonla eşleştirme (QR).** TV'de QR kod; telefonla okutunca TMDB anahtarı,
+  listeler ve geçmiş TV'ye aktarılır. TV klavyesiyle uzun anahtar yazmak pratikte imkânsız.
+  Mevcut "Cihazlar arası taşı" (`transfer.rs`, `TransferDialog.tsx`) altyapısı kullanılır.
+- [ ] 🟡 **Sesli arama.** Android TV kumandasındaki mikrofonla arama (Android
+  `SpeechRecognizer` / `RecognizerIntent` için küçük bir Tauri eklentisi). Ekran klavyesiyle
+  harf harf yazmak TV'deki en yavaş iş.
+- [ ] 🟢 **TV kartlarında arka plan görseli ve logo.** TV hâlâ dikey afiş kullanıyor;
+  masaüstündeki `BackdropCard` TV boyutuna uyarlanır, vitrin odaktaki kartı izlemeye devam eder.
+- [ ] 🟢 **Belirgin odak.** Odaktaki kart büyür ve kalın, açık renkli çerçeve alır; 3 metreden
+  hangi kartın seçili olduğu hemen görünmeli.
+- [ ] 🟢 **Oynatıcıda kanal/medya tuşları.** Filmde ve dizide ⏭/⏮ ya da Kanal +/− sonraki/önceki
+  bölüme geçer (canlı TV'de zaten kanal değiştiriyor).
+- [ ] 🟢 **Daha az sekme.** Robot ve Listelerim ana sayfada şerit olur; üst sekmeler
+  Ana sayfa, Filmler, Diziler, Canlı TV, Ara olarak kalır.
+- [ ] 🟢 **Tek profilde "Kim izliyor?" ekranını atlamak** (ayarla kapatılabilir).
+
+## 5. Canlı TV ve IPTV
+
+Bugün canlı TV yalnızca iptv-org'un herkese açık Türkçe listesini gösteriyor (`live.rs`,
+`LiveTv.tsx`); ücretli markalar elenip kanallar bir kez denetleniyor. Hedef: kullanıcının
+**kendi IPTV aboneliğini** (sağlayıcısından aldığı M3U adresi ya da Xtream Codes bilgileri)
+ekleyebildiği, yayın rehberi olan tam bir IPTV oynatıcısı. Uygulama kanal dağıtmaz; listeyi
+kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
+
+**Liste ekleme**
+
+- [ ] 🟡 **Kendi M3U listen.** Ayarlarda "IPTV listesi ekle": adres (`http(s)://…m3u`) ya da
+  dosya. Birden çok liste, her birine ad; listeler profil başına saklanır. Ayrıştırıcı
+  `live.rs` → `parse_m3u` genişletilerek kullanılır (`tvg-id`, `tvg-logo`, `group-title`,
+  `tvg-chno`, `catchup` öznitelikleri).
+- [ ] 🟡 **Xtream Codes girişi.** Sunucu adresi + kullanıcı adı + şifre;
+  `player_api.php` ile canlı kanallar, kategoriler, hesap bitiş tarihi ve aynı anda izleme
+  sınırı gösterilir. Şifre işletim sisteminin anahtar zincirinde saklanır (`keyring`).
+- [ ] 🟡 **Xtream VOD ve diziler.** Abonelikteki film/dizi kütüphanesi ayrı bir kaynak olarak
+  Filmler ve Diziler sayfalarına katılır; TMDB eşleştirmesi ve içerik sayfası aynen çalışır.
+- [ ] 🟢 **Liste yenileme:** açılışta ve elle; değişen kanallar korunur, favoriler kaybolmaz
+  (`tvg-id`, yoksa ad + grup ile eşleştirme).
+- [ ] 🟢 **TV'de QR ile liste ekleme:** uzun M3U adresi telefondan gönderilir (bkz. 4. bölüm,
+  QR eşleştirme).
+
+**Yayın rehberi (EPG)**
+
+- [ ] 🟡 **XMLTV desteği.** M3U'daki `url-tvg` ya da elle girilen XMLTV adresi (`.xml`,
+  `.xml.gz`); Xtream'de `xmltv.php`. Diskte önbellek, günde bir yenileme.
+- [ ] 🟢 **Kanal kartında "şimdi / sonra":** program adı, kalan süre çubuğu.
+- [ ] 🟡 **Rehber ızgarası:** kanallar satırda, saatler sütunda; TV'de kumandayla gezilir,
+  programa basınca kanal açılır ya da hatırlatıcı kurulur.
+- [ ] 🟢 **Program hatırlatıcısı:** başlamadan 5 dk önce bildirim.
+- [ ] 🟡 **Geri izleme (catch-up / timeshift):** listesi destekleyen kanallarda geçmiş
+  programları açma (`catchup="default|append|shift|flussonic"` ve Xtream `timeshift`).
+
+**İzleme**
+
+- [ ] 🟢 **Kanal numarasıyla geçiş:** kumandada rakam tuşları (`tvg-chno` ya da sıra numarası),
+  ekranda yazılan numara 2 sn sonra açılır.
+- [ ] 🟢 **Son kanala dön** (kumandada "Geri"ye uzun bas ya da ayrı tuş) ve kanal geçmişi.
+- [ ] 🟢 **Kanal listesi kaplaması:** oynatıcıdan çıkmadan sol tarafta grup + kanal listesi;
+  OK ile geçiş.
+- [ ] 🟢 **Favori kanallar ve kendi sıralaman;** gizlenen gruplar/kanallar (ör. yabancı dil).
+- [ ] 🟢 **Kanal arama** ve gruba göre filtre (Haber, Spor, Çocuk…), çok listeli kullanımda
+  liste seçici.
+- [ ] 🟡 **Akış ayarları:** kanal başına User-Agent / Referer (`#EXTVLCOPT` satırları),
+  arabellek süresi, yayın donunca otomatik yeniden bağlanma.
+- [ ] 🟡 **Çoklu ekran:** 2 ya da 4 kanalı aynı anda izleme (masaüstü), sesi seçili
+  pencereden.
+- [ ] 🔴 **Kayıt:** izlenen programı ya da rehberden seçilen programı diske kaydetme
+  (yalnızca kullanıcının kendi aboneliğinde; HLS segmentleri birleştirilir).
+
+**Güvenilirlik**
+
+- [ ] 🟢 **Kanal denetimini listeye uygulamak:** şu an yalnızca iptv-org listesi denetleniyor
+  (`CHECK_TIMEOUT`, `CHECK_CONCURRENCY`); kullanıcı listesinde çalışmayan kanallar
+  "Yayın yok" olarak işaretlenir ama gizlenmez.
+- [ ] 🟢 **Yedek adres:** aynı `tvg-id`'li kanal birden çok listede varsa açılmayan adreste
+  sıradakine geçilir.
+
+## 6. Uygulama özellikleri
 
 - [x] İzleme geçmişi, listeler, rastgele mod, panik tuşu, canlı TV (topluluk katkıları, PR #1–#3).
 - [x] Dizi takibi, arama filtreleri, uyku zamanlayıcısı, istatistikler, telefonda kalite sınırı (PR #4–#5).
 - [x] 🟢 Listeleri ve izleme geçmişini cihazlar arasında aktarma: aynı Wi-Fi'da kodla (PR #5).
   Dosyaya dışa/içe aktarma henüz yok.
-- [ ] 🟡 Dizide "sonraki bölüm" otomatik geçişi (native Android oynatıcıda da).
+- [ ] 🟡 Dizide "sonraki bölüm" otomatik geçişi (native Android oynatıcıda da; TV için bkz. 4. bölüm).
 - [ ] 🟡 Android oynatıcıda kaynak değiştirme menüsü (şu an yalnızca hata olunca sıradakine geçiyor).
 - [ ] 🟢 Ayarlar ekranı: varsayılan dil (dublaj/altyazı), altyazı boyutu, kapatılacak kaynaklar.
 - [ ] 🟡 Chromecast / DLNA ile televizyona gönderme.
 - [ ] 🟢 İngilizce arayüz çevirisi.
 
-## 5. Test ve altyapı
+**İzleme**
+
+- [ ] 🟡 **"Girişi atla" / "Özeti atla".** Dizi başına jenerik başlangıç-bitiş süresi; ilk
+  bölümde kullanıcı işaretler, sonraki bölümlerde düğme çıkar. İleride aynı dizinin bölümleri
+  arasında ses parmak izi karşılaştırmasıyla otomatik bulma.
+- [ ] 🟢 **Jenerikte sıradaki bölüm kartı.** Bitime 30 sn kala köşede "Sıradaki: 2x04" kartı
+  (TMDB bölüm görseli ve adıyla).
+- [ ] 🟢 **Altyazı görünümü:** yazı tipi, boyut, arka plan kutusu, kenar gölgesi; profil başına saklanır.
+- [ ] 🟡 **Dışarıdan altyazı:** dosyadan `.srt`/`.vtt` yükleme ve OpenSubtitles araması
+  (TMDB/IMDb kimliğiyle; Türkçe öncelikli).
+- [ ] 🟢 **Dil tercihi hatırlama:** bir dizide dublaj ya da altyazı seçildiyse sonraki bölümlerde
+  aynı seçenek otomatik açılır.
+- [ ] 🟢 **Uyku zamanlayıcısı ekranı:** "bu bölüm bitince dur", 15/30/60 dk (oynatıcıda
+  `sleep.ts` var, ayar menüsüne ve TV'ye taşınmalı).
+- [ ] 🟢 **Ses normalleştirme:** reklam/kaynak arasında ses seviyesi sıçramalarını yumuşatan
+  Web Audio kompresörü (aç/kapat).
+
+**Keşif ve kişiselleştirme**
+
+- [ ] 🟡 **İzleme geçmişinden öneri.** İzlenenlerin TMDB türleri, oyuncuları ve
+  `recommendations` sonuçları ağırlıklandırılarak "Sana özel" şeridi.
+- [ ] 🟢 **Beğendim / beğenmedim.** İçerik sayfasında iki düğme; öneri ve robot seçkisi bunu
+  hesaba katar, beğenilmeyenler şeritlerden düşer.
+- [ ] 🟢 **"İzlendi olarak işaretle"** (içerik, sezon ya da bölüm) ve geçmişten tek tek silme.
+- [ ] 🟡 **Yayın takvimi.** Takip edilen dizilerin önümüzdeki bölümleri haftalık takvimde
+  (TMDB `next_episode_to_air` ve sezon yayın tarihleri).
+- [ ] 🟢 **Masaüstü bildirimi:** takip edilen diziye yeni bölüm gelince sistem bildirimi
+  (`tauri-plugin-notification`); şu an yalnızca uygulama içi bildirim var.
+- [ ] 🟢 **Arama iyileştirmeleri:** son aramalar, yazarken öneri (TMDB `search/multi`),
+  Türkçe karakter ve yazım hatası toleransı ("kurulus osman").
+- [ ] 🟢 **Gelişmiş filtreler:** tür, ülke, dil, süre aralığı, "dublajlı" (kaynak dil bilgisi
+  geldikçe), sıralama (puan, yıl, eklenme).
+- [ ] 🟢 **"Bugün ne izlesem?" sihirbazı:** ruh hali, süre ve kiminle izlendiği sorulur, robot
+  3 öneri çıkarır.
+
+**Profil ve aile**
+
+- [ ] 🟡 **Çocuk profili / ebeveyn denetimi.** Profil başına yaş sınırı (TMDB `certification`),
+  sınırı aşan içerik gizlenir; profiller arası geçişte isteğe bağlı PIN.
+- [ ] 🟢 **Profil başına ayarlar:** dil, altyazı görünümü, kalite sınırı, otomatik oynatma.
+- [ ] 🟡 **Trakt entegrasyonu:** izleme geçmişini ve listeleri içe aktarma, izlenenleri
+  otomatik işaretleme (scrobble).
+- [ ] 🟢 **Letterboxd / IMDb CSV içe aktarma** (izleme listesi ve puanlar).
+
+**Birlikte izleme ve cihazlar**
+
+- [ ] 🔴 **Birlikte izle.** Aynı içeriği iki cihazda eşzamanlı oynatma (oynat/durdur/sar
+  senkronu, küçük sohbet). Yerel ağda `transfer.rs` altyapısı, uzaktan bir aktarma sunucusu gerekir.
+- [ ] 🟡 **Telefonu kumanda olarak kullanmak:** aynı ağdaki TV/masaüstü uygulamasını
+  telefondan yönetme (arama yazma, oynat/durdur, ses).
+- [ ] 🟢 **Kaldığı yeri cihazlar arasında eşitleme** (şu an elle "Cihazlar arası taşı" ile).
+
+**Erişilebilirlik ve görünüm**
+
+- [ ] 🟢 **Açık tema** ve sistem temasını izleme (Astryx teması zaten açık modu destekliyor).
+- [ ] 🟢 **Klavye kısayolları ekranı** (`?` tuşu): oynatıcı ve gezinme kısayollarının listesi.
+- [ ] 🟢 **Ekran okuyucu kontrolü:** kartlar, oynatıcı denetimleri ve içerik sayfası için
+  etiket ve odak sırası denetimi.
+- [ ] 🟢 **Yoğunluk ayarı:** küçük ekranlar için sıkı, TV için geniş kart ızgarası.
+
+**Güvenilirlik**
+
+- [ ] 🟡 **Kaynak sağlık puanı.** Her kaynağın son 7 gündeki açılma oranı tutulur; kaynak
+  seçici ve otomatik oynatma en sağlıklı kaynakla başlar.
+- [ ] 🟢 **"Bu kaynak çalışmıyor" bildirimi:** oynatıcıdan tek tuşla, hangi site/sunucu
+  olduğu otomatik doldurulmuş GitHub Issue taslağı.
+- [ ] 🟢 **Çevrimdışı durum ekranı:** internet yokken son katalog önbellekten gösterilir,
+  oynatma denemesi açık bir mesajla engellenir.
+
+## 7. Test ve altyapı
 
 - [x] 🟢 `massprobe` testini haftada bir GitHub Actions'ta çalıştırıp sonucu Issue olarak açmak;
   bir site bozulunca hemen fark edilir. *Çözüldü (#6):* `.github/workflows/probe.yml`.

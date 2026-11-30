@@ -1,4 +1,4 @@
-import {memo} from 'react';
+import {memo, useState} from 'react';
 import {Grid} from '@astryxdesign/core/Grid';
 import {ClickableCard} from '@astryxdesign/core/ClickableCard';
 import {Card} from '@astryxdesign/core/Card';
@@ -20,8 +20,10 @@ import {continueEpisode, progressRatio, useHistoryEntry} from './history';
 import {dragItemProps} from './dnd';
 import {newEpisodeCount, useFollowState} from './follow';
 import type {HistoryEntry, Progress} from './history';
+import {useArtwork, useNearViewport} from './artwork';
+import styles from './card.module.css';
 
-const GRID_COLUMNS = {minWidth: 168, max: 10} as const;
+const GRID_COLUMNS = {minWidth: 260, max: 6} as const;
 const SKELETON_COUNT = 18;
 
 interface MediaGridProps {
@@ -39,13 +41,12 @@ export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry}: M
       <Grid columns={GRID_COLUMNS} gap={4}>
         {Array.from({length: SKELETON_COUNT}, (_, i) => (
           <Card key={i} padding={0}>
-            <VStack gap={2}>
-              <AspectRatio ratio={2 / 3}>
+            <VStack gap={0}>
+              <AspectRatio ratio={16 / 9}>
                 <Skeleton index={i} radius={0} />
               </AspectRatio>
               <VStack gap={1} padding={3}>
-                <Skeleton index={i} height={16} width="80%" />
-                <Skeleton index={i} height={12} width="50%" />
+                <Skeleton index={i} height={12} width="60%" />
               </VStack>
             </VStack>
           </Card>
@@ -72,7 +73,7 @@ export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry}: M
   return (
     <Grid columns={GRID_COLUMNS} gap={4}>
       {items.map(item => (
-        <MediaCard key={item.url} item={item} isBusy={busyUrl === item.url} onOpen={onOpen} />
+        <BackdropCard key={item.url} item={item} isBusy={busyUrl === item.url} onOpen={onOpen} />
       ))}
     </Grid>
   );
@@ -107,6 +108,7 @@ export const MediaCard = memo(function MediaCard({
       width={width}
       onClick={() => onOpen(item)}
       {...dragItemProps(item)}
+      data-media-url={item.url}
       onFocus={onFocusItem ? () => onFocusItem(item) : undefined}>
       <VStack gap={0}>
         {/* No Overlay here: it registers as a nested pressable container,
@@ -169,6 +171,122 @@ export const MediaCard = memo(function MediaCard({
             </Text>
           )}
         </VStack>
+      </VStack>
+    </ClickableCard>
+  );
+});
+
+/**
+ * Yatay kart: içeriğin arka plan görseli, üstünde logosu (yoksa adı).
+ * Görsel bulunamazsa afiş kırpılarak kullanılır. Görsel, kart ekrana
+ * yaklaşınca aranır.
+ */
+export const BackdropCard = memo(function BackdropCard({
+  item,
+  isBusy,
+  onOpen,
+  width,
+  caption,
+}: {
+  item: MediaItem;
+  isBusy: boolean;
+  onOpen: (item: MediaItem) => void;
+  /** Fixed card width for carousels; grid cards size to their column. */
+  width?: number;
+  /** Replaces the year/type line ("Devam et" rail: episode and time left). */
+  caption?: string;
+}) {
+  const [frameRef, isNear] = useNearViewport<HTMLDivElement>();
+  const art = useArtwork(item, isNear);
+  const [failed, setFailed] = useState<{backdrop?: string; logo?: string}>({});
+  const backdrop = art && failed.backdrop !== art.backdrop ? art.backdrop : null;
+  const logo = art && failed.logo !== art.logo ? art.logo : null;
+  const watch = watchState(useHistoryEntry(item));
+  const newEpisodes = newEpisodeCount(useFollowState(item.mediaType === 'series' ? item : null));
+  const meta = caption ?? [item.year, item.mediaType === 'series' ? 'Dizi' : 'Film'].filter(Boolean).join(' • ');
+
+  return (
+    <ClickableCard
+      label={item.title}
+      padding={0}
+      width={width}
+      onClick={() => onOpen(item)}
+      {...dragItemProps(item)}>
+      <VStack gap={0}>
+        <div ref={frameRef} className={styles.frame}>
+          {backdrop ? (
+            <img
+              className={styles.image}
+              src={backdrop}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              onError={() => setFailed(f => ({...f, backdrop}))}
+            />
+          ) : item.poster ? (
+            <img className={`${styles.image} ${styles.poster}`} src={item.poster} alt="" loading="lazy" decoding="async" />
+          ) : (
+            <Center>
+              <Icon icon={item.mediaType === 'series' ? Television : FilmSlate} size="lg" color="tertiary" />
+            </Center>
+          )}
+          <div className={styles.shade} />
+          <div className={styles.brand}>
+            {logo ? (
+              <img
+                className={styles.logo}
+                src={logo}
+                alt={item.title}
+                loading="lazy"
+                decoding="async"
+                onError={() => setFailed(f => ({...f, logo}))}
+              />
+            ) : (
+              <span className={styles.title}>{item.title}</span>
+            )}
+          </div>
+          {isBusy && (
+            <div className={styles.busy}>
+              <Spinner size="md" label="Kaynaklar hazırlanıyor…" />
+            </div>
+          )}
+          {watch.progress && (
+            <div className={styles.progress}>
+              <ProgressBar
+                label="İzlenen kısım"
+                isLabelHidden
+                value={Math.round(progressRatio(watch.progress) * 100)}
+                max={100}
+              />
+            </div>
+          )}
+        </div>
+        <HStack gap={2} vAlign="center" justify="between" padding={2}>
+          {newEpisodes > 0 ? (
+            <Text type="supporting" color="accent" weight="semibold" maxLines={1}>
+              {newEpisodes === 1 ? 'Yeni bölüm' : `${newEpisodes} yeni bölüm`}
+            </Text>
+          ) : watch.isWatched && !caption ? (
+            <HStack gap={1} vAlign="center">
+              <Icon icon={CheckCircle} size="xsm" color="success" />
+              <Text type="supporting" color="secondary" maxLines={1}>
+                İzlendi
+              </Text>
+            </HStack>
+          ) : (
+            <Text type="supporting" color="secondary" maxLines={1}>
+              {meta}
+            </Text>
+          )}
+          {item.rating && (
+            <HStack gap={0.5} vAlign="center">
+              <Icon icon={Star} size="xsm" color="warning" />
+              <Text type="supporting" color="secondary" hasTabularNumbers>
+                {item.rating}
+              </Text>
+            </HStack>
+          )}
+        </HStack>
       </VStack>
     </ClickableCard>
   );

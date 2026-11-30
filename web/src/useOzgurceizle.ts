@@ -3,7 +3,7 @@ import {useToast} from '@astryxdesign/core/Toast';
 
 import {api, errorText, episodeTitle, liveStream, playableSources} from './api';
 import type {EpisodeItem, LiveChannel, MediaItem, ProviderInfo, StreamResult} from './api';
-import {isWatched, resumePosition} from './history';
+import {continueEpisode, episodeKey, historyEntryFor, isWatched, resumePosition} from './history';
 import {playNatively} from './nativePlayer';
 import {checkFollowedSeries} from './follow';
 
@@ -142,17 +142,22 @@ export function useOzgurceizle() {
   }, [catalogReady, showToast]);
 
   const startPlayer = useCallback(
-    (title: string, stream: StreamResult | null, ctx: {mediaUrl: string; series: MediaItem | null; episode: EpisodeItem | null}) => {
+    (
+      title: string,
+      stream: StreamResult | null,
+      ctx: {mediaUrl: string; series: MediaItem | null; episode: EpisodeItem | null; movie?: MediaItem},
+    ) => {
       if (!stream || playableSources(stream).length === 0) {
         showToast({body: `${title} için oynatılabilir akış bulunamadı.`, type: 'error'});
         return false;
       }
-      if (
-        playNatively(title, stream, 0, resumePosition(ctx.series, ctx.episode), {item: ctx.series, episode: ctx.episode})
-      ) {
+      // Geçmişe yazılan içerik: dizi ya da (tek tuşla açılan) film.
+      const item = ctx.series ?? ctx.movie ?? null;
+      if (playNatively(title, stream, 0, resumePosition(item, ctx.episode), {item, episode: ctx.episode})) {
         return true;
       }
-      setPlayer({title, mediaUrl: ctx.mediaUrl, stream, item: ctx.series, series: ctx.series, episode: ctx.episode, startIndex: 0});
+      setPlayer({title, mediaUrl: ctx.mediaUrl, stream, item, series: ctx.series, episode: ctx.episode, startIndex: 0});
+      setSeries(null);
       return true;
     },
     [showToast],
@@ -212,6 +217,62 @@ export function useOzgurceizle() {
         return false;
       } finally {
         if (id === extractId.current) setLoadingEpisodeUrl(null);
+      }
+    },
+    [startPlayer, showToast],
+  );
+
+  /**
+   * Tek tuşla oynatma (TV'de kartta OK): kaynak seçici açılmaz, ilk kaynak
+   * başlar (oynatıcı açılmazsa sıradakine kendisi geçer). Film kaldığı
+   * yerden, dizi kalınan ya da sıradaki bölümden, hiç izlenmediyse ilk
+   * bölümden açılır. Bölüm listesi alınamazsa dizi penceresine düşülür.
+   */
+  const playDirect = useCallback(
+    async (item: MediaItem) => {
+      const id = ++extractId.current;
+      setBusyUrl(item.url);
+      try {
+        if (item.mediaType !== 'series') {
+          setStatus(`${item.title} açılıyor…`);
+          const stream = await api.movieStream(item);
+          if (id !== extractId.current) return;
+          startPlayer(item.title, stream, {mediaUrl: item.url, series: null, episode: null, movie: item});
+          return;
+        }
+        let show = item;
+        if (show.episodes.length === 0) {
+          const details = await api.details(item);
+          if (id !== extractId.current) return;
+          if (details) {
+            show = {
+              ...details,
+              poster: details.poster || item.poster,
+              alternateMatches: details.alternateMatches.length ? details.alternateMatches : item.alternateMatches,
+            };
+          }
+        }
+        const episodes = [...show.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode);
+        if (episodes.length === 0) {
+          setSeries(show);
+          return;
+        }
+        const target = continueEpisode(historyEntryFor(show));
+        const episode = (target && episodes.find(e => episodeKey(e) === episodeKey(target.episode))) ?? episodes[0];
+        const label = `${show.title} • ${episodeTitle(episode)}`;
+        setStatus(`${label} açılıyor…`);
+        setLoadingEpisodeUrl(episode.url);
+        const stream = await api.episodeStream(show, episode);
+        if (id !== extractId.current) return;
+        startPlayer(label, stream, {mediaUrl: episode.url, series: show, episode});
+      } catch (err) {
+        if (id !== extractId.current) return;
+        showToast({body: `Oynatılamadı: ${errorText(err)}`, type: 'error'});
+      } finally {
+        if (id === extractId.current) {
+          setBusyUrl(null);
+          setLoadingEpisodeUrl(null);
+        }
       }
     },
     [startPlayer, showToast],
@@ -340,6 +401,7 @@ export function useOzgurceizle() {
     closePicker,
     openMovie,
     openItem,
+    playDirect,
     playEpisode,
     playRandom,
     isRandomLoading,

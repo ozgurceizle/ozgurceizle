@@ -182,6 +182,11 @@ export function resumePosition(item: MediaItem | null, episode: EpisodeItem | nu
   return progress.position;
 }
 
+/** Hook dışında okumak için (ör. tek tuşla oynatırken sıradaki bölümü bulmak). */
+export function historyEntryFor(item: MediaItem): HistoryEntry | null {
+  return store[historyKey(item)] ?? null;
+}
+
 export function useHistoryEntry(item: MediaItem | null): HistoryEntry | null {
   const key = item ? historyKey(item) : '';
   return useSyncExternalStore(subscribe, () => (key ? store[key] ?? null : null));
