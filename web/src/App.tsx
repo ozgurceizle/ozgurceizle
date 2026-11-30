@@ -417,6 +417,14 @@ export function App() {
           </HStack>
         )}
         {error && <Banner status="error" title="İçerikler yüklenemedi" description={error} collapsible={false} />}
+        {zs.offlineSince !== null && (
+          <Banner
+            status="warning"
+            title="İnternet bağlantısı yok"
+            description={`${new Date(zs.offlineSince).toLocaleDateString('tr-TR')} tarihinde kaydedilen liste gösteriliyor. Bağlantı gelince kendiliğinden yenilenir.`}
+            collapsible={false}
+          />
+        )}
         {noTitleMatch && (
           <Banner
             status="info"

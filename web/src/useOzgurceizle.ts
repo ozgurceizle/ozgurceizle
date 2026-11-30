@@ -11,6 +11,7 @@ import {useSettings, withoutHiddenProviders} from './settings';
 import {rememberAudio} from './audioPref';
 import {notifyNewEpisodes} from './notify';
 import {rememberSearch} from './recentSearches';
+import {cachedCatalog, saveCatalog} from './catalogCache';
 
 export interface PlayerState {
   title: string;
@@ -67,6 +68,17 @@ export function useOzgurceizle() {
   const requestId = useRef(0);
   const extractId = useRef(0);
 
+  // Çevrimdışı: son kaydedilen katalog; bağlantı gelince yeniden denenir.
+  const [offlineSince, setOfflineSince] = useState<number | null>(null);
+  const showOfflineCatalog = () => {
+    const cache = cachedCatalog();
+    if (!cache) return false;
+    setCatalog(cache.items);
+    setOfflineSince(cache.savedAt);
+    setStatus('Çevrimdışı: son kaydedilen liste');
+    return true;
+  };
+
   const loadPopular = useCallback(async (forceRefresh: boolean) => {
     const id = ++requestId.current;
     setIsLoading(true);
@@ -75,11 +87,14 @@ export function useOzgurceizle() {
     try {
       const list = await api.popular(forceRefresh);
       if (id !== requestId.current) return;
+      if (list.length === 0 && showOfflineCatalog()) return;
       setCatalog(list);
+      setOfflineSince(null);
+      saveCatalog(list);
       setStatus(`${list.length} içerik hazır`);
     } catch (err) {
       if (id !== requestId.current) return;
-      setError(errorText(err));
+      if (!showOfflineCatalog()) setError(errorText(err));
     } finally {
       if (id === requestId.current) setIsLoading(false);
     }
@@ -120,6 +135,13 @@ export function useOzgurceizle() {
     api.providers().then(setProviders, () => setProviders([]));
     void loadPopular(false);
   }, [loadPopular]);
+
+  useEffect(() => {
+    if (offlineSince === null) return undefined;
+    const retry = () => void loadPopular(true);
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [offlineSince, loadPopular]);
 
   // Series tracking: once the catalog is in, check followed series for new
   // episodes in the background, then again every hour (each series at most every 6 h).
@@ -398,6 +420,7 @@ export function useOzgurceizle() {
   return {
     providers,
     catalog: visibleCatalog,
+    offlineSince,
     results: visibleResults,
     isLoading,
     isSearching,
