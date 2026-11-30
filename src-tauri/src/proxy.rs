@@ -62,6 +62,7 @@ impl ImageCache {
 #[derive(Clone)]
 struct ProxyState {
     port: u16,
+    token: Arc<str>,
     active_referer: Arc<RwLock<String>>,
     img_cache: Arc<RwLock<ImageCache>>,
     segments: Arc<Mutex<SegmentCache>>,
@@ -70,6 +71,7 @@ struct ProxyState {
 #[derive(Clone)]
 pub struct StreamProxy {
     port: u16,
+    token: Arc<str>,
     active_referer: Arc<RwLock<String>>,
 }
 
@@ -77,15 +79,19 @@ impl StreamProxy {
     pub async fn start() -> Result<Self, std::io::Error> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
+        let token: Arc<str> = new_token()?.into();
         let active_referer = Arc::new(RwLock::new(String::new()));
 
         let state = ProxyState {
             port,
+            token: Arc::clone(&token),
             active_referer: Arc::clone(&active_referer),
             img_cache: Arc::new(RwLock::new(ImageCache::default())),
             segments: Arc::new(Mutex::new(SegmentCache::default())),
         };
 
+        // Order matters: CORS wraps the token check, so a refused request from
+        // a foreign page gets no CORS headers and its script cannot read it.
         let app = Router::new()
             .route(
                 "/proxy",
@@ -95,6 +101,7 @@ impl StreamProxy {
             )
             .route("/sub", get(handle_subtitle_proxy).options(handle_options))
             .route("/img", get(handle_image_proxy).options(handle_options))
+            .layer(axum::middleware::from_fn_with_state(state.clone(), token_middleware))
             .layer(axum::middleware::from_fn(cors_middleware))
             .with_state(state);
 
@@ -104,6 +111,7 @@ impl StreamProxy {
 
         Ok(Self {
             port,
+            token,
             active_referer,
         })
     }
@@ -118,19 +126,28 @@ impl StreamProxy {
     }
 
     pub fn proxy_stream_url(&self, target_url: &str, referer: Option<&str>) -> String {
-        build_proxied_url(self.port, "proxy", target_url, referer)
+        build_proxied_url(self.port, &self.token, "proxy", target_url, referer)
     }
 
     pub fn proxy_subtitle_url(&self, subtitle_url: &str, referer: Option<&str>) -> String {
-        build_proxied_url(self.port, "sub", subtitle_url, referer)
+        build_proxied_url(self.port, &self.token, "sub", subtitle_url, referer)
     }
 
     pub fn proxy_image_url(&self, image_url: &str, referer: Option<&str>) -> String {
-        build_proxied_url(self.port, "img", image_url, referer)
+        build_proxied_url(self.port, &self.token, "img", image_url, referer)
     }
 }
 
-fn build_proxied_url(port: u16, route: &str, target_url: &str, referer: Option<&str>) -> String {
+/// 128 random bits from the OS, as hex. Every proxy URL carries it, so only
+/// this app can use the proxy: a web page open in the user's browser can
+/// reach 127.0.0.1 too, but cannot guess the key.
+fn new_token() -> Result<String, std::io::Error> {
+    let mut bytes = [0u8; 16];
+    getrandom::getrandom(&mut bytes).map_err(|e| std::io::Error::other(e.to_string()))?;
+    Ok(hex::encode(bytes))
+}
+
+fn build_proxied_url(port: u16, token: &str, route: &str, target_url: &str, referer: Option<&str>) -> String {
     let trimmed = target_url.trim();
     if trimmed.is_empty() || port == 0 {
         return String::new();
@@ -145,10 +162,10 @@ fn build_proxied_url(port: u16, route: &str, target_url: &str, referer: Option<&
     let encoded_u = urlencoding::encode(trimmed);
     match referer.map(str::trim).filter(|r| !r.is_empty()) {
         Some(r) => format!(
-            "http://127.0.0.1:{port}/{route}?u={encoded_u}&r={}",
+            "http://127.0.0.1:{port}/{route}?k={token}&u={encoded_u}&r={}",
             urlencoding::encode(r)
         ),
-        None => format!("http://127.0.0.1:{port}/{route}?u={encoded_u}"),
+        None => format!("http://127.0.0.1:{port}/{route}?k={token}&u={encoded_u}"),
     }
 }
 
@@ -158,20 +175,59 @@ struct ProxyQuery {
     r: Option<String>,
 }
 
-async fn cors_middleware(req: Request, next: Next) -> Response {
-    if req.method() == Method::OPTIONS {
-        return apply_cors_headers(StatusCode::NO_CONTENT.into_response());
+/// Refuses every request whose `k` query parameter is not this run's key.
+async fn token_middleware(State(state): State<ProxyState>, req: Request, next: Next) -> Response {
+    let given = req.uri().query().and_then(|q| {
+        url::form_urlencoded::parse(q.as_bytes())
+            .find(|(name, _)| name == "k")
+            .map(|(_, value)| value.into_owned())
+    });
+    match given {
+        Some(k) if same_secret(k.as_bytes(), state.token.as_bytes()) => next.run(req).await,
+        _ => StatusCode::FORBIDDEN.into_response(),
     }
-    let resp = next.run(req).await;
-    apply_cors_headers(resp)
 }
 
-fn apply_cors_headers(mut resp: Response) -> Response {
+/// Compares without stopping at the first different byte, so response time
+/// does not tell how much of a guess was right.
+fn same_secret(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Origins of the app's own webview: `tauri://localhost` on macOS/Linux,
+/// `http(s)://tauri.localhost` on Windows and Android, the Vite dev server
+/// during `tauri dev`.
+fn is_app_origin(origin: &str) -> bool {
+    matches!(
+        origin,
+        "tauri://localhost"
+            | "http://tauri.localhost"
+            | "https://tauri.localhost"
+            | "http://127.0.0.1:1420"
+            | "http://localhost:1420"
+    )
+}
+
+async fn cors_middleware(req: Request, next: Next) -> Response {
+    let origin = req
+        .headers()
+        .get(header::ORIGIN)
+        .filter(|o| o.to_str().is_ok_and(is_app_origin))
+        .cloned();
+    if req.method() == Method::OPTIONS {
+        return apply_cors_headers(StatusCode::NO_CONTENT.into_response(), origin);
+    }
+    let resp = next.run(req).await;
+    apply_cors_headers(resp, origin)
+}
+
+/// CORS headers only for the app's own origin; other pages get none, so
+/// their scripts cannot read what the proxy returns.
+fn apply_cors_headers(mut resp: Response, origin: Option<HeaderValue>) -> Response {
     let headers = resp.headers_mut();
-    headers.insert(
-        header::ACCESS_CONTROL_ALLOW_ORIGIN,
-        HeaderValue::from_static("*"),
-    );
+    headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+    let Some(origin) = origin else { return resp };
+    headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
     headers.insert(
         header::ACCESS_CONTROL_ALLOW_HEADERS,
         HeaderValue::from_static("*"),
@@ -193,10 +249,51 @@ fn parse_http_url(raw: Option<&str>) -> Option<Url> {
         return None;
     }
     let u = Url::parse(s).ok()?;
-    if matches!(u.scheme(), "http" | "https") {
+    if matches!(u.scheme(), "http" | "https") && is_public_host(&u) {
         Some(u)
     } else {
         None
+    }
+}
+
+/// False for addresses inside this machine or the local network (127.x,
+/// 10.x, 192.168.x, link-local, `localhost` …). Streams always come from the
+/// internet; the proxy must not become a way into the user's LAN.
+///
+/// Only literal addresses are checked: a public name that resolves to a
+/// private address is not caught here.
+fn is_public_host(u: &Url) -> bool {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+    use url::Host;
+
+    fn v4_ok(ip: Ipv4Addr) -> bool {
+        !(ip.is_private()
+            || ip.is_loopback()
+            || ip.is_link_local()
+            || ip.is_unspecified()
+            || ip.is_broadcast()
+            // 100.64.0.0/10, carrier-grade NAT
+            || (ip.octets()[0] == 100 && (ip.octets()[1] & 0xC0) == 64))
+    }
+    fn v6_ok(ip: Ipv6Addr) -> bool {
+        if let Some(v4) = ip.to_ipv4_mapped() {
+            return v4_ok(v4);
+        }
+        let first = ip.segments()[0];
+        !(ip.is_loopback()
+            || ip.is_unspecified()
+            || (first & 0xFE00) == 0xFC00 // fc00::/7, unique local
+            || (first & 0xFFC0) == 0xFE80) // fe80::/10, link-local
+    }
+
+    match u.host() {
+        Some(Host::Domain(d)) => {
+            let d = d.trim_end_matches('.').to_ascii_lowercase();
+            d != "localhost" && !d.ends_with(".localhost")
+        }
+        Some(Host::Ipv4(ip)) => v4_ok(ip),
+        Some(Host::Ipv6(ip)) => v6_ok(ip),
+        None => false,
     }
 }
 
@@ -565,7 +662,7 @@ fn playlist_response(state: &ProxyState, raw_bytes: &[u8], final_uri: &Url, refe
     let text = String::from_utf8_lossy(&raw_bytes[offset..]);
     let manifest = text.trim_start_matches(['\u{FEFF}', ' ', '\t', '\r', '\n']);
     let ref_opt = Some(referer).filter(|r| !r.trim().is_empty());
-    let rewritten = rewrite_m3u8(manifest, final_uri, state.port, ref_opt);
+    let rewritten = rewrite_m3u8(manifest, final_uri, state.port, &state.token, ref_opt);
     remember_segments(&state.segments, media_segments(manifest, final_uri), referer);
 
     let mut resp = Response::new(Body::from(rewritten.into_bytes()));
@@ -592,7 +689,7 @@ pub fn is_genuine_hls_playlist(raw_bytes: &[u8]) -> bool {
     raw_bytes[offset..].starts_with(b"#EXTM3U")
 }
 
-pub fn rewrite_m3u8(manifest: &str, base_url: &Url, port: u16, referer: Option<&str>) -> String {
+pub fn rewrite_m3u8(manifest: &str, base_url: &Url, port: u16, token: &str, referer: Option<&str>) -> String {
     static RE_URI_ATTR: Lazy<Regex> = Lazy::new(|| Regex::new(r#"URI="([^"]+)""#).unwrap());
 
     let r_param = match referer.map(str::trim).filter(|s| !s.is_empty()) {
@@ -611,7 +708,7 @@ pub fn rewrite_m3u8(manifest: &str, base_url: &Url, port: u16, referer: Option<&
             let rewritten = RE_URI_ATTR.replace_all(trimmed, |caps: &Captures| {
                 if let Ok(abs) = base_url.join(&caps[1]) {
                     format!(
-                        "URI=\"http://127.0.0.1:{port}/proxy?u={}{}\"",
+                        "URI=\"http://127.0.0.1:{port}/proxy?k={token}&u={}{}\"",
                         urlencoding::encode(abs.as_str()),
                         r_param
                     )
@@ -623,7 +720,7 @@ pub fn rewrite_m3u8(manifest: &str, base_url: &Url, port: u16, referer: Option<&
             out.push('\n');
         } else if let Ok(abs) = base_url.join(trimmed) {
             out.push_str(&format!(
-                "http://127.0.0.1:{port}/proxy?u={}{}\n",
+                "http://127.0.0.1:{port}/proxy?k={token}&u={}{}\n",
                 urlencoding::encode(abs.as_str()),
                 r_param
             ));
@@ -805,6 +902,7 @@ fn media_segments(manifest: &str, base: &Url) -> Vec<String> {
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .filter_map(|l| base.join(l).ok())
+        .filter(is_public_host)
         .map(|u| u.as_str().to_string())
         .collect()
 }
@@ -919,4 +1017,85 @@ fn segment_response(seg: &CachedSegment) -> Response {
     }
     resp.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from(seg.bytes.len()));
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn proxied_urls_carry_the_key() {
+        let url = build_proxied_url(4000, TOKEN, "img", "https://cdn.example.com/a.jpg", Some("https://site.example/"));
+        assert!(url.starts_with(&format!("http://127.0.0.1:4000/img?k={TOKEN}&u=")));
+
+        let base = Url::parse("https://cdn.example.com/hls/index.m3u8").unwrap();
+        let manifest = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n#EXTINF:6,\nseg1.ts\n";
+        let out = rewrite_m3u8(manifest, &base, 4000, TOKEN, None);
+        assert_eq!(out.matches(&format!("/proxy?k={TOKEN}&u=")).count(), 2, "{out}");
+    }
+
+    #[test]
+    fn local_network_targets_are_refused() {
+        for bad in [
+            "http://127.0.0.1:8080/",
+            "http://localhost/",
+            "http://app.localhost/",
+            "http://192.168.1.1/",
+            "http://10.0.0.5/",
+            "http://172.16.0.1/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://100.64.0.1/",
+            "http://0.0.0.0/",
+            "http://2130706433/",
+            "http://[::1]/",
+            "http://[fd00::1]/",
+            "http://[fe80::1]/",
+            "http://[::ffff:192.168.1.1]/",
+            "file:///etc/passwd",
+        ] {
+            assert!(parse_http_url(Some(bad)).is_none(), "{bad} should be refused");
+        }
+        for good in ["https://cdn.example.com/x.m3u8", "http://93.184.215.14/a.ts", "https://[2606:4700::1111]/"] {
+            assert!(parse_http_url(Some(good)).is_some(), "{good} should be allowed");
+        }
+    }
+
+    #[test]
+    fn secret_comparison() {
+        assert!(same_secret(TOKEN.as_bytes(), TOKEN.as_bytes()));
+        assert!(!same_secret(b"0123", TOKEN.as_bytes()));
+        assert!(!same_secret(&TOKEN.as_bytes()[..31], &TOKEN.as_bytes()[1..]));
+    }
+
+    #[tokio::test]
+    async fn requests_without_the_key_are_refused() {
+        let proxy = StreamProxy::start().await.unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let port = proxy.port();
+
+        // No key, or a wrong one: refused, and no CORS headers for a foreign page.
+        for path in ["/img?u=https%3A%2F%2Fexample.com%2F", "/proxy?k=00&u=https%3A%2F%2Fexample.com%2F"] {
+            let resp = client
+                .get(format!("http://127.0.0.1:{port}{path}"))
+                .header("Origin", "https://evil.example")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), reqwest::StatusCode::FORBIDDEN, "{path}");
+            assert!(resp.headers().get("access-control-allow-origin").is_none());
+        }
+
+        // With the key the request gets through; a LAN target is still refused
+        // (the image route answers 404 for a URL it will not fetch).
+        let lan = proxy.proxy_image_url("http://192.168.1.1/admin", None);
+        let resp = client.get(&lan).header("Origin", "http://tauri.localhost").send().await.unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::NOT_FOUND);
+        assert_eq!(resp.headers()["access-control-allow-origin"], "http://tauri.localhost");
+
+        // A foreign origin gets no CORS header even with a valid key.
+        let resp = client.get(&lan).header("Origin", "https://evil.example").send().await.unwrap();
+        assert!(resp.headers().get("access-control-allow-origin").is_none());
+    }
 }

@@ -8,6 +8,7 @@ import {useMemo, useSyncExternalStore} from 'react';
 import type {EpisodeItem, MediaItem} from './api';
 import {readStorage, writeStorage} from './player/playerUtils';
 import {scopedKey} from './profiles';
+import {proxySession, toSession} from './proxyUrl';
 
 const STORAGE_KEY = 'ozgurceizle.history.v1';
 const MAX_ENTRIES = 80;
@@ -211,33 +212,24 @@ export function isUnfinished(entry: HistoryEntry): boolean {
   return entry.episode ? continueEpisode(entry) !== null : !entry.finished;
 }
 
-const PROXY_ORIGIN = /^http:\/\/127\.0\.0\.1:\d+\//;
-
 /**
- * Afişler yerel vekilden geçer ve vekilin portu her açılışta değişir; kayıtlı
- * afiş adresini bu oturumun portuna taşır. Port, kataloğdaki bir afişten okunur.
+ * Afişler yerel vekilden geçer ve vekilin portu ile anahtarı her açılışta
+ * değişir; kayıtlı afiş adresini bu oturumunkine taşır (bkz. proxyUrl.ts).
  */
 export function useContinueWatching(catalog: MediaItem[]): HistoryEntry[] {
   const snapshot = useSyncExternalStore(subscribe, () => store);
-  const origin = useMemo(() => {
-    for (const item of catalog) {
-      const match = PROXY_ORIGIN.exec(item.poster);
-      if (match) return match[0];
-    }
-    return null;
-  }, [catalog]);
+  const session = useMemo(() => proxySession(catalog), [catalog]);
 
   return useMemo(
     () =>
       Object.values(snapshot)
         .filter(isUnfinished)
         .sort((a, b) => b.updatedAt - a.updatedAt)
-        .map(entry =>
-          origin && PROXY_ORIGIN.test(entry.item.poster)
-            ? {...entry, item: {...entry.item, poster: entry.item.poster.replace(PROXY_ORIGIN, origin)}}
-            : entry,
-        ),
-    [snapshot, origin],
+        .map(entry => {
+          const poster = toSession(entry.item.poster, session);
+          return poster === entry.item.poster ? entry : {...entry, item: {...entry.item, poster}};
+        }),
+    [snapshot, session],
   );
 }
 
