@@ -66,6 +66,7 @@ import type {TmdbRef} from './artwork';
 import {TvPageDialog} from './TvPageDialog';
 import {SettingsDialog} from './SettingsDialog';
 import {ShortcutsDialog} from './ShortcutsDialog';
+import {ListDropDrawer} from './ListDropDrawer';
 import {clearRecentSearches, useRecentSearches} from './recentSearches';
 import {initTvPage} from './cast';
 import {qualityLabel, useMaxVideoHeight} from './quality';
@@ -615,6 +616,7 @@ export function App() {
         />
       )}
       {isTvPageOpen && <TvPageDialog onClose={() => setIsTvPageOpen(false)} />}
+      {!player && <ListDropDrawer onNewList={item => setNaming({mode: 'new', withItem: item})} />}
       {isShortcutsOpen && <ShortcutsDialog onClose={() => setIsShortcutsOpen(false)} />}
       {isSettingsOpen && <SettingsDialog providers={zs.providers} onClose={() => setIsSettingsOpen(false)} />}
 
