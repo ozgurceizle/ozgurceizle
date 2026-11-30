@@ -2987,7 +2987,7 @@ dependencies = [
 
 [[package]]
 name = "ozgurceizle"
-version = "1.7.4"
+version = "1.7.5"
 dependencies = [
  "aes",
  "async-trait",
