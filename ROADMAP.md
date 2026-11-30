@@ -346,9 +346,11 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
   "Özgürce İzle'de *Clayface* izliyor · 1:12:30 kaldı", dizide sezon/bölüm, afiş görseli ve
   "Özgürce İzle'yi indir" düğmesi. Ayarlardan aç/kapat (varsayılan kapalı); panik tuşuna
   basılınca ya da gizli modda hemen temizlenir. Masaüstünde yerel Discord IPC (`discord-rich-presence` crate).
-- [ ] 🟢 **Geliştirici bölümü.** Ayarlar'a "Hakkında / Geliştirici" kısmı: uygulamayı geliştiren
-  **delphierohikmet**, web sitesi [zers.dev](https://zers.dev), GitHub deposu, sürüm numarası ve
-  katkıda bulunanlar listesi (GitHub'dan).
+- [ ] 🟢 **Geliştirici bölümü.** Ayarlar'a "Hakkında / Geliştirici" kısmı. En üstte uygulamayı
+  geliştiren **delphierohikmet** ve web sitesi [zers.dev](https://zers.dev); hemen altında
+  **katkıda bulunanların isimleri** (GitHub kullanıcı adı ve profil resmiyle, katkı sayısına göre
+  sıralı; GitHub `contributors` API'sinden, internet yoksa son kayıtlı liste). En altta GitHub
+  deposu bağlantısı ve sürüm numarası.
 
 **Ses**
 
