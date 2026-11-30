@@ -185,8 +185,12 @@
 .trailer {
   width: 100%;
   aspect-ratio: 16 / 9;
+  /* Kısa pencerede başlık + video sığsın: video küçülür, kesilmez. */
+  max-height: calc(92dvh - 120px);
   border: 0;
+  border-radius: var(--radius-element, 8px);
   display: block;
+  margin-top: var(--spacing-2);
   background: black;
 }
 

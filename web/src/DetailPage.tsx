@@ -687,7 +687,7 @@ function EpisodeStill({
 
 function TrailerDialog({video, onClose}: {video: Video; onClose: () => void}) {
   return (
-    <Dialog isOpen width={1100} maxHeight="92dvh" padding={0} onOpenChange={open => !open && onClose()}>
+    <Dialog isOpen width={1100} maxHeight="92dvh" onOpenChange={open => !open && onClose()}>
       <DialogHeader title={video.name} onOpenChange={open => !open && onClose()} />
       <iframe
         className={styles.trailer}
