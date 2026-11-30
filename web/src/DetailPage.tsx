@@ -38,7 +38,8 @@ import {api, episodeTitle, errorText, providerSummary} from './api';
 import type {EpisodeItem, MediaItem} from './api';
 import {tmdbImage, useArtwork} from './artwork';
 import type {TmdbRef} from './artwork';
-import {continueEpisode, episodeKey, progressRatio, remainingLabel, useHistoryEntry} from './history';
+import {continueEpisode, episodeKey, markWatched, progressRatio, remainingLabel, useHistoryEntry} from './history';
+import {WatchedMenu} from './WatchedMenu';
 import {AddToListButton} from './ListMenu';
 import {FAVORITES_ID, toggleInList, useListIdsFor} from './lists';
 import {markSeen} from './follow';
@@ -298,6 +299,7 @@ function DetailBody({
               />
             )}
             {item && <AddToListButton item={item} />}
+            {item && <WatchedMenu item={item} />}
             {item && (
               <Button
                 label={inFavorites ? 'Favorilerden çıkar' : 'Favorilere ekle'}
@@ -573,6 +575,14 @@ function Episodes({
           value={season !== null ? String(season) : undefined}
           onChange={v => v && setSeason(Number(v))}
         />
+        {rows.some(r => r.episode) && (
+          <Button
+            label="Bu sezonu izlendi işaretle"
+            variant="ghost"
+            size="sm"
+            onClick={() => markWatched(item, rows.flatMap(r => (r.episode ? [r.episode] : [])))}
+          />
+        )}
       </HStack>
       {seasonInfo?.overview && (
         <Text color="secondary" maxLines={3}>

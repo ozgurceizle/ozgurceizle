@@ -2,7 +2,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {AppShell} from '@astryxdesign/core/AppShell';
 import {TopNav, TopNavHeading, TopNavItem} from '@astryxdesign/core/TopNav';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
-import {Heading} from '@astryxdesign/core/Text';
+import {Heading, Text} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {Selector} from '@astryxdesign/core/Selector';
 import {Switch} from '@astryxdesign/core/Switch';
@@ -28,6 +28,7 @@ import {
   FilmReel,
   FilmSlate,
   GearSix,
+  Keyboard,
   House,
   ImageSquare,
   ListBullets,
@@ -64,6 +65,8 @@ import type {TmdbTitle} from './TmdbCards';
 import type {TmdbRef} from './artwork';
 import {TvPageDialog} from './TvPageDialog';
 import {SettingsDialog} from './SettingsDialog';
+import {ShortcutsDialog} from './ShortcutsDialog';
+import {clearRecentSearches, useRecentSearches} from './recentSearches';
 import {initTvPage} from './cast';
 import {qualityLabel, useMaxVideoHeight} from './quality';
 import {hasNativePlayer} from './nativePlayer';
@@ -151,6 +154,7 @@ export function App() {
   const [isTransferOpen, setIsTransferOpen] = useState(false);
   const [isTvPageOpen, setIsTvPageOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
   useEffect(() => initTvPage(), []);
   const maxHeight = useMaxVideoHeight();
   // The quality cap applies to Android's native player.
@@ -204,7 +208,13 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if (player || series) return;
       const target = e.target as HTMLElement | null;
-      if (e.key === '/' && target?.tagName !== 'INPUT' && target?.tagName !== 'TEXTAREA' && !target?.isContentEditable) {
+      const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || Boolean(target?.isContentEditable);
+      if (e.key === '?' && !typing) {
+        e.preventDefault();
+        setIsShortcutsOpen(true);
+        return;
+      }
+      if (e.key === '/' && !typing) {
         e.preventDefault();
         setIsSearchOpen(true);
         window.setTimeout(() => searchBox.current?.querySelector('input')?.focus(), 0);
@@ -259,6 +269,7 @@ export function App() {
   const refresh = () => (isSearchView ? void runSearch(activeQuery) : void loadPopular(true));
 
   const isSearchVisible = isSearchOpen || query.length > 0;
+  const recentSearches = useRecentSearches();
   const navItem = (target: BrowseSection, label: string, icon: typeof House) => (
     <TopNavItem
       label={label}
@@ -284,6 +295,7 @@ export function App() {
   ];
   const settingsItems: DropdownMenuOption[] = [
     {id: 'settings', label: 'Ayarlar', icon: <Icon icon={GearSix} />, onClick: () => setIsSettingsOpen(true)},
+    {id: 'shortcuts', label: 'Klavye kısayolları', icon: <Icon icon={Keyboard} />, endContent: '?', onClick: () => setIsShortcutsOpen(true)},
     {id: 'stats', label: 'İzleme istatistikleri', icon: <Icon icon={ChartBar} />, onClick: () => setIsStatsOpen(true)},
     {id: 'transfer', label: 'Cihazlar arası taşı', icon: <Icon icon={ArrowsLeftRight} />, onClick: () => setIsTransferOpen(true)},
     {id: 'tvpage', label: 'Televizyona gönderme', icon: <Icon icon={Screencast} />, onClick: () => setIsTvPageOpen(true)},
@@ -383,6 +395,27 @@ export function App() {
       }>
       <VStack gap={6}>
         <CastBar />
+        {isSearchOpen && query.length === 0 && recentSearches.length > 0 && (
+          <HStack gap={2} wrap="wrap" vAlign="center">
+            <Text type="supporting" color="secondary">
+              Son aramalar:
+            </Text>
+            {recentSearches.map(q => (
+              <Button
+                key={q}
+                label={q}
+                variant="secondary"
+                size="sm"
+                onMouseDown={e => e.preventDefault()}
+                onClick={() => {
+                  setQuery(q);
+                  void runSearch(q);
+                }}
+              />
+            ))}
+            <Button label="Temizle" variant="ghost" size="sm" onMouseDown={e => e.preventDefault()} onClick={clearRecentSearches} />
+          </HStack>
+        )}
         {error && <Banner status="error" title="İçerikler yüklenemedi" description={error} collapsible={false} />}
         {noTitleMatch && (
           <Banner
@@ -563,6 +596,7 @@ export function App() {
         />
       )}
       {isTvPageOpen && <TvPageDialog onClose={() => setIsTvPageOpen(false)} />}
+      {isShortcutsOpen && <ShortcutsDialog onClose={() => setIsShortcutsOpen(false)} />}
       {isSettingsOpen && <SettingsDialog providers={zs.providers} onClose={() => setIsSettingsOpen(false)} />}
 
       {naming && (

@@ -10,6 +10,7 @@ import {crawlCatalog} from './meta';
 import {useSettings, withoutHiddenProviders} from './settings';
 import {rememberAudio} from './audioPref';
 import {notifyNewEpisodes} from './notify';
+import {rememberSearch} from './recentSearches';
 
 export interface PlayerState {
   title: string;
@@ -99,6 +100,7 @@ export function useOzgurceizle() {
       const list = await api.search(trimmed);
       if (id !== requestId.current) return;
       setResults(list);
+      if (list.length > 0) rememberSearch(trimmed);
       setStatus(`'${trimmed}' için ${list.length} sonuç`);
     } catch (err) {
       if (id !== requestId.current) return;
