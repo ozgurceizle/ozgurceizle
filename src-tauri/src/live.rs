@@ -165,6 +165,54 @@ async fn is_playing(channel: &LiveChannel) -> bool {
         .is_some()
 }
 
+/// Haber kanalları; iptv-org bazılarını "General" altında veriyor.
+const NEWS_CHANNELS: &[&str] = &[
+    "Sözcü TV",
+    "NTV",
+    "TRT Türk",
+    "Halk TV",
+    "Tele1",
+    "TV100",
+    "Ekol TV",
+];
+
+/// iptv-org adları Türkçe karaktersiz ("Sozcu TV", "CNN Turk"); bilinenler düzeltilir.
+fn turkish_name(raw: &str) -> String {
+    const WORDS: &[(&str, &str)] = &[
+        ("Sozcu", "Sözcü"),
+        ("Cocuk", "Çocuk"),
+        ("Muzik", "Müzik"),
+        ("Genc", "Genç"),
+        ("Yildiz", "Yıldız"),
+        ("Ciftci", "Çiftçi"),
+        ("Satranc", "Satranç"),
+        ("Bric", "Briç"),
+        ("Postasi", "Postası"),
+        ("Firat", "Fırat"),
+        ("Ask", "Aşk"),
+        ("Ilke", "İlke"),
+        ("Kayi", "Kayı"),
+        ("Lalegul", "Lalegül"),
+        ("Ulke", "Ülke"),
+    ];
+    raw.split(' ')
+        .map(|w| {
+            if let Some((_, tr)) = WORDS.iter().find(|(en, _)| *en == w) {
+                return (*tr).to_string();
+            }
+            // "Turk", "CNN Turk", "Haberturk", "PowerTurk"; "Turkey" / "Turkic" değil.
+            if let Some(stem) = w.strip_suffix("Turk") {
+                return format!("{stem}Türk");
+            }
+            if let Some(stem) = w.strip_suffix("turk") {
+                return format!("{stem}türk");
+            }
+            w.to_string()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn group_label(raw: &str) -> &'static str {
     let first = raw.split(';').next().unwrap_or("").trim().to_lowercase();
     match first.as_str() {
@@ -206,8 +254,16 @@ pub fn parse(text: &str) -> Vec<LiveChannel> {
                 name.truncate(open);
             }
         }
-        let name = name.replace(" (Turkiye)", "").trim().to_string();
-        let group = group_label(&e.group);
+        let name = turkish_name(
+            name.replace(" (Turkiye)", "")
+                .trim()
+                .trim_end_matches(" SD"),
+        );
+        let group = if NEWS_CHANNELS.contains(&name.as_str()) {
+            "Haber"
+        } else {
+            group_label(&e.group)
+        };
         if out
             .iter()
             .any(|c| c.url == e.url || (c.name == name && c.group == group))
@@ -244,6 +300,11 @@ mod tests {
 
     #[test]
     fn parses_and_filters() {
+        assert_eq!(turkish_name("Sozcu TV"), "Sözcü TV");
+        assert_eq!(turkish_name("CNN Turk"), "CNN Türk");
+        assert_eq!(turkish_name("Haberturk TV"), "Habertürk TV");
+        assert_eq!(turkish_name("Spacetoon Turkey"), "Spacetoon Turkey");
+        assert_eq!(turkish_name("TRT Cocuk"), "TRT Çocuk");
         let text = "#EXTM3U\n\
 #EXTINF:-1 tvg-id=\"TRT1.tr@HD\" tvg-logo=\"https://x/trt1.png\" group-title=\"Undefined\",TRT 1 (1440p)\n\
 https://tv-trt1.medya.trt.com.tr/master.m3u8\n\
