@@ -51,16 +51,31 @@ static SEL_META_DESC: Lazy<Selector> =
 static SEL_EP_LINK: Lazy<Selector> =
     Lazy::new(|| Selector::parse(r#"a[href*="/sezon-"][href*="/bolum-"]"#).unwrap());
 
-/// Drops the "Yakında Gelecekler" (coming soon) sections: those films only
-/// have a trailer here and never play.
-fn strip_upcoming(html: &str) -> String {
+static FILM_SLUG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"/film/([A-Za-z0-9_-]+)").unwrap());
+
+/// The film's slug from a link (`…/film/clayface/` → `clayface`).
+fn film_slug(href: &str) -> Option<String> {
+    FILM_SLUG_RE.captures(href).map(|c| c[1].to_ascii_lowercase())
+}
+
+/// Drops the "Yakında Gelecekler" (coming soon) sections and returns the
+/// slugs of the films listed there. Those films only have a trailer (or a
+/// placeholder) and never play, but the site also lists them under other
+/// headings such as "Son Eklenen Filmler", so callers skip those slugs
+/// everywhere on the page.
+fn strip_upcoming(html: &str) -> (String, HashSet<String>) {
     let mut out = html.to_string();
+    let mut upcoming = HashSet::new();
     while let Some(mark) = out.find("Yakında Gelecekler").or_else(|| out.find("trailerModal.openTrailer")) {
         let Some(start) = out[..mark].rfind("<section") else { break };
         let Some(end_rel) = out[mark..].find("</section>") else { break };
-        out.replace_range(start..mark + end_rel + "</section>".len(), "");
+        let end = mark + end_rel + "</section>".len();
+        for c in FILM_SLUG_RE.captures_iter(&out[start..end]) {
+            upcoming.insert(c[1].to_ascii_lowercase());
+        }
+        out.replace_range(start..end, "");
     }
-    out
+    (out, upcoming)
 }
 
 async fn get_with_fallback(
@@ -463,13 +478,13 @@ impl MediaProvider for HdfilmVipProvider {
 
         let mut parse_listing =
             |html: &str, base_used: &str, selector: &Selector, is_series: bool, target: &mut Vec<MediaItem>| {
-                let html = strip_upcoming(html);
+                let (html, upcoming) = strip_upcoming(html);
                 let doc = Html::parse_document(&html);
                 let base_slash = format!("{base_used}/");
 
                 for a in doc.select(selector) {
                     let mut href = net::absolute_url(a.value().attr("href").unwrap_or(""), &base_slash);
-                    if href.is_empty() {
+                    if href.is_empty() || film_slug(&href).is_some_and(|s| upcoming.contains(&s)) {
                         continue;
                     }
                     if is_series {
@@ -715,5 +730,24 @@ impl MediaProvider for HdfilmVipProvider {
             },
             sources: variants,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upcoming_films_are_skipped_everywhere() {
+        let html = r#"<section><h2>Yakında Gelecekler</h2>
+            <a href="/film/digger">Digger</a><button onclick="trailerModal.openTrailer(1)">Fragman</button></section>
+            <section><h2>Son Eklenen Filmler</h2>
+            <a href="https://hdfilmcehennemi.vip/film/digger/">Digger</a>
+            <a href="https://hdfilmcehennemi.vip/film/hizli-ve-ofkeli-7/">Hızlı ve Öfkeli 7</a></section>"#;
+        let (rest, upcoming) = strip_upcoming(html);
+        assert!(!rest.contains("Yakında Gelecekler"));
+        assert!(upcoming.contains("digger"));
+        assert_eq!(film_slug("https://hdfilmcehennemi.vip/film/hizli-ve-ofkeli-7/").as_deref(), Some("hizli-ve-ofkeli-7"));
+        assert!(!upcoming.contains("hizli-ve-ofkeli-7"));
     }
 }

@@ -25,7 +25,7 @@ export const ROBOT_SUGGESTIONS: RobotSuggestion[] = [
 
 const MAX_RESULTS = 8;
 
-const fold = (raw: string) =>
+export const fold = (raw: string) =>
   raw
     .toLocaleLowerCase('tr-TR')
     .replace(/ı/g, 'i')

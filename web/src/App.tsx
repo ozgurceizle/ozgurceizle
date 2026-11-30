@@ -36,7 +36,7 @@ import {
 
 import type {MediaItem} from './api';
 import {useOzgurceizle} from './useOzgurceizle';
-import {ratingOf, yearOf} from './robot';
+import {fold, ratingOf, yearOf} from './robot';
 import {MediaGrid} from './MediaGrid';
 import {Discover} from './Discover';
 import {ProfileSwitcher} from './ProfileSwitcher';
@@ -235,6 +235,18 @@ export function App() {
     clearSearch();
   };
 
+  // Sites search descriptions too, so a result may not carry the query in its
+  // title at all. Say so instead of presenting it as a match.
+  const noTitleMatch = useMemo(() => {
+    if (!isSearchView || results.length === 0) return false;
+    const words = fold(activeQuery).split(/[^a-z0-9]+/).filter(w => w.length >= 3);
+    if (words.length === 0) return false;
+    return !results.some(r => {
+      const titles = [r.title, r.originalTitle ?? '', ...r.alternateMatches.map(a => a.title)].map(fold);
+      return titles.some(t => words.some(w => t.includes(w)));
+    });
+  }, [isSearchView, results, activeQuery]);
+
   const showDiscover = section === 'discover' && !isSearchView;
   const showList = activeList !== null && !isSearchView;
   const showLive = section === 'live' && !isSearchView;
@@ -429,6 +441,14 @@ export function App() {
           <LayoutContent padding={6}>
             <VStack gap={6}>
               {error && <Banner status="error" title="İçerikler yüklenemedi" description={error} collapsible={false} />}
+              {noTitleMatch && (
+                <Banner
+                  status="info"
+                  title={`“${activeQuery}” için tam eşleşme bulunamadı`}
+                  description="Aşağıdakiler sitelerin açıklamalarına göre benzer bulduğu sonuçlar; aradığın içerik olmayabilir."
+                  collapsible={false}
+                />
+              )}
               {showLive ? (
                 <LiveTv onPlay={zs.playLive} />
               ) : showList && activeListItems.length === 0 ? (

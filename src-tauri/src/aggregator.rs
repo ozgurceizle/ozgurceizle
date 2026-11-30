@@ -128,6 +128,16 @@ impl Aggregator {
             .collect();
         let mut merged = merge_lists(lists);
         rank_by_query(&mut merged, query);
+        drop_unrelated(&mut merged, &query_norm);
+        // Even with no match at all, an unrelated title that is also on that
+        // site's front page is its "latest" filler, not an answer.
+        if let Some((_, popular)) = self.popular_cache.lock().await.as_ref() {
+            let front: HashSet<&str> = popular
+                .iter()
+                .flat_map(|p| std::iter::once(p.url.as_str()).chain(p.alternate_matches.iter().map(|a| a.url.as_str())))
+                .collect();
+            merged.retain(|i| relevance(i, &query_norm) <= 2 || !front.contains(i.url.as_str()));
+        }
         merged
     }
 
@@ -575,6 +585,17 @@ fn is_filler(list: &[MediaItem], query_norm: &str) -> bool {
     !query_norm.is_empty() && list.len() >= FILLER_MIN && list.iter().all(|i| relevance(i, query_norm) >= 3)
 }
 
+/// Short filler lists slip past `is_filler` (one unrelated "latest" title).
+/// Once any site found a title that matches the query, unrelated titles are
+/// only noise, so they go. With no match at all everything stays: a site may
+/// only know the Turkish title ("Baba" for "The Godfather").
+fn drop_unrelated(items: &mut Vec<MediaItem>, query_norm: &str) {
+    if query_norm.is_empty() || !items.iter().any(|i| relevance(i, query_norm) <= 2) {
+        return;
+    }
+    items.retain(|i| relevance(i, query_norm) <= 2);
+}
+
 /// Stable-sorts search results so matches come before the filler some sites
 /// return for unknown queries.
 fn rank_by_query(items: &mut [MediaItem], query: &str) {
@@ -804,4 +825,30 @@ async fn probe_stream(stream_url: &str, referer: &str) -> Option<StreamKind> {
         Some(sniff_kind(&head, &ct))
     };
     tokio::time::timeout(REACH_TIMEOUT, fut).await.ok().flatten()
+}
+
+#[cfg(test)]
+mod filler_tests {
+    use super::*;
+
+    fn item(title: &str) -> MediaItem {
+        MediaItem { title: title.into(), url: format!("https://x/{title}"), ..Default::default() }
+    }
+
+    #[test]
+    fn unrelated_titles_go_when_something_matches() {
+        let q = net::normalize_title("Kuruluş Osman");
+        let mut list = vec![item("Kuruluş Osman"), item("Ali G: Who Iz I?")];
+        drop_unrelated(&mut list, &q);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].title, "Kuruluş Osman");
+    }
+
+    #[test]
+    fn nothing_matches_keeps_everything() {
+        let q = net::normalize_title("The Godfather");
+        let mut list = vec![item("Baba")];
+        drop_unrelated(&mut list, &q);
+        assert_eq!(list.len(), 1);
+    }
 }
