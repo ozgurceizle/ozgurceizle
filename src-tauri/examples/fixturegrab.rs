@@ -298,8 +298,8 @@ fn plan_for(id: &str) -> Option<Plan> {
             false,
         ),
         "jetfilm" => p(
-            vec![("home", "https://jetfilmizle.app/", None)],
-            "https://jetfilmizle.app",
+            vec![("home", "https://jetfilmizle.eu/", None)],
+            "https://jetfilmizle.eu",
             false,
             false,
         ),

@@ -12,7 +12,7 @@ use crate::providers::trait_def::MediaProvider;
 
 pub struct JetfilmProvider;
 
-const BASE_URL: &str = "https://jetfilmizle.app";
+const BASE_URL: &str = "https://jetfilmizle.eu";
 
 static SEL_FILM_LINK: Lazy<Selector> =
     Lazy::new(|| Selector::parse(r#"a[href*="/film/"]"#).unwrap());
@@ -31,6 +31,10 @@ static SEL_IFRAME: Lazy<Selector> =
 
 static IFRAME_SRC_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r#"(?i)<iframe[^>]+src=['"]([^'"]+)['"]"#).unwrap());
+
+fn jetplayer_api_url() -> String {
+    format!("{BASE_URL}/jetplayer")
+}
 
 impl JetfilmProvider {
     fn parse_cards(&self, html: &str) -> Vec<MediaItem> {
@@ -150,7 +154,7 @@ impl JetfilmProvider {
     ) -> Vec<StreamVariant> {
         let mut found = Vec::new();
         let mut seen_embeds = HashSet::new();
-        let api_url = format!("{BASE_URL}/jetplayer");
+        let api_url = jetplayer_api_url();
 
         for idx in 0..3 {
             let idx_str = idx.to_string();
@@ -443,5 +447,10 @@ mod fixture_tests {
             .and_then(|e| e.value().attr("value"))
             .unwrap_or("");
         assert!(!film_id.trim().is_empty(), "no film_id input");
+    }
+
+    #[test]
+    fn jetplayer_uses_current_domain() {
+        assert_eq!(jetplayer_api_url(), "https://jetfilmizle.eu/jetplayer");
     }
 }
