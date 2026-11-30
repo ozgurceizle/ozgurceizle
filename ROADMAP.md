@@ -82,8 +82,12 @@ Yukarıdaki eşleşme ve eksik bilgi hatalarının çoğunu çözer.
 
 - [x] İzleme geçmişi, listeler, rastgele mod, panik tuşu, canlı TV (topluluk katkıları, PR #1–#3).
 - [ ] 🟢 Listeleri ve izleme geçmişini cihazlar arasında dışa/içe aktarma (JSON dosyası).
-- [ ] 🟡 Dizide "sonraki bölüm" otomatik geçişi (native Android oynatıcıda da).
-- [ ] 🟡 Android oynatıcıda kaynak değiştirme menüsü (şu an yalnızca hata olunca sıradakine geçiyor).
+- [x] Dizide "sonraki bölüm" otomatik geçişi (native Android oynatıcıda da). Android: kontrollerle
+  birlikte "Sonraki bölüm" düğmesi, bölüm bitince 8 sn geri sayım (OK hemen geçer, başka tuş durdurur),
+  kumandada ⏭ tuşu.
+- [x] Android oynatıcıda kaynak değiştirme menüsü. Sağ üstte "Kaynak" düğmesi (kumandada Menü tuşu);
+  seçilen kaynak aynı saniyeden devam eder. Android kodu değişen PR'lar CI'da derlenip test APK'sı
+  ekleniyor (`.github/workflows/android.yml`).
 - [ ] 🟢 Ayarlar ekranı: varsayılan dil (dublaj/altyazı), altyazı boyutu, kapatılacak kaynaklar.
 - [ ] 🟡 Chromecast / DLNA ile televizyona gönderme.
 - [ ] 🟢 İngilizce arayüz çevirisi.

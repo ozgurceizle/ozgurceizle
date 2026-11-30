@@ -177,6 +177,12 @@ class MainActivity : TauriActivity() {
       webView.post { webView.evaluateJavascript(js, null) }
     }
 
+    /** Called by PlayerActivity for "next episode"; the page resolves it and reopens the player (nativePlayer.ts). */
+    fun requestNext() {
+      val webView = webViewRef?.get() ?: return
+      webView.post { webView.evaluateJavascript("window.__ozNativeNext&&window.__ozNativeNext()", null) }
+    }
+
     private fun flushProgress() {
       val js = pendingProgress ?: return
       val webView = webViewRef?.get() ?: return

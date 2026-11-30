@@ -1,0 +1,69 @@
+name: Android
+
+# Pull requests that touch the Android app (native player, bridges) are built
+# for real, so Kotlin mistakes show up before review. The APK (64-bit ARM,
+# which almost every phone and TV box uses) is attached to the run for
+# testing; it is debug-signed, so it cannot update an installed release.
+
+on:
+  pull_request:
+    paths:
+      - 'src-tauri/gen/android/**'
+      - 'web/src/nativePlayer.ts'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: android-check
+
+      - run: npm ci
+
+      - name: Debug signing key
+        run: |
+          mkdir -p ~/.android
+          keytool -genkeypair -v -keystore ~/.android/debug.keystore -storepass android \
+            -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Build APK
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          npx tauri android build --apk --target aarch64 --ci
+          mkdir -p apk-out
+          cp "$(find src-tauri/gen/android/app/build/outputs/apk -name '*release*.apk' | head -n1)" \
+            apk-out/Ozgurceizle-Android-test-arm64.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-test-apk
+          path: apk-out/*.apk
+          retention-days: 14

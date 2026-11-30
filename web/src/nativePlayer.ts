@@ -1,6 +1,6 @@
-import {api, looksLikeHls, playableSources, subtitlesFor} from './api';
+import {api, episodeTitle, looksLikeHls, playableSources, subtitlesFor} from './api';
 import type {EpisodeItem, MediaItem, StreamResult} from './api';
-import {recordProgress} from './history';
+import {recordProgress, resumePosition} from './history';
 import {maxVideoHeight} from './quality';
 import {addWatchTime} from './stats';
 
@@ -22,6 +22,13 @@ export function hasNativePlayer(): boolean {
  * Opens the native player with every source of the title, starting at the
  * chosen one; the native side falls back to the next source on its own.
  */
+/** The episode after `episode` in season/episode order, if any. */
+function episodeAfter(item: MediaItem, episode: EpisodeItem): EpisodeItem | null {
+  const sorted = [...item.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode);
+  const at = sorted.findIndex(e => e.url === episode.url);
+  return at >= 0 ? (sorted[at + 1] ?? null) : null;
+}
+
 /** Süresi dolan link yenilemesi; aynı içerikte en fazla bu kadar. */
 const MAX_REFRESHES = 3;
 
@@ -57,6 +64,27 @@ export function playNatively(
           })();
         }
       : undefined;
+  // Next episode: the native player shows a button (and starts it on its own
+  // when an episode ends); this resolves its stream and reopens the player.
+  const next = history?.item && history.episode ? episodeAfter(history.item, history.episode) : null;
+  const show = history?.item ?? null;
+  (window as unknown as {__ozNativeNext?: () => void}).__ozNativeNext =
+    next && show
+      ? () => {
+          void (async () => {
+            try {
+              const nextStream = await api.episodeStream(show, next);
+              if (!nextStream || playableSources(nextStream).length === 0) return;
+              playNatively(`${show.title} • ${episodeTitle(next)}`, nextStream, 0, resumePosition(show, next), {
+                item: show,
+                episode: next,
+              });
+            } catch {
+              /* açılamadı: kullanıcı dizi penceresinden seçebilir */
+            }
+          })();
+        }
+      : undefined;
   // The native player reports its position back (MainActivity.reportProgress);
   // it lands in the same watch history as the web player.
   const target = history?.item ? {item: history.item, episode: history.episode} : null;
@@ -83,5 +111,13 @@ export function playNatively(
     })),
   }));
   if (sources.length === 0) return false;
-  return native.play(JSON.stringify({title, startIndex, startAt, sources, maxHeight: maxVideoHeight(), canRefresh}));
+  return native.play(JSON.stringify({
+      title,
+      startIndex,
+      startAt,
+      sources,
+      maxHeight: maxVideoHeight(),
+      canRefresh,
+      next: next ? episodeTitle(next) : null,
+    }));
 }
