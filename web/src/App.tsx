@@ -38,7 +38,7 @@ import {
 
 import type {MediaItem} from './api';
 import {useOzgurceizle} from './useOzgurceizle';
-import {ratingOf, yearOf} from './robot';
+import {fold, ratingOf, yearOf} from './robot';
 import {MediaGrid} from './MediaGrid';
 import {Discover} from './Discover';
 import {ProfileSwitcher} from './ProfileSwitcher';
@@ -219,6 +219,17 @@ export function App() {
   /** Vitrindeki Oynat: film doğrudan kaynak seçimine, dizi kendi sayfasına. */
   const playOrOpen = (item: MediaItem) => (item.mediaType === 'series' ? openDetail(item) : void openMovie(item));
   const topPage = pages[pages.length - 1] ?? null;
+  // Sites search descriptions too, so a result may not carry the query in its
+  // title at all. Say so instead of presenting it as a match.
+  const noTitleMatch = useMemo(() => {
+    if (!isSearchView || results.length === 0) return false;
+    const words = fold(activeQuery).split(/[^a-z0-9]+/).filter(w => w.length >= 3);
+    if (words.length === 0) return false;
+    return !results.some(r => {
+      const titles = [r.title, r.originalTitle ?? '', ...r.alternateMatches.map(a => a.title)].map(fold);
+      return titles.some(t => words.some(w => t.includes(w)));
+    });
+  }, [isSearchView, results, activeQuery]);
 
   const showDiscover = section === 'discover' && !isSearchView;
   const showList = activeList !== null && !isSearchView;
@@ -355,6 +366,14 @@ export function App() {
       }>
       <VStack gap={6}>
         {error && <Banner status="error" title="İçerikler yüklenemedi" description={error} collapsible={false} />}
+        {noTitleMatch && (
+          <Banner
+            status="info"
+            title={`“${activeQuery}” için tam eşleşme bulunamadı`}
+            description="Aşağıdakiler sitelerin açıklamalarına göre benzer bulduğu sonuçlar; aradığın içerik olmayabilir."
+            collapsible={false}
+          />
+        )}
         {!showDiscover && (
           <VStack gap={4}>
             <HStack gap={3} vAlign="center" wrap="wrap">

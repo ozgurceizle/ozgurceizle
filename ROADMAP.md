@@ -25,18 +25,23 @@ Bu hatalar 29.11.2026 tarihindeki testlerde bulundu (`massprobe` ve arama testle
   detay sayfası da çoğu sağlayıcıda yalnızca kısa açıklama veriyor, oyuncu/yönetmen/tür/süre yok.
   TMDB'den doldurulabilir (bkz. 3. bölüm), ya da sağlayıcıların detay sayfalarındaki
   `itemprop="actor"`, JSON-LD (`actor`, `director`, `genre`, `duration`) alanları okunabilir.
-- [ ] 🟢 **HDFilm VIP "yakında" filmleri** listeye karışmaya devam ediyor
+- [x] 🟢 **HDFilm VIP "yakında" filmleri** listeye karışmaya devam ediyor
   (`providers/hdfilmvip.rs` → `strip_upcoming`). Testte 5 filmden 3'ü fragman çıktı.
+  *Çözüldü:* site aynı filmleri "Son Eklenen Filmler" altında da listeliyordu; "Yakında Gelecekler"
+  bölümündeki filmler artık sayfanın her yerinde eleniyor.
 - [x] 🟡 **Proxy, bazı segmentlere gelen Range isteğinde 502 dönüyor** (`proxy.rs` →
   `handle_stream_proxy`). Range isteği önbellekteki segmentten karşılanabilir ya da upstream
   `206` vermediğinde tam yanıt kesilerek döndürülebilir.
   *Çözüldü:* ikisi de yapıldı; Range'de hata veren ya da bağlantıyı kesen sunucuda tam dosya istenip kesiliyor.
 - [x] 🟢 **Güncelleme penceresinde sürüm notu boş.** `release.yml` sürümü sabit bir metinle
   oluşturuyor; `latest.json` içindeki `notes` boş geliyor. Notlar commit geçmişinden ya da
-  `CHANGELOG.md`'den üretilebilir.
-- [ ] 🟢 **Arama "dolgu" sonuçları.** Bir site eşleşme bulamayınca "son eklenenler"
+  `CHANGELOG.md`'den üretilebilir. *Çözüldü (#6):* `.github/scripts/release-notes.mjs`.
+- [x] 🟢 **Arama "dolgu" sonuçları.** Bir site eşleşme bulamayınca "son eklenenler"
   listesini döndürüyor; 6'dan uzun listeler eleniyor ama kısa dolgu listeleri hâlâ görünüyor
   (ör. "Kuruluş Osman" aramasında ilgisiz tek sonuç).
+  *Çözüldü:* bir eşleşme varsa ilgisiz başlıklar düşüyor; sitenin ana sayfasındaki "son eklenenler"den
+  gelen ilgisiz başlıklar da düşüyor. "Kuruluş Osman" örneği aslında dolgu değil: filmizle açıklamalarda da
+  arıyor. Hiçbir başlık eşleşmiyorsa arama sonuçlarının üstünde "tam eşleşme bulunamadı" uyarısı çıkıyor.
 
 ## 2. Eklenecek kaynaklar (sağlayıcılar)
 
@@ -67,6 +72,8 @@ altında. Yeni sağlayıcı yazma adımları [CONTRIBUTING.md](CONTRIBUTING.md#y
   (Vidrame) kapalı ya da servis sağlayıcılarca engelli. Yeni sunucu adresleri bulunursa geri açılabilir.
 - [ ] 🟢 **Embed çözücüleri:** Filemoon, StreamWish, Voe, Dood. Bunlar `net.rs` →
   `resolve_embed` içine eklenirse birçok sitenin "alternatif" kaynakları da oynar.
+  *Not (30.11.2026):* şu an kayıtlı sitelerin film sayfalarında bu sunucuların hiçbiri geçmiyor; çözücü,
+  bunları kullanan bir site (ör. Sezonluk Dizi → Filemoon) eklenirken birlikte yazılmalı.
 
 ### Yasal ve ücretsiz kaynaklar
 
@@ -235,7 +242,9 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
 ## 6. Uygulama özellikleri
 
 - [x] İzleme geçmişi, listeler, rastgele mod, panik tuşu, canlı TV (topluluk katkıları, PR #1–#3).
-- [ ] 🟢 Listeleri ve izleme geçmişini cihazlar arasında dışa/içe aktarma (JSON dosyası).
+- [x] Dizi takibi, arama filtreleri, uyku zamanlayıcısı, istatistikler, telefonda kalite sınırı (PR #4–#5).
+- [x] 🟢 Listeleri ve izleme geçmişini cihazlar arasında aktarma: aynı Wi-Fi'da kodla (PR #5).
+  Dosyaya dışa/içe aktarma henüz yok.
 - [ ] 🟡 Dizide "sonraki bölüm" otomatik geçişi (native Android oynatıcıda da; TV için bkz. 4. bölüm).
 - [ ] 🟡 Android oynatıcıda kaynak değiştirme menüsü (şu an yalnızca hata olunca sıradakine geçiyor).
 - [ ] 🟢 Ayarlar ekranı: varsayılan dil (dublaj/altyazı), altyazı boyutu, kapatılacak kaynaklar.
@@ -314,7 +323,7 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
 ## 7. Test ve altyapı
 
 - [x] 🟢 `massprobe` testini haftada bir GitHub Actions'ta çalıştırıp sonucu Issue olarak açmak;
-  bir site bozulunca hemen fark edilir.
+  bir site bozulunca hemen fark edilir. *Çözüldü (#6):* `.github/workflows/probe.yml`.
 - [ ] 🟢 Sağlayıcı ayrıştırıcıları için kayıtlı HTML örnekleriyle birim testleri
   (`parse_cards`, `parse_details` gibi saf fonksiyonlar).
 - [ ] 🟢 `cargo clippy -D warnings` ve `cargo fmt --check` adımlarını CI'a eklemek.
