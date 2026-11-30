@@ -43,6 +43,19 @@ Bu hatalar 29.11.2026 tarihindeki testlerde bulundu (`massprobe` ve arama testle
   gelen ilgisiz başlıklar da düşüyor. "Kuruluş Osman" örneği aslında dolgu değil: filmizle açıklamalarda da
   arıyor. Hiçbir başlık eşleşmiyorsa arama sonuçlarının üstünde "tam eşleşme bulunamadı" uyarısı çıkıyor.
 
+- [ ] 🟡 **Dizilerde bazı sezonların bölümleri "Kaynakta yok" görünüyor.** Örnek: *Lost* —
+  7 sitede bulunmasına rağmen (DiziBOX +6) içerik sayfasında 5. sezonun 17 bölümünün hepsi
+  "Kaynakta yok". TMDB bölüm listesi geliyor ama sağlayıcının bölüm listesiyle eşleşmiyor.
+  Olası nedenler:
+  - Sağlayıcının dizi sayfası yalnızca ilk sezon(lar)ı gösteriyor, diğer sezonlar ayrı sayfada ya da
+    sonradan yükleniyor (`season_urls`) ve hepsi çekilmiyor (sayfa/zaman sınırı).
+  - Birleştirilmiş kartta bölüm listesi yalnızca ana sağlayıcıdan alınıyor; diğer 6 sitenin
+    bölümleri birleştirilmiyor.
+  - Sezon/bölüm numarası URL'den yanlış ayrıştırılıyor (ör. `5-sezon` yerine farklı kalıp).
+  Nereden başlamalı: `DetailPage.tsx` → `Episodes` (TMDB ↔ sağlayıcı eşleşmesi), sağlayıcıların
+  `parse_details` / sezon sayfası toplama kodu; `cargo run --example smoke` ile Lost'u deneyin.
+  Beklenen: bir sezon ana kaynakta yoksa diğer kaynaklardan (`alternate_matches`) bölüm aranması.
+
 ## 2. Eklenecek kaynaklar (sağlayıcılar)
 
 Hepsi test edildi; erişilebilir ama her birinin bir engeli var. Ayrıntılı notlar her maddenin
