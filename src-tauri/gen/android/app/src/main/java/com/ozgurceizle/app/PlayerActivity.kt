@@ -133,8 +133,9 @@ class PlayerActivity : Activity() {
     setContentView(
       FrameLayout(this).apply {
         addView(playerView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        // `this@PlayerActivity`: inside apply, plain `overlay` is the FrameLayout's own ViewOverlay.
         addView(
-          overlay,
+          this@PlayerActivity.overlay,
           FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END)
             .apply { setMargins(dp(16), dp(16), dp(16), dp(16)) },
         )
