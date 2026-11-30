@@ -148,6 +148,14 @@ fn parse_episodes(html: &str, page_url: &str, raw_title: &str) -> Vec<EpisodeIte
     eps
 }
 
+/// The site menu links to `/Kategori/dizi-izle/` on every page (relative);
+/// only a series page's breadcrumb links to it with the full address.
+fn in_series_category(lower_html: &str) -> bool {
+    static CRUMB: Lazy<Regex> = Lazy::new(|| Regex::new(r#"href="https?://[^"/]+/kategori/dizi-izle/""#).unwrap());
+    CRUMB.is_match(lower_html)
+}
+
+
 fn parse_details(html: &str, url: &str) -> MediaItem {
     let (h1, og_title, og_image, desc) = {
         let d = doc(html);
@@ -164,7 +172,7 @@ fn parse_details(html: &str, url: &str) -> MediaItem {
     }
     let lower = html.to_lowercase();
     let is_series = SERIES_HINT.is_match(&format!("{url} {h1}"))
-        || lower.contains("/kategori/dizi-izle/")
+        || in_series_category(&lower)
         || lower.contains("/tur/yerli-diziler/");
     let episodes = if is_series {
         parse_episodes(html, url, if h1.is_empty() { &title } else { &h1 })
@@ -294,7 +302,7 @@ impl MediaProvider for FilmizleProvider {
         };
         collect(iframe_urls(&html, url), "Filmizle", &mut candidates);
 
-        let is_series = SERIES_HINT.is_match(url) || html.to_lowercase().contains("/kategori/dizi-izle/");
+        let is_series = SERIES_HINT.is_match(url) || in_series_category(&html.to_lowercase());
         if !is_series {
             let parts = part_urls(&html, url);
             let fetched = join_all(parts.iter().map(|p| net::get_html(p, Some(url)))).await;
@@ -376,7 +384,6 @@ mod fixture_tests {
     /// when its HTML contains `/kategori/dizi-izle/`, and the site menu on
     /// every page links to `/Kategori/dizi-izle/`, so films come out as series.
     #[test]
-    #[ignore = "menu link /Kategori/dizi-izle/ makes every Filmizle page a series"]
     fn movie_page_is_a_film() {
         assert_eq!(parse_details(MOVIE, MOVIE_URL).media_type, MediaType::Movie);
     }

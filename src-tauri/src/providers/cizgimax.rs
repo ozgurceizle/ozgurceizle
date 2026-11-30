@@ -108,6 +108,9 @@ enum Server {
     Iframe { src: String, label: String },
     /// Newer episodes: the site's resolver, which names a Tau video.
     Resolve { url: String, label: String },
+    /// Late 2026: the site's own stream proxy (`/api/stream/media|mrc/?t=…`),
+    /// HLS unless the URL says `mp4=1`.
+    Stream { url: String, label: String },
 }
 
 /// Playable servers of an episode page.
@@ -121,7 +124,22 @@ fn servers(html: &str) -> Vec<Server> {
             let label = s["label"].as_str().unwrap_or("Kaynak").to_string();
             if let Some(resolve) = s["resolveUrl"].as_str() {
                 let url = net::absolute_url(resolve, BASE);
-                return seen.insert(url.clone()).then_some(Server::Resolve { url, label });
+                return seen.insert(url.clone()).then_some(vec![Server::Resolve { url, label }]);
+            }
+            if let Some(stream) = s["streamUrl"].as_str() {
+                let url = net::absolute_url(stream, BASE);
+                let mut out = Vec::new();
+                if seen.insert(url.clone()) {
+                    out.push(Server::Stream { url, label: label.clone() });
+                }
+                // Its `/oynat/` fallback is a player page, tried like the old iframes.
+                if let Some(fb) = s["fallbackSrc"].as_str() {
+                    let src = net::absolute_url(fb, BASE);
+                    if seen.insert(src.clone()) {
+                        out.push(Server::Iframe { src, label });
+                    }
+                }
+                return Some(out);
             }
             if s["type"].as_str() != Some("iframe") {
                 return None;
@@ -130,8 +148,9 @@ fn servers(html: &str) -> Vec<Server> {
             if src.is_empty() || src.to_lowercase().contains("drive.google") || !seen.insert(src.clone()) {
                 return None;
             }
-            Some(Server::Iframe { src, label })
+            Some(vec![Server::Iframe { src, label }])
         })
+        .flatten()
         .collect()
 }
 
@@ -258,6 +277,29 @@ impl MediaProvider for CizgimaxProvider {
         let tasks = servers(&html).into_iter().take(4).map(|server| async move {
             match server {
                 Server::Resolve { url, label } => resolve_tau(&url, page_ref, &label).await,
+                Server::Stream { url, label } => {
+                    // Only offered when the site's proxy answers; it is often down (502).
+                    let ok = tokio::time::timeout(
+                        Duration::from_secs(10),
+                        net::client().get(&url).header("Referer", page_ref).header("Range", "bytes=0-0").send(),
+                    )
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .is_some_and(|r| r.status().is_success());
+                    if !ok {
+                        return Vec::new();
+                    }
+                    let is_hls = !url.contains("mp4=1");
+                    vec![StreamVariant {
+                        label,
+                        stream_url: url,
+                        referer: page_ref.to_string(),
+                        quality: if is_hls { "HLS".into() } else { "MP4".into() },
+                        is_hls,
+                        subtitles: Vec::new(),
+                    }]
+                }
                 Server::Iframe { src, label } => {
                     // `/oynat/?t=…` redirects to the real player; resolve from its final URL.
                     let Some(resp) = net::client().get(&src).header("Referer", page_ref).send().await.ok() else {
@@ -336,7 +378,6 @@ mod fixture_tests {
     /// which `servers` skips (it knows `resolveUrl` and `type: "iframe"`), so
     /// episodes get no sources.
     #[test]
-    #[ignore = "Çizgimax servers are now type \"media\"; parser finds none"]
     fn episode_servers() {
         assert!(
             !servers(EPISODE).is_empty(),
