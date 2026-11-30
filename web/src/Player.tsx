@@ -286,6 +286,24 @@ export function Player({
   const [isCastOpen, setIsCastOpen] = useState(false);
   const cast = useCastStatus();
 
+  // Film / dizi: kumandanın ⏭ / ⏮ (ve Kanal +/−) tuşları sonraki / önceki bölüm.
+  useEffect(() => {
+    if (onChannelStep || !series || !episode) return undefined;
+    const sorted = [...series.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode);
+    const idx = sorted.findIndex(e => e.url === episode.url);
+    const onKey = (e: KeyboardEvent) => {
+      const step =
+        e.key === 'MediaTrackNext' || e.key === 'ChannelUp' ? 1 : e.key === 'MediaTrackPrevious' || e.key === 'ChannelDown' ? -1 : 0;
+      const target = step && idx >= 0 ? sorted[idx + step] : undefined;
+      if (!target) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onEpisodeSelect(target);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onChannelStep, series, episode, onEpisodeSelect]);
+
   // Live TV: the remote's channel keys (and Page Up / Down on a keyboard) switch channels.
   useEffect(() => {
     if (!onChannelStep) return undefined;

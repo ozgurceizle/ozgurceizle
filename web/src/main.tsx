@@ -1,5 +1,6 @@
 import '@astryxdesign/core/reset.css';
 import '@astryxdesign/core/astryx.css';
+import './tv.css';
 
 import {StrictMode, Suspense, lazy} from 'react';
 import type {ReactNode} from 'react';
@@ -23,6 +24,7 @@ installTvNavigation();
 // TVs get the remote-driven layout, phones and desktops the regular one;
 // `?tv` previews the TV layout on desktop.
 const useTvLayout = isTv || new URLSearchParams(window.location.search).has('tv');
+if (useTvLayout) document.documentElement.dataset.tv = '';
 
 /** Ayarlardaki temayı (açık / koyu / sistem) uygular. */
 function ThemedRoot({children}: {children: ReactNode}) {
