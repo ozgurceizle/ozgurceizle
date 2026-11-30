@@ -39,7 +39,7 @@ import type {EpisodeItem, MediaItem} from './api';
 import {tmdbImage, useArtwork} from './artwork';
 import type {TmdbRef} from './artwork';
 import {continueEpisode, episodeKey, markWatched, progressRatio, remainingLabel, useHistoryEntry} from './history';
-import {WatchedMenu} from './WatchedMenu';
+import {TasteButtons, WatchedMenu} from './WatchedMenu';
 import {AddToListButton} from './ListMenu';
 import {FAVORITES_ID, toggleInList, useListIdsFor} from './lists';
 import {markSeen} from './follow';
@@ -300,6 +300,7 @@ function DetailBody({
             )}
             {item && <AddToListButton item={item} />}
             {item && <WatchedMenu item={item} />}
+            {item && <TasteButtons item={item} />}
             {item && (
               <Button
                 label={inFavorites ? 'Favorilerden çıkar' : 'Favorilere ekle'}

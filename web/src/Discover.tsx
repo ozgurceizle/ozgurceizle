@@ -14,6 +14,7 @@ import {continueEpisode, remainingLabel, useContinueWatching} from './history';
 import {listItems, useLists} from './lists';
 import {useGenreGroups} from './meta';
 import {useNewEpisodeSeries} from './follow';
+import {useForYou} from './tastes';
 
 const RAIL_SIZE = 16;
 const CARD_WIDTH = 300;
@@ -166,18 +167,30 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
     [lists, items],
   );
   const genreRails = useGenreRails(items);
+  const forYou = useForYou(items, RAIL_SIZE);
+  const forYouRail = useMemo<Rail | null>(
+    () =>
+      forYou.length >= 4
+        ? {id: 'for-you', title: 'Sana özel', subtitle: 'İzlediklerine ve beğendiklerine göre', items: forYou}
+        : null,
+    [forYou],
+  );
   const rails = useMemo(
     () => [
       ...(newEpisodesRail ? [newEpisodesRail] : []),
       ...(continueRail ? [continueRail] : []),
+      ...(forYouRail ? [forYouRail] : []),
       ...listRails,
       ...catalogRails,
       ...genreRails,
     ],
-    [newEpisodesRail, continueRail, listRails, catalogRails, genreRails],
+    [newEpisodesRail, continueRail, forYouRail, listRails, catalogRails, genreRails],
   );
   // Robot, kişisel şeritlerden sonraki üçüncü katalog şeridinin altında.
-  const robotAfter = Math.min((newEpisodesRail ? 1 : 0) + (continueRail ? 1 : 0) + listRails.length + 2, rails.length - 1);
+  const robotAfter = Math.min(
+    (newEpisodesRail ? 1 : 0) + (continueRail ? 1 : 0) + (forYouRail ? 1 : 0) + listRails.length + 2,
+    rails.length - 1,
+  );
   // Vitrin: günün seçkisinden afişi ve açıklaması olan ilk içerik (gün boyu sabit).
   const featured = useMemo(() => {
     const pool = catalogRails.find(r => r.id === 'pick')?.items ?? items;
