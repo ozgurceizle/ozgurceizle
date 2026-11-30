@@ -79,6 +79,8 @@ interface DiscoverProps {
   isLoading: boolean;
   busyUrl: string | null;
   onOpen: (item: MediaItem) => void;
+  /** Vitrindeki Oynat düğmesi; verilmezse onOpen. */
+  onPlay?: (item: MediaItem) => void;
   onRetry: () => void;
   onShowAll: (target: 'movie' | 'series') => void;
 }
@@ -124,7 +126,7 @@ export function buildRails(items: MediaItem[]): Rail[] {
   }
 }
 
-export function Discover({robot, items, isLoading, busyUrl, onOpen, onRetry, onShowAll}: DiscoverProps) {
+export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRetry, onShowAll}: DiscoverProps) {
   const continueRail = useContinueRail(items);
   const newEpisodesRail = useNewEpisodesRail(items);
   const catalogRails = useMemo(() => buildRails(items), [items]);
@@ -166,7 +168,7 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onRetry, onS
 
   return (
     <VStack gap={8}>
-      {featured && <FeaturedHero item={featured} isBusy={busyUrl === featured.url} onOpen={onOpen} />}
+      {featured && <FeaturedHero item={featured} isBusy={busyUrl === featured.url} onOpen={onPlay ?? onOpen} onInfo={onOpen} />}
       {rails.map((rail, index) => (
         <Fragment key={rail.id}>
         <VStack gap={3}>

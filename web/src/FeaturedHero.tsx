@@ -6,7 +6,7 @@ import {Button} from '@astryxdesign/core/Button';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Spinner} from '@astryxdesign/core/Spinner';
 import {useToast} from '@astryxdesign/core/Toast';
-import {BookmarkSimple, Check, Heart, ListBullets, Play, Star} from '@phosphor-icons/react';
+import {BookmarkSimple, Check, Heart, Info, ListBullets, Play, Star} from '@phosphor-icons/react';
 
 import type {MediaItem} from './api';
 import {providerSummary} from './api';
@@ -26,11 +26,14 @@ export function FeaturedHero({
   item,
   isBusy,
   onOpen,
+  onInfo,
   variant = 'desktop',
 }: {
   item: MediaItem;
   isBusy: boolean;
   onOpen?: (item: MediaItem) => void;
+  /** "Daha fazla bilgi": içerik sayfasını açar. */
+  onInfo?: (item: MediaItem) => void;
   variant?: 'desktop' | 'tv';
 }) {
   const showToast = useToast();
@@ -132,6 +135,15 @@ export function FeaturedHero({
                   icon={<Icon icon={isSeries && !resumeEpisode ? ListBullets : Play} />}
                   onClick={() => onOpen?.(item)}
                 />
+                {onInfo && (
+                  <Button
+                    label="Daha fazla bilgi"
+                    variant="secondary"
+                    size="lg"
+                    icon={<Icon icon={Info} />}
+                    onClick={() => onInfo(item)}
+                  />
+                )}
                 <Button
                   label={inWatchlist ? 'Listende' : 'İzlemek istiyorum'}
                   variant="secondary"

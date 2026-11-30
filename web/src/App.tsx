@@ -53,6 +53,11 @@ import {QualitySettings} from './QualitySettings';
 import {StatsDialog} from './StatsDialog';
 import {TransferDialog} from './TransferDialog';
 import {TmdbSettings} from './TmdbSettings';
+import {DetailPage} from './DetailPage';
+import {PersonPage} from './PersonPage';
+import {matchCatalog} from './TmdbCards';
+import type {TmdbTitle} from './TmdbCards';
+import type {TmdbRef} from './artwork';
 import {qualityLabel, useMaxVideoHeight} from './quality';
 import {hasNativePlayer} from './nativePlayer';
 import {initPanicShortcut, usePanicShortcut} from './panic';
@@ -87,6 +92,12 @@ const RATING_FILTERS = [
   {value: '7', label: 'IMDb 7+'},
   {value: '8', label: 'IMDb 8+'},
 ];
+/** Üst üste açılan sayfalar: içerik, kataloğda olmayan yapım, kişi. */
+type Page =
+  | {kind: 'item'; item: MediaItem}
+  | {kind: 'title'; ref: TmdbRef; title: string}
+  | {kind: 'person'; id: number};
+
 /** Below this width the top menu shows icons only. */
 const NARROW_QUERY = '(max-width: 900px)';
 
@@ -94,11 +105,12 @@ export function App() {
   const isNarrow = useMediaQuery(NARROW_QUERY, false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isTmdbOpen, setIsTmdbOpen] = useState(false);
+  const [pages, setPages] = useState<Page[]>([]);
   const zs = useOzgurceizle();
   const {
     providers, catalog, results, isLoading, isSearching, error, activeQuery,
     loadPopular, runSearch, clearSearch, series, setSeries, busyUrl, loadingEpisodeUrl,
-    player, setPlayer, openMovie, openItem, playEpisode,
+    player, setPlayer, openMovie, playEpisode,
   } = zs;
 
   const [section, setSection] = useState<Section>('discover');
@@ -192,6 +204,21 @@ export function App() {
     setQuery('');
     clearSearch();
   };
+
+  const openDetail = useCallback((item: MediaItem) => setPages([{kind: 'item', item}]), []);
+  const pushPage = (page: Page) => setPages(stack => [...stack, page].slice(-12));
+  const openTitle = (title: TmdbTitle) => {
+    const match = matchCatalog(catalog, title);
+    pushPage(match ? {kind: 'item', item: match} : {kind: 'title', ref: {id: title.id, type: title.type}, title: title.title});
+  };
+  const searchFor = (text: string) => {
+    setPages([]);
+    setQuery(text);
+    void runSearch(text);
+  };
+  /** Vitrindeki Oynat: film doğrudan kaynak seçimine, dizi kendi sayfasına. */
+  const playOrOpen = (item: MediaItem) => (item.mediaType === 'series' ? openDetail(item) : void openMovie(item));
+  const topPage = pages[pages.length - 1] ?? null;
 
   const showDiscover = section === 'discover' && !isSearchView;
   const showList = activeList !== null && !isSearchView;
@@ -421,16 +448,17 @@ export function App() {
             isLoading={false}
             busyUrl={busyUrl}
             query=""
-            onOpen={openItem}
+            onOpen={openDetail}
             onRetry={refresh}
           />
         ) : showDiscover ? (
           <Discover
-            robot={<ContentRobot catalog={catalog} busyUrl={busyUrl} onOpen={openItem} />}
+            robot={<ContentRobot catalog={catalog} busyUrl={busyUrl} onOpen={openDetail} />}
             items={discoverItems}
             isLoading={isLoading}
             busyUrl={busyUrl}
-            onOpen={openItem}
+            onOpen={openDetail}
+            onPlay={playOrOpen}
             onRetry={refresh}
             onShowAll={target => goTo(target)}
           />
@@ -440,7 +468,7 @@ export function App() {
             isLoading={isSearchView ? isSearching : isLoading}
             busyUrl={busyUrl}
             query={activeQuery}
-            onOpen={openItem}
+            onOpen={openDetail}
             onRetry={refresh}
           />
         )}
@@ -451,6 +479,43 @@ export function App() {
       {isStatsOpen && <StatsDialog onClose={() => setIsStatsOpen(false)} />}
       {isTransferOpen && <TransferDialog onClose={() => setIsTransferOpen(false)} />}
       {isTmdbOpen && <TmdbSettings onClose={() => setIsTmdbOpen(false)} />}
+
+      {/* Oynatıcı açıkken sayfalar gizlenir, kapanınca kaldığı yerden döner. */}
+      {topPage && !player && topPage.kind !== 'person' && (
+        <DetailPage
+          key={pages.length + (topPage.kind === 'item' ? topPage.item.url : `${topPage.ref.type}:${topPage.ref.id}`)}
+          item={topPage.kind === 'item' ? topPage.item : null}
+          tmdbRef={topPage.kind === 'title' ? topPage.ref : null}
+          fallbackTitle={topPage.kind === 'title' ? topPage.title : undefined}
+          catalog={catalog}
+          busyUrl={busyUrl}
+          loadingEpisodeUrl={loadingEpisodeUrl}
+          canGoBack={pages.length > 1}
+          onBack={() => setPages(stack => stack.slice(0, -1))}
+          onClose={() => setPages([])}
+          onResolved={resolved =>
+            setPages(stack =>
+              stack.map(p => (p.kind === 'item' && p.item.url === resolved.url ? {kind: 'item', item: resolved} : p)),
+            )
+          }
+          onPlayMovie={openMovie}
+          onPlayEpisode={playEpisode}
+          onOpenPerson={id => pushPage({kind: 'person', id})}
+          onOpenTitle={openTitle}
+          onSearch={searchFor}
+        />
+      )}
+      {topPage && !player && topPage.kind === 'person' && (
+        <PersonPage
+          key={`${pages.length}:${topPage.id}`}
+          id={topPage.id}
+          catalog={catalog}
+          canGoBack={pages.length > 1}
+          onBack={() => setPages(stack => stack.slice(0, -1))}
+          onClose={() => setPages([])}
+          onOpenTitle={openTitle}
+        />
+      )}
 
       {naming && (
         <ListNameDialog

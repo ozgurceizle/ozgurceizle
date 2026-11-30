@@ -19,7 +19,7 @@ export interface Artwork {
 const API = 'https://api.themoviedb.org/3';
 const IMAGES = 'https://image.tmdb.org/t/p';
 const KEY_STORAGE = 'ozgurceizle:tmdb-key';
-const CACHE_KEY = 'ozgurceizle:tmdb-artwork:v1';
+const CACHE_KEY = 'ozgurceizle:tmdb-artwork:v2';
 const MAX_CACHE_ENTRIES = 4000;
 /** Bulunamayan içerik bu kadar süre sonra yeniden denenir. */
 const MISS_RETRY_MS = 7 * 24 * 60 * 60 * 1000;
@@ -68,7 +68,7 @@ export function useTmdbKey(): string {
   );
 }
 
-async function tmdb<T>(path: string, params: Record<string, string | undefined>): Promise<T> {
+export async function tmdb<T>(path: string, params: Record<string, string | undefined>): Promise<T> {
   const key = tmdbKey();
   const query = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v) query.set(k, v);
@@ -94,7 +94,7 @@ export async function testTmdbKey(key: string): Promise<boolean> {
 // ── Önbellek ───────────────────────────────────────────────────────────
 
 /** Bulunan görsellerin TMDB yolları, ya da bulunamadığı zaman. */
-type CacheEntry = {b: string | null; l: string | null} | {miss: number};
+type CacheEntry = {i: number; b: string | null; l: string | null} | {miss: number};
 
 function readCache(): Record<string, CacheEntry> {
   try {
@@ -203,7 +203,7 @@ async function lookup(item: MediaItem): Promise<CacheEntry> {
   const images = await tmdb<ImageList>(`/${item.mediaType === 'series' ? 'tv' : 'movie'}/${hit.id}/images`, {
     include_image_language: 'tr,en,null',
   }).catch((): ImageList => ({}));
-  return {b: bestBackdrop(images, hit.backdrop_path), l: bestLogo(images)};
+  return {i: hit.id, b: bestBackdrop(images, hit.backdrop_path), l: bestLogo(images)};
 }
 
 // Aynı anda en çok CONCURRENCY istek; aynı içerik için tek istek.
@@ -251,6 +251,25 @@ function resolve(item: MediaItem): Promise<CacheEntry | null> {
     inflight.set(key, pending);
   }
   return pending;
+}
+
+export type TmdbType = 'movie' | 'tv';
+export interface TmdbRef {
+  id: number;
+  type: TmdbType;
+}
+
+/** İçeriğin TMDB kimliği; bulunamazsa ya da anahtar yoksa null. */
+export async function resolveTmdbRef(item: MediaItem): Promise<TmdbRef | null> {
+  if (!tmdbKey()) return null;
+  const entry = await resolve(item);
+  if (!entry || 'miss' in entry) return null;
+  return {id: entry.i, type: item.mediaType === 'series' ? 'tv' : 'movie'};
+}
+
+/** TMDB görsel adresi; yol boşsa null. */
+export function tmdbImage(path: string | null | undefined, size: 'w92' | 'w185' | 'w300' | 'w500' | 'w780' | 'w1280' | 'h632' | 'original'): string | null {
+  return path ? `${IMAGES}/${size}${path}` : null;
 }
 
 function toArtwork(entry: CacheEntry | null | undefined, size: 'card' | 'hero'): Artwork | null {

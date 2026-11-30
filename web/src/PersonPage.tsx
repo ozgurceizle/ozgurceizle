@@ -1,0 +1,268 @@
+import {useMemo, useState} from 'react';
+import {Dialog} from '@astryxdesign/core/Dialog';
+import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
+import {Carousel} from '@astryxdesign/core/Carousel';
+import {Heading, Text} from '@astryxdesign/core/Text';
+import {Token} from '@astryxdesign/core/Token';
+import {Button} from '@astryxdesign/core/Button';
+import {IconButton} from '@astryxdesign/core/IconButton';
+import {Icon} from '@astryxdesign/core/Icon';
+import {TabList, Tab} from '@astryxdesign/core/TabList';
+import {List, ListItem} from '@astryxdesign/core/List';
+import {Spinner} from '@astryxdesign/core/Spinner';
+import {Center} from '@astryxdesign/core/Center';
+import {EmptyState} from '@astryxdesign/core/EmptyState';
+import {useMediaQuery} from '@astryxdesign/core/hooks';
+import {ArrowLeft, User, X} from '@phosphor-icons/react';
+
+import type {MediaItem} from './api';
+import {tmdbImage} from './artwork';
+import {ageOf, departmentName, formatDate, useTmdbPerson} from './tmdbData';
+import type {PersonCredit, TmdbPerson} from './tmdbData';
+import {TmdbTitleCard, matchCatalog} from './TmdbCards';
+import type {TmdbTitle} from './TmdbCards';
+import styles from './detail.module.css';
+
+type CreditTab = 'all' | 'movie' | 'tv' | 'crew';
+
+/** Oyuncu / yönetmen sayfası: fotoğraf, biyografi, bilinen işleri, filmografi. */
+export function PersonPage({
+  id,
+  catalog,
+  canGoBack,
+  onBack,
+  onClose,
+  onOpenTitle,
+}: {
+  id: number;
+  catalog: MediaItem[];
+  canGoBack: boolean;
+  onBack: () => void;
+  onClose: () => void;
+  onOpenTitle: (title: TmdbTitle) => void;
+}) {
+  const person = useTmdbPerson(id);
+  return (
+    <Dialog
+      isOpen
+      variant="fullscreen"
+      padding={0}
+      aria-label={person.status === 'ready' ? person.data.name : 'Kişi'}
+      onOpenChange={open => !open && onClose()}>
+      <VStack gap={0} className={styles.page}>
+        <HStack gap={2} justify="between" padding={4}>
+          {canGoBack ? (
+            <IconButton label="Geri" tooltip="Geri" variant="secondary" icon={<Icon icon={ArrowLeft} />} onClick={onBack} />
+          ) : (
+            <span />
+          )}
+          <IconButton label="Kapat" tooltip="Kapat (Esc)" variant="secondary" icon={<Icon icon={X} />} onClick={onClose} />
+        </HStack>
+        {person.status === 'loading' ? (
+          <Center padding={10}>
+            <Spinner size="lg" label="Kişi bilgileri getiriliyor" />
+          </Center>
+        ) : person.status === 'ready' ? (
+          <PersonBody person={person.data} catalog={catalog} onOpenTitle={onOpenTitle} />
+        ) : (
+          <EmptyState
+            title="Kişi bilgileri alınamadı"
+            description={person.status === 'error' ? person.error : 'TMDB anahtarı gerekli: Ayarlar → Görseller (TMDB).'}
+          />
+        )}
+      </VStack>
+    </Dialog>
+  );
+}
+
+function PersonBody({person, catalog, onOpenTitle}: {person: TmdbPerson; catalog: MediaItem[]; onOpenTitle: (t: TmdbTitle) => void}) {
+  const isNarrow = useMediaQuery('(max-width: 760px)', false);
+  const [isBioOpen, setIsBioOpen] = useState(false);
+  const [tab, setTab] = useState<CreditTab>('all');
+  const age = ageOf(person.birthday, person.deathday);
+  const photo = tmdbImage(person.profilePath, 'h632');
+
+  const credits = useMemo(
+    () => person.credits.map(c => ({...c, match: matchCatalog(catalog, toTitle(c))})),
+    [person.credits, catalog],
+  );
+  // Bilinen işleri: kişinin ana alanındaki, en çok oy almış yapımlar (talk show'lar elendi).
+  const knownFor = useMemo(() => {
+    const main = credits.filter(c => (person.knownFor === 'Oyunculuk' ? c.department === 'Acting' : c.department !== 'Acting'));
+    return [...(main.length ? main : credits)]
+      .filter(c => c.voteCount > 0)
+      .sort((a, b) => Number(!!b.match) - Number(!!a.match) || b.voteCount - a.voteCount)
+      .slice(0, 16);
+  }, [credits, person.knownFor]);
+  const filtered = useMemo(() => {
+    const list = credits.filter(c =>
+      tab === 'all' ? true : tab === 'crew' ? c.department !== 'Acting' : c.type === tab && c.department === 'Acting',
+    );
+    return list.sort((a, b) => (b.year ?? '9999').localeCompare(a.year ?? '9999') || b.popularity - a.popularity);
+  }, [credits, tab]);
+  const counts = {
+    movie: credits.filter(c => c.type === 'movie' && c.department === 'Acting').length,
+    tv: credits.filter(c => c.type === 'tv' && c.department === 'Acting').length,
+    crew: credits.filter(c => c.department !== 'Acting').length,
+    inApp: credits.filter(c => c.match).length,
+  };
+
+  const facts: Array<[string, string | null]> = [
+    ['Bilinen alanı', person.knownFor || null],
+    ['Doğum', person.birthday ? `${formatDate(person.birthday)}${age !== null && !person.deathday ? ` (${age} yaşında)` : ''}` : null],
+    ['Ölüm', person.deathday ? `${formatDate(person.deathday)}${age !== null ? ` (${age} yaşında)` : ''}` : null],
+    ['Doğum yeri', person.placeOfBirth],
+    ['Diğer adları', person.alsoKnownAs.slice(0, 4).join(', ') || null],
+  ];
+
+  return (
+    <VStack gap={10} paddingInline={isNarrow ? 4 : 8} paddingBlockEnd={10}>
+      <HStack gap={8} vAlign="start" wrap={isNarrow ? 'wrap' : 'nowrap'}>
+        <VStack width={isNarrow ? 180 : 280} gap={4}>
+          <div className={styles.profile}>
+            {photo ? (
+              <img src={photo} alt={person.name} />
+            ) : (
+              <Center height="100%">
+                <Icon icon={User} size="lg" color="tertiary" />
+              </Center>
+            )}
+          </div>
+        </VStack>
+        <StackItem size="fill">
+          <VStack gap={5}>
+            <VStack gap={2}>
+              <Heading level={1} type="display-2">
+                {person.name}
+              </Heading>
+              <HStack gap={2} wrap="wrap">
+                {person.knownFor && <Token label={person.knownFor} color="purple" />}
+                <Token label={`${credits.length} yapım`} />
+                {counts.inApp > 0 && <Token label={`${counts.inApp} tanesi uygulamada`} color="green" />}
+              </HStack>
+            </VStack>
+            <VStack gap={3}>
+              {facts
+                .filter((f): f is [string, string] => !!f[1])
+                .map(([label, value]) => (
+                  <HStack key={label} gap={3}>
+                    <VStack width={120}>
+                      <Text type="supporting" color="secondary" weight="semibold">
+                        {label}
+                      </Text>
+                    </VStack>
+                    <StackItem size="fill">
+                      <Text>{value}</Text>
+                    </StackItem>
+                  </HStack>
+                ))}
+            </VStack>
+            {person.biography ? (
+              <VStack gap={2}>
+                <Heading level={3}>Biyografi</Heading>
+                <Text color="secondary" maxLines={isBioOpen ? undefined : 6} className={styles.biography}>
+                  {person.biography}
+                </Text>
+                {person.biography.length > 500 && (
+                  <HStack>
+                    <Button
+                      label={isBioOpen ? 'Daha az göster' : 'Devamını oku'}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setIsBioOpen(o => !o)}
+                    />
+                  </HStack>
+                )}
+              </VStack>
+            ) : (
+              <Text color="secondary">Bu kişi için biyografi yok.</Text>
+            )}
+          </VStack>
+        </StackItem>
+      </HStack>
+
+      {knownFor.length > 0 && (
+        <VStack gap={3}>
+          <Heading level={2}>Bilinen işleri</Heading>
+          <Carousel gap={3} aria-label="Bilinen işleri">
+            {knownFor.map(c => (
+              <TmdbTitleCard
+                key={`${c.type}:${c.id}`}
+                title={toTitle(c)}
+                caption={[c.year, c.role].filter(Boolean).join(' • ')}
+                isAvailable={!!c.match}
+                width={280}
+                onOpen={onOpenTitle}
+              />
+            ))}
+          </Carousel>
+        </VStack>
+      )}
+
+      {person.photos.length > 1 && (
+        <VStack gap={3}>
+          <Heading level={2}>Fotoğraflar</Heading>
+          <Carousel gap={3} aria-label="Fotoğraflar">
+            {person.photos.map(p => (
+              <div key={p} className={styles.photo}>
+                <img src={tmdbImage(p, 'w185') ?? ''} alt="" loading="lazy" />
+              </div>
+            ))}
+          </Carousel>
+        </VStack>
+      )}
+
+      <VStack gap={3}>
+        <Heading level={2}>Filmografi</Heading>
+        <TabList value={tab} onChange={v => setTab(v as CreditTab)} hasDivider>
+          <Tab value="all" label={`Tümü (${credits.length})`} />
+          {counts.movie > 0 && <Tab value="movie" label={`Filmler (${counts.movie})`} />}
+          {counts.tv > 0 && <Tab value="tv" label={`Diziler (${counts.tv})`} />}
+          {counts.crew > 0 && <Tab value="crew" label={`Ekip (${counts.crew})`} />}
+        </TabList>
+        <List hasDividers density="compact">
+          {filtered.map(c => (
+            <ListItem
+              key={`${c.type}:${c.id}:${c.department}`}
+              onClick={() => onOpenTitle(toTitle(c))}
+              startContent={
+                <VStack width={48}>
+                  <Text color="secondary" hasTabularNumbers>
+                    {c.year ?? '—'}
+                  </Text>
+                </VStack>
+              }
+              label={c.title}
+              description={creditLine(c)}
+              endContent={
+                <HStack gap={2}>
+                  {c.match && <Token label="Uygulamada" size="sm" color="green" />}
+                  <Token label={c.type === 'tv' ? 'Dizi' : 'Film'} size="sm" />
+                </HStack>
+              }
+            />
+          ))}
+        </List>
+      </VStack>
+    </VStack>
+  );
+}
+
+function creditLine(c: PersonCredit): string {
+  const role = c.department === 'Acting' ? (c.role ? `${c.role} rolünde` : 'Oyuncu') : c.role || departmentName(c.department);
+  const episodes = c.type === 'tv' && c.episodeCount ? ` • ${c.episodeCount} bölüm` : '';
+  return `${role}${episodes}`;
+}
+
+function toTitle(c: PersonCredit): TmdbTitle {
+  return {
+    id: c.id,
+    type: c.type,
+    title: c.title,
+    originalTitle: c.originalTitle,
+    year: c.year,
+    backdropPath: c.backdropPath,
+    posterPath: c.posterPath,
+    rating: c.voteCount > 20 ? c.rating : undefined,
+  };
+}

@@ -21,7 +21,7 @@ Bu hatalar 29.11.2026 tarihindeki testlerde bulundu (`massprobe` ve arama testle
 - [ ] 🟡 **Vizyona girmemiş filmler.** Clayface (2026) gibi henüz çıkmamış filmler bazı sitelerde
   sahte ya da başka bir video ile yükleniyor. HDFilm VIP'teki fragman-only sayfalar da kaynak gibi
   görünüyor. TMDB çıkış tarihi gelecekteyse kart "Yakında" olarak işaretlenmeli ve oynatılmamalı.
-- [ ] 🟢 **Açıklama, oyuncular, tür eksik.** Arama ve keşfet kartlarında `description` hep boş;
+- [x] 🟢 **Açıklama, oyuncular, tür eksik.** İçerik sayfasında TMDB'den dolduruluyor (bkz. 3. bölüm). Arama ve keşfet kartlarında `description` hep boş;
   detay sayfası da çoğu sağlayıcıda yalnızca kısa açıklama veriyor, oyuncu/yönetmen/tür/süre yok.
   TMDB'den doldurulabilir (bkz. 3. bölüm), ya da sağlayıcıların detay sayfalarındaki
   `itemprop="actor"`, JSON-LD (`actor`, `director`, `genre`, `duration`) alanları okunabilir.
@@ -66,17 +66,59 @@ altında. Yeni sağlayıcı yazma adımları [CONTRIBUTING.md](CONTRIBUTING.md#y
 - [ ] 🟢 **Embed çözücüleri:** Filemoon, StreamWish, Voe, Dood. Bunlar `net.rs` →
   `resolve_embed` içine eklenirse birçok sitenin "alternatif" kaynakları da oynar.
 
-## 3. TMDB entegrasyonu (öncelikli)
+## 3. TMDB entegrasyonu ve yeni arayüz
 
-Yukarıdaki eşleşme ve eksik bilgi hatalarının çoğunu çözer.
+İlk aşama arayüz tarafında yapıldı (`web/src/artwork.ts`, `tmdbData.ts`, `DetailPage.tsx`,
+`PersonPage.tsx`). TMDB istekleri şu an tarayıcı tarafından atılıyor; anahtar derlemede
+`VITE_TMDB_API_KEY`'den (GitHub secret `TMDB_API_KEY`) ya da Ayarlar → Görseller (TMDB)
+penceresinden geliyor.
 
-- [ ] 🟡 Rust tarafında küçük bir TMDB istemcisi (`src-tauri/src/tmdb.rs`): başlık + yıl ile
-  arama, Türkçe (`language=tr-TR`) açıklama, oyuncular, tür, süre, çıkış tarihi, afiş.
-  API anahtarı kullanıcının ayarlarından alınmalı ya da anahtar gerektirmeyen bir ara katman
-  kullanılmalı; anahtar repoya konmamalı.
-- [ ] 🟡 Kart birleştirmede TMDB ID'si kullanmak (`merge_lists`).
-- [ ] 🟢 Detay ekranında oyuncu listesi, tür etiketleri, süre, IMDb/TMDB puanı.
-- [ ] 🟢 Çıkış tarihi gelecekte olan filmleri "Yakında" olarak göstermek.
+**Yapılanlar**
+
+- [x] Üst menülü yeni masaüstü düzeni (yan menü kaldırıldı; ayarlar dişli menüsünde).
+- [x] Kenardan kenara vitrin: TMDB arka plan görseli + Türkçe/İngilizce logo, yoksa ad.
+- [x] Yatay içerik kartları: arka plan görseli + logo; TMDB'de yoksa afiş.
+- [x] Tam ekran içerik sayfası: tür, süre, yaş sınırı, puan, slogan, Türkçe açıklama
+  (yoksa İngilizce), yaratıcı/yönetmen, senaryo, kanal, yapım şirketi, ülke, dil, seri adı,
+  anahtar kelimeler, sıradaki bölümün yayın tarihi.
+- [x] Dizi bölümleri: sezon seçici; her bölümde TMDB görseli, adı, yayın tarihi, süresi,
+  puanı, açıklaması; sağlayıcıdaki bölümle sezon/bölüm numarasından eşleşir, kaynakta
+  olmayan bölüm "Kaynakta yok", yayınlanmamış olan "Yakında" görünür.
+- [x] Oyuncu kadrosu, fragman/video oynatma (YouTube gömme), benzer içerikler
+  (kataloğda olanlar "Uygulamada" etiketli ve önde).
+- [x] Oyuncu/yönetmen sayfası: fotoğraf, biyografi (Türkçe, yoksa İngilizce), doğum tarihi
+  ve yaşı, doğum yeri, bilinen işleri, fotoğraflar, sekmeli filmografi; tıklanan yapım
+  kataloğdaysa açılır, değilse TMDB sayfası açılır ve "Uygulamada ara" ile aranabilir.
+- [x] Sayfalar arası geri dönme (içerik → oyuncu → başka içerik → geri).
+
+**Kalanlar**
+
+- [ ] 🟡 TMDB isteklerini Rust tarafına taşımak (`src-tauri/src/tmdb.rs`): anahtar
+  uygulama paketinde açıkta durmaz, önbellek diske yazılır, istekler sınırlanır.
+- [ ] 🟡 Kart birleştirmede TMDB ID'si kullanmak (`merge_lists`); 1. bölümdeki Dune hatası.
+- [ ] 🟡 Eşleşmeyi doğrulama: başlık + yılla yapılan TMDB aramasının yanlış içeriği
+  seçtiği durumlar için içerik sayfasında "Yanlış eşleşme mi?" düğmesi ve elle seçim.
+- [ ] 🟢 Çıkış tarihi gelecekte olan filmleri kartlarda da "Yakında" olarak göstermek
+  (içerik sayfasında Oynat düğmesi "Yakında" yazıyor ama yine de açılıyor).
+- [ ] 🟡 TV (kumanda) arayüzüne içerik sayfası, bölüm görselleri ve oyuncu sayfası
+  (`TvApp.tsx` şu an eski dizi penceresini kullanıyor).
+- [ ] 🟡 Telefonda içerik sayfası: bölüm satırları dar ekranda sıkışıyor; dikey yerleşim
+  ve kaydırılabilir sezon sekmeleri.
+- [ ] 🟢 Oynatıcıda TMDB bölüm adı ve görseli (bölüm seçme menüsünde, "Sıradaki bölüm"
+  kartında), oynatıcı açılırken arka plan görseli.
+- [ ] 🟢 "Devam et" şeridinde bölüm görseli (kaldığın bölümün TMDB görseli).
+- [ ] 🟢 Tür sayfaları: içerik sayfasındaki tür etiketine basınca o türdeki içerikler.
+- [ ] 🟢 Koleksiyon sayfası (ör. bütün "Yüzüklerin Efendisi" filmleri, sıralı).
+- [ ] 🟢 Kartlarda tür etiketleri ve Keşfet'te türe göre şeritler (Aksiyon, Komedi…).
+- [ ] 🟢 Fragmanın Tauri WebView'de açılmadığı durumlar için (YouTube 153 hatası)
+  "YouTube'da aç" seçeneği (`tauri-plugin-opener`).
+- [ ] 🟢 Oyuncu sayfasında sosyal hesaplar (Instagram, X) ve IMDb bağlantısı.
+- [ ] 🟢 İçerik sayfasında kullanıcı yorumları (TMDB reviews) ve "Nerede izlenir"
+  (TMDB watch providers, TR).
+- [ ] 🟢 Logosu karanlık olan içerikler için okunurluk (açık gölge ya da beyaz logo tercihi).
+- [ ] 🟢 Listeye sürükle-bırak: yan menü kalkınca kayboldu; sürükleme başlayınca açılan
+  bir "Listeye bırak" çekmecesi.
+- [ ] 🟢 Arama sonuçlarında TMDB'den kişi araması ("Tom Hanks" yazınca oyuncu kartı).
 
 ## 4. Uygulama özellikleri
 
