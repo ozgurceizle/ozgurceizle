@@ -25,6 +25,10 @@ const SCOPED_KEYS = new Set([
   'ozgurceizle.stats.v1',
   'ozgurceizle.liveFavorites',
   'ozgurceizle.iptv.v1',
+  // Beğendim / izlendi işaretleri, dizi başına dublaj-altyazı tercihi ve son aramalar da kişiseldir.
+  'ozgurceizle.tastes.v1',
+  'ozgurceizle.audioPref.v1',
+  'ozgurceizle.recentSearches.v1',
 ]);
 
 export type AvatarStyle = 'adventurer' | 'bottts' | 'funEmoji' | 'lorelei' | 'thumbs' | 'bigSmile';
