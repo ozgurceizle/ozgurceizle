@@ -1,0 +1,196 @@
+/* Detay ve oyuncu sayfaları. Renkler ve boşluklar Astryx token'larından. */
+.page {
+  min-height: 100%;
+  background: var(--color-background-body);
+}
+
+.hero {
+  position: relative;
+  isolation: isolate;
+  min-height: min(72vh, 680px);
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+
+.hero > * {
+  flex: 1;
+}
+
+.heroImage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 20%;
+  z-index: -2;
+  animation: fadeIn 400ms ease;
+}
+
+.heroBlur {
+  position: absolute;
+  inset: -40px;
+  z-index: -2;
+  background-size: cover;
+  background-position: center 25%;
+  filter: blur(28px) saturate(1.2) brightness(0.5);
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+}
+
+.heroShade {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(90deg, rgb(0 0 0 / 0.85) 0%, rgb(0 0 0 / 0.45) 40%, transparent 75%),
+    linear-gradient(0deg, var(--color-background-body) 0%, rgb(0 0 0 / 0.2) 40%, transparent 70%);
+}
+
+.topBar {
+  position: absolute;
+  top: var(--spacing-4);
+  left: var(--spacing-4);
+  right: var(--spacing-4);
+  display: flex;
+  justify-content: space-between;
+  z-index: 1;
+}
+
+.logo {
+  display: block;
+  width: auto;
+  max-width: min(460px, 80%);
+  max-height: 160px;
+  object-fit: contain;
+  object-position: left bottom;
+  filter: drop-shadow(0 4px 16px rgb(0 0 0 / 0.55));
+}
+
+.heroText {
+  max-width: 720px;
+}
+
+.tagline {
+  font-style: italic;
+}
+
+.still {
+  position: relative;
+  flex: none;
+  width: 240px;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-element);
+  overflow: hidden;
+  background: var(--color-background-surface);
+}
+
+.still img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.stillOverlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 0.35);
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.episode:hover .stillOverlay,
+.stillOverlay[data-visible='true'] {
+  opacity: 1;
+}
+
+.stillProgress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+}
+
+.episode {
+  display: block;
+}
+
+.dimmed {
+  opacity: 0.55;
+}
+
+.person {
+  aspect-ratio: 2 / 3;
+  width: 100%;
+  overflow: hidden;
+  background: var(--color-background-surface);
+}
+
+.person img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.profile {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--radius-container);
+  overflow: hidden;
+  background: var(--color-background-surface);
+}
+
+.profile img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.photo {
+  width: 120px;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--radius-element);
+  overflow: hidden;
+}
+
+.photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.trailer {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border: 0;
+  display: block;
+  background: black;
+}
+
+.biography {
+  white-space: pre-line;
+  max-width: 80ch;
+}
+
+@media (max-width: 720px) {
+  .hero {
+    min-height: 460px;
+  }
+  .logo {
+    max-height: 96px;
+  }
+  .still {
+    width: 132px;
+  }
+}

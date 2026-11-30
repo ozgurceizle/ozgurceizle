@@ -120,6 +120,8 @@ jobs:
           # Signs the update bundles; the app only installs updates with this signature.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Kartlardaki arka plan görselleri ve logolar (TMDB). Yoksa afiş gösterilir.
+          VITE_TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         with:
           # latest.json in the release is what installed apps poll for updates.
           includeUpdaterJson: true
@@ -184,6 +186,8 @@ jobs:
       # One universal APK (phones, tablets, TVs; every CPU) plus a smaller
       # APK per CPU architecture for people who know which one they need.
       - name: Build APKs
+        env:
+          VITE_TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           tag="${{ needs.create-release.outputs.tag }}"

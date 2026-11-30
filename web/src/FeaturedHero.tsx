@@ -1,3 +1,4 @@
+import {useState} from 'react';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
 import {Heading, Text} from '@astryxdesign/core/Text';
 import {Token} from '@astryxdesign/core/Token';
@@ -5,18 +6,19 @@ import {Button} from '@astryxdesign/core/Button';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Spinner} from '@astryxdesign/core/Spinner';
 import {useToast} from '@astryxdesign/core/Toast';
-import {BookmarkSimple, Check, Heart, ListBullets, Play, Star} from '@phosphor-icons/react';
+import {BookmarkSimple, Check, Heart, Info, ListBullets, Play, Star} from '@phosphor-icons/react';
 
 import type {MediaItem} from './api';
 import {providerSummary} from './api';
 import {continueEpisode, progressRatio, useHistoryEntry} from './history';
 import {FAVORITES_ID, WATCH_LATER_ID, toggleInList, useListIdsFor} from './lists';
+import {useArtwork} from './artwork';
 import styles from './hero.module.css';
 
 /**
- * Netflix tarzı vitrin: seçili (ya da öne çıkan) içeriğin afişi bulanık
- * zemin olarak yayılır; büyük başlık, açıklama ve tek dokunuşla Oynat,
- * İzlemek istediklerim, Favori düğmeleri.
+ * Büyük vitrin: içeriğin TMDB arka plan görseli kenardan kenara yayılır,
+ * üstünde logosu (yoksa adı), etiketler, açıklama ve Oynat, İzlemek
+ * istediklerim, Favori düğmeleri. Görsel bulunamazsa afiş bulanık zemin olur.
  *
  * TV'de düğmeler gösterilmez: odaklanan kart vitrini günceller, OK oynatır.
  */
@@ -24,14 +26,21 @@ export function FeaturedHero({
   item,
   isBusy,
   onOpen,
+  onInfo,
   variant = 'desktop',
 }: {
   item: MediaItem;
   isBusy: boolean;
   onOpen?: (item: MediaItem) => void;
+  /** "Daha fazla bilgi": içerik sayfasını açar. */
+  onInfo?: (item: MediaItem) => void;
   variant?: 'desktop' | 'tv';
 }) {
   const showToast = useToast();
+  const art = useArtwork(item, true, 'hero');
+  const [failed, setFailed] = useState<{backdrop?: string | null; logo?: string | null}>({});
+  const backdrop = art?.backdrop && failed.backdrop !== art.backdrop ? art.backdrop : null;
+  const logo = art?.logo && failed.logo !== art.logo ? art.logo : null;
   const listIds = useListIdsFor(item);
   const history = useHistoryEntry(item);
   const isSeries = item.mediaType === 'series';
@@ -54,20 +63,42 @@ export function FeaturedHero({
   };
 
   return (
-    <div className={`${styles.hero} ${variant === 'tv' ? styles.tv : ''}`}>
-      {item.poster && <div className={styles.backdrop} style={{backgroundImage: `url("${item.poster}")`}} />}
+    <div className={`${styles.hero} ${variant === 'tv' ? styles.tv : ''} ${backdrop ? styles.hasBackdrop : ''}`}>
+      {backdrop ? (
+        <img
+          key={backdrop}
+          className={styles.backdropImage}
+          src={backdrop}
+          alt=""
+          decoding="async"
+          onError={() => setFailed(f => ({...f, backdrop}))}
+        />
+      ) : (
+        item.poster && <div className={styles.backdrop} style={{backgroundImage: `url("${item.poster}")`}} />
+      )}
       <div className={styles.shade} />
-      <HStack gap={variant === 'tv' ? 6 : 8} vAlign="center" padding={variant === 'tv' ? 4 : 8}>
-        {item.poster && (
+      <HStack gap={variant === 'tv' ? 6 : 8} vAlign={backdrop ? 'end' : 'center'} padding={variant === 'tv' ? 4 : 8}>
+        {item.poster && !backdrop && (
           <div className={styles.poster}>
             <img src={item.poster} alt={item.title} />
           </div>
         )}
         <StackItem size="fill">
           <VStack gap={variant === 'tv' ? 2 : 4}>
-            <Heading level={1} type={variant === 'tv' ? 'display-3' : 'display-1'} maxLines={variant === 'tv' ? 1 : 2}>
-              {item.title}
-            </Heading>
+            {logo ? (
+              <img
+                key={logo}
+                className={styles.logo}
+                src={logo}
+                alt={item.title}
+                decoding="async"
+                onError={() => setFailed(f => ({...f, logo}))}
+              />
+            ) : (
+              <Heading level={1} type={variant === 'tv' ? 'display-3' : 'display-1'} maxLines={variant === 'tv' ? 1 : 2}>
+                {item.title}
+              </Heading>
+            )}
             <HStack gap={2} wrap="wrap" vAlign="center">
               <Token label={isSeries ? 'Dizi' : 'Film'} color={isSeries ? 'purple' : 'blue'} />
               {item.year && <Token label={item.year} />}
@@ -90,9 +121,15 @@ export function FeaturedHero({
               </HStack>
             ) : variant === 'tv' ? (
               <HStack gap={2} vAlign="center">
-                <Icon icon={isSeries ? ListBullets : Play} color="secondary" />
+                <Icon icon={Play} color="secondary" />
                 <Text type="large" color="secondary" maxLines={1}>
-                  {progress > 0 ? `OK: kaldığın yerden devam (%${Math.round(progress * 100)})` : isSeries ? 'OK: bölümleri aç' : 'OK: oynat'}
+                  {resumeEpisode
+                    ? `OK: ${resumeEpisode.episode.season}. Sezon ${resumeEpisode.episode.episode}. Bölüm • Basılı tut: bölümler`
+                    : progress > 0
+                      ? `OK: kaldığın yerden devam (%${Math.round(progress * 100)}) • Basılı tut: kaynaklar`
+                      : isSeries
+                        ? 'OK: ilk bölümü oynat • Basılı tut: bölümler'
+                        : 'OK: oynat • Basılı tut: kaynaklar'}
                 </Text>
               </HStack>
             ) : (
@@ -104,6 +141,15 @@ export function FeaturedHero({
                   icon={<Icon icon={isSeries && !resumeEpisode ? ListBullets : Play} />}
                   onClick={() => onOpen?.(item)}
                 />
+                {onInfo && (
+                  <Button
+                    label="Daha fazla bilgi"
+                    variant="secondary"
+                    size="lg"
+                    icon={<Icon icon={Info} />}
+                    onClick={() => onInfo(item)}
+                  />
+                )}
                 <Button
                   label={inWatchlist ? 'Listende' : 'İzlemek istiyorum'}
                   variant="secondary"
