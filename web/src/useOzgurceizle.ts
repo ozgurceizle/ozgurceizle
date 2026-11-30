@@ -6,6 +6,7 @@ import type {EpisodeItem, LiveChannel, MediaItem, ProviderInfo, StreamResult} fr
 import {continueEpisode, episodeKey, historyEntryFor, isWatched, resumePosition} from './history';
 import {playNatively} from './nativePlayer';
 import {checkFollowedSeries} from './follow';
+import {crawlCatalog} from './meta';
 
 export interface PlayerState {
   title: string;
@@ -118,6 +119,12 @@ export function useOzgurceizle() {
   // Series tracking: once the catalog is in, check followed series for new
   // episodes in the background, then again every hour (each series at most every 6 h).
   const catalogReady = catalog.length > 0;
+  // Genres, cast and plots: read from the titles' pages in the background.
+  useEffect(() => {
+    if (!catalogReady) return undefined;
+    const t = window.setTimeout(() => void crawlCatalog(catalog), 3000);
+    return () => window.clearTimeout(t);
+  }, [catalogReady, catalog]);
   const toldNewCount = useRef(0);
   useEffect(() => {
     if (!catalogReady) return undefined;

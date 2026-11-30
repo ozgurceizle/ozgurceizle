@@ -21,6 +21,7 @@ import {api, episodeTitle, errorText} from './api';
 import type {EpisodeItem, MediaItem} from './api';
 import {continueEpisode, episodeKey, remainingLabel, useHistoryEntry} from './history';
 import {AddToListButton} from './ListMenu';
+import {MetaInfo} from './MetaInfo';
 import {markSeen} from './follow';
 
 interface SeriesDialogProps {
@@ -165,6 +166,7 @@ export function SeriesDialog({
                     <Skeleton height={14} width="60%" />
                   </VStack>
                 ) : null}
+                <MetaInfo item={item} showDescription={!item.description && !isLoading} />
                 <HStack gap={2} wrap="wrap">
                   {resume && (
                     <Button

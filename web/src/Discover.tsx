@@ -12,6 +12,7 @@ import {FeaturedHero} from './FeaturedHero';
 import {ratingOf, seededShuffle, todaySeed, yearOf} from './robot';
 import {continueEpisode, remainingLabel, useContinueWatching} from './history';
 import {listItems, useLists} from './lists';
+import {useGenreGroups} from './meta';
 import {useNewEpisodeSeries} from './follow';
 
 const RAIL_SIZE = 16;
@@ -46,6 +47,25 @@ export function useNewEpisodesRail(catalog: MediaItem[]): Rail | null {
       captions,
     };
   }, [series]);
+}
+
+/** One rail per genre with enough titles (filled in as the background crawl reads pages). */
+export function useGenreRails(catalog: MediaItem[]): Rail[] {
+  const groups = useGenreGroups(catalog);
+  return useMemo(
+    () =>
+      groups
+        .slice()
+        .sort((a, b) => b.items.length - a.items.length)
+        .slice(0, 10)
+        .map(g => ({
+          id: `genre-${g.genre}`,
+          title: g.genre,
+          subtitle: `${g.items.length} içerik`,
+          items: seededShuffle(g.items, todaySeed()).slice(0, RAIL_SIZE),
+        })),
+    [groups],
+  );
 }
 
 /** "Devam et" rail from the watch history; null when there is nothing to resume. */
@@ -145,14 +165,16 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
         })),
     [lists, items],
   );
+  const genreRails = useGenreRails(items);
   const rails = useMemo(
     () => [
       ...(newEpisodesRail ? [newEpisodesRail] : []),
       ...(continueRail ? [continueRail] : []),
       ...listRails,
       ...catalogRails,
+      ...genreRails,
     ],
-    [newEpisodesRail, continueRail, listRails, catalogRails],
+    [newEpisodesRail, continueRail, listRails, catalogRails, genreRails],
   );
   // Robot, kişisel şeritlerden sonraki üçüncü katalog şeridinin altında.
   const robotAfter = Math.min((newEpisodesRail ? 1 : 0) + (continueRail ? 1 : 0) + listRails.length + 2, rails.length - 1);

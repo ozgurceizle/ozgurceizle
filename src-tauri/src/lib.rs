@@ -1,6 +1,7 @@
 pub mod aggregator;
 pub mod dns;
 pub mod live;
+pub mod meta;
 pub mod transfer;
 pub mod models;
 pub mod net;
@@ -148,6 +149,12 @@ async fn transfer_receive_stop() {
 #[tauri::command]
 async fn transfer_send(code: String, payload: String) -> Result<(), String> {
     transfer::send(&code, payload).await
+}
+
+/// Genres, cast, director, runtime and plot from the titles' own pages.
+#[tauri::command]
+async fn media_meta(requests: Vec<meta::MetaRequest>) -> std::collections::HashMap<String, meta::MediaMeta> {
+    meta::fetch_many(requests).await
 }
 
 /// Where releases are published; the update check reads the newest one.
@@ -356,6 +363,7 @@ pub fn run() {
             panic_shortcut,
             set_panic_shortcut,
             live_channels,
+            media_meta,
             transfer_receive_start,
             transfer_receive_poll,
             transfer_receive_stop,

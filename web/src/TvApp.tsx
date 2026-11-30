@@ -35,7 +35,7 @@ import {
 import type {MediaItem} from './api';
 import {providerSummary} from './api';
 import {MediaCard} from './MediaGrid';
-import {buildRails, useContinueRail, useNewEpisodesRail} from './Discover';
+import {buildRails, useContinueRail, useGenreRails, useNewEpisodesRail} from './Discover';
 import {ContentRobot} from './ContentRobot';
 import {SeriesDialog} from './SeriesDialog';
 import {Player} from './Player';
@@ -231,6 +231,7 @@ export function TvApp() {
   const continueRail = useContinueRail(catalog);
   const newEpisodesRail = useNewEpisodesRail(catalog);
   const catalogRails = useMemo(() => buildRails(catalog), [catalog]);
+  const genreRails = useGenreRails(catalog);
   const listRails = useMemo(
     () =>
       filledLists.map(({list, items}) => ({
@@ -248,8 +249,9 @@ export function TvApp() {
       ...(newEpisodesRail ? [newEpisodesRail] : []),
       ...listRails,
       ...catalogRails,
+      ...genreRails,
     ],
-    [newEpisodesRail, continueRail, listRails, catalogRails],
+    [newEpisodesRail, continueRail, listRails, catalogRails, genreRails],
   );
 
   // OK'u basılı tutmak (kartta): dizide bölüm penceresi, filmde kaynak seçici.
