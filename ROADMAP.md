@@ -27,9 +27,10 @@ Bu hatalar 29.11.2026 tarihindeki testlerde bulundu (`massprobe` ve arama testle
   `itemprop="actor"`, JSON-LD (`actor`, `director`, `genre`, `duration`) alanları okunabilir.
 - [ ] 🟢 **HDFilm VIP "yakında" filmleri** listeye karışmaya devam ediyor
   (`providers/hdfilmvip.rs` → `strip_upcoming`). Testte 5 filmden 3'ü fragman çıktı.
-- [ ] 🟡 **Proxy, bazı segmentlere gelen Range isteğinde 502 dönüyor** (`proxy.rs` →
+- [x] 🟡 **Proxy, bazı segmentlere gelen Range isteğinde 502 dönüyor** (`proxy.rs` →
   `handle_stream_proxy`). Range isteği önbellekteki segmentten karşılanabilir ya da upstream
   `206` vermediğinde tam yanıt kesilerek döndürülebilir.
+  *Çözüldü:* ikisi de yapıldı; Range'de hata veren ya da bağlantıyı kesen sunucuda tam dosya istenip kesiliyor.
 - [ ] 🟢 **Güncelleme penceresinde sürüm notu boş.** `release.yml` sürümü sabit bir metinle
   oluşturuyor; `latest.json` içindeki `notes` boş geliyor. Notlar commit geçmişinden ya da
   `CHANGELOG.md`'den üretilebilir.
