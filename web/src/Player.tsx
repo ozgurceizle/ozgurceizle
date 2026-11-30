@@ -119,6 +119,14 @@ export function Player({
   const introKey = series?.url ?? null;
   const [intro, setIntro] = useState(() => (introKey ? introFor(introKey) : null));
   const [inIntro, setInIntro] = useState(false);
+  // Jenerik: bitime 30 sn kala sıradaki bölüm kartı.
+  const [inCredits, setInCredits] = useState(false);
+  const nextEpisode = useMemo(() => {
+    if (!series || !episode) return null;
+    const sorted = [...series.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode);
+    const idx = sorted.findIndex(e => e.url === episode.url);
+    return idx >= 0 ? sorted[idx + 1] ?? null : null;
+  }, [series, episode]);
   const saveProgress = useCallback(() => {
     const {time, duration, watched} = lastPosition.current;
     if (historyItem && (!randomStart || watched >= RANDOM_RECORD_AFTER_S)) {
@@ -141,9 +149,10 @@ export function Player({
       lastPosition.current.time = time;
       lastPosition.current.duration = duration;
       setInIntro(Boolean(intro && time >= intro.start && time < intro.end - 1));
+      setInCredits(Boolean(nextEpisode) && duration > 120 && duration - time <= 30 && duration - time > 1);
       if (Date.now() - lastPosition.current.savedAt >= SAVE_INTERVAL_MS) saveProgress();
     },
-    [saveProgress, historyItem, episode, title, variant, intro],
+    [saveProgress, historyItem, episode, title, variant, intro, nextEpisode],
   );
   const onStateChange = useCallback(
     (playing: boolean, time: number) => {
@@ -496,7 +505,17 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
         startAt={resumeAt}
         startAtFraction={randomStart}
         overlay={
-          inIntro && intro ? (
+          inCredits && nextEpisode ? (
+            <Button
+              label={`Sıradaki: ${nextEpisode.season}x${String(nextEpisode.episode).padStart(2, '0')}`}
+              variant="primary"
+              icon={<Icon icon={FastForward} />}
+              onClick={() => {
+                setInCredits(false);
+                onEpisodeSelect(nextEpisode);
+              }}
+            />
+          ) : inIntro && intro ? (
             <Button
               label="Girişi atla"
               variant="secondary"
