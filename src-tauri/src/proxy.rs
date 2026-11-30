@@ -350,25 +350,11 @@ fn parse_http_url(raw: Option<&str>) -> Option<Url> {
         return None;
     }
     let u = Url::parse(s).ok()?;
-    if matches!(u.scheme(), "http" | "https") && (is_public_host(&u) || test_server(&u)) {
+    if matches!(u.scheme(), "http" | "https") && is_public_host(&u) {
         Some(u)
     } else {
         None
     }
-}
-
-/// Tests run fake hosts on 127.0.0.1; only their exact ports get through.
-#[cfg(test)]
-static TEST_PORTS: Lazy<Mutex<std::collections::HashSet<u16>>> = Lazy::new(|| Mutex::new(std::collections::HashSet::new()));
-
-#[cfg(test)]
-fn test_server(u: &Url) -> bool {
-    u.host_str() == Some("127.0.0.1") && u.port().is_some_and(|p| TEST_PORTS.lock().unwrap().contains(&p))
-}
-
-#[cfg(not(test))]
-fn test_server(_: &Url) -> bool {
-    false
 }
 
 /// False for addresses inside this machine or the local network (127.x,
@@ -377,9 +363,22 @@ fn test_server(_: &Url) -> bool {
 ///
 /// Only literal addresses are checked: a public name that resolves to a
 /// private address is not caught here.
+/// Test-only: the Range tests run a fake video host on one loopback port.
+/// Only that exact port is let through, so the LAN tests still see 127.x refused.
+#[cfg(test)]
+static TEST_LOOPBACK_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+
 fn is_public_host(u: &Url) -> bool {
     use std::net::{Ipv4Addr, Ipv6Addr};
     use url::Host;
+
+    #[cfg(test)]
+    {
+        let port = TEST_LOOPBACK_PORT.load(std::sync::atomic::Ordering::Relaxed);
+        if port != 0 && u.host_str() == Some("127.0.0.1") && u.port() == Some(port) {
+            return true;
+        }
+    }
 
     fn v4_ok(ip: Ipv4Addr) -> bool {
         !(ip.is_private()
@@ -1505,7 +1504,8 @@ mod range_tests {
             );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
-        TEST_PORTS.lock().unwrap().insert(listener.local_addr().unwrap().port());
+        // The proxy refuses loopback targets (#10); let this test host's port through.
+        TEST_LOOPBACK_PORT.store(listener.local_addr().unwrap().port(), std::sync::atomic::Ordering::Relaxed);
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
         let proxy = StreamProxy::start().await.unwrap();

@@ -230,6 +230,17 @@ export function App() {
     clearSearch();
   };
 
+  // Sites search descriptions too, so a result may not carry the query in its
+  // title at all. Say so instead of presenting it as a match.
+  const noTitleMatch = useMemo(() => {
+    if (!isSearchView || results.length === 0) return false;
+    const words = fold(activeQuery).split(/[^a-z0-9]+/).filter(w => w.length >= 3);
+    if (words.length === 0) return false;
+    return !results.some(r => {
+      const titles = [r.title, r.originalTitle ?? '', ...r.alternateMatches.map(a => a.title)].map(fold);
+      return titles.some(t => words.some(w => t.includes(w)));
+    });
+  }, [isSearchView, results, activeQuery]);
   const openDetail = useCallback((item: MediaItem) => setPages([{kind: 'item', item}]), []);
   const pushPage = (page: Page) => setPages(stack => [...stack, page].slice(-12));
   const openTitle = (title: TmdbTitle) => {
@@ -244,17 +255,6 @@ export function App() {
   /** Vitrindeki Oynat: film doğrudan kaynak seçimine, dizi kendi sayfasına. */
   const playOrOpen = (item: MediaItem) => (item.mediaType === 'series' ? openDetail(item) : void openMovie(item));
   const topPage = pages[pages.length - 1] ?? null;
-  // Sites search descriptions too, so a result may not carry the query in its
-  // title at all. Say so instead of presenting it as a match.
-  const noTitleMatch = useMemo(() => {
-    if (!isSearchView || results.length === 0) return false;
-    const words = fold(activeQuery).split(/[^a-z0-9]+/).filter(w => w.length >= 3);
-    if (words.length === 0) return false;
-    return !results.some(r => {
-      const titles = [r.title, r.originalTitle ?? '', ...r.alternateMatches.map(a => a.title)].map(fold);
-      return titles.some(t => words.some(w => t.includes(w)));
-    });
-  }, [isSearchView, results, activeQuery]);
 
   const showDiscover = section === 'discover' && !isSearchView;
   const showList = activeList !== null && !isSearchView;
