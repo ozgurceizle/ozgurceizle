@@ -182,6 +182,7 @@ function DetailBody({
   };
   const play = async () => {
     if (!item) return;
+    if (isUpcoming) return;
     if (isSeries) {
       const target = resume?.episode ?? episodes[0];
       if (target) return playEpisode(target);
@@ -271,15 +272,25 @@ function DetailBody({
           </VStack>
           <HStack gap={3} wrap="wrap" vAlign="center">
             {item ? (
-              <Button
-                label={isUpcoming ? 'Yakında' : playLabel}
-                variant="primary"
-                size="lg"
-                icon={<Icon icon={Play} />}
-                isLoading={isPlayBusy || busyUrl === item.url}
-                isDisabled={isSeries && isLoadingEpisodes}
-                onClick={() => void play()}
-              />
+              <HStack gap={2} wrap="wrap" vAlign="center">
+                <Button
+                  label={isUpcoming ? 'Yakında' : playLabel}
+                  variant="primary"
+                  size="lg"
+                  icon={<Icon icon={Play} />}
+                  isLoading={isPlayBusy || busyUrl === item.url}
+                  isDisabled={isUpcoming || (isSeries && isLoadingEpisodes)}
+                  onClick={() => void play()}
+                />
+                {tmdb && (
+                  <Button
+                    label="Yanlış eşleşme mi?"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => onSearch(title)}
+                  />
+                )}
+              </HStack>
             ) : (
               <Button
                 label="Uygulamada ara"

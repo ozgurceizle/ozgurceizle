@@ -636,12 +636,13 @@ fn year_of(item: &MediaItem) -> Option<i32> {
         .and_then(|y| y.parse().ok())
 }
 
-/// Different releases share titles (remakes, "Dune" 1984/2021); a year gap of
-/// more than one means they are not the same work. Unknown years are compatible.
+/// Different releases share titles (remakes, "Dune" 1984/2021). An unknown
+/// year must not attach to a known release: it could belong to either.
 fn years_compatible(a: &MediaItem, b: &MediaItem) -> bool {
     match (year_of(a), year_of(b)) {
         (Some(x), Some(y)) => (x - y).abs() <= 1,
-        _ => true,
+        (None, None) => true,
+        _ => false,
     }
 }
 
@@ -1085,5 +1086,47 @@ mod fill_tests {
     fn hosts() {
         assert!(same_host("https://www.a.com/x", "https://a.com/y"));
         assert!(!same_host("https://a.com/x", "https://b.com/y"));
+    }
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+
+    fn item(title: &str, year: Option<&str>, provider: &str) -> MediaItem {
+        MediaItem {
+            title: title.into(),
+            year: year.map(str::to_string),
+            url: format!("https://{provider}.example/{title}"),
+            provider_id: provider.into(),
+            provider_name: provider.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn known_remakes_are_not_merged() {
+        let lists = vec![
+            vec![item("Dune", Some("1984"), "a")],
+            vec![item("Dune", Some("2021"), "b")],
+        ];
+        assert_eq!(merge_lists(lists).len(), 2);
+    }
+
+    #[test]
+    fn unknown_year_does_not_attach_to_a_known_release() {
+        let lists = vec![
+            vec![item("Dune", Some("1984"), "a")],
+            vec![item("Dune", None, "b")],
+        ];
+        assert_eq!(merge_lists(lists).len(), 2);
+    }
+
+    #[test]
+    fn unknown_years_can_still_merge_across_providers() {
+        let lists = vec![vec![item("Dune", None, "a")], vec![item("Dune", None, "b")]];
+        let merged = merge_lists(lists);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].alternate_matches.len(), 1);
     }
 }

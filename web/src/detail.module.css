@@ -201,12 +201,20 @@
 
 @media (max-width: 720px) {
   .hero {
-    min-height: 460px;
+    min-height: min(72dvh, 520px);
   }
   .logo {
-    max-height: 96px;
+    max-height: 72px;
+  }
+  .heroText {
+    max-width: 100%;
   }
   .still {
-    width: 132px;
+    width: 112px;
+  }
+  .topBar {
+    top: var(--spacing-3);
+    left: var(--spacing-3);
+    right: var(--spacing-3);
   }
 }

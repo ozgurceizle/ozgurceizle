@@ -122,6 +122,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # Kartlardaki arka plan görselleri ve logolar (TMDB). Yoksa afiş gösterilir.
           VITE_TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         with:
           # latest.json in the release is what installed apps poll for updates.
           includeUpdaterJson: true
@@ -188,6 +189,7 @@ jobs:
       - name: Build APKs
         env:
           VITE_TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           tag="${{ needs.create-release.outputs.tag }}"

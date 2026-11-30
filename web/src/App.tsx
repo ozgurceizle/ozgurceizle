@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {AppShell} from '@astryxdesign/core/AppShell';
 import {TopNav, TopNavHeading, TopNavItem} from '@astryxdesign/core/TopNav';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
@@ -53,19 +53,19 @@ import {CastBar} from './CastDialog';
 import {resumePosition} from './history';
 import {ListNameDialog} from './ListMenu';
 import {LiveTv} from './LiveTv';
-import {PanicSettings} from './PanicSettings';
-import {QualitySettings} from './QualitySettings';
-import {StatsDialog} from './StatsDialog';
-import {TransferDialog} from './TransferDialog';
-import {TmdbSettings} from './TmdbSettings';
-import {DetailPage} from './DetailPage';
-import {PersonPage} from './PersonPage';
+const PanicSettings = lazy(() => import('./PanicSettings').then(m => ({default: m.PanicSettings})));
+const QualitySettings = lazy(() => import('./QualitySettings').then(m => ({default: m.QualitySettings})));
+const StatsDialog = lazy(() => import('./StatsDialog').then(m => ({default: m.StatsDialog})));
+const TransferDialog = lazy(() => import('./TransferDialog').then(m => ({default: m.TransferDialog})));
+const TmdbSettings = lazy(() => import('./TmdbSettings').then(m => ({default: m.TmdbSettings})));
+const DetailPage = lazy(() => import('./DetailPage').then(m => ({default: m.DetailPage})));
+const PersonPage = lazy(() => import('./PersonPage').then(m => ({default: m.PersonPage})));
 import {matchCatalog} from './TmdbCards';
 import type {TmdbTitle} from './TmdbCards';
 import type {TmdbRef} from './artwork';
-import {TvPageDialog} from './TvPageDialog';
-import {SettingsDialog} from './SettingsDialog';
-import {ShortcutsDialog} from './ShortcutsDialog';
+const TvPageDialog = lazy(() => import('./TvPageDialog').then(m => ({default: m.TvPageDialog})));
+const SettingsDialog = lazy(() => import('./SettingsDialog').then(m => ({default: m.SettingsDialog})));
+const ShortcutsDialog = lazy(() => import('./ShortcutsDialog').then(m => ({default: m.ShortcutsDialog})));
 import {ListDropDrawer} from './ListDropDrawer';
 import {clearRecentSearches, useRecentSearches} from './recentSearches';
 import {initTvPage} from './cast';
@@ -103,6 +103,12 @@ const RATING_FILTERS = [
   {value: '7', label: 'IMDb 7+'},
   {value: '8', label: 'IMDb 8+'},
 ];
+const SORT_OPTIONS = [
+  {value: 'default', label: 'Önerilen sıralama'},
+  {value: 'newest', label: 'Yeni çıkanlar'},
+  {value: 'rating', label: 'En yüksek puan'},
+  {value: 'title', label: 'Ada göre'},
+];
 /** Üst üste açılan sayfalar: içerik, kataloğda olmayan yapım, kişi. */
 type Page =
   | {kind: 'item'; item: MediaItem}
@@ -111,9 +117,11 @@ type Page =
 
 /** Below this width the top menu shows icons only. */
 const NARROW_QUERY = '(max-width: 900px)';
+const PHONE_QUERY = '(max-width: 560px)';
 
 export function App() {
   const isNarrow = useMediaQuery(NARROW_QUERY, false);
+  const isPhone = useMediaQuery(PHONE_QUERY, false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isTmdbOpen, setIsTmdbOpen] = useState(false);
   const [pages, setPages] = useState<Page[]>([]);
@@ -128,6 +136,7 @@ export function App() {
   const [providerFilter, setProviderFilter] = useState('all');
   const [yearFilter, setYearFilter] = useState('all');
   const [ratingFilter, setRatingFilter] = useState('0');
+  const [sortOrder, setSortOrder] = useState('default');
   const [multiOnly, setMultiOnly] = useState(false);
   const [genreFilter, setGenreFilter] = useState('all');
   const metaVersion = useMetaVersion();
@@ -191,11 +200,17 @@ export function App() {
   const isSearchView = activeQuery.length > 0;
   const gridItems = useMemo(() => {
     const source = isSearchView ? results : catalog;
-    return source.filter(item => {
+    const filtered = source.filter(item => {
       if (!isSearchView && (section === 'movie' || section === 'series') && item.mediaType !== section) return false;
       return byProvider(item) && byFilters(item);
     });
-  }, [isSearchView, results, catalog, section, byProvider, byFilters]);
+    if (sortOrder === 'default') return filtered;
+    return [...filtered].sort((a, b) => {
+      if (sortOrder === 'newest') return (yearOf(b) || 0) - (yearOf(a) || 0);
+      if (sortOrder === 'rating') return ratingOf(b) - ratingOf(a);
+      return fold(a.title).localeCompare(fold(b.title), 'tr');
+    });
+  }, [isSearchView, results, catalog, section, byProvider, byFilters, sortOrder]);
   const discoverItems = useMemo(() => catalog.filter(byProvider), [catalog, byProvider]);
 
   const providerOptions = useMemo(
@@ -340,7 +355,7 @@ export function App() {
                     onBlur={() => query.length === 0 && setIsSearchOpen(false)}
                     startIcon="search"
                     hasClear
-                    width={isNarrow ? 180 : 260}
+                    width={isPhone ? 140 : isNarrow ? 180 : 260}
                   />
                 </StackItem>
               ) : (
@@ -355,11 +370,11 @@ export function App() {
                   }}
                 />
               )}
-              {navItem('discover', 'Ana sayfa', House)}
-              {navItem('series', 'Diziler', Television)}
-              {navItem('movie', 'Filmler', FilmSlate)}
-              {navItem('live', 'Canlı TV', Broadcast)}
-              {!isNarrow && navItem('all', 'Tümü', SquaresFour)}
+              {!isPhone && navItem('discover', 'Ana sayfa', House)}
+              {!isPhone && navItem('series', 'Diziler', Television)}
+              {!isPhone && navItem('movie', 'Filmler', FilmSlate)}
+              {!isPhone && navItem('live', 'Canlı TV', Broadcast)}
+              {!isNarrow && !isPhone && navItem('all', 'Tümü', SquaresFour)}
               <DropdownMenu
                 button={{
                   label: 'Listelerim',
@@ -375,15 +390,17 @@ export function App() {
           }
           endContent={
             <HStack gap={1} vAlign="center">
-              <IconButton
-                label="Rastgele film"
-                tooltip="Rastgele bir filmi rastgele bir yerinden aç"
-                variant="ghost"
-                icon={<Icon icon={Shuffle} />}
-                isLoading={zs.isRandomLoading}
-                isDisabled={catalog.length === 0}
-                onClick={() => void zs.playRandom()}
-              />
+              {!isPhone && (
+                <IconButton
+                  label="Rastgele film"
+                  tooltip="Rastgele bir filmi rastgele bir yerinden aç"
+                  variant="ghost"
+                  icon={<Icon icon={Shuffle} />}
+                  isLoading={zs.isRandomLoading}
+                  isDisabled={catalog.length === 0}
+                  onClick={() => void zs.playRandom()}
+                />
+              )}
               <DropdownMenu
                 button={{label: 'Ayarlar', variant: 'ghost', isIconOnly: true, icon: <Icon icon={GearSix} />}}
                 hasChevron={false}
@@ -509,6 +526,14 @@ export function App() {
                   value={ratingFilter}
                   onChange={v => setRatingFilter(v ?? '0')}
                 />
+                <Selector
+                  label="Sıralama"
+                  isLabelHidden
+                  width={180}
+                  options={SORT_OPTIONS}
+                  value={sortOrder}
+                  onChange={v => setSortOrder(v ?? 'default')}
+                />
                 <Switch
                   label="Dublaj ve altyazı seçenekli"
                   value={multiOnly}
@@ -573,15 +598,18 @@ export function App() {
         )}
       </VStack>
 
-      {isPanicOpen && <PanicSettings onClose={() => setIsPanicOpen(false)} />}
-      {isQualityOpen && <QualitySettings onClose={() => setIsQualityOpen(false)} />}
-      {isStatsOpen && <StatsDialog onClose={() => setIsStatsOpen(false)} />}
-      {isTransferOpen && <TransferDialog onClose={() => setIsTransferOpen(false)} />}
-      {isTmdbOpen && <TmdbSettings onClose={() => setIsTmdbOpen(false)} />}
+      <Suspense fallback={null}>
+        {isPanicOpen && <PanicSettings onClose={() => setIsPanicOpen(false)} />}
+        {isQualityOpen && <QualitySettings onClose={() => setIsQualityOpen(false)} />}
+        {isStatsOpen && <StatsDialog onClose={() => setIsStatsOpen(false)} />}
+        {isTransferOpen && <TransferDialog onClose={() => setIsTransferOpen(false)} />}
+        {isTmdbOpen && <TmdbSettings onClose={() => setIsTmdbOpen(false)} />}
+      </Suspense>
 
       {/* Oynatıcı açıkken sayfalar gizlenir, kapanınca kaldığı yerden döner. */}
       {topPage && !player && topPage.kind !== 'person' && (
-        <DetailPage
+        <Suspense fallback={null}>
+          <DetailPage
           key={pages.length + (topPage.kind === 'item' ? topPage.item.url : `${topPage.ref.type}:${topPage.ref.id}`)}
           item={topPage.kind === 'item' ? topPage.item : null}
           tmdbRef={topPage.kind === 'title' ? topPage.ref : null}
@@ -602,10 +630,12 @@ export function App() {
           onOpenPerson={id => pushPage({kind: 'person', id})}
           onOpenTitle={openTitle}
           onSearch={searchFor}
-        />
+          />
+        </Suspense>
       )}
       {topPage && !player && topPage.kind === 'person' && (
-        <PersonPage
+        <Suspense fallback={null}>
+          <PersonPage
           key={`${pages.length}:${topPage.id}`}
           id={topPage.id}
           catalog={catalog}
@@ -613,12 +643,17 @@ export function App() {
           onBack={() => setPages(stack => stack.slice(0, -1))}
           onClose={() => setPages([])}
           onOpenTitle={openTitle}
-        />
+          />
+        </Suspense>
       )}
-      {isTvPageOpen && <TvPageDialog onClose={() => setIsTvPageOpen(false)} />}
+      <Suspense fallback={null}>
+        {isTvPageOpen && <TvPageDialog onClose={() => setIsTvPageOpen(false)} />}
+      </Suspense>
       {!player && <ListDropDrawer onNewList={item => setNaming({mode: 'new', withItem: item})} />}
-      {isShortcutsOpen && <ShortcutsDialog onClose={() => setIsShortcutsOpen(false)} />}
-      {isSettingsOpen && <SettingsDialog providers={zs.providers} onClose={() => setIsSettingsOpen(false)} />}
+      <Suspense fallback={null}>
+        {isShortcutsOpen && <ShortcutsDialog onClose={() => setIsShortcutsOpen(false)} />}
+        {isSettingsOpen && <SettingsDialog providers={zs.providers} onClose={() => setIsSettingsOpen(false)} />}
+      </Suspense>
 
       {naming && (
         <ListNameDialog

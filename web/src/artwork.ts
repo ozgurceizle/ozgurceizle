@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import type {RefObject} from 'react';
+import {invoke} from '@tauri-apps/api/core';
 import type {MediaItem} from './api';
 
 /**
@@ -14,9 +15,9 @@ import type {MediaItem} from './api';
 export interface Artwork {
   backdrop: string | null;
   logo: string | null;
+  isUpcoming: boolean;
 }
 
-const API = 'https://api.themoviedb.org/3';
 const IMAGES = 'https://image.tmdb.org/t/p';
 const KEY_STORAGE = 'ozgurceizle:tmdb-key';
 const CACHE_KEY = 'ozgurceizle:tmdb-artwork:v2';
@@ -70,31 +71,23 @@ export function useTmdbKey(): string {
 
 export async function tmdb<T>(path: string, params: Record<string, string | undefined>): Promise<T> {
   const key = tmdbKey();
-  const query = new URLSearchParams();
-  for (const [k, v] of Object.entries(params)) if (v) query.set(k, v);
-  // v4 okuma anahtarı bir JWT'dir ("eyJ…"), başlıkta gider; v3 anahtarı adreste.
-  const isBearer = key.startsWith('eyJ');
-  if (!isBearer) query.set('api_key', key);
-  const res = await fetch(`${API}${path}?${query}`, {
-    headers: isBearer ? {Authorization: `Bearer ${key}`, Accept: 'application/json'} : {Accept: 'application/json'},
-  });
-  if (!res.ok) throw new Error(`TMDB ${res.status}`);
-  return (await res.json()) as T;
+  const cleanParams: Record<string, string> = {};
+  for (const [name, value] of Object.entries(params)) if (value) cleanParams[name] = value;
+  return invoke<T>('tmdb_request', {key, path, params: cleanParams});
 }
 
 /** Anahtarı dener; geçerliyse true. */
 export async function testTmdbKey(key: string): Promise<boolean> {
-  const isBearer = key.startsWith('eyJ');
-  const res = await fetch(`${API}/configuration${isBearer ? '' : `?api_key=${encodeURIComponent(key)}`}`, {
-    headers: isBearer ? {Authorization: `Bearer ${key}`} : {},
-  }).catch(() => null);
-  return res?.ok ?? false;
+  if (!key.trim()) return false;
+  return invoke<unknown>('tmdb_request', {key: key.trim(), path: '/configuration', params: {}})
+    .then(() => true)
+    .catch(() => false);
 }
 
 // ── Önbellek ───────────────────────────────────────────────────────────
 
 /** Bulunan görsellerin TMDB yolları, ya da bulunamadığı zaman. */
-type CacheEntry = {i: number; b: string | null; l: string | null} | {miss: number};
+type CacheEntry = {i: number; b: string | null; l: string | null; r: string | null} | {miss: number};
 
 function readCache(): Record<string, CacheEntry> {
   try {
@@ -203,7 +196,12 @@ async function lookup(item: MediaItem): Promise<CacheEntry> {
   const images = await tmdb<ImageList>(`/${item.mediaType === 'series' ? 'tv' : 'movie'}/${hit.id}/images`, {
     include_image_language: 'tr,en,null',
   }).catch((): ImageList => ({}));
-  return {i: hit.id, b: bestBackdrop(images, hit.backdrop_path), l: bestLogo(images)};
+  return {
+    i: hit.id,
+    b: bestBackdrop(images, hit.backdrop_path),
+    l: bestLogo(images),
+    r: item.mediaType === 'series' ? null : (hit.release_date ?? null),
+  };
 }
 
 // Aynı anda en çok CONCURRENCY istek; aynı içerik için tek istek.
@@ -277,6 +275,7 @@ function toArtwork(entry: CacheEntry | null | undefined, size: 'card' | 'hero'):
   return {
     backdrop: entry.b ? `${IMAGES}/${size === 'hero' ? 'w1280' : 'w780'}${entry.b}` : null,
     logo: entry.l ? `${IMAGES}/${size === 'hero' ? 'w500' : 'w300'}${entry.l}` : null,
+    isUpcoming: Boolean(entry.r && /^\d{4}-\d{2}-\d{2}$/.test(entry.r) && new Date(`${entry.r}T00:00:00`) > new Date()),
   };
 }
 

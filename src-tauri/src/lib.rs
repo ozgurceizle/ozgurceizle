@@ -8,9 +8,11 @@ pub mod models;
 pub mod net;
 pub mod providers;
 pub mod proxy;
+pub mod tmdb;
 pub mod transfer;
 pub mod tvpage;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use tauri::State;
@@ -238,6 +240,16 @@ async fn media_meta(
     requests: Vec<meta::MetaRequest>,
 ) -> std::collections::HashMap<String, meta::MediaMeta> {
     meta::fetch_many(requests).await
+}
+
+#[tauri::command]
+async fn tmdb_request(
+    app: tauri::AppHandle,
+    key: String,
+    path: String,
+    params: BTreeMap<String, String>,
+) -> Result<serde_json::Value, String> {
+    tmdb::request(&app, key, path, params).await
 }
 
 /// Chromecast: devices on the local network.
@@ -588,6 +600,7 @@ pub fn run() {
             iptv_load,
             iptv_epg,
             media_meta,
+            tmdb_request,
             transfer_receive_start,
             transfer_receive_poll,
             transfer_receive_stop,
