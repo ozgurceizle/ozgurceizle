@@ -73,7 +73,7 @@ static SEASON_SUFFIX: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\s+\d+\.\s*Sez
 static SITE_SUFFIX: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\s*\|\s*DiziBOX.*$").unwrap());
 static NON_ALNUM: Lazy<Regex> = Lazy::new(|| Regex::new(r"[^a-z0-9]+").unwrap());
 
-const EP_LINKS: &str = "section#category-posts a[href*='bolum']";
+const EP_LINKS: &str = "#category-posts a[href*='bolum']";
 
 pub struct DizipubProvider;
 

@@ -227,6 +227,9 @@ impl Aggregator {
         if out.alternate_matches.is_empty() {
             out.alternate_matches = item.alternate_matches.clone();
         }
+        if out.media_type == MediaType::Series && !out.episodes.is_empty() {
+            self.fill_missing_episodes(&mut out).await;
+        }
         if out.poster.is_empty() {
             out.poster = item.poster.clone();
         }
@@ -240,6 +243,44 @@ impl Aggregator {
             out.rating = item.rating.clone();
         }
         Some(out)
+    }
+
+    /// A site often lists only some seasons (or misses a few episodes). The
+    /// other sites carrying the same series fill the gaps: an episode the main
+    /// site lacks is added with the other site's URL when at least two of them
+    /// have it (one alternate is enough when there is only one), so a single
+    /// site with odd numbering cannot invent episodes.
+    async fn fill_missing_episodes(&self, out: &mut MediaItem) {
+        let alts: Vec<(Provider, String)> = out
+            .alternate_matches
+            .iter()
+            .filter_map(|a| {
+                let p = self.provider_for(&a.provider_id, &a.provider_name)?;
+                (p.supports_series() && !p.id().eq_ignore_ascii_case(&out.provider_id))
+                    .then(|| (p, a.url.clone()))
+            })
+            .take(MAX_MERGED_PROVIDERS)
+            .collect();
+        if alts.is_empty() {
+            return;
+        }
+        let lookups = alts.iter().map(|(p, url)| async move {
+            tokio::time::timeout(FILL_TIMEOUT, p.get_details(url))
+                .await
+                .ok()
+                .flatten()
+                .map(|d| d.episodes)
+                .unwrap_or_default()
+        });
+        let lists: Vec<Vec<EpisodeItem>> = join_all(lookups)
+            .await
+            .into_iter()
+            .filter(|l| !l.is_empty())
+            .collect();
+        let added = fill_from(&mut out.episodes, &lists);
+        if added > 0 {
+            eprintln!("bölümler: {} tanesi diğer sitelerden eklendi", added);
+        }
     }
 
     // ---------------------------------------------------------------- streams
@@ -379,9 +420,13 @@ impl Aggregator {
         series: &MediaItem,
         episode: &EpisodeItem,
     ) -> Option<StreamResult> {
-        if let Some(p) = self.provider_for(&series.provider_id, &series.provider_name) {
-            if let Some(res) = self.resolve_targets(vec![(p, episode.url.clone())]).await {
-                return Some(res);
+        // Episodes borrowed from another site (fill_missing_episodes) carry
+        // that site's URL; the series' own site cannot open it.
+        if same_host(&series.url, &episode.url) {
+            if let Some(p) = self.provider_for(&series.provider_id, &series.provider_name) {
+                if let Some(res) = self.resolve_targets(vec![(p, episode.url.clone())]).await {
+                    return Some(res);
+                }
             }
         }
 
@@ -960,5 +1005,85 @@ mod filler_tests {
         let mut list = vec![item("Baba")];
         drop_unrelated(&mut list, &q);
         assert_eq!(list.len(), 1);
+    }
+}
+
+/// Waits for other sites' episode lists when filling gaps.
+const FILL_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn same_host(a: &str, b: &str) -> bool {
+    let host = |u: &str| {
+        url::Url::parse(u).ok().and_then(|u| {
+            u.host_str()
+                .map(|h| h.trim_start_matches("www.").to_ascii_lowercase())
+        })
+    };
+    match (host(a), host(b)) {
+        (Some(x), Some(y)) => x == y,
+        _ => true,
+    }
+}
+
+/// Adds episodes the main list lacks; see `fill_missing_episodes`.
+fn fill_from(episodes: &mut Vec<EpisodeItem>, others: &[Vec<EpisodeItem>]) -> usize {
+    let have: HashSet<(u32, u32)> = episodes.iter().map(|e| (e.season, e.episode)).collect();
+    let mut votes: HashMap<(u32, u32), (usize, EpisodeItem)> = HashMap::new();
+    for list in others {
+        let mut counted = HashSet::new();
+        for e in list {
+            let key = (e.season, e.episode);
+            if e.season == 0 || e.episode == 0 || have.contains(&key) || !counted.insert(key) {
+                continue;
+            }
+            votes.entry(key).or_insert_with(|| (0, e.clone())).0 += 1;
+        }
+    }
+    let needed = if others.len() >= 2 { 2 } else { 1 };
+    let before = episodes.len();
+    episodes.extend(
+        votes
+            .into_values()
+            .filter(|(n, _)| *n >= needed)
+            .map(|(_, e)| e),
+    );
+    episodes.sort_by_key(|e| (e.season, e.episode));
+    episodes.len() - before
+}
+
+#[cfg(test)]
+mod fill_tests {
+    use super::*;
+
+    fn ep(season: u32, episode: u32, site: &str) -> EpisodeItem {
+        EpisodeItem {
+            title: String::new(),
+            url: format!("https://{site}/s{season}e{episode}"),
+            season,
+            episode,
+        }
+    }
+
+    #[test]
+    fn missing_seasons_come_from_two_sites() {
+        let mut main: Vec<EpisodeItem> = (1..=3).map(|e| ep(1, e, "a.com")).collect();
+        let b: Vec<EpisodeItem> = (1..=3)
+            .flat_map(|s| (1..=3).map(move |e| ep(s, e, "b.com")))
+            .collect();
+        let c = b
+            .iter()
+            .map(|e| ep(e.season, e.episode, "c.com"))
+            .collect::<Vec<_>>();
+        // A site with odd numbering: season 1 has 9 "episodes".
+        let odd: Vec<EpisodeItem> = (1..=9).map(|e| ep(1, e, "d.com")).collect();
+        let added = fill_from(&mut main, &[b, c, odd]);
+        assert_eq!(added, 6, "seasons 2 and 3, nothing from the odd site");
+        assert!(main.iter().all(|e| e.season > 1 || e.episode <= 3));
+        assert_eq!(main.last().map(|e| (e.season, e.episode)), Some((3, 3)));
+    }
+
+    #[test]
+    fn hosts() {
+        assert!(same_host("https://www.a.com/x", "https://a.com/y"));
+        assert!(!same_host("https://a.com/x", "https://b.com/y"));
     }
 }
