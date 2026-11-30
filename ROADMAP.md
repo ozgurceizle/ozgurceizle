@@ -332,6 +332,67 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
 
 - [x] 🟢 `massprobe` testini haftada bir GitHub Actions'ta çalıştırıp sonucu Issue olarak açmak;
   bir site bozulunca hemen fark edilir. *Çözüldü (#6):* `.github/workflows/probe.yml`.
-- [ ] 🟢 Sağlayıcı ayrıştırıcıları için kayıtlı HTML örnekleriyle birim testleri
-  (`parse_cards`, `parse_details` gibi saf fonksiyonlar).
+- [x] 🟢 Sağlayıcı ayrıştırıcıları için kayıtlı HTML örnekleriyle birim testleri
+  (`parse_cards`, `parse_details` gibi saf fonksiyonlar). *Yapıldı (#14):* `tests/fixtures`.
 - [x] `cargo clippy -D warnings` ve `cargo fmt --check` adımlarını CI'a eklemek.
+
+## 8. Yeni fikirler
+
+Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben alıyorum" yazman yeterli.
+
+**Ses**
+
+- [ ] 🟢 **Ses yükseltici.** Kaynağın sesi kısıksa %100'ün üstüne çıkarma (%300'e kadar).
+  Web oynatıcıda Web Audio `GainNode` + kırpılmayı önleyen sınırlayıcı (`DynamicsCompressor`);
+  Android/TV'de ExoPlayer için `LoudnessEnhancer`. Seviye içerik başına hatırlanır.
+- [ ] 🟢 **Diyalog netleştirme / gece modu.** Konuşma frekanslarını öne çıkaran EQ ve
+  patlama seslerini bastıran dinamik aralık daraltma; geceleri komşuyu uyandırmadan izlemek için.
+- [ ] 🟢 **Ses gecikmesi ayarı.** Bluetooth kulaklıkta ses görüntüden geride kalır; ±ms
+  kaydırma ve cihaz başına hatırlama.
+- [ ] 🟢 **Stereo ↔ mono ve sol/sağ denge** (tek kulaklıkla izleyenler, işitme farkı olanlar).
+
+**Oynatıcı**
+
+- [ ] 🟢 **Ekran görüntüsü:** o anki kareyi panoya ya da dosyaya kaydetme (altyazılı/altyazısız).
+- [ ] 🟢 **Kare kare ilerleme** (`,` / `.`) ve **A-B tekrar** (bir sahneyi döngüye alma).
+- [ ] 🟢 **Görüntü ayarları:** parlaklık, kontrast, doygunluk; karanlık filmler için tek tuşla
+  "aydınlat". Web'de CSS filtresi, Android'de shader.
+- [ ] 🟢 **Oynatma hızını hatırlama** (profil başına; belgeselde 1.25×, dizide 1× gibi).
+- [ ] 🟡 **Android / TV'de resim içinde resim (PiP).** `PlayerActivity` için PiP modu;
+  telefonda başka uygulamaya geçince video küçük pencerede sürsün.
+- [ ] 🟡 **Medya tuşları ve sistem kontrolleri.** Windows/macOS medya paneli ve klavyedeki
+  oynat/durdur tuşları (`navigator.mediaSession`): kapak, başlık, ileri/geri.
+- [ ] 🔴 **Görüntü keskinleştirme / büyütme.** Düşük çözünürlüklü kaynaklar için WebGL ile
+  hafif upscale (FSR benzeri); güçsüz cihazlarda kapalı.
+
+**İndirme ve çevrimdışı**
+
+- [ ] 🔴 **İndirip çevrimdışı izleme.** HLS parçalarını indirip tek dosyada birleştirme,
+  altyazıyla birlikte; telefonda depolama sınırı ve "izlenince sil" seçeneği.
+
+**Keşif**
+
+- [ ] 🟢 **Seriler / koleksiyonlar.** Marvel, Harry Potter, Yüzüklerin Efendisi gibi serileri
+  doğru izleme sırasıyla gösteren sayfa (TMDB `collection`).
+- [ ] 🟢 **Hazır listeler:** IMDb Top 250, Türk sineması klasikleri, ödüllü filmler, kısa filmler
+  (90 dk altı).
+- [ ] 🟢 **Oyuncu / yönetmen takibi:** takip edilen kişinin yeni filmi ya da dizisi kaynaklara
+  düşünce bildirim.
+- [ ] 🟢 **Rastgele mod filtreleri:** tür, yıl aralığı, süre ve "izlemediklerim".
+
+**Kullanım kolaylığı**
+
+- [ ] 🟡 **"Birlikte izle" düğmesi.** İçerik sayfasından tek tıkla
+  [birlikteizlee.com](https://birlikteizlee.com/) odası açıp bağlantıyı paylaşma.
+- [ ] 🟢 **Çocuk profili için günlük süre sınırı** (dakika) ve yatma saati.
+- [ ] 🟢 **Discord'da "şu an izliyor" durumu** (isteğe bağlı, varsayılan kapalı).
+- [ ] 🟢 **Uygulama içinde "Yenilikler" penceresi:** güncellemeden sonra ilk açılışta sürüm notları.
+- [ ] 🟢 **Mini oynatıcı ayarları:** her zaman üstte, boyut ve köşe konumunu hatırlama.
+
+**Dağıtım ve altyapı**
+
+- [ ] 🟢 **Hata günlüğü:** çökme ve oynatma hatalarını cihazda dosyaya yazma; "Sorun bildir"
+  ile tek dosya halinde paylaşma (kişisel veri olmadan).
+- [ ] 🟡 **Paket yöneticileri:** Windows için `winget`, Linux için Flatpak, macOS için Homebrew cask.
+- [ ] 🟢 **Uygulama boyutu:** büyük JS paketlerini bölme (`TransferDialog` ~700 KB, ana paket ~1,3 MB),
+  kullanılmayan avatar stillerini ayıklama.
