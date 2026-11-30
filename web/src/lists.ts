@@ -9,6 +9,7 @@ import type {MediaItem} from './api';
 import {historyKey} from './history';
 import {readStorage, writeStorage} from './player/playerUtils';
 import {scopedKey} from './profiles';
+import {proxySession, toSession} from './proxyUrl';
 
 const STORAGE_KEY = 'ozgurceizle.lists.v1';
 /** Silinemeyen, her zaman var olan listeler. */
@@ -145,15 +146,14 @@ export function useListIdsFor(item: MediaItem | null): Set<string> {
   }, [all, item]);
 }
 
-const PROXY_ORIGIN = /^http:\/\/127\.0\.0\.1:\d+\//;
-
 /**
- * Listenin öğeleri, afiş adresleri bu oturumun vekil portuna taşınmış olarak
- * (port her açılışta değişir; güncel port kataloğdaki bir afişten okunur).
+ * Listenin öğeleri, afiş adresleri bu oturumun vekil portuna ve anahtarına
+ * taşınmış olarak (ikisi de her açılışta değişir; bkz. proxyUrl.ts).
  */
 export function listItems(list: UserList, catalog: MediaItem[]): MediaItem[] {
-  const origin = catalog.map(i => PROXY_ORIGIN.exec(i.poster)?.[0]).find(Boolean);
-  return list.entries.map(e =>
-    origin && PROXY_ORIGIN.test(e.item.poster) ? {...e.item, poster: e.item.poster.replace(PROXY_ORIGIN, origin)} : e.item,
-  );
+  const session = proxySession(catalog);
+  return list.entries.map(e => {
+    const poster = toSession(e.item.poster, session);
+    return poster === e.item.poster ? e.item : {...e.item, poster};
+  });
 }
