@@ -44,9 +44,11 @@ struct Session {
 static SESSION: Lazy<Arc<Mutex<Option<Session>>>> = Lazy::new(|| Arc::new(Mutex::new(None)));
 
 /// The address this device uses on the local network (no packet is sent).
-fn lan_ipv4() -> Result<Ipv4Addr, String> {
+pub(crate) fn lan_ipv4() -> Result<Ipv4Addr, String> {
     let socket = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
-    socket.connect("8.8.8.8:80").map_err(|_| "Bu cihaz bir ağa bağlı görünmüyor".to_string())?;
+    socket
+        .connect("8.8.8.8:80")
+        .map_err(|_| "Bu cihaz bir ağa bağlı görünmüyor".to_string())?;
     match socket.local_addr().map_err(|e| e.to_string())?.ip() {
         IpAddr::V4(ip) if !ip.is_loopback() => Ok(ip),
         _ => Err("Yerel ağ adresi bulunamadı".into()),
@@ -55,7 +57,12 @@ fn lan_ipv4() -> Result<Ipv4Addr, String> {
 
 fn random_pin() -> String {
     let mut h = RandomState::new().build_hasher();
-    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
+    h.write_u128(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos(),
+    );
     format!("{:04}", h.finish() % 10_000)
 }
 
@@ -65,7 +72,9 @@ async fn accept(
     body: Bytes,
 ) -> StatusCode {
     let mut guard = session.lock().await;
-    let Some(s) = guard.as_mut() else { return StatusCode::GONE };
+    let Some(s) = guard.as_mut() else {
+        return StatusCode::GONE;
+    };
     if s.pin != pin {
         return StatusCode::FORBIDDEN;
     }
@@ -94,7 +103,9 @@ pub async fn receive_start() -> Result<ReceiveInfo, String> {
     let ip = lan_ipv4()?;
     let mut bound = None;
     for slot in 0..PORT_SLOTS {
-        if let Ok(listener) = tokio::net::TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], PORT_BASE + slot))).await {
+        if let Ok(listener) =
+            tokio::net::TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], PORT_BASE + slot))).await
+        {
             bound = Some((listener, slot));
             break;
         }
@@ -102,7 +113,11 @@ pub async fn receive_start() -> Result<ReceiveInfo, String> {
     let (listener, slot) = bound.ok_or("Aktarım için boş port bulunamadı")?;
     let pin = random_pin();
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
-    *SESSION.lock().await = Some(Session { pin: pin.clone(), payload: None, stop: Some(stop_tx) });
+    *SESSION.lock().await = Some(Session {
+        pin: pin.clone(),
+        payload: None,
+        stop: Some(stop_tx),
+    });
 
     let app = Router::new()
         .route("/t/:pin", post(accept))
@@ -115,7 +130,9 @@ pub async fn receive_start() -> Result<ReceiveInfo, String> {
                 _ = tokio::time::sleep(LIFETIME) => {},
             }
         };
-        let _ = axum::serve(listener, app).with_graceful_shutdown(shutdown).await;
+        let _ = axum::serve(listener, app)
+            .with_graceful_shutdown(shutdown)
+            .await;
     });
 
     Ok(ReceiveInfo {
@@ -139,12 +156,22 @@ pub async fn receive_stop() {
 
 /// Sends `payload` to the device showing `code`.
 pub async fn send(code: &str, payload: String) -> Result<(), String> {
-    let parts: Vec<&str> = code.trim().split(|c: char| c == '-' || c == ' ' || c == '.').filter(|p| !p.is_empty()).collect();
+    let parts: Vec<&str> = code
+        .trim()
+        .split(['-', ' ', '.'])
+        .filter(|p| !p.is_empty())
+        .collect();
     let [octet, slot, pin] = parts.as_slice() else {
         return Err("Kod üç parçalı olmalı, örneğin 23-07-4821".into());
     };
-    let octet: u8 = octet.parse().map_err(|_| "Kodun ilk kısmı 0-255 arası bir sayı olmalı")?;
-    let slot: u16 = slot.parse().ok().filter(|s| *s < PORT_SLOTS).ok_or("Kodun ikinci kısmı geçersiz")?;
+    let octet: u8 = octet
+        .parse()
+        .map_err(|_| "Kodun ilk kısmı 0-255 arası bir sayı olmalı")?;
+    let slot: u16 = slot
+        .parse()
+        .ok()
+        .filter(|s| *s < PORT_SLOTS)
+        .ok_or("Kodun ikinci kısmı geçersiz")?;
     if pin.len() != 4 || !pin.chars().all(|c| c.is_ascii_digit()) {
         return Err("Kodun son kısmı 4 haneli olmalı".into());
     }
@@ -161,11 +188,15 @@ pub async fn send(code: &str, payload: String) -> Result<(), String> {
         .body(payload)
         .send()
         .await
-        .map_err(|_| "Diğer cihaza ulaşılamadı. İkisi de aynı Wi-Fi ağında mı, kod doğru mu?".to_string())?;
+        .map_err(|_| {
+            "Diğer cihaza ulaşılamadı. İkisi de aynı Wi-Fi ağında mı, kod doğru mu?".to_string()
+        })?;
     match resp.status() {
         s if s.is_success() => Ok(()),
         StatusCode::FORBIDDEN => Err("Kod yanlış".into()),
-        StatusCode::CONFLICT | StatusCode::GONE => Err("Bu kod kullanılmış ya da süresi dolmuş; yeni kod al".into()),
+        StatusCode::CONFLICT | StatusCode::GONE => {
+            Err("Bu kod kullanılmış ya da süresi dolmuş; yeni kod al".into())
+        }
         s => Err(format!("Aktarım başarısız: HTTP {s}")),
     }
 }

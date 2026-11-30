@@ -251,28 +251,31 @@ impl MediaProvider for KultfilmlerProvider {
             return None;
         }
 
-        let tasks = candidates.into_iter().take(4).map(|(embed_url, label)| async move {
-            let resolved = net::resolve_embed(&embed_url, url).await?;
-            if resolved.stream_url.is_empty() {
-                return None;
-            }
-            Some(StreamVariant {
-                label,
-                stream_url: resolved.stream_url,
-                referer: if resolved.referer.trim().is_empty() {
-                    embed_url
-                } else {
-                    resolved.referer
-                },
-                quality: if resolved.quality.trim().is_empty() {
-                    "1080p HLS".to_string()
-                } else {
-                    resolved.quality
-                },
-                is_hls: resolved.is_hls,
-                subtitles: resolved.subtitles,
-            })
-        });
+        let tasks = candidates
+            .into_iter()
+            .take(4)
+            .map(|(embed_url, label)| async move {
+                let resolved = net::resolve_embed(&embed_url, url).await?;
+                if resolved.stream_url.is_empty() {
+                    return None;
+                }
+                Some(StreamVariant {
+                    label,
+                    stream_url: resolved.stream_url,
+                    referer: if resolved.referer.trim().is_empty() {
+                        embed_url
+                    } else {
+                        resolved.referer
+                    },
+                    quality: if resolved.quality.trim().is_empty() {
+                        "1080p HLS".to_string()
+                    } else {
+                        resolved.quality
+                    },
+                    is_hls: resolved.is_hls,
+                    subtitles: resolved.subtitles,
+                })
+            });
 
         let resolved_list = join_all(tasks).await;
         let mut variants = Vec::new();
@@ -307,5 +310,46 @@ impl MediaProvider for KultfilmlerProvider {
             },
             sources: variants,
         })
+    }
+}
+
+/// Parsers run on saved pages (`cargo run --example fixturegrab` refreshes them).
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use crate::providers::common::fixture_support::*;
+
+    const HOME: &str = include_str!("../../tests/fixtures/kultfilmler/home.html");
+    const MOVIE: &str = include_str!("../../tests/fixtures/kultfilmler/movie.html");
+    const MOVIE_URL: &str = "https://kultfilmler.net/underground-yeralti-izle/";
+
+    #[test]
+    fn home_cards() {
+        let cards = KultfilmlerProvider.parse_cards(HOME);
+        assert_cards(&cards, 5);
+        assert!(
+            cards.iter().any(|c| c.url == MOVIE_URL),
+            "the saved film is not on the home page"
+        );
+    }
+
+    #[test]
+    fn movie_page() {
+        let d = Html::parse_document(MOVIE);
+        let h1 = d
+            .select(&SEL_H1)
+            .next()
+            .map(|n| n.text().collect::<String>())
+            .unwrap_or_default();
+        assert!(net::clean_title(&h1).contains("Underground"), "h1: {h1:?}");
+        let og = d
+            .select(&SEL_OG_IMG)
+            .next()
+            .and_then(|m| m.value().attr("content"))
+            .unwrap_or("");
+        assert!(is_abs_url(og), "og:image: {og:?}");
+        let embeds = KultfilmlerProvider::collect_embed_candidates(MOVIE, MOVIE_URL);
+        assert!(!embeds.is_empty(), "no player iframe");
+        assert!(embeds.iter().all(|(u, l)| is_abs_url(u) && !l.is_empty()));
     }
 }

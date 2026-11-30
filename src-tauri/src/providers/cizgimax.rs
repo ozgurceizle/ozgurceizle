@@ -18,9 +18,13 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use serde_json::Value;
 
-use crate::models::{EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack};
+use crate::models::{
+    EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack,
+};
 use crate::net;
-use crate::providers::common::{attr, build_result, doc, doc_first, enc, first, sel, text_of, variant_from};
+use crate::providers::common::{
+    attr, build_result, doc, doc_first, enc, first, sel, text_of, variant_from,
+};
 use crate::providers::trait_def::MediaProvider;
 
 pub struct CizgimaxProvider;
@@ -30,7 +34,8 @@ const NAME: &str = "Çizgimax";
 const TAU: &str = "https://tau-video.xyz";
 const CAPTIONS: &str = "https://animecix.tv/secure/episode-videos";
 
-static EP_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"/([a-z0-9-]+?)-(\d+)-sezon-(\d+)-bolum-izle/?$").unwrap());
+static EP_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"/([a-z0-9-]+?)-(\d+)-sezon-(\d+)-bolum-izle/?$").unwrap());
 static SERVERS_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r#"var\s+servers\s*=\s*JSON\.parse\(atob\("([^"]+)"\)\)"#).unwrap());
 
@@ -57,7 +62,9 @@ fn parse_cards(html: &str) -> Vec<MediaItem> {
             let original = first(&card, "a.film-name")
                 .map(|n| attr(&n, "data-alt-title"))
                 .filter(|t| !t.is_empty());
-            let poster = first(&card, "img").map(|i| net::get_image_src(&i, BASE)).unwrap_or_default();
+            let poster = first(&card, "img")
+                .map(|i| net::get_image_src(&i, BASE))
+                .unwrap_or_default();
             (!title.is_empty()).then(|| MediaItem {
                 title,
                 original_title: original,
@@ -73,8 +80,14 @@ fn parse_cards(html: &str) -> Vec<MediaItem> {
 
 fn parse_details(html: &str, url: &str) -> MediaItem {
     let d = doc(html);
-    let title = doc_first(&d, "h1").map(|h| net::clean_title(&text_of(&h))).unwrap_or_default();
-    let meta = |css: &str| doc_first(&d, css).map(|m| attr(&m, "content")).filter(|s| !s.is_empty());
+    let title = doc_first(&d, "h1")
+        .map(|h| net::clean_title(&text_of(&h)))
+        .unwrap_or_default();
+    let meta = |css: &str| {
+        doc_first(&d, css)
+            .map(|m| attr(&m, "content"))
+            .filter(|s| !s.is_empty())
+    };
     let mut seen = HashSet::new();
     let mut episodes: Vec<EpisodeItem> = d
         .select(&sel("a[href*='-sezon-'][href*='-bolum-izle']"))
@@ -86,12 +99,21 @@ fn parse_details(html: &str, url: &str) -> MediaItem {
             }
             let season: u32 = caps[2].parse().ok()?;
             let episode: u32 = caps[3].parse().ok()?;
-            Some(EpisodeItem { title: format!("{season}. Sezon {episode}. Bölüm"), url: href, season, episode })
+            Some(EpisodeItem {
+                title: format!("{season}. Sezon {episode}. Bölüm"),
+                url: href,
+                season,
+                episode,
+            })
         })
         .collect();
     episodes.sort_by_key(|e| (e.season, e.episode));
     MediaItem {
-        title: if title.is_empty() { "Çizgi film".into() } else { title },
+        title: if title.is_empty() {
+            "Çizgi film".into()
+        } else {
+            title
+        },
         url: url.to_string(),
         poster: meta("meta[property='og:image']").unwrap_or_default(),
         description: meta("meta[name=description]").map(|s| net::decode_entities(&s)),
@@ -108,45 +130,84 @@ enum Server {
     Iframe { src: String, label: String },
     /// Newer episodes: the site's resolver, which names a Tau video.
     Resolve { url: String, label: String },
+    /// Late 2026: the site's own stream proxy (`/api/stream/media|mrc/?t=…`),
+    /// HLS unless the URL says `mp4=1`.
+    Stream { url: String, label: String },
 }
 
 /// Playable servers of an episode page.
 fn servers(html: &str) -> Vec<Server> {
-    let Some(raw) = SERVERS_RE.captures(html).map(|c| c[1].replace("\\/", "/")) else { return Vec::new() };
-    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(raw.as_bytes()) else { return Vec::new() };
-    let Ok(Value::Array(list)) = serde_json::from_slice::<Value>(&bytes) else { return Vec::new() };
+    let Some(raw) = SERVERS_RE.captures(html).map(|c| c[1].replace("\\/", "/")) else {
+        return Vec::new();
+    };
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(raw.as_bytes()) else {
+        return Vec::new();
+    };
+    let Ok(Value::Array(list)) = serde_json::from_slice::<Value>(&bytes) else {
+        return Vec::new();
+    };
     let mut seen = HashSet::new();
     list.iter()
         .filter_map(|s| {
             let label = s["label"].as_str().unwrap_or("Kaynak").to_string();
             if let Some(resolve) = s["resolveUrl"].as_str() {
                 let url = net::absolute_url(resolve, BASE);
-                return seen.insert(url.clone()).then_some(Server::Resolve { url, label });
+                return seen
+                    .insert(url.clone())
+                    .then_some(vec![Server::Resolve { url, label }]);
+            }
+            if let Some(stream) = s["streamUrl"].as_str() {
+                let url = net::absolute_url(stream, BASE);
+                let mut out = Vec::new();
+                if seen.insert(url.clone()) {
+                    out.push(Server::Stream {
+                        url,
+                        label: label.clone(),
+                    });
+                }
+                // Its `/oynat/` fallback is a player page, tried like the old iframes.
+                if let Some(fb) = s["fallbackSrc"].as_str() {
+                    let src = net::absolute_url(fb, BASE);
+                    if seen.insert(src.clone()) {
+                        out.push(Server::Iframe { src, label });
+                    }
+                }
+                return Some(out);
             }
             if s["type"].as_str() != Some("iframe") {
                 return None;
             }
             let src = net::absolute_url(s["src"].as_str()?, BASE);
-            if src.is_empty() || src.to_lowercase().contains("drive.google") || !seen.insert(src.clone()) {
+            if src.is_empty()
+                || src.to_lowercase().contains("drive.google")
+                || !seen.insert(src.clone())
+            {
                 return None;
             }
-            Some(Server::Iframe { src, label })
+            Some(vec![Server::Iframe { src, label }])
         })
+        .flatten()
         .collect()
 }
 
 /// Turkish (and other) subtitles of a Tau video, from AnimeciX's episode list.
 async fn tau_captions(video: &Value, id: &str) -> Vec<SubtitleTrack> {
-    let (Some(title), Some(season), Some(episode)) =
-        (video["title_id"].as_i64(), video["season_number"].as_i64(), video["episode_number"].as_i64())
-    else {
+    let (Some(title), Some(season), Some(episode)) = (
+        video["title_id"].as_i64(),
+        video["season_number"].as_i64(),
+        video["episode_number"].as_i64(),
+    ) else {
         return Vec::new();
     };
     let url = format!("{CAPTIONS}?titleId={title}&season={season}&episode={episode}");
-    let Ok(Ok(resp)) = tokio::time::timeout(Duration::from_secs(8), net::client().get(&url).send()).await else {
+    let Ok(Ok(resp)) =
+        tokio::time::timeout(Duration::from_secs(8), net::client().get(&url).send()).await
+    else {
         return Vec::new();
     };
-    let Ok(Value::Array(entries)) = resp.json::<Value>().await else { return Vec::new() };
+    let Ok(Value::Array(entries)) = resp.json::<Value>().await else {
+        return Vec::new();
+    };
     let needle = format!("/embed/{id}");
     entries
         .iter()
@@ -157,8 +218,17 @@ async fn tau_captions(video: &Value, id: &str) -> Vec<SubtitleTrack> {
                 .filter_map(|c| {
                     let file = c["url"].as_str()?.to_string();
                     let language = c["language"].as_str().unwrap_or("").to_ascii_lowercase();
-                    let label = c["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("Altyazı").to_string();
-                    Some(SubtitleTrack { default: language == "tr", file, label, language })
+                    let label = c["name"]
+                        .as_str()
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or("Altyazı")
+                        .to_string();
+                    Some(SubtitleTrack {
+                        default: language == "tr",
+                        file,
+                        label,
+                        language,
+                    })
                 })
                 .collect()
         })
@@ -172,7 +242,10 @@ async fn resolve_tau(resolve_url: &str, page: &str, label: &str) -> Vec<StreamVa
         if let Some(r) = referer {
             req = req.header("Referer", r);
         }
-        let resp = tokio::time::timeout(Duration::from_secs(8), req.send()).await.ok()?.ok()?;
+        let resp = tokio::time::timeout(Duration::from_secs(8), req.send())
+            .await
+            .ok()?
+            .ok()?;
         resp.json::<Value>().await.ok()
     };
     let Some(id) = get_json(resolve_url.to_string(), Some(page.to_string()))
@@ -181,7 +254,9 @@ async fn resolve_tau(resolve_url: &str, page: &str, label: &str) -> Vec<StreamVa
     else {
         return Vec::new();
     };
-    let Some(video) = get_json(format!("{TAU}/api/video/{id}"), None).await else { return Vec::new() };
+    let Some(video) = get_json(format!("{TAU}/api/video/{id}"), None).await else {
+        return Vec::new();
+    };
     let subtitles = tau_captions(&video, &id).await;
     let mut files: Vec<(u32, String, String)> = video["urls"]
         .as_array()
@@ -195,14 +270,18 @@ async fn resolve_tau(resolve_url: &str, page: &str, label: &str) -> Vec<StreamVa
                 .collect()
         })
         .unwrap_or_default();
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
     files
         .into_iter()
         .map(|(_, quality, url)| StreamVariant {
             label: format!("{label} {quality}").trim().to_string(),
             stream_url: url,
             referer: String::new(),
-            quality: if quality.is_empty() { "MP4".into() } else { format!("{quality} MP4") },
+            quality: if quality.is_empty() {
+                "MP4".into()
+            } else {
+                format!("{quality} MP4")
+            },
             is_hls: false,
             subtitles: subtitles.clone(),
         })
@@ -258,21 +337,57 @@ impl MediaProvider for CizgimaxProvider {
         let tasks = servers(&html).into_iter().take(4).map(|server| async move {
             match server {
                 Server::Resolve { url, label } => resolve_tau(&url, page_ref, &label).await,
+                Server::Stream { url, label } => {
+                    // Only offered when the site's proxy answers; it is often down (502).
+                    let ok = tokio::time::timeout(
+                        Duration::from_secs(10),
+                        net::client()
+                            .get(&url)
+                            .header("Referer", page_ref)
+                            .header("Range", "bytes=0-0")
+                            .send(),
+                    )
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .is_some_and(|r| r.status().is_success());
+                    if !ok {
+                        return Vec::new();
+                    }
+                    let is_hls = !url.contains("mp4=1");
+                    vec![StreamVariant {
+                        label,
+                        stream_url: url,
+                        referer: page_ref.to_string(),
+                        quality: if is_hls { "HLS".into() } else { "MP4".into() },
+                        is_hls,
+                        subtitles: Vec::new(),
+                    }]
+                }
                 Server::Iframe { src, label } => {
                     // `/oynat/?t=…` redirects to the real player; resolve from its final URL.
-                    let Some(resp) = net::client().get(&src).header("Referer", page_ref).send().await.ok() else {
+                    let Some(resp) = net::client()
+                        .get(&src)
+                        .header("Referer", page_ref)
+                        .send()
+                        .await
+                        .ok()
+                    else {
                         return Vec::new();
                     };
                     let embed = resp.url().to_string();
                     if embed.contains("drive.google") || embed.starts_with(BASE) {
                         return Vec::new();
                     }
-                    tokio::time::timeout(Duration::from_secs(8), net::resolve_embed(&embed, page_ref))
-                        .await
-                        .ok()
-                        .flatten()
-                        .map(|res| vec![variant_from(res, &label)])
-                        .unwrap_or_default()
+                    tokio::time::timeout(
+                        Duration::from_secs(8),
+                        net::resolve_embed(&embed, page_ref),
+                    )
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|res| vec![variant_from(res, &label)])
+                    .unwrap_or_default()
                 }
             }
         });
@@ -295,9 +410,57 @@ mod tests {
         assert_eq!(
             servers(&html),
             vec![
-                Server::Resolve { url: format!("{BASE}/api/np-resolve/?t=abc"), label: "Dzen".into() },
-                Server::Iframe { src: format!("{BASE}/oynat/?t=xyz"), label: "VidMoly".into() },
+                Server::Resolve {
+                    url: format!("{BASE}/api/np-resolve/?t=abc"),
+                    label: "Dzen".into()
+                },
+                Server::Iframe {
+                    src: format!("{BASE}/oynat/?t=xyz"),
+                    label: "VidMoly".into()
+                },
             ]
+        );
+    }
+}
+
+/// Parsers run on saved pages (`cargo run --example fixturegrab` refreshes them).
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use crate::providers::common::fixture_support::*;
+
+    const HOME: &str = include_str!("../../tests/fixtures/cizgimax/home.html");
+    const SERIES: &str = include_str!("../../tests/fixtures/cizgimax/series.html");
+    const EPISODE: &str = include_str!("../../tests/fixtures/cizgimax/episode.html");
+    const SERIES_URL: &str =
+        "https://cizgimax.online/diziler/miraculous-tales-of-ladybug-cat-noir-izle/";
+
+    #[test]
+    fn home_cards() {
+        let cards = parse_cards(HOME);
+        assert_cards(&cards, 5);
+        assert!(
+            cards.iter().any(|c| c.url == SERIES_URL),
+            "the saved series is not on the home page"
+        );
+    }
+
+    #[test]
+    fn series_page() {
+        let item = parse_details(SERIES, SERIES_URL);
+        assert_eq!(item.title, "Mucize Uğur Böceği ile Kara Kedi");
+        assert_episodes(&item.episodes);
+    }
+
+    /// Broken against the current site: the `servers` list now holds only
+    /// `{"type":"media","streamUrl":…,"fallbackSrc":"/oynat/?t=…"}` entries,
+    /// which `servers` skips (it knows `resolveUrl` and `type: "iframe"`), so
+    /// episodes get no sources.
+    #[test]
+    fn episode_servers() {
+        assert!(
+            !servers(EPISODE).is_empty(),
+            "no servers in the page script"
         );
     }
 }

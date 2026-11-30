@@ -36,7 +36,12 @@ fn parse_search_json(json: &str) -> Vec<MediaItem> {
         Value::Object(o) => o.values().collect(),
         _ => Vec::new(),
     };
-    let get = |row: &Value, k: &str| row.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let get = |row: &Value, k: &str| {
+        row.get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
     let mut out = Vec::new();
     for row in rows {
         let slug = get(row, "slug").trim_matches('/').to_string();
@@ -55,7 +60,11 @@ fn parse_search_json(json: &str) -> Vec<MediaItem> {
             title: name,
             poster: net::absolute_url(&get(row, "thumb_url"), &format!("{BASE_URL}/")),
             provider_name: NAME.into(),
-            media_type: if is_series { MediaType::Series } else { MediaType::Movie },
+            media_type: if is_series {
+                MediaType::Series
+            } else {
+                MediaType::Movie
+            },
             ..Default::default()
         });
     }
@@ -88,7 +97,11 @@ fn parse_popular(html: &str) -> Vec<MediaItem> {
         }
         seen.insert(href.clone());
         out.push(MediaItem {
-            media_type: if href.contains("/dizi/") { MediaType::Series } else { MediaType::Movie },
+            media_type: if href.contains("/dizi/") {
+                MediaType::Series
+            } else {
+                MediaType::Movie
+            },
             url: href,
             title,
             poster,
@@ -102,14 +115,20 @@ fn parse_popular(html: &str) -> Vec<MediaItem> {
 fn parse_details(html: &str, url: &str) -> MediaItem {
     let d = doc(html);
     let title = net::clean_title(
-        &doc_first(&d, "h1").map(|h| text_of(&h)).unwrap_or_else(|| "İçerik".into()),
+        &doc_first(&d, "h1")
+            .map(|h| text_of(&h))
+            .unwrap_or_else(|| "İçerik".into()),
     );
     let is_series = url.contains("/dizi/");
     let mut item = MediaItem {
         url: url.into(),
         title,
         provider_name: NAME.into(),
-        media_type: if is_series { MediaType::Series } else { MediaType::Movie },
+        media_type: if is_series {
+            MediaType::Series
+        } else {
+            MediaType::Movie
+        },
         ..Default::default()
     };
     if let Some(og) = doc_first(&d, "meta[property='og:image']") {
@@ -157,7 +176,13 @@ fn extract_embeds(html: &str, page_url: &str) -> Vec<(String, String)> {
         if let Ok(Value::Array(parts)) = serde_json::from_str::<Value>(&pm[1]) {
             let mut idx = 0;
             for part in parts {
-                let g = |k: &str| part.get(k).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                let g = |k: &str| {
+                    part.get(k)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string()
+                };
                 let data = g("data");
                 let name = g("name");
                 let lang = g("lang").to_lowercase();
@@ -167,17 +192,43 @@ fn extract_embeds(html: &str, page_url: &str) -> Vec<(String, String)> {
                 let abs = AP_PARAM
                     .replace_all(&net::absolute_url(&sm[1], page_url), "")
                     .into_owned();
-                if abs.is_empty() || abs.to_lowercase().contains("youtube") || !seen.insert(abs.to_lowercase()) {
+                if abs.is_empty()
+                    || abs.to_lowercase().contains("youtube")
+                    || !seen.insert(abs.to_lowercase())
+                {
                     continue;
                 }
                 idx += 1;
                 let nl = name.to_lowercase();
                 let (label, rank) = if lang == "dual" || nl.contains("dual") {
-                    (if name.is_empty() { "Dual (TR+EN)".into() } else { format!("Dual (TR+EN) - {name}") }, 0)
+                    (
+                        if name.is_empty() {
+                            "Dual (TR+EN)".into()
+                        } else {
+                            format!("Dual (TR+EN) - {name}")
+                        },
+                        0,
+                    )
                 } else if lang == "tr" || lang == "dublaj" || nl.contains("dublaj") {
-                    (if name.is_empty() { "Türkçe Dublaj".into() } else { format!("Türkçe Dublaj ({name})") }, 1)
-                } else if matches!(lang.as_str(), "en" | "sub" | "altyazi" | "altyazili") || nl.contains("altyaz") {
-                    (if name.is_empty() { "Türkçe Altyazılı".into() } else { format!("Türkçe Altyazılı ({name})") }, 1)
+                    (
+                        if name.is_empty() {
+                            "Türkçe Dublaj".into()
+                        } else {
+                            format!("Türkçe Dublaj ({name})")
+                        },
+                        1,
+                    )
+                } else if matches!(lang.as_str(), "en" | "sub" | "altyazi" | "altyazili")
+                    || nl.contains("altyaz")
+                {
+                    (
+                        if name.is_empty() {
+                            "Türkçe Altyazılı".into()
+                        } else {
+                            format!("Türkçe Altyazılı ({name})")
+                        },
+                        1,
+                    )
                 } else if !name.is_empty() {
                     (name.clone(), 2)
                 } else if abs.to_lowercase().contains("vidrame") {
@@ -196,7 +247,11 @@ fn extract_embeds(html: &str, page_url: &str) -> Vec<(String, String)> {
         let abs = AP_PARAM
             .replace_all(&net::absolute_url(&iframe_src(&ifr), page_url), "")
             .into_owned();
-        if abs.is_empty() || abs.to_lowercase().contains("youtube") || abs.contains("${") || !seen.insert(abs.to_lowercase()) {
+        if abs.is_empty()
+            || abs.to_lowercase().contains("youtube")
+            || abs.contains("${")
+            || !seen.insert(abs.to_lowercase())
+        {
             continue;
         }
         f_idx += 1;
@@ -229,7 +284,13 @@ impl MediaProvider for HdfilmizleProvider {
 
     async fn search(&self, query: &str) -> Vec<MediaItem> {
         let form = [("query", query)];
-        match net::post_form(&format!("{BASE_URL}/search/"), &form, Some(&format!("{BASE_URL}/"))).await {
+        match net::post_form(
+            &format!("{BASE_URL}/search/"),
+            &form,
+            Some(&format!("{BASE_URL}/")),
+        )
+        .await
+        {
             Some(j) if !j.trim_start().starts_with('<') => parse_search_json(&j),
             _ => Vec::new(),
         }
@@ -269,7 +330,9 @@ impl MediaProvider for HdfilmizleProvider {
                 let embed_html = net::get_html(&embed, Some(page_ref)).await?;
                 net::extract_be_player_from_html(&embed_html, &embed)
             };
-            let res = tokio::time::timeout(Duration::from_secs(8), fut).await.ok()??;
+            let res = tokio::time::timeout(Duration::from_secs(8), fut)
+                .await
+                .ok()??;
             Some(variant_from(res, &label))
         });
         let variants: Vec<StreamVariant> = join_all(tasks).await.into_iter().flatten().collect();

@@ -12,7 +12,7 @@ use once_cell::sync::Lazy;
 use serde::Serialize;
 use tokio::sync::Mutex;
 
-use crate::net;
+use crate::{iptv, net};
 
 const PLAYLIST_URL: &str = "https://iptv-org.github.io/iptv/languages/tur.m3u";
 const CACHE_TTL: Duration = Duration::from_secs(60 * 60);
@@ -63,9 +63,21 @@ pub struct LiveChannel {
     pub is_part_time: bool,
     /// "[Geo-blocked]": yalnızca Türkiye'den açılır.
     pub is_geo_blocked: bool,
+    /// `#EXTVLCOPT:http-user-agent` (yalnızca kullanıcı listelerinde; şimdilik
+    /// vekil bunu iletmiyor, kanal denetimi ve ileride kullanım için tutulur).
+    #[serde(skip)]
+    pub user_agent: String,
+    /// Yayın rehberi eşleştirmesi için `tvg-id` / `tvg-name`.
+    pub tvg_id: String,
+    pub tvg_name: String,
+    /// `tvg-chno`: kumandadan numarayla geçiş.
+    pub chno: Option<u32>,
+    /// Liste geri izleme (catch-up) bildiriyor; henüz oynatılmıyor.
+    pub has_catchup: bool,
 }
 
-static CACHE: Lazy<Mutex<Option<(Instant, Vec<LiveChannel>)>>> = Lazy::new(|| Mutex::new(None));
+type Cached = (Instant, Vec<LiveChannel>);
+static CACHE: Lazy<Mutex<Option<Cached>>> = Lazy::new(|| Mutex::new(None));
 
 pub async fn channels(force_refresh: bool) -> Result<Vec<LiveChannel>, String> {
     let mut cache = CACHE.lock().await;
@@ -89,7 +101,13 @@ pub async fn channels(force_refresh: bool) -> Result<Vec<LiveChannel>, String> {
     let total = parsed.len();
     // Only channels that actually answer with a playable HLS list are kept.
     let list: Vec<LiveChannel> = stream::iter(parsed)
-        .map(|c| async move { if is_playing(&c).await { Some(c) } else { None } })
+        .map(|c| async move {
+            if is_playing(&c).await {
+                Some(c)
+            } else {
+                None
+            }
+        })
         .buffered(CHECK_CONCURRENCY)
         .filter_map(|c| async move { c })
         .collect()
@@ -120,11 +138,17 @@ async fn is_playing(channel: &LiveChannel) -> bool {
         if !body.contains("#EXTM3U") {
             return None;
         }
-        let first = body.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#'))?;
+        let first = body
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty() && !l.starts_with('#'))?;
         let mut target = base.join(first).ok()?;
         if body.contains("#EXT-X-STREAM-INF") {
             let (base2, body2) = fetch_text(target.as_str(), &channel.referer).await?;
-            let last = body2.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).last()?;
+            let last = body2
+                .lines()
+                .map(str::trim)
+                .rfind(|l| !l.is_empty() && !l.starts_with('#'))?;
             target = base2.join(last).ok()?;
         }
         let mut req = net::client().get(target).timeout(CHECK_TIMEOUT);
@@ -134,17 +158,11 @@ async fn is_playing(channel: &LiveChannel) -> bool {
         let resp = req.send().await.ok()?;
         resp.status().is_success().then_some(())
     };
-    tokio::time::timeout(CHECK_TIMEOUT * 3, check).await.ok().flatten().is_some()
-}
-
-fn attr(line: &str, name: &str) -> String {
-    let key = format!("{name}=\"");
-    line.find(&key)
-        .and_then(|start| {
-            let rest = &line[start + key.len()..];
-            rest.find('"').map(|end| rest[..end].to_string())
-        })
-        .unwrap_or_default()
+    tokio::time::timeout(CHECK_TIMEOUT * 3, check)
+        .await
+        .ok()
+        .flatten()
+        .is_some()
 }
 
 fn group_label(raw: &str) -> &'static str {
@@ -165,58 +183,57 @@ fn group_label(raw: &str) -> &'static str {
 }
 
 /// `#EXTINF:-1 tvg-id=".." tvg-logo=".." group-title="News",TRT Haber (720p) [Not 24/7]`
-/// followed by optional `#EXTVLCOPT` lines and then the stream URL.
+/// followed by optional `#EXTVLCOPT` lines and then the stream URL (see
+/// [`iptv::parse_m3u`]); keeps only free-to-air brands and cleans the names.
 pub fn parse(text: &str) -> Vec<LiveChannel> {
     let mut out: Vec<LiveChannel> = Vec::new();
-    let mut pending: Option<(String, String, String, String)> = None;
-    let mut referer = String::new();
-    for line in text.lines().map(str::trim) {
-        if let Some(value) = line.strip_prefix("#EXTVLCOPT:http-referrer=") {
-            referer = value.trim().to_string();
-        } else if line.starts_with("#EXTINF") {
-            referer.clear();
-            let title = line.rsplit_once(',').map(|(_, t)| t.trim()).unwrap_or("");
-            pending = Some((
-                attr(line, "tvg-id"),
-                attr(line, "tvg-logo"),
-                attr(line, "group-title"),
-                title.to_string(),
-            ));
-        } else if line.is_empty() || line.starts_with('#') {
+    for e in iptv::parse_m3u(text).entries {
+        let title = e.title.as_str();
+        let lower = title.to_lowercase();
+        if PAY_BRANDS.iter().any(|b| lower.contains(b)) {
             continue;
-        } else if let Some((id, logo, group, title)) = pending.take() {
-            let lower = title.to_lowercase();
-            if PAY_BRANDS.iter().any(|b| lower.contains(b)) {
-                continue;
-            }
-            let is_part_time = title.contains("[Not 24/7]");
-            let is_geo_blocked = title.contains("[Geo-blocked]");
-            // "TRT 1 (1440p) [Not 24/7]" → name "TRT 1", quality "1440p".
-            let mut name = title.split(" [").next().unwrap_or(&title).trim().to_string();
-            let mut quality = String::new();
-            if let Some(open) = name.rfind(" (") {
-                let inner = name[open + 2..].trim_end_matches(')');
-                if inner.ends_with('p') && inner[..inner.len() - 1].chars().all(|c| c.is_ascii_digit()) {
-                    quality = inner.to_string();
-                    name.truncate(open);
-                }
-            }
-            let name = name.replace(" (Turkiye)", "").trim().to_string();
-            if out.iter().any(|c| c.url == line || (c.name == name && c.group == group_label(&group))) {
-                continue;
-            }
-            out.push(LiveChannel {
-                id: if id.is_empty() { name.clone() } else { id },
-                name,
-                logo,
-                group: group_label(&group).to_string(),
-                quality,
-                url: line.to_string(),
-                referer: std::mem::take(&mut referer),
-                is_part_time,
-                is_geo_blocked,
-            });
         }
+        let is_part_time = title.contains("[Not 24/7]");
+        let is_geo_blocked = title.contains("[Geo-blocked]");
+        // "TRT 1 (1440p) [Not 24/7]" → name "TRT 1", quality "1440p".
+        let mut name = title.split(" [").next().unwrap_or(title).trim().to_string();
+        let mut quality = String::new();
+        if let Some(open) = name.rfind(" (") {
+            let inner = name[open + 2..].trim_end_matches(')');
+            if inner.ends_with('p') && inner[..inner.len() - 1].chars().all(|c| c.is_ascii_digit())
+            {
+                quality = inner.to_string();
+                name.truncate(open);
+            }
+        }
+        let name = name.replace(" (Turkiye)", "").trim().to_string();
+        let group = group_label(&e.group);
+        if out
+            .iter()
+            .any(|c| c.url == e.url || (c.name == name && c.group == group))
+        {
+            continue;
+        }
+        out.push(LiveChannel {
+            id: if e.tvg_id.is_empty() {
+                name.clone()
+            } else {
+                e.tvg_id.clone()
+            },
+            name,
+            logo: e.tvg_logo,
+            group: group.to_string(),
+            quality,
+            url: e.url,
+            referer: e.referer,
+            user_agent: e.user_agent,
+            is_part_time,
+            is_geo_blocked,
+            tvg_id: e.tvg_id,
+            tvg_name: e.tvg_name,
+            chno: e.chno,
+            has_catchup: false,
+        });
     }
     out
 }

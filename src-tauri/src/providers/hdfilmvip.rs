@@ -11,7 +11,9 @@ use serde_json::Value;
 use tokio::sync::RwLock;
 use url::Url;
 
-use crate::models::{EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack};
+use crate::models::{
+    EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack,
+};
 use crate::net;
 use crate::providers::trait_def::MediaProvider;
 
@@ -55,7 +57,9 @@ static FILM_SLUG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"/film/([A-Za-z0-9_-
 
 /// The film's slug from a link (`…/film/clayface/` → `clayface`).
 fn film_slug(href: &str) -> Option<String> {
-    FILM_SLUG_RE.captures(href).map(|c| c[1].to_ascii_lowercase())
+    FILM_SLUG_RE
+        .captures(href)
+        .map(|c| c[1].to_ascii_lowercase())
 }
 
 /// Drops the "Yakında Gelecekler" (coming soon) sections and returns the
@@ -66,9 +70,16 @@ fn film_slug(href: &str) -> Option<String> {
 fn strip_upcoming(html: &str) -> (String, HashSet<String>) {
     let mut out = html.to_string();
     let mut upcoming = HashSet::new();
-    while let Some(mark) = out.find("Yakında Gelecekler").or_else(|| out.find("trailerModal.openTrailer")) {
-        let Some(start) = out[..mark].rfind("<section") else { break };
-        let Some(end_rel) = out[mark..].find("</section>") else { break };
+    while let Some(mark) = out
+        .find("Yakında Gelecekler")
+        .or_else(|| out.find("trailerModal.openTrailer"))
+    {
+        let Some(start) = out[..mark].rfind("<section") else {
+            break;
+        };
+        let Some(end_rel) = out[mark..].find("</section>") else {
+            break;
+        };
         let end = mark + end_rel + "</section>".len();
         for c in FILM_SLUG_RE.captures_iter(&out[start..end]) {
             upcoming.insert(c[1].to_ascii_lowercase());
@@ -141,7 +152,11 @@ async fn get_with_fallback(
         }
 
         // Reject parked/dead placeholder pages
-        if text.to_ascii_lowercase().contains("<title>closeload</title>") && text.len() < 15000 {
+        if text
+            .to_ascii_lowercase()
+            .contains("<title>closeload</title>")
+            && text.len() < 15000
+        {
             continue;
         }
 
@@ -153,7 +168,12 @@ async fn get_with_fallback(
                     .to_ascii_lowercase()
                     .contains("hdfilmcehennemi.")
             })
-            .map(|u| u.origin().ascii_serialization().trim_end_matches('/').to_string())
+            .map(|u| {
+                u.origin()
+                    .ascii_serialization()
+                    .trim_end_matches('/')
+                    .to_string()
+            })
             .filter(|s| s != "null")
             .unwrap_or_else(|| base_candidate.to_string());
 
@@ -181,7 +201,7 @@ fn extract_embedded_json(html: &str, marker: &str) -> Option<String> {
                 backslashes += 1;
                 j -= 1;
             }
-            if backslashes % 2 == 0 {
+            if backslashes.is_multiple_of(2) {
                 return Some(
                     html[from..i]
                         .replace("\\u0022", "\"")
@@ -223,7 +243,10 @@ fn resolve_entry_embed_url(
     }
 
     if service_slug.eq_ignore_ascii_case("moly") {
-        return format!("https://vidmoly.net/embed-{}.html", urlencoding::encode(link));
+        return format!(
+            "https://vidmoly.net/embed-{}.html",
+            urlencoding::encode(link)
+        );
     }
 
     format!("{VIDLOAD_BASE}/player/{}", urlencoding::encode(link))
@@ -310,8 +333,7 @@ fn collect_player_candidates(vp_json: &str, base_used: &str) -> Vec<PlayerCandid
                 .to_string();
             let template_b64 = entry.get("template").and_then(|v| v.as_str());
 
-            let embed_url =
-                resolve_entry_embed_url(link, service_slug, template_b64, base_used);
+            let embed_url = resolve_entry_embed_url(link, service_slug, template_b64, base_used);
             if embed_url.is_empty() || !seen_embeds.insert(embed_url.to_ascii_lowercase()) {
                 continue;
             }
@@ -476,61 +498,62 @@ impl MediaProvider for HdfilmVipProvider {
         let mut series = Vec::new();
         let mut seen = HashSet::new();
 
-        let mut parse_listing =
-            |html: &str, base_used: &str, selector: &Selector, is_series: bool, target: &mut Vec<MediaItem>| {
-                let (html, upcoming) = strip_upcoming(html);
-                let doc = Html::parse_document(&html);
-                let base_slash = format!("{base_used}/");
+        let mut parse_listing = |html: &str,
+                                 base_used: &str,
+                                 selector: &Selector,
+                                 is_series: bool,
+                                 target: &mut Vec<MediaItem>| {
+            let (html, upcoming) = strip_upcoming(html);
+            let doc = Html::parse_document(&html);
+            let base_slash = format!("{base_used}/");
 
-                for a in doc.select(selector) {
-                    let mut href = net::absolute_url(a.value().attr("href").unwrap_or(""), &base_slash);
-                    if href.is_empty() || film_slug(&href).is_some_and(|s| upcoming.contains(&s)) {
-                        continue;
-                    }
-                    if is_series {
-                        let Some(caps) = SERIES_ROOT_RE.captures(&href) else {
-                            continue;
-                        };
-                        href = format!("{}/", &caps[1]);
-                    }
-
-                    let Some(img) = a.select(&SEL_IMG).next() else {
+            for a in doc.select(selector) {
+                let mut href = net::absolute_url(a.value().attr("href").unwrap_or(""), &base_slash);
+                if href.is_empty() || film_slug(&href).is_some_and(|s| upcoming.contains(&s)) {
+                    continue;
+                }
+                if is_series {
+                    let Some(caps) = SERIES_ROOT_RE.captures(&href) else {
                         continue;
                     };
-                    let poster = net::get_image_src(&img, &base_slash);
-                    let raw_title = img
-                        .value()
-                        .attr("alt")
-                        .or_else(|| a.value().attr("title"))
-                        .unwrap_or("");
-                    let title = net::clean_title(raw_title);
-                    if title.is_empty()
-                        || poster.is_empty()
-                        || !seen.insert(href.to_ascii_lowercase())
-                    {
-                        continue;
-                    }
-
-                    target.push(MediaItem {
-                        title,
-                        original_title: None,
-                        url: href,
-                        poster,
-                        year: None,
-                        rating: None,
-                        description: None,
-                        media_type: if is_series {
-                            MediaType::Series
-                        } else {
-                            MediaType::Movie
-                        },
-                        provider_id: self.id().to_string(),
-                        provider_name: self.name().to_string(),
-                        episodes: Vec::new(),
-                        alternate_matches: Vec::new(),
-                    });
+                    href = format!("{}/", &caps[1]);
                 }
-            };
+
+                let Some(img) = a.select(&SEL_IMG).next() else {
+                    continue;
+                };
+                let poster = net::get_image_src(&img, &base_slash);
+                let raw_title = img
+                    .value()
+                    .attr("alt")
+                    .or_else(|| a.value().attr("title"))
+                    .unwrap_or("");
+                let title = net::clean_title(raw_title);
+                if title.is_empty() || poster.is_empty() || !seen.insert(href.to_ascii_lowercase())
+                {
+                    continue;
+                }
+
+                target.push(MediaItem {
+                    title,
+                    original_title: None,
+                    url: href,
+                    poster,
+                    year: None,
+                    rating: None,
+                    description: None,
+                    media_type: if is_series {
+                        MediaType::Series
+                    } else {
+                        MediaType::Movie
+                    },
+                    provider_id: self.id().to_string(),
+                    provider_name: self.name().to_string(),
+                    episodes: Vec::new(),
+                    alternate_matches: Vec::new(),
+                });
+            }
+        };
 
         if let Some((html, base_used)) = films_res {
             parse_listing(&html, &base_used, &SEL_FILM_LINK, false, &mut movies);
@@ -583,7 +606,11 @@ impl MediaProvider for HdfilmVipProvider {
             .select(&SEL_META_DESC)
             .next()
             .and_then(|m| m.value().attr("content"))
-            .map(|c| net::decode_entities(WS_RE.replace_all(c, " ").trim()).trim().to_string())
+            .map(|c| {
+                net::decode_entities(WS_RE.replace_all(c, " ").trim())
+                    .trim()
+                    .to_string()
+            })
             .filter(|s| !s.is_empty());
 
         let mut is_series = url.to_ascii_lowercase().contains("/dizi/");
@@ -645,7 +672,8 @@ impl MediaProvider for HdfilmVipProvider {
                 let base_slash = format!("{base_used}/");
                 doc.select(&SEL_EP_LINK)
                     .filter_map(|a| {
-                        let h = net::absolute_url(a.value().attr("href").unwrap_or(""), &base_slash);
+                        let h =
+                            net::absolute_url(a.value().attr("href").unwrap_or(""), &base_slash);
                         if h.is_empty() {
                             None
                         } else {
@@ -656,8 +684,7 @@ impl MediaProvider for HdfilmVipProvider {
             };
 
             if let Some(ep_url) = first_ep {
-                if let Some((ep_html, ep_base)) =
-                    get_with_fallback(&ep_url, Some(url), false).await
+                if let Some((ep_html, ep_base)) = get_with_fallback(&ep_url, Some(url), false).await
                 {
                     html = ep_html;
                     base_used = ep_base;
@@ -747,7 +774,94 @@ mod tests {
         let (rest, upcoming) = strip_upcoming(html);
         assert!(!rest.contains("Yakında Gelecekler"));
         assert!(upcoming.contains("digger"));
-        assert_eq!(film_slug("https://hdfilmcehennemi.vip/film/hizli-ve-ofkeli-7/").as_deref(), Some("hizli-ve-ofkeli-7"));
+        assert_eq!(
+            film_slug("https://hdfilmcehennemi.vip/film/hizli-ve-ofkeli-7/").as_deref(),
+            Some("hizli-ve-ofkeli-7")
+        );
         assert!(!upcoming.contains("hizli-ve-ofkeli-7"));
+    }
+}
+
+/// Parsers run on saved pages (`cargo run --example fixturegrab` refreshes them).
+/// The listing and detail parsing lives inside the async methods, so these
+/// check the selectors and helpers those methods use.
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+
+    const HOME: &str = include_str!("../../tests/fixtures/hdfilmvip/home.html");
+    const SERIES_LIST: &str = include_str!("../../tests/fixtures/hdfilmvip/series_list.html");
+    const SERIES: &str = include_str!("../../tests/fixtures/hdfilmvip/series.html");
+    const MOVIE: &str = include_str!("../../tests/fixtures/hdfilmvip/movie.html");
+
+    /// `(href, title, poster)` of the cards `get_popular` would keep.
+    fn cards(html: &str, selector: &Selector) -> Vec<(String, String, String)> {
+        let (html, upcoming) = strip_upcoming(html);
+        let doc = Html::parse_document(&html);
+        let base = format!("{PRIMARY_BASE}/");
+        doc.select(selector)
+            .filter_map(|a| {
+                let href = net::absolute_url(a.value().attr("href").unwrap_or(""), &base);
+                if film_slug(&href).is_some_and(|s| upcoming.contains(&s)) {
+                    return None;
+                }
+                let img = a.select(&SEL_IMG).next()?;
+                let alt = img.value().attr("alt").or_else(|| a.value().attr("title"));
+                let title = net::clean_title(alt.unwrap_or(""));
+                let poster = net::get_image_src(&img, &base);
+                (!title.is_empty() && !poster.is_empty()).then_some((href, title, poster))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn home_and_series_listings() {
+        let films = cards(HOME, &SEL_FILM_LINK);
+        assert!(films.len() >= 5, "film cards: {}", films.len());
+        let series = cards(SERIES_LIST, &SEL_SERIES_LINK);
+        assert!(
+            series
+                .iter()
+                .filter(|(h, _, _)| SERIES_ROOT_RE.is_match(h))
+                .count()
+                >= 5
+        );
+        assert!(series.iter().any(|(_, t, _)| t == "Black Mirror"));
+    }
+
+    #[test]
+    fn series_page() {
+        let doc = Html::parse_document(SERIES);
+        let h1 = doc
+            .select(&SEL_H1)
+            .next()
+            .map(|n| n.text().collect::<String>())
+            .unwrap_or_default();
+        assert_eq!(net::clean_title(&h1), "Black Mirror");
+        let eps: Vec<(u32, u32)> = doc
+            .select(&SEL_EP_LINK)
+            .filter_map(|a| {
+                let c = EPISODE_URL_RE.captures(a.value().attr("href")?)?;
+                Some((c[1].parse().ok()?, c[2].parse().ok()?))
+            })
+            .collect();
+        assert!(eps.len() >= 3, "episode links: {}", eps.len());
+        assert!(eps.iter().all(|(s, e)| *s >= 1 && *e >= 1));
+        assert!(
+            doc.select(&SEL_POSTER_IMG).next().is_some()
+                || doc.select(&SEL_OG_IMG).next().is_some()
+        );
+    }
+
+    /// `extract_stream` reads the players from the embedded `videoPlayerData`.
+    #[test]
+    fn movie_players() {
+        let json = extract_embedded_json(MOVIE, "videoPlayerData(JSON.parse('")
+            .expect("no videoPlayerData");
+        let players = collect_player_candidates(&json, PRIMARY_BASE);
+        assert!(!players.is_empty(), "no player in {json:?}");
+        assert!(players
+            .iter()
+            .all(|p| p.embed_url.starts_with("http") && !p.label.is_empty()));
     }
 }

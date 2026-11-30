@@ -13,7 +13,10 @@ const BASE_URL: &str = "https://www.diziyou.love";
 const NAME: &str = "DiziYou";
 
 static SKIP_PATH: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)/(uye-ol|iletisim|feed|comments|search|category|kategori|tur|tag|wp-[a-z]+|xmlrpc)").unwrap()
+    Regex::new(
+        r"(?i)/(uye-ol|iletisim|feed|comments|search|category|kategori|tur|tag|wp-[a-z]+|xmlrpc)",
+    )
+    .unwrap()
 });
 static EP_IN_URL: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)sezon-\d+-bolum").unwrap());
 static EP_NUMS: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)-(\d+)-sezon-(\d+)-bolum").unwrap());
@@ -21,7 +24,8 @@ static SEASON_SUFFIX: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\s+\d+\.\s*Sez
 static PLAYER_URL: Lazy<Regex> =
     Lazy::new(|| Regex::new(r#"(?i)https?://[^\s"'<>]+/player/[^\s"'<>]+"#).unwrap());
 
-const PLAYER_IFRAME: &str = "iframe#diziyouPlayer, iframe[src*='/player/'], iframe[data-src*='/player/']";
+const PLAYER_IFRAME: &str =
+    "iframe#diziyouPlayer, iframe[src*='/player/'], iframe[data-src*='/player/']";
 
 pub struct DiziyouProvider;
 
@@ -42,7 +46,10 @@ fn parse_search(html: &str) -> Vec<MediaItem> {
     let mut seen = HashSet::new();
     for el in d.select(&sel("[id='list-series']")) {
         let link = first(&el, "[id='categorytitle'] a[href], .cat-img a[href]");
-        let href = net::absolute_url(&link.map(|l| attr(&l, "href")).unwrap_or_default(), BASE_URL);
+        let href = net::absolute_url(
+            &link.map(|l| attr(&l, "href")).unwrap_or_default(),
+            BASE_URL,
+        );
         if href.is_empty() || SKIP_PATH.is_match(&href) || seen.contains(&href) {
             continue;
         }
@@ -70,7 +77,11 @@ fn parse_popular(html: &str) -> Vec<MediaItem> {
             continue;
         };
         let href = net::absolute_url(&attr(&a, "href"), BASE_URL);
-        if href.is_empty() || SKIP_PATH.is_match(&href) || EP_IN_URL.is_match(&href) || seen.contains(&href) {
+        if href.is_empty()
+            || SKIP_PATH.is_match(&href)
+            || EP_IN_URL.is_match(&href)
+            || seen.contains(&href)
+        {
             continue;
         }
         let raw = first(&a, ".cat-title-main")
@@ -78,7 +89,11 @@ fn parse_popular(html: &str) -> Vec<MediaItem> {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| {
                 let t = attr(&a, "title");
-                if t.is_empty() { attr(&img, "alt") } else { t }
+                if t.is_empty() {
+                    attr(&img, "alt")
+                } else {
+                    t
+                }
             });
         let title = net::clean_title(&raw);
         let poster = net::get_image_src(&img, BASE_URL);
@@ -186,7 +201,13 @@ impl MediaProvider for DiziyouProvider {
 
         let mut candidates = Vec::new();
         let mut seen = HashSet::new();
-        push_embed(&mut candidates, &mut seen, &main_embed, &target_url, "Türkçe Altyazılı (DiziYou)");
+        push_embed(
+            &mut candidates,
+            &mut seen,
+            &main_embed,
+            &target_url,
+            "Türkçe Altyazılı (DiziYou)",
+        );
         for m in PLAYER_URL.find_iter(&html) {
             let raw = m.as_str();
             let lower = raw.to_ascii_lowercase();
@@ -199,19 +220,62 @@ impl MediaProvider for DiziyouProvider {
         }
 
         let target_ref = target_url.as_str();
-        let tasks = candidates.into_iter().take(3).map(|(embed, label)| async move {
-            let embed_html = net::get_html(&embed, Some(target_ref)).await?;
-            let stream = net::extract_be_player_from_html(&embed_html, &embed)?;
-            let label = if stream.subtitles.is_empty() && label.contains("Altyazılı") {
-                "DiziYou Player".to_string()
-            } else {
-                label
-            };
-            let mut v = variant_from(stream, &label);
-            v.quality = "1080p HLS (DiziYou)".into();
-            Some(v)
-        });
+        let tasks = candidates
+            .into_iter()
+            .take(3)
+            .map(|(embed, label)| async move {
+                let embed_html = net::get_html(&embed, Some(target_ref)).await?;
+                let stream = net::extract_be_player_from_html(&embed_html, &embed)?;
+                let label = if stream.subtitles.is_empty() && label.contains("Altyazılı") {
+                    "DiziYou Player".to_string()
+                } else {
+                    label
+                };
+                let mut v = variant_from(stream, &label);
+                v.quality = "1080p HLS (DiziYou)".into();
+                Some(v)
+            });
         let variants: Vec<StreamVariant> = join_all(tasks).await.into_iter().flatten().collect();
         build_result(variants)
+    }
+}
+
+/// Parsers run on saved pages (`cargo run --example fixturegrab` refreshes them).
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use crate::providers::common::fixture_support::*;
+
+    const HOME: &str = include_str!("../../tests/fixtures/diziyou/home.html");
+    const SERIES: &str = include_str!("../../tests/fixtures/diziyou/series.html");
+    const EPISODE: &str = include_str!("../../tests/fixtures/diziyou/episode.html");
+    const SERIES_URL: &str = "https://www.diziyou.love/the-law-of-beasts/";
+    const EPISODE_URL: &str = "https://www.diziyou.love/the-law-of-beasts-1-sezon-1-bolum/";
+
+    #[test]
+    fn home_cards() {
+        let cards = parse_popular(HOME);
+        assert_cards(&cards, 5);
+        assert!(
+            cards.iter().any(|c| c.url == SERIES_URL),
+            "the saved series is not on the home page"
+        );
+    }
+
+    #[test]
+    fn series_page() {
+        let item = parse_details(SERIES, SERIES_URL);
+        // The page has no og:image any more, so the poster stays empty.
+        assert_eq!(item.title, "The Law of Beasts");
+        assert_episodes(&item.episodes);
+    }
+
+    #[test]
+    fn episode_player() {
+        let (player, _) = find_player(EPISODE, EPISODE_URL);
+        assert!(
+            player.as_deref().is_some_and(is_abs_url),
+            "no player iframe"
+        );
     }
 }

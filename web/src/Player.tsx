@@ -9,7 +9,9 @@ import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
 import {useToast} from '@astryxdesign/core/Toast';
 import {Button} from '@astryxdesign/core/Button';
-import {ArrowLeft, CaretDown, CaretUp, Moon, Shuffle, Stack as StackIcon} from '@phosphor-icons/react';
+import {ArrowLeft, CaretDown, CaretUp, Moon, Screencast, Shuffle, Stack as StackIcon, Warning, FastForward} from '@phosphor-icons/react';
+import {CastBar, CastDialog} from './CastDialog';
+import {useCastStatus} from './cast';
 
 import HlsPlayer from './player/HlsPlayer.tsx';
 import PlayerStage from './player/PlayerStage.tsx';
@@ -21,6 +23,8 @@ import {api, episodeTitle, looksLikeHls, playableSources, subtitlesFor} from './
 import {recordProgress, resumePosition} from './history';
 import {usePanicPause, usePanicShortcut} from './panic';
 import {addWatchTime} from './stats';
+import {recordSourceResult} from './health';
+import {clearIntro, introFor, markIntro} from './intro';
 import {SLEEP_MINUTES, getSleepTimer, setSleepTimer, sleepLabel, useSleepTimer} from './sleep';
 import {formatTime} from './player/playerUtils';
 
@@ -41,6 +45,8 @@ interface PlayerProps {
   isShuffling?: boolean;
   /** Live TV: switch to the next (+1) or previous (-1) channel. */
   onChannelStep?: (delta: number) => void;
+  /** Live TV: tells the TV it is a live stream when casting. */
+  isLive?: boolean;
   loadingEpisodeUrl: string | null;
   onEpisodeSelect: (episode: EpisodeItem) => void;
   onClose: () => void;
@@ -67,6 +73,7 @@ export function Player({
   onShuffle,
   isShuffling = false,
   onChannelStep,
+  isLive = false,
   loadingEpisodeUrl,
   onEpisodeSelect,
   onClose,
@@ -108,6 +115,18 @@ export function Player({
   // Random mode only records once the user has actually stayed a while, so
   // channel surfing does not fill "Kaldığın yerden devam et".
   const lastPosition = useRef({time: 0, duration: 0, savedAt: 0, watched: 0});
+  const reportedOk = useRef<string | null>(null);
+  const introKey = series?.url ?? null;
+  const [intro, setIntro] = useState(() => (introKey ? introFor(introKey) : null));
+  const [inIntro, setInIntro] = useState(false);
+  // Jenerik: bitime 30 sn kala sıradaki bölüm kartı.
+  const [inCredits, setInCredits] = useState(false);
+  const nextEpisode = useMemo(() => {
+    if (!series || !episode) return null;
+    const sorted = [...series.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode);
+    const idx = sorted.findIndex(e => e.url === episode.url);
+    return idx >= 0 ? sorted[idx + 1] ?? null : null;
+  }, [series, episode]);
   const saveProgress = useCallback(() => {
     const {time, duration, watched} = lastPosition.current;
     if (historyItem && (!randomStart || watched >= RANDOM_RECORD_AFTER_S)) {
@@ -120,13 +139,20 @@ export function Player({
       const delta = time - lastPosition.current.time;
       if (delta > 0 && delta < 5) {
         lastPosition.current.watched += delta;
+        // 20 sn sorunsuz oynayan kaynak "açıldı" sayılır (sağlık puanı).
+        if (variant && reportedOk.current !== variant.label && lastPosition.current.watched >= 20) {
+          reportedOk.current = variant.label;
+          recordSourceResult(variant.label, true);
+        }
         addWatchTime(delta, historyItem ? (episode ? 'series' : 'movie') : 'live', historyItem?.title ?? title);
       }
       lastPosition.current.time = time;
       lastPosition.current.duration = duration;
+      setInIntro(Boolean(intro && time >= intro.start && time < intro.end - 1));
+      setInCredits(Boolean(nextEpisode) && duration > 120 && duration - time <= 30 && duration - time > 1);
       if (Date.now() - lastPosition.current.savedAt >= SAVE_INTERVAL_MS) saveProgress();
     },
-    [saveProgress, historyItem, episode, title],
+    [saveProgress, historyItem, episode, title, variant, intro, nextEpisode],
   );
   const onStateChange = useCallback(
     (playing: boolean, time: number) => {
@@ -219,6 +245,7 @@ export function Player({
         setMode(other);
         return;
       }
+      if (variant) recordSourceResult(variant.label, false);
       if (variantIndex + 1 < sources.length) {
         const next = sources[variantIndex + 1];
         showToast({body: `${variant?.label ?? 'Kaynak'} açılamadı, “${next.label}” deneniyor…`, uniqueID: 'player-fallback'});
@@ -254,6 +281,28 @@ export function Player({
         : null,
     [series],
   );
+
+  // Chromecast: the stream continues on the TV from where it is here; the app pauses.
+  const [isCastOpen, setIsCastOpen] = useState(false);
+  const cast = useCastStatus();
+
+  // Film / dizi: kumandanın ⏭ / ⏮ (ve Kanal +/−) tuşları sonraki / önceki bölüm.
+  useEffect(() => {
+    if (onChannelStep || !series || !episode) return undefined;
+    const sorted = [...series.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode);
+    const idx = sorted.findIndex(e => e.url === episode.url);
+    const onKey = (e: KeyboardEvent) => {
+      const step =
+        e.key === 'MediaTrackNext' || e.key === 'ChannelUp' ? 1 : e.key === 'MediaTrackPrevious' || e.key === 'ChannelDown' ? -1 : 0;
+      const target = step && idx >= 0 ? sorted[idx + step] : undefined;
+      if (!target) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onEpisodeSelect(target);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onChannelStep, series, episode, onEpisodeSelect]);
 
   // Live TV: the remote's channel keys (and Page Up / Down on a keyboard) switch channels.
   useEffect(() => {
@@ -304,6 +353,26 @@ export function Player({
     [sleep, series, episode],
   );
 
+  /** "Bu kaynak çalışmıyor": sağlık puanına işlenir, sıradaki kaynağa geçilir, GitHub için metin panoya. */
+  const reportBroken = useCallback(() => {
+    if (!variant) return;
+    recordSourceResult(variant.label, false);
+    recordSourceResult(variant.label, false);
+    const where = [title, episode ? episodeTitle(episode) : null].filter(Boolean).join(' • ');
+    const text = `Çalışmayan kaynak: ${variant.label}
+İçerik: ${where}
+Adres: ${variant.streamUrl.split('?')[0]}`;
+    void navigator.clipboard?.writeText(text).catch(() => {});
+    const hasNext = variantIndex + 1 < sources.length;
+    showToast({
+      body: hasNext
+        ? 'Teşekkürler. Bildirim panoya kopyalandı (GitHub Issues için); sıradaki kaynağa geçiliyor.'
+        : 'Teşekkürler. Bildirim panoya kopyalandı (GitHub Issues için).',
+      uniqueID: 'player-report',
+    });
+    if (hasNext) activateVariant(variantIndex + 1, true);
+  }, [variant, title, episode, variantIndex, sources, showToast, activateVariant]);
+
   const sourceSections = useMemo<SettingsSection[]>(
     () => [
       ...(sources.length > 1
@@ -323,8 +392,51 @@ export function Player({
           ]
         : []),
       sleepSection,
+      ...(introKey
+        ? [
+            {
+              id: 'intro',
+              label: 'Giriş (jenerik)',
+              icon: <Icon icon={FastForward} />,
+              value: '',
+              options: [
+                {value: 'start', label: 'Giriş şu an başlıyor', description: 'Bu dizinin bütün bölümleri için'},
+                {value: 'end', label: 'Giriş şu an bitti', description: 'Sonraki bölümlerde “Girişi atla” çıkar'},
+                ...(intro ? [{value: 'clear', label: 'İşareti sil'}] : []),
+              ],
+              onChange: (value: string) => {
+                if (!introKey) return;
+                if (value === 'clear') clearIntro(introKey);
+                else markIntro(introKey, value as 'start' | 'end', playerRef.current?.getCurrentTime() ?? 0);
+                setIntro(introFor(introKey));
+                showToast({
+                  body: value === 'clear' ? 'Giriş işareti silindi' : value === 'start' ? 'Giriş başlangıcı kaydedildi' : 'Giriş bitişi kaydedildi',
+                  uniqueID: 'player-intro',
+                });
+              },
+            },
+          ]
+        : []),
+      ...(variant
+        ? [
+            {
+              id: 'report',
+              label: 'Sorun bildir',
+              icon: <Icon icon={Warning} />,
+              value: '',
+              options: [
+                {
+                  value: 'broken',
+                  label: 'Bu kaynak çalışmıyor',
+                  description: 'Site bir hafta boyunca listenin sonuna iner; bildirim metni panoya kopyalanır.',
+                },
+              ],
+              onChange: () => reportBroken(),
+            },
+          ]
+        : []),
     ],
-    [sources, variantIndex, activateVariant, sleepSection],
+    [sources, variantIndex, activateVariant, sleepSection, variant, reportBroken, introKey, intro, showToast],
   );
 
   const toggleFullscreen = useCallback(async () => {
@@ -410,11 +522,35 @@ export function Player({
         onStateChange={onStateChange}
         startAt={resumeAt}
         startAtFraction={randomStart}
+        overlay={
+          inCredits && nextEpisode ? (
+            <Button
+              label={`Sıradaki: ${nextEpisode.season}x${String(nextEpisode.episode).padStart(2, '0')}`}
+              variant="primary"
+              icon={<Icon icon={FastForward} />}
+              onClick={() => {
+                setInCredits(false);
+                onEpisodeSelect(nextEpisode);
+              }}
+            />
+          ) : inIntro && intro ? (
+            <Button
+              label="Girişi atla"
+              variant="secondary"
+              icon={<Icon icon={FastForward} />}
+              onClick={() => {
+                playerRef.current?.seekTo(intro.end);
+                setInIntro(false);
+              }}
+            />
+          ) : undefined
+        }
       />
     </PlayerStage>
   );
 
   return (
+    <>
     <Dialog isOpen variant="fullscreen" padding={0} onOpenChange={open => !open && void close()}>
       {isFullscreen ? (
         stage
@@ -442,6 +578,13 @@ export function Player({
                     </Text>
                   </VStack>
                 </StackItem>
+                <IconButton
+                  label="Televizyona gönder"
+                  tooltip="Chromecast / Google TV'ye gönder"
+                  variant={cast.active ? 'primary' : 'secondary'}
+                  icon={<Icon icon={Screencast} />}
+                  onClick={() => setIsCastOpen(true)}
+                />
                 {onChannelStep && (
                   <HStack gap={1}>
                     <IconButton
@@ -471,6 +614,7 @@ export function Player({
                 )}
                 <Token label={variant.quality || 'HD'} size="sm" />
               </HStack>
+              {(cast.active || cast.error) && <CastBar />}
             </LayoutHeader>
           }
           content={
@@ -482,5 +626,20 @@ export function Player({
         />
       )}
     </Dialog>
+    {isCastOpen && (
+      <CastDialog
+        request={{
+          url: variant.streamUrl,
+          title,
+          poster: series?.poster ?? historyItem?.poster ?? '',
+          isHls: looksLikeHls(variant),
+          isLive,
+          startAt: isLive ? 0 : playerRef.current?.getCurrentTime() ?? 0,
+        }}
+        onStarted={() => playerRef.current?.pause()}
+        onClose={() => setIsCastOpen(false)}
+      />
+    )}
+    </>
   );
 }

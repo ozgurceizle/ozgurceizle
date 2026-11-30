@@ -72,11 +72,7 @@ pub async fn get_html(url: &str, referer: Option<&str>) -> Option<String> {
     res.text().await.ok()
 }
 
-pub async fn post_form(
-    url: &str,
-    form: &[(&str, &str)],
-    referer: Option<&str>,
-) -> Option<String> {
+pub async fn post_form(url: &str, form: &[(&str, &str)], referer: Option<&str>) -> Option<String> {
     let parsed = Url::parse(url).ok()?;
     let mut req = client()
         .post(parsed)
@@ -138,15 +134,11 @@ pub fn absolute_url(raw: &str, base_url: &str) -> String {
 
 pub fn clean_title(raw: &str) -> String {
     static RE_AFI: Lazy<Regex> = Lazy::new(|| {
-        Regex::new(r"(?i)\s+(?:HD\s*)?(?:1080p\s*)?(?:Film\s*)?(?:Afişi|Afisi|izle).*$")
-            .unwrap()
+        Regex::new(r"(?i)\s+(?:HD\s*)?(?:1080p\s*)?(?:Film\s*)?(?:Afişi|Afisi|izle).*$").unwrap()
     });
-    static RE_FILMI: Lazy<Regex> =
-        Lazy::new(|| Regex::new(r"(?i)\s+filmi\s+izle.*$").unwrap());
-    static RE_DUB: Lazy<Regex> =
-        Lazy::new(|| Regex::new(r"(?i)\s+Türkçe\s+Dublaj.*$").unwrap());
-    static RE_ALT: Lazy<Regex> =
-        Lazy::new(|| Regex::new(r"(?i)\s+Türkçe\s+Altyazılı.*$").unwrap());
+    static RE_FILMI: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\s+filmi\s+izle.*$").unwrap());
+    static RE_DUB: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\s+Türkçe\s+Dublaj.*$").unwrap());
+    static RE_ALT: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\s+Türkçe\s+Altyazılı.*$").unwrap());
     static RE_PIPE: Lazy<Regex> =
         Lazy::new(|| Regex::new(r"(?i)\s*[|–—]\s*(?:film|dizi)?\s*izle.*$").unwrap());
     static RE_WS: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s+").unwrap());
@@ -169,8 +161,7 @@ pub fn extract_year(raw: &str) -> Option<String> {
 }
 
 pub fn normalize_title(raw: &str) -> String {
-    static RE_YEAR: Lazy<Regex> =
-        Lazy::new(|| Regex::new(r"\(?\b(?:19|20)\d{2}\b\)?").unwrap());
+    static RE_YEAR: Lazy<Regex> = Lazy::new(|| Regex::new(r"\(?\b(?:19|20)\d{2}\b\)?").unwrap());
     static RE_NON_ALNUM: Lazy<Regex> = Lazy::new(|| Regex::new(r"[^a-z0-9]+").unwrap());
 
     let decoded = decode_entities(raw);
@@ -263,7 +254,13 @@ pub fn guess_language_code(label_or_lang: &str) -> String {
     if s == "en" || s == "eng" || s.contains("ingil") || s.contains("engl") {
         return "en".to_string();
     }
-    if s == "de" || s == "deu" || s == "ger" || s.contains("alman") || s.contains("deut") || s.contains("germ") {
+    if s == "de"
+        || s == "deu"
+        || s == "ger"
+        || s.contains("alman")
+        || s.contains("deut")
+        || s.contains("germ")
+    {
         return "de".to_string();
     }
     if s == "fr" || s == "fra" || s == "fre" || s.contains("frans") || s.contains("fren") {
@@ -390,8 +387,7 @@ pub fn parse_playerjs_subtitles(html: &str, embed_url: &str) -> Vec<SubtitleTrac
 
 pub fn parse_html_track_tags(html: &str, embed_url: &str) -> Vec<SubtitleTrack> {
     static RE_TAG: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)<track\b[^>]*>").unwrap());
-    static RE_SRC: Lazy<Regex> =
-        Lazy::new(|| Regex::new(r#"(?i)\bsrc=["']([^"']+)["']"#).unwrap());
+    static RE_SRC: Lazy<Regex> = Lazy::new(|| Regex::new(r#"(?i)\bsrc=["']([^"']+)["']"#).unwrap());
     static RE_LABEL: Lazy<Regex> =
         Lazy::new(|| Regex::new(r#"(?i)\blabel=["']([^"']+)["']"#).unwrap());
     static RE_LANG: Lazy<Regex> =
@@ -451,11 +447,7 @@ pub fn rot13(input: &str) -> String {
 }
 
 fn decode_base64_flexible(raw: &str) -> Option<Vec<u8>> {
-    let cleaned: String = raw
-        .trim()
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
+    let cleaned: String = raw.trim().chars().filter(|c| !c.is_whitespace()).collect();
     let unpadded = cleaned.trim_end_matches('=');
     STANDARD_NO_PAD.decode(unpadded).ok()
 }
@@ -514,8 +506,10 @@ pub fn parse_episode_numbers(text: &str, url: &str) -> (u32, u32) {
     static RE_URL_3: Lazy<Regex> =
         Lazy::new(|| Regex::new(r"(?i)/s(\d+)e(\d+)(?:[/?#]|$)").unwrap());
     static RE_TEXT_SE: Lazy<Regex> = Lazy::new(|| {
-        Regex::new(r"(?i)(\d+)\s*\.?\s*(?:sezon|season)[\s\S]*?(\d+)\s*\.?\s*(?:bolum|bölüm|episode)")
-            .unwrap()
+        Regex::new(
+            r"(?i)(\d+)\s*\.?\s*(?:sezon|season)[\s\S]*?(\d+)\s*\.?\s*(?:bolum|bölüm|episode)",
+        )
+        .unwrap()
     });
     static RE_TEXT_XE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)(\d+)\s*x\s*(\d+)").unwrap());
     static RE_TEXT_EP_ONLY: Lazy<Regex> =
@@ -664,7 +658,9 @@ pub fn decrypt_be_player(cipher_json: &str, passphrase: &str) -> Option<String> 
 
 pub fn is_youtube_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
-    lower.contains("youtube.com") || lower.contains("youtube-nocookie.com") || lower.contains("youtu.be")
+    lower.contains("youtube.com")
+        || lower.contains("youtube-nocookie.com")
+        || lower.contains("youtu.be")
 }
 
 pub async fn resolve_fireplayer(embed_url: &str, referer_base: &str) -> Option<StreamResult> {
@@ -777,18 +773,15 @@ pub fn extract_okru(html: &str, embed_url: &str) -> Option<StreamResult> {
                             if abs.is_empty() {
                                 continue;
                             }
-                            let name = try_get_json_string(v, &["name"])
-                                .unwrap_or("")
-                                .to_string();
+                            let name = try_get_json_string(v, &["name"]).unwrap_or("").to_string();
                             candidates.push((name, abs));
                         }
 
                         if !candidates.is_empty() {
                             let mut chosen = None;
                             for q in ["ultra", "full", "hd", "sd", "low"] {
-                                if let Some((_, u)) = candidates
-                                    .iter()
-                                    .find(|(n, _)| n.eq_ignore_ascii_case(q))
+                                if let Some((_, u)) =
+                                    candidates.iter().find(|(n, _)| n.eq_ignore_ascii_case(q))
                                 {
                                     chosen = Some(u.clone());
                                     break;
@@ -899,11 +892,9 @@ pub fn extract_be_player_from_html(html: &str, embed_url: &str) -> Option<Stream
                 };
                 if !video_id.is_empty() && !settings.is_empty() {
                     if let Some(decrypted) = decrypt_be_player(&settings, video_id) {
-                        if let Some(res) = extract_url_from_json_config(
-                            &decrypted,
-                            embed_url,
-                            "1080p (HotStream)",
-                        ) {
+                        if let Some(res) =
+                            extract_url_from_json_config(&decrypted, embed_url, "1080p (HotStream)")
+                        {
                             return Some(attach_fallback_subtitles(res, text, embed_url));
                         }
                     }
@@ -1121,8 +1112,12 @@ async fn resolve_embed_internal(
     if remaining_hops > 0 {
         let nested_candidates = collect_nested_embed_candidates(&embed_html, embed_url);
         for candidate in nested_candidates.into_iter().take(3) {
-            if let Some(nested) =
-                Box::pin(resolve_embed_internal(&candidate, embed_url, remaining_hops - 1)).await
+            if let Some(nested) = Box::pin(resolve_embed_internal(
+                &candidate,
+                embed_url,
+                remaining_hops - 1,
+            ))
+            .await
             {
                 if !nested.stream_url.is_empty() {
                     return Some(attach_fallback_subtitles(nested, &embed_html, embed_url));
@@ -1267,8 +1262,9 @@ fn collect_nested_embed_candidates(html: &str, embed_url: &str) -> Vec<String> {
     static RE_IFRAME_SRC: Lazy<Regex> = Lazy::new(|| {
         Regex::new(r#"(?i)\b(?:data-src|vdo-src|src)\s*=\s*(?:"([^"]+)"|'([^']+)')"#).unwrap()
     });
-    static RE_PLAYER_PHP: Lazy<Regex> =
-        Lazy::new(|| Regex::new(r#"(?i)["']([^"'\s<>]*player\.php(?:\?[^"'\s<>]*)?)["']"#).unwrap());
+    static RE_PLAYER_PHP: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r#"(?i)["']([^"'\s<>]*player\.php(?:\?[^"'\s<>]*)?)["']"#).unwrap()
+    });
 
     let mut raw_list = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -1298,9 +1294,8 @@ fn collect_nested_embed_candidates(html: &str, embed_url: &str) -> Vec<String> {
 
     fn rank(u: &str) -> u8 {
         let lower = u.to_ascii_lowercase();
-        if FIREPLAYER_HASH_RE.is_match(&lower) {
-            0
-        } else if lower.contains("ok.ru")
+        if FIREPLAYER_HASH_RE.is_match(&lower)
+            || lower.contains("ok.ru")
             || lower.contains("odnoklassniki")
             || lower.contains("vidrame")
             || lower.contains("videopark")

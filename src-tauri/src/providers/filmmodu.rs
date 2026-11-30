@@ -12,7 +12,9 @@ use serde_json::Value;
 use tokio::sync::{Mutex, RwLock};
 use url::Url;
 
-use crate::models::{EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack};
+use crate::models::{
+    EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack,
+};
 use crate::net;
 use crate::providers::trait_def::MediaProvider;
 
@@ -56,18 +58,22 @@ static CACHED_SESSION: Lazy<RwLock<Option<CachedSession>>> = Lazy::new(|| RwLock
 static SESSION_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 static ACTIVE_BASE: Lazy<RwLock<String>> = Lazy::new(|| RwLock::new(PRIMARY_BASE.to_string()));
 
-static CSRF_RE_1: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r#"(?i)name=["']csrf-token["'][^>]+content=["']([^"']+)["']"#).unwrap());
-static CSRF_RE_2: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r#"(?i)content=["']([^"']+)["'][^>]+name=["']csrf-token["']"#).unwrap());
+static CSRF_RE_1: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)name=["']csrf-token["'][^>]+content=["']([^"']+)["']"#).unwrap()
+});
+static CSRF_RE_2: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)content=["']([^"']+)["'][^>]+name=["']csrf-token["']"#).unwrap()
+});
 static EPISODE_URL_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)/sezon-(\d+)/bolum-(\d+)").unwrap());
-static MOVIE_ID_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r#"(?i)(?:movie_id|video_id|film_id)\s*[:=]\s*['"]?(\d+)['"]?"#).unwrap());
+static MOVIE_ID_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)(?:movie_id|video_id|film_id)\s*[:=]\s*['"]?(\d+)['"]?"#).unwrap()
+});
 static WS_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s+").unwrap());
 
-static SEL_ARTICLE_CARDS: Lazy<Selector> =
-    Lazy::new(|| Selector::parse(r#"article a[href*="/film/"], article a[href*="/dizi/"]"#).unwrap());
+static SEL_ARTICLE_CARDS: Lazy<Selector> = Lazy::new(|| {
+    Selector::parse(r#"article a[href*="/film/"], article a[href*="/dizi/"]"#).unwrap()
+});
 static SEL_SERIES_CARDS: Lazy<Selector> =
     Lazy::new(|| Selector::parse(r#"a.yd-afis, a[href*="/dizi/"]"#).unwrap());
 static SEL_ALL_CARDS: Lazy<Selector> =
@@ -81,8 +87,7 @@ static SEL_LD_JSON: Lazy<Selector> =
 static SEL_H1: Lazy<Selector> = Lazy::new(|| Selector::parse("h1").unwrap());
 static SEL_OG_IMG: Lazy<Selector> =
     Lazy::new(|| Selector::parse(r#"meta[property="og:image"]"#).unwrap());
-static SEL_FL_AFIS_IMG: Lazy<Selector> =
-    Lazy::new(|| Selector::parse("div.fl-afis img").unwrap());
+static SEL_FL_AFIS_IMG: Lazy<Selector> = Lazy::new(|| Selector::parse("div.fl-afis img").unwrap());
 static SEL_FL_OZET: Lazy<Selector> = Lazy::new(|| Selector::parse("div.fl-ozet").unwrap());
 static SEL_META_DESC: Lazy<Selector> =
     Lazy::new(|| Selector::parse(r#"meta[name="description"]"#).unwrap());
@@ -94,7 +99,10 @@ static SEL_DATA_K: Lazy<Selector> = Lazy::new(|| Selector::parse("[data-k]").unw
 static SEL_PSEC: Lazy<Selector> = Lazy::new(|| Selector::parse("li.psec[data-k]").unwrap());
 
 fn read_csrf(html: &str) -> String {
-    if let Some(c) = CSRF_RE_1.captures(html).or_else(|| CSRF_RE_2.captures(html)) {
+    if let Some(c) = CSRF_RE_1
+        .captures(html)
+        .or_else(|| CSRF_RE_2.captures(html))
+    {
         return net::decode_entities(&c[1]).trim().to_string();
     }
     String::new()
@@ -163,7 +171,11 @@ async fn get_session(force: bool) -> Option<CachedSession> {
     };
 
     for base_candidate in candidates {
-        let Ok(res) = SESSION_CLIENT.get(format!("{base_candidate}/")).send().await else {
+        let Ok(res) = SESSION_CLIENT
+            .get(format!("{base_candidate}/"))
+            .send()
+            .await
+        else {
             continue;
         };
         if !res.status().is_success() {
@@ -188,7 +200,12 @@ async fn get_session(force: bool) -> Option<CachedSession> {
                     .to_ascii_lowercase()
                     .contains("filmmodu.")
             })
-            .map(|u| u.origin().ascii_serialization().trim_end_matches('/').to_string())
+            .map(|u| {
+                u.origin()
+                    .ascii_serialization()
+                    .trim_end_matches('/')
+                    .to_string()
+            })
             .filter(|s| s != "null")
             .unwrap_or_else(|| base_candidate.to_string());
 
@@ -498,8 +515,7 @@ impl MediaProvider for FilmmoduProvider {
             let mut seen = HashSet::new();
             let base_slash = format!("{}/", session.base_url);
 
-            for (prop, media_type) in [("films", MediaType::Movie), ("series", MediaType::Series)]
-            {
+            for (prop, media_type) in [("films", MediaType::Movie), ("series", MediaType::Series)] {
                 let Some(arr) = root.get(prop).and_then(|v| v.as_array()) else {
                     continue;
                 };
@@ -565,103 +581,104 @@ impl MediaProvider for FilmmoduProvider {
         let mut series = Vec::new();
         let mut seen = HashSet::new();
 
-        let mut collect_from_html =
-            |page: &PageFetch, selector: &Selector, skip_search_thumbs: bool| {
-                let doc = Html::parse_document(&page.html);
-                for a in doc.select(selector) {
-                    if skip_search_thumbs
-                        && a.value()
-                            .attr("class")
-                            .unwrap_or("")
-                            .to_ascii_lowercase()
-                            .contains("search_s")
-                    {
-                        continue;
-                    }
+        let mut collect_from_html = |page: &PageFetch,
+                                     selector: &Selector,
+                                     skip_search_thumbs: bool| {
+            let doc = Html::parse_document(&page.html);
+            for a in doc.select(selector) {
+                if skip_search_thumbs
+                    && a.value()
+                        .attr("class")
+                        .unwrap_or("")
+                        .to_ascii_lowercase()
+                        .contains("search_s")
+                {
+                    continue;
+                }
 
-                    let href = net::absolute_url(a.value().attr("href").unwrap_or(""), &page.final_url);
-                    let href_lower = href.to_ascii_lowercase();
-                    if href.is_empty()
-                        || (!href_lower.contains("/film/") && !href_lower.contains("/dizi/"))
-                        || EPISODE_URL_RE.is_match(&href)
-                        || !seen.insert(href_lower.clone())
-                    {
-                        continue;
-                    }
+                let href = net::absolute_url(a.value().attr("href").unwrap_or(""), &page.final_url);
+                let href_lower = href.to_ascii_lowercase();
+                if href.is_empty()
+                    || (!href_lower.contains("/film/") && !href_lower.contains("/dizi/"))
+                    || EPISODE_URL_RE.is_match(&href)
+                    || !seen.insert(href_lower.clone())
+                {
+                    continue;
+                }
 
-                    let img = a.select(&SEL_IMG).next();
-                    let mut poster = img
-                        .map(|i| net::get_image_src(&i, &page.final_url))
-                        .unwrap_or_default();
-                    if poster.is_empty() {
-                        if let Some(srcset) = a
-                            .select(&SEL_SOURCE_SRCSET)
-                            .next()
-                            .and_then(|s| s.value().attr("srcset"))
-                        {
-                            let first = srcset
-                                .split(',')
-                                .next()
-                                .unwrap_or("")
-                                .split_whitespace()
-                                .next()
-                                .unwrap_or("");
-                            poster = net::absolute_url(first, &page.final_url);
-                        }
-                    }
-                    if poster.is_empty() {
-                        continue;
-                    }
-
-                    let yd_title = a
-                        .select(&SEL_YD_TITLE)
+                let img = a.select(&SEL_IMG).next();
+                let mut poster = img
+                    .map(|i| net::get_image_src(&i, &page.final_url))
+                    .unwrap_or_default();
+                if poster.is_empty() {
+                    if let Some(srcset) = a
+                        .select(&SEL_SOURCE_SRCSET)
                         .next()
-                        .map(|b| b.text().collect::<String>())
-                        .unwrap_or_default();
-                    let mut raw_title = if !yd_title.trim().is_empty() {
-                        yd_title
-                    } else {
-                        a.value().attr("title").unwrap_or("").to_string()
-                    };
-                    if raw_title.trim().is_empty() {
-                        raw_title = img
-                            .and_then(|i| i.value().attr("alt"))
+                        .and_then(|s| s.value().attr("srcset"))
+                    {
+                        let first = srcset
+                            .split(',')
+                            .next()
                             .unwrap_or("")
-                            .to_string();
-                    }
-
-                    let title = net::clean_title(&raw_title);
-                    if title.is_empty() {
-                        continue;
-                    }
-
-                    let is_series = href_lower.contains("/dizi/");
-                    let item = MediaItem {
-                        title,
-                        original_title: None,
-                        url: href,
-                        poster,
-                        year: None,
-                        rating: None,
-                        description: None,
-                        media_type: if is_series {
-                            MediaType::Series
-                        } else {
-                            MediaType::Movie
-                        },
-                        provider_id: self.id().to_string(),
-                        provider_name: self.name().to_string(),
-                        episodes: Vec::new(),
-                        alternate_matches: Vec::new(),
-                    };
-
-                    if is_series {
-                        series.push(item);
-                    } else {
-                        movies.push(item);
+                            .split_whitespace()
+                            .next()
+                            .unwrap_or("");
+                        poster = net::absolute_url(first, &page.final_url);
                     }
                 }
-            };
+                if poster.is_empty() {
+                    continue;
+                }
+
+                let yd_title = a
+                    .select(&SEL_YD_TITLE)
+                    .next()
+                    .map(|b| b.text().collect::<String>())
+                    .unwrap_or_default();
+                let mut raw_title = if !yd_title.trim().is_empty() {
+                    yd_title
+                } else {
+                    a.value().attr("title").unwrap_or("").to_string()
+                };
+                if raw_title.trim().is_empty() {
+                    raw_title = img
+                        .and_then(|i| i.value().attr("alt"))
+                        .unwrap_or("")
+                        .to_string();
+                }
+
+                let title = net::clean_title(&raw_title);
+                if title.is_empty() {
+                    continue;
+                }
+
+                let is_series = href_lower.contains("/dizi/");
+                let item = MediaItem {
+                    title,
+                    original_title: None,
+                    url: href,
+                    poster,
+                    year: None,
+                    rating: None,
+                    description: None,
+                    media_type: if is_series {
+                        MediaType::Series
+                    } else {
+                        MediaType::Movie
+                    },
+                    provider_id: self.id().to_string(),
+                    provider_name: self.name().to_string(),
+                    episodes: Vec::new(),
+                    alternate_matches: Vec::new(),
+                };
+
+                if is_series {
+                    series.push(item);
+                } else {
+                    movies.push(item);
+                }
+            }
+        };
 
         if let Some(ref home_page) = home_res {
             collect_from_html(home_page, &SEL_ARTICLE_CARDS, true);
@@ -816,7 +833,8 @@ impl MediaProvider for FilmmoduProvider {
         if is_series {
             let mut seen_ep = HashSet::new();
             for ep in doc.select(&SEL_EP_LINK) {
-                let href = net::absolute_url(ep.value().attr("href").unwrap_or(""), &page.final_url);
+                let href =
+                    net::absolute_url(ep.value().attr("href").unwrap_or(""), &page.final_url);
                 if href.is_empty() {
                     continue;
                 }
@@ -892,7 +910,12 @@ impl MediaProvider for FilmmoduProvider {
 
         let page_base = Url::parse(&page.final_url)
             .ok()
-            .map(|u| u.origin().ascii_serialization().trim_end_matches('/').to_string())
+            .map(|u| {
+                u.origin()
+                    .ascii_serialization()
+                    .trim_end_matches('/')
+                    .to_string()
+            })
             .filter(|s| s != "null")
             .unwrap_or_else(|| PRIMARY_BASE.to_string());
 
@@ -904,7 +927,10 @@ impl MediaProvider for FilmmoduProvider {
         let csrf = if !page.csrf.is_empty() {
             page.csrf.clone()
         } else {
-            session_opt.as_ref().map(|s| s.csrf.clone()).unwrap_or_default()
+            session_opt
+                .as_ref()
+                .map(|s| s.csrf.clone())
+                .unwrap_or_default()
         };
         let cookie = if !page.cookie.is_empty() {
             page.cookie.clone()
@@ -929,9 +955,7 @@ impl MediaProvider for FilmmoduProvider {
             } else {
                 Vec::new()
             };
-            let movie_id = MOVIE_ID_RE
-                .captures(&page.html)
-                .map(|c| c[1].to_string());
+            let movie_id = MOVIE_ID_RE.captures(&page.html).map(|c| c[1].to_string());
             (parsed_sources, labels, movie_id)
         };
 
@@ -945,27 +969,32 @@ impl MediaProvider for FilmmoduProvider {
             let csrf_ref = &csrf;
             let cookie_ref = &cookie;
 
-            let px_tasks = sources.into_iter().take(4).enumerate().map(|(pos, (src_idx, id, sig))| {
-                let label = label_map.get(&src_idx).cloned().unwrap_or_else(|| {
-                    if pos == 0 {
-                        "Filmmodu".to_string()
-                    } else {
-                        format!("Alternatif {}", pos + 1)
-                    }
-                });
-                async move {
-                    let embed = fetch_px_embed_url(
-                        page_base_ref,
-                        final_url_ref,
-                        &id,
-                        &sig,
-                        csrf_ref,
-                        cookie_ref,
-                    )
-                    .await?;
-                    Some((embed, label))
-                }
-            });
+            let px_tasks =
+                sources
+                    .into_iter()
+                    .take(4)
+                    .enumerate()
+                    .map(|(pos, (src_idx, id, sig))| {
+                        let label = label_map.get(&src_idx).cloned().unwrap_or_else(|| {
+                            if pos == 0 {
+                                "Filmmodu".to_string()
+                            } else {
+                                format!("Alternatif {}", pos + 1)
+                            }
+                        });
+                        async move {
+                            let embed = fetch_px_embed_url(
+                                page_base_ref,
+                                final_url_ref,
+                                &id,
+                                &sig,
+                                csrf_ref,
+                                cookie_ref,
+                            )
+                            .await?;
+                            Some((embed, label))
+                        }
+                    });
 
             for res in join_all(px_tasks).await.into_iter().flatten() {
                 if !res.0.is_empty() && seen_embeds.insert(res.0.to_ascii_lowercase()) {
@@ -985,7 +1014,7 @@ impl MediaProvider for FilmmoduProvider {
                 let gs_tasks = pairs.iter().map(|&(typ, label)| async move {
                     let gs_url = format!(
                         "{page_base_ref}/get-source?movie_id={}&type={typ}",
-                        urlencoding::encode(&mid)
+                        urlencoding::encode(mid)
                     );
                     let gs_page = fetch_page(&gs_url, Some(final_url_ref)).await?;
                     let doc = serde_json::from_str::<Value>(&gs_page.html).ok()?;
@@ -1071,5 +1100,88 @@ impl MediaProvider for FilmmoduProvider {
             },
             sources: variants,
         })
+    }
+}
+
+/// Parsers run on saved pages (`cargo run --example fixturegrab` refreshes them).
+/// The listing and detail parsing lives inside the async methods, so these
+/// check the selectors and helpers those methods use.
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use crate::providers::common::fixture_support::*;
+
+    const HOME: &str = include_str!("../../tests/fixtures/filmmodu/home.html");
+    const SERIES_LIST: &str = include_str!("../../tests/fixtures/filmmodu/series_list.html");
+    const SERIES: &str = include_str!("../../tests/fixtures/filmmodu/series.html");
+    const MOVIE: &str = include_str!("../../tests/fixtures/filmmodu/movie.html");
+
+    /// Card links with a poster image, as `get_popular` collects them.
+    fn card_links(html: &str, selector: &Selector) -> Vec<(String, String)> {
+        let doc = Html::parse_document(html);
+        doc.select(selector)
+            .filter_map(|a| {
+                let href = net::absolute_url(a.value().attr("href").unwrap_or(""), PRIMARY_BASE);
+                let img = a.select(&SEL_IMG).next()?;
+                let poster = net::get_image_src(&img, PRIMARY_BASE);
+                (!href.is_empty() && !EPISODE_URL_RE.is_match(&href)).then_some((href, poster))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn home_and_series_listings() {
+        let home = card_links(HOME, &SEL_ARTICLE_CARDS);
+        assert!(home.len() >= 5, "home cards: {}", home.len());
+        assert!(home.iter().all(|(h, p)| is_abs_url(h) && is_abs_url(p)));
+        let series = card_links(SERIES_LIST, &SEL_SERIES_CARDS);
+        assert!(series.iter().filter(|(h, _)| h.contains("/dizi/")).count() >= 5);
+    }
+
+    #[test]
+    fn series_page() {
+        let doc = Html::parse_document(SERIES);
+        let ld_types: Vec<String> = doc
+            .select(&SEL_LD_JSON)
+            .filter_map(|s| serde_json::from_str::<Value>(&s.text().collect::<String>()).ok())
+            .filter_map(|v| v.get("@type").and_then(|t| t.as_str()).map(str::to_string))
+            .collect();
+        assert!(
+            ld_types.iter().any(|t| t == "TVSeries"),
+            "JSON-LD types: {ld_types:?}"
+        );
+        let h1 = doc
+            .select(&SEL_H1)
+            .next()
+            .map(|n| n.text().collect::<String>())
+            .unwrap_or_default();
+        assert_eq!(net::clean_title(&h1), "Breaking Bad");
+        let eps: Vec<(u32, u32)> = doc
+            .select(&SEL_EP_LINK)
+            .filter_map(|a| {
+                let c = EPISODE_URL_RE.captures(a.value().attr("href")?)?;
+                Some((c[1].parse().ok()?, c[2].parse().ok()?))
+            })
+            .collect();
+        assert!(!eps.is_empty(), "no episode links");
+        assert!(eps.iter().all(|(s, e)| *s >= 1 && *e >= 1));
+    }
+
+    /// `extract_stream` reads the sources from `data-k` and their labels
+    /// from `li.psec`.
+    #[test]
+    fn movie_sources() {
+        assert!(!read_csrf(MOVIE).is_empty(), "no csrf-token meta");
+        let doc = Html::parse_document(MOVIE);
+        let raw_k = doc
+            .select(&SEL_DATA_K)
+            .next()
+            .and_then(|n| n.value().attr("data-k"))
+            .map(net::decode_entities)
+            .unwrap_or_default();
+        let sources = parse_data_k_sources(&raw_k);
+        assert!(!sources.is_empty(), "no data-k sources in {raw_k:?}");
+        // The page has no `li.psec` labels any more; sources get generic names.
+        let _ = read_psec_labels(&doc);
     }
 }

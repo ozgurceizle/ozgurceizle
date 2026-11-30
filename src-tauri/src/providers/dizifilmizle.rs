@@ -13,7 +13,9 @@ use serde_json::Value;
 
 use crate::models::{EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant};
 use crate::net;
-use crate::providers::common::{attr, build_result, doc, doc_first, enc, sel, text_of, variant_from};
+use crate::providers::common::{
+    attr, build_result, doc, doc_first, enc, sel, text_of, variant_from,
+};
 use crate::providers::trait_def::MediaProvider;
 
 pub struct DizifilmizleProvider;
@@ -21,8 +23,9 @@ pub struct DizifilmizleProvider;
 const BASE: &str = "https://dizifilmizle.to";
 const NAME: &str = "DiziFilmizle";
 
-static PART_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r#""title":"([^"]*)","url":"(https?://[^"]+)","language":"([^"]*)""#).unwrap());
+static PART_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#""title":"([^"]*)","url":"(https?://[^"]+)","language":"([^"]*)""#).unwrap()
+});
 static SEASON_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r#""id":(\d+),"series_id":\d+,"season_number":(\d+)"#).unwrap());
 static EPISODE_RE: Lazy<Regex> = Lazy::new(|| {
@@ -30,11 +33,16 @@ static EPISODE_RE: Lazy<Regex> = Lazy::new(|| {
         .unwrap()
 });
 static EP_URL_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"/sezon-(\d+)/bolum-(\d+)").unwrap());
-static LD_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r#"(?s)<script[^>]*application/ld\+json[^>]*>(.*?)</script>"#).unwrap());
+static LD_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?s)<script[^>]*application/ld\+json[^>]*>(.*?)</script>"#).unwrap()
+});
 
 fn kind_of(url: &str) -> MediaType {
-    if url.contains("/dizi/") { MediaType::Series } else { MediaType::Movie }
+    if url.contains("/dizi/") {
+        MediaType::Series
+    } else {
+        MediaType::Movie
+    }
 }
 
 fn parse_home(html: &str) -> Vec<MediaItem> {
@@ -82,8 +90,15 @@ fn parse_search(json: &Value) -> Vec<MediaItem> {
                         original_title: r["original_title"].as_str().map(str::to_string),
                         url,
                         poster: r["poster_url"].as_str().unwrap_or_default().to_string(),
-                        year: r["year"].as_i64().map(|y| y.to_string()).or_else(|| r["year"].as_str().map(str::to_string)),
-                        media_type: if series { MediaType::Series } else { MediaType::Movie },
+                        year: r["year"]
+                            .as_i64()
+                            .map(|y| y.to_string())
+                            .or_else(|| r["year"].as_str().map(str::to_string)),
+                        media_type: if series {
+                            MediaType::Series
+                        } else {
+                            MediaType::Movie
+                        },
                         provider_name: NAME.into(),
                         ..Default::default()
                     })
@@ -100,26 +115,45 @@ fn payload(html: &str) -> String {
 
 fn parse_details(html: &str, url: &str) -> MediaItem {
     let d = doc(html);
-    let title = doc_first(&d, "h1").map(|h| net::clean_title(&text_of(&h))).unwrap_or_default();
-    let meta = |css: &str| doc_first(&d, css).map(|m| attr(&m, "content")).filter(|s| !s.is_empty());
+    let title = doc_first(&d, "h1")
+        .map(|h| net::clean_title(&text_of(&h)))
+        .unwrap_or_default();
+    let meta = |css: &str| {
+        doc_first(&d, css)
+            .map(|m| attr(&m, "content"))
+            .filter(|s| !s.is_empty())
+    };
     let mut episodes = Vec::new();
     let mut seen = HashSet::new();
     // Series pages list every season and episode in their JSON-LD.
     for caps in LD_RE.captures_iter(html) {
-        let Ok(ld) = serde_json::from_str::<Value>(caps[1].trim()) else { continue };
+        let Ok(ld) = serde_json::from_str::<Value>(caps[1].trim()) else {
+            continue;
+        };
         for season in ld["containsSeason"].as_array().into_iter().flatten() {
             let s = season["seasonNumber"].as_u64().unwrap_or(0) as u32;
             for ep in season["episode"].as_array().into_iter().flatten() {
-                let Some(u) = ep["url"].as_str() else { continue };
+                let Some(u) = ep["url"].as_str() else {
+                    continue;
+                };
                 let e = ep["episodeNumber"].as_u64().unwrap_or(0) as u32;
                 if seen.insert(u.to_string()) {
-                    episodes.push(EpisodeItem { title: format!("{s}. Sezon {e}. Bölüm"), url: u.to_string(), season: s, episode: e });
+                    episodes.push(EpisodeItem {
+                        title: format!("{s}. Sezon {e}. Bölüm"),
+                        url: u.to_string(),
+                        season: s,
+                        episode: e,
+                    });
                 }
             }
         }
     }
     MediaItem {
-        title: if title.is_empty() { "İçerik".into() } else { title },
+        title: if title.is_empty() {
+            "İçerik".into()
+        } else {
+            title
+        },
         url: url.to_string(),
         poster: meta("meta[property='og:image']").unwrap_or_default(),
         description: meta("meta[name=description]").map(|s| net::decode_entities(&s)),
@@ -137,8 +171,10 @@ fn embeds_of(html: &str, url: &str) -> Vec<(String, String)> {
     let mut seen = HashSet::new();
     if let Some(ep) = EP_URL_RE.captures(url) {
         let (want_s, want_e) = (ep[1].to_string(), ep[2].to_string());
-        let seasons: HashMap<String, String> =
-            SEASON_RE.captures_iter(&data).map(|c| (c[1].to_string(), c[2].to_string())).collect();
+        let seasons: HashMap<String, String> = SEASON_RE
+            .captures_iter(&data)
+            .map(|c| (c[1].to_string(), c[2].to_string()))
+            .collect();
         for c in EPISODE_RE.captures_iter(&data) {
             if seasons.get(&c[1]).map(String::as_str) != Some(want_s.as_str()) || c[2] != *want_e {
                 continue;
@@ -155,7 +191,11 @@ fn embeds_of(html: &str, url: &str) -> Vec<(String, String)> {
         for c in PART_RE.captures_iter(&data) {
             let u = c[2].to_string();
             if seen.insert(u.clone()) {
-                let label = if c[3].is_empty() { c[1].to_string() } else { c[3].to_string() };
+                let label = if c[3].is_empty() {
+                    c[1].to_string()
+                } else {
+                    c[3].to_string()
+                };
                 out.push((u, label));
             }
         }
@@ -190,7 +230,11 @@ impl MediaProvider for DizifilmizleProvider {
             .send()
             .await;
         match resp {
-            Ok(r) => r.json::<Value>().await.map(|j| parse_search(&j)).unwrap_or_default(),
+            Ok(r) => r
+                .json::<Value>()
+                .await
+                .map(|j| parse_search(&j))
+                .unwrap_or_default(),
             Err(_) => Vec::new(),
         }
     }
@@ -217,13 +261,61 @@ impl MediaProvider for DizifilmizleProvider {
             html = net::get_html(&page, Some(url)).await?;
         }
         let page_ref = page.as_str();
-        let tasks = embeds_of(&html, &page).into_iter().take(3).map(|(embed, label)| async move {
-            let res = tokio::time::timeout(Duration::from_secs(8), net::resolve_embed(&embed, page_ref))
+        let tasks = embeds_of(&html, &page)
+            .into_iter()
+            .take(3)
+            .map(|(embed, label)| async move {
+                let res = tokio::time::timeout(
+                    Duration::from_secs(8),
+                    net::resolve_embed(&embed, page_ref),
+                )
                 .await
                 .ok()??;
-            Some(variant_from(res, &label))
-        });
+                Some(variant_from(res, &label))
+            });
         let variants: Vec<StreamVariant> = join_all(tasks).await.into_iter().flatten().collect();
         build_result(variants)
+    }
+}
+
+/// Parsers run on saved pages (`cargo run --example fixturegrab` refreshes them).
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use crate::providers::common::fixture_support::*;
+
+    const HOME: &str = include_str!("../../tests/fixtures/dizifilmizle/home.html");
+    const SERIES: &str = include_str!("../../tests/fixtures/dizifilmizle/series.html");
+    const MOVIE: &str = include_str!("../../tests/fixtures/dizifilmizle/movie.html");
+    const EPISODE: &str = include_str!("../../tests/fixtures/dizifilmizle/episode.html");
+    const SERIES_URL: &str = "https://dizifilmizle.to/dizi/dokuzdan-altiya";
+    const MOVIE_URL: &str = "https://dizifilmizle.to/film/predator-vahsi-topraklar-izle14";
+    const EPISODE_URL: &str = "https://dizifilmizle.to/dizi/dokuzdan-altiya/sezon-1/bolum-1";
+
+    #[test]
+    fn home_cards() {
+        let cards = parse_home(HOME);
+        assert_cards(&cards, 5);
+        assert!(
+            cards.iter().any(|c| c.url == SERIES_URL),
+            "the saved series is not on the home page"
+        );
+    }
+
+    #[test]
+    fn series_page() {
+        let item = parse_details(SERIES, SERIES_URL);
+        assert_eq!(item.title, "Dokuzdan Altıya");
+        assert_episodes(&item.episodes);
+    }
+
+    #[test]
+    fn movie_and_episode_embeds() {
+        let item = parse_details(MOVIE, MOVIE_URL);
+        assert!(item.title.contains("Predator"), "title: {:?}", item.title);
+        assert!(!embeds_of(MOVIE, MOVIE_URL).is_empty(), "no film sources");
+        let eps = embeds_of(EPISODE, EPISODE_URL);
+        assert!(!eps.is_empty(), "no episode sources");
+        assert!(eps.iter().all(|(u, _)| is_abs_url(u)));
     }
 }

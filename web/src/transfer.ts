@@ -104,6 +104,12 @@ export function applyPacket(raw: string): {titles: number; lists: number} {
   };
 }
 
+/** Saves a backup file to Downloads; returns where it went. */
+export function saveBackupFile(): Promise<string> {
+  const day = new Date().toISOString().slice(0, 10);
+  return invoke<string>('save_backup', {name: `ozgurceizle-yedek-${day}.json`, contents: buildPacket()});
+}
+
 export const transferApi = {
   receiveStart: () => invoke<{code: string; address: string}>('transfer_receive_start'),
   receivePoll: () => invoke<string | null>('transfer_receive_poll'),

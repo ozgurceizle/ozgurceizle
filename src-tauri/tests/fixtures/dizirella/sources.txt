@@ -1,0 +1,3 @@
+archive.html https://dizirella.one/dizi-arsivi/
+series.html https://dizirella.one/dizi/the-melody-of-love/
+episode.html https://dizirella.one/the-melody-of-love-1-sezon-1-bolum/

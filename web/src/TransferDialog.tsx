@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {Dialog, DialogHeader} from '@astryxdesign/core/Dialog';
 import {Layout, LayoutContent, LayoutFooter} from '@astryxdesign/core/Layout';
 import {HStack, VStack} from '@astryxdesign/core/Stack';
@@ -12,9 +12,9 @@ import {Spinner} from '@astryxdesign/core/Spinner';
 import {Card} from '@astryxdesign/core/Card';
 
 import {errorText} from './api';
-import {applyPacket, transferApi} from './transfer';
+import {applyPacket, saveBackupFile, transferApi} from './transfer';
 
-type TransferTab = 'receive' | 'send';
+type TransferTab = 'receive' | 'send' | 'file';
 
 /**
  * Moves lists, watch history, followed series and favourite channels to
@@ -29,6 +29,8 @@ export function TransferDialog({onClose, defaultTab = 'receive'}: {onClose: () =
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
+  const [savedPath, setSavedPath] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   // Receiving: open the endpoint, show the code, wait for the packet.
   useEffect(() => {
@@ -77,8 +79,68 @@ export function TransferDialog({onClose, defaultTab = 'receive'}: {onClose: () =
     }
   };
 
+  const saveFile = async () => {
+    setIsBusy(true);
+    setError(null);
+    try {
+      setSavedPath(await saveBackupFile());
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const loadFile = (file: File | undefined) => {
+    if (!file) return;
+    setError(null);
+    file
+      .text()
+      .then(raw => setReceived(applyPacket(raw)))
+      .catch(err => setError(errorText(err)));
+  };
+
   let body;
-  if (tab === 'receive') {
+  if (tab === 'file') {
+    body = received ? (
+      <Banner
+        status="success"
+        title="Yedek yüklendi"
+        description={`${received.titles} izleme kaydı ve ${received.lists} liste geldi. Görmek için uygulama yenilenecek.`}
+        collapsible={false}
+      />
+    ) : (
+      <VStack gap={4}>
+        <Card padding={4}>
+          <VStack gap={2}>
+            <Text weight="semibold">Yedeği dosyaya kaydet</Text>
+            <Text type="supporting" color="secondary">
+              İndirilenler klasörüne bir .json dosyası yazılır. Başka bir cihaza kopyalayıp oradan yükleyebilirsin.
+            </Text>
+            <HStack>
+              <Button label="Kaydet" variant="secondary" isLoading={isBusy} onClick={() => void saveFile()} />
+            </HStack>
+            {savedPath && (
+              <Text type="supporting" color="secondary">
+                {`Kaydedildi: ${savedPath}`}
+              </Text>
+            )}
+          </VStack>
+        </Card>
+        <Card padding={4}>
+          <VStack gap={2}>
+            <Text weight="semibold">Yedekten yükle</Text>
+            <Text type="supporting" color="secondary">
+              Daha önce kaydedilen dosyayı seç. Buradaki veriler silinmez, birleştirilir.
+            </Text>
+            <HStack>
+              <Button label="Dosya seç" variant="secondary" onClick={() => fileInput.current?.click()} />
+            </HStack>
+          </VStack>
+        </Card>
+      </VStack>
+    );
+  } else if (tab === 'receive') {
     if (received) {
       body = (
         <Banner
@@ -137,13 +199,24 @@ export function TransferDialog({onClose, defaultTab = 'receive'}: {onClose: () =
             <VStack gap={5}>
               <Text color="secondary">
                 Listeler, izleme geçmişi, takip edilen diziler ve favori kanallar başka bir cihaza (telefon, TV,
-                bilgisayar) taşınır. İki cihaz da aynı Wi-Fi ağında olmalı. Alan cihazdaki veriler silinmez, birleştirilir.
+                bilgisayar) taşınır: aynı Wi-Fi ağında kodla ya da bir yedek dosyasıyla. Alan cihazdaki veriler silinmez, birleştirilir.
               </Text>
               <TabList value={tab} onChange={v => setTab(v as TransferTab)} hasDivider>
                 <Tab value="receive" label="Bu cihaza al" />
                 <Tab value="send" label="Başka cihaza gönder" />
+                <Tab value="file" label="Dosya" />
               </TabList>
               {body}
+              <input
+                ref={fileInput}
+                type="file"
+                accept=".json,application/json"
+                hidden
+                onChange={e => {
+                  loadFile(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
               {error && <Banner status="error" title="Olmadı" description={error} collapsible={false} />}
               {tab === 'receive' && !received && (
                 <Text type="supporting" color="secondary">

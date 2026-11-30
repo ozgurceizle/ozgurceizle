@@ -29,7 +29,8 @@ static DOH_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
         .expect("failed to build DoH client")
 });
 
-static CACHE: Lazy<Mutex<HashMap<String, (Vec<IpAddr>, Instant)>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+type Resolved = (Vec<IpAddr>, Instant);
+static CACHE: Lazy<Mutex<HashMap<String, Resolved>>> = Lazy::new(|| Mutex::new(HashMap::new()));
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DohResolver;
@@ -43,8 +44,14 @@ async fn doh_lookup(host: &str) -> Option<(Vec<IpAddr>, u64)> {
             .send()
             .await;
         let Ok(res) = res else { continue };
-        let Ok(json) = res.json::<Value>().await else { continue };
-        let answers = json.get("Answer").and_then(|a| a.as_array()).cloned().unwrap_or_default();
+        let Ok(json) = res.json::<Value>().await else {
+            continue;
+        };
+        let answers = json
+            .get("Answer")
+            .and_then(|a| a.as_array())
+            .cloned()
+            .unwrap_or_default();
         let mut ttl = MAX_TTL;
         let ips: Vec<IpAddr> = answers
             .iter()
@@ -89,7 +96,10 @@ pub async fn resolve_host(host: &str) -> Option<Vec<IpAddr>> {
         None => (system_lookup(host).await?, MIN_TTL),
     };
     if let Ok(mut cache) = CACHE.lock() {
-        cache.insert(key, (ips.clone(), Instant::now() + Duration::from_secs(ttl)));
+        cache.insert(
+            key,
+            (ips.clone(), Instant::now() + Duration::from_secs(ttl)),
+        );
     }
     Some(ips)
 }

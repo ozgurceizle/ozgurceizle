@@ -157,6 +157,42 @@ export function recordProgress(item: MediaItem, episode: EpisodeItem | null, pos
   commit(updated);
 }
 
+/**
+ * Elle "izlendi" işareti. Filmde içerik, dizide verilen bölümler (boşsa
+ * hepsi) bitmiş sayılır; "Devam et"te sıradaki bölüm buna göre çıkar.
+ */
+export function markWatched(item: MediaItem, only: EpisodeItem[] = []) {
+  const key = historyKey(item);
+  const now = Date.now();
+  const done: Progress = {position: 1, duration: 1, finished: true, updatedAt: now};
+  const previous = store[key];
+  const list = sortedEpisodes(item);
+  const targets = item.mediaType === 'series' ? (only.length > 0 ? only : list) : [];
+  const episodes = {...(previous?.episodes ?? {})};
+  for (const ep of targets) episodes[episodeKey(ep)] = done;
+  const last = targets.length > 0 ? [...targets].sort((a, b) => a.season - b.season || a.episode - b.episode).at(-1)! : null;
+  const lastIndex = last ? list.findIndex(e => episodeKey(e) === episodeKey(last)) : -1;
+  const entry: HistoryEntry = {
+    ...done,
+    key,
+    item: {...item, episodes: []},
+    episode: last ?? previous?.episode ?? null,
+    next: lastIndex >= 0 ? list[lastIndex + 1] ?? null : null,
+    episodes,
+  };
+  commit({...store, [key]: entry});
+}
+
+/** Bölümlerin izleme bilgisini siler (izlenmedi yapar). */
+export function unmarkEpisodes(item: MediaItem, only: EpisodeItem[]) {
+  const key = historyKey(item);
+  const previous = store[key];
+  if (!previous) return;
+  const episodes = {...(previous.episodes ?? {})};
+  for (const ep of only) delete episodes[episodeKey(ep)];
+  commit({...store, [key]: {...previous, episodes}});
+}
+
 /** Kaydı tamamen siler ("Devam et" listesinden kaldırır). */
 export function forgetEntry(key: string) {
   if (!store[key]) return;

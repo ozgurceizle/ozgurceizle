@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useToast} from '@astryxdesign/core/Toast';
 
 import {api, errorText, episodeTitle, liveStream, playableSources} from './api';
@@ -6,6 +6,13 @@ import type {EpisodeItem, LiveChannel, MediaItem, ProviderInfo, StreamResult} fr
 import {continueEpisode, episodeKey, historyEntryFor, isWatched, resumePosition} from './history';
 import {playNatively} from './nativePlayer';
 import {checkFollowedSeries} from './follow';
+import {crawlCatalog} from './meta';
+import {useSettings, withoutHiddenProviders} from './settings';
+import {rememberAudio} from './audioPref';
+import {notifyNewEpisodes} from './notify';
+import {rememberSearch} from './recentSearches';
+import {cachedCatalog, saveCatalog} from './catalogCache';
+import {useLiveKeys} from './useLiveKeys';
 
 export interface PlayerState {
   title: string;
@@ -62,6 +69,17 @@ export function useOzgurceizle() {
   const requestId = useRef(0);
   const extractId = useRef(0);
 
+  // Çevrimdışı: son kaydedilen katalog; bağlantı gelince yeniden denenir.
+  const [offlineSince, setOfflineSince] = useState<number | null>(null);
+  const showOfflineCatalog = () => {
+    const cache = cachedCatalog();
+    if (!cache) return false;
+    setCatalog(cache.items);
+    setOfflineSince(cache.savedAt);
+    setStatus('Çevrimdışı: son kaydedilen liste');
+    return true;
+  };
+
   const loadPopular = useCallback(async (forceRefresh: boolean) => {
     const id = ++requestId.current;
     setIsLoading(true);
@@ -70,11 +88,14 @@ export function useOzgurceizle() {
     try {
       const list = await api.popular(forceRefresh);
       if (id !== requestId.current) return;
+      if (list.length === 0 && showOfflineCatalog()) return;
       setCatalog(list);
+      setOfflineSince(null);
+      saveCatalog(list);
       setStatus(`${list.length} içerik hazır`);
     } catch (err) {
       if (id !== requestId.current) return;
-      setError(errorText(err));
+      if (!showOfflineCatalog()) setError(errorText(err));
     } finally {
       if (id === requestId.current) setIsLoading(false);
     }
@@ -95,6 +116,7 @@ export function useOzgurceizle() {
       const list = await api.search(trimmed);
       if (id !== requestId.current) return;
       setResults(list);
+      if (list.length > 0) rememberSearch(trimmed);
       setStatus(`'${trimmed}' için ${list.length} sonuç`);
     } catch (err) {
       if (id !== requestId.current) return;
@@ -115,9 +137,22 @@ export function useOzgurceizle() {
     void loadPopular(false);
   }, [loadPopular]);
 
+  useEffect(() => {
+    if (offlineSince === null) return undefined;
+    const retry = () => void loadPopular(true);
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [offlineSince, loadPopular]);
+
   // Series tracking: once the catalog is in, check followed series for new
   // episodes in the background, then again every hour (each series at most every 6 h).
   const catalogReady = catalog.length > 0;
+  // Genres, cast and plots: read from the titles' pages in the background.
+  useEffect(() => {
+    if (!catalogReady) return undefined;
+    const t = window.setTimeout(() => void crawlCatalog(catalog), 3000);
+    return () => window.clearTimeout(t);
+  }, [catalogReady, catalog]);
   const toldNewCount = useRef(0);
   useEffect(() => {
     if (!catalogReady) return undefined;
@@ -127,10 +162,9 @@ export function useOzgurceizle() {
         const isNews = count > toldNewCount.current;
         toldNewCount.current = count;
         if (isNews) {
-          showToast({
-            body: count === 1 ? 'Takip ettiğin bir diziye yeni bölüm geldi' : `Takip ettiğin ${count} diziye yeni bölüm geldi`,
-            uniqueID: 'new-episodes',
-          });
+          const body = count === 1 ? 'Takip ettiğin bir diziye yeni bölüm geldi' : `Takip ettiğin ${count} diziye yeni bölüm geldi`;
+          showToast({body, uniqueID: 'new-episodes'});
+          void notifyNewEpisodes(body);
         }
       });
     const first = window.setTimeout(run, 8000);
@@ -287,6 +321,7 @@ export function useOzgurceizle() {
     setPicker(null);
     if (!current?.stream) return;
     setStatus(`${current.title} oynatılıyor`);
+    if (current.series) rememberAudio(current.series.url, playableSources(current.stream)[index]);
     // Android phones and TVs play in the native player; elsewhere the web player opens.
     const history = {item: current.item, episode: current.episode};
     if (playNatively(current.title, current.stream, index, resumePosition(current.item, current.episode), history)) return;
@@ -370,6 +405,8 @@ export function useOzgurceizle() {
     });
     setStatus(`${channel.name} canlı yayını açılıyor`);
   }, []);
+  // Live TV: number keys pick a channel, Backspace goes back to the last one.
+  useLiveKeys(player, playLive, showToast);
 
   const closePicker = useCallback(() => {
     extractId.current += 1;
@@ -378,10 +415,16 @@ export function useOzgurceizle() {
     setPicker(null);
   }, []);
 
+  // Ayarlarda gizlenen siteler hiçbir listede görünmez.
+  const {hiddenProviders} = useSettings();
+  const visibleCatalog = useMemo(() => withoutHiddenProviders(catalog, hiddenProviders), [catalog, hiddenProviders]);
+  const visibleResults = useMemo(() => withoutHiddenProviders(results, hiddenProviders), [results, hiddenProviders]);
+
   return {
     providers,
-    catalog,
-    results,
+    catalog: visibleCatalog,
+    offlineSince,
+    results: visibleResults,
     isLoading,
     isSearching,
     error,

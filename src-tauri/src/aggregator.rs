@@ -18,13 +18,12 @@ use crate::models::{
 use crate::net;
 use crate::providers::trait_def::MediaProvider;
 use crate::providers::{
-    cizgimax::CizgimaxProvider,
-    dizifilmizle::DizifilmizleProvider, dizipal::DizipalProvider,
-    dizirella::DizirellaProvider, izlemovie::IzleMovieProvider,
-    dizifon::DizifonProvider, dizilla::DizillaProvider, dizipub::DizipubProvider,
-    diziyou::DiziyouProvider, drfilm::DrfilmProvider, filmizle::FilmizleProvider,
-    filmmodu::FilmmoduProvider,
-    hdfilmvip::HdfilmVipProvider, jetfilm::JetfilmProvider, kultfilmler::KultfilmlerProvider,
+    archive::ArchiveProvider, cizgimax::CizgimaxProvider, dizifilmizle::DizifilmizleProvider,
+    dizifon::DizifonProvider, dizilla::DizillaProvider, dizipal::DizipalProvider,
+    dizipub::DizipubProvider, dizirella::DizirellaProvider, diziyou::DiziyouProvider,
+    drfilm::DrfilmProvider, filmizle::FilmizleProvider, filmmodu::FilmmoduProvider,
+    hdfilmvip::HdfilmVipProvider, izlemovie::IzleMovieProvider, jetfilm::JetfilmProvider,
+    kultfilmler::KultfilmlerProvider,
 };
 
 const POPULAR_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
@@ -73,6 +72,7 @@ impl Aggregator {
             Arc::new(IzleMovieProvider),
             Arc::new(DizirellaProvider),
             Arc::new(CizgimaxProvider),
+            Arc::new(ArchiveProvider),
         ];
         // Stable sort keeps the declared order inside each priority tier.
         providers.sort_by_key(|p| p.priority());
@@ -136,7 +136,10 @@ impl Aggregator {
         if let Some((_, popular)) = self.popular_cache.lock().await.as_ref() {
             let front: HashSet<&str> = popular
                 .iter()
-                .flat_map(|p| std::iter::once(p.url.as_str()).chain(p.alternate_matches.iter().map(|a| a.url.as_str())))
+                .flat_map(|p| {
+                    std::iter::once(p.url.as_str())
+                        .chain(p.alternate_matches.iter().map(|a| a.url.as_str()))
+                })
                 .collect();
             merged.retain(|i| relevance(i, &query_norm) <= 2 || !front.contains(i.url.as_str()));
         }
@@ -182,7 +185,10 @@ impl Aggregator {
 
         // If a series has no episodes on its own provider, borrow them from an alternate.
         let needs_episodes = item.media_type == MediaType::Series
-            && result.as_ref().map(|r| r.episodes.is_empty()).unwrap_or(true);
+            && result
+                .as_ref()
+                .map(|r| r.episodes.is_empty())
+                .unwrap_or(true);
         if needs_episodes {
             for alt in &item.alternate_matches {
                 let Some(p) = self.provider_for(&alt.provider_id, &alt.provider_name) else {
@@ -263,7 +269,12 @@ impl Aggregator {
         Some(res)
     }
 
-    pub async fn episode_stream(&self, series: &MediaItem, episode: &EpisodeItem, fresh: bool) -> Option<StreamResult> {
+    pub async fn episode_stream(
+        &self,
+        series: &MediaItem,
+        episode: &EpisodeItem,
+        fresh: bool,
+    ) -> Option<StreamResult> {
         let key = format!("episode|{}", episode.url);
         if !fresh {
             if let Some(hit) = self.cached_stream(&key).await {
@@ -306,13 +317,18 @@ impl Aggregator {
         }
 
         // Fallback: search the title on providers that were not tried yet.
-        let tried: HashSet<String> = [item.provider_id.to_lowercase(), item.provider_name.to_lowercase()]
-            .into_iter()
-            .chain(item.alternate_matches.iter().flat_map(|a| {
-                [a.provider_id.to_lowercase(), a.provider_name.to_lowercase()]
-            }))
-            .filter(|s| !s.is_empty())
-            .collect();
+        let tried: HashSet<String> = [
+            item.provider_id.to_lowercase(),
+            item.provider_name.to_lowercase(),
+        ]
+        .into_iter()
+        .chain(
+            item.alternate_matches
+                .iter()
+                .flat_map(|a| [a.provider_id.to_lowercase(), a.provider_name.to_lowercase()]),
+        )
+        .filter(|s| !s.is_empty())
+        .collect();
         let wanted = net::normalize_title(&item.title);
         if wanted.is_empty() {
             return None;
@@ -320,7 +336,9 @@ impl Aggregator {
         let candidates = self
             .providers
             .iter()
-            .filter(|p| !tried.contains(&p.id().to_lowercase()) && !tried.contains(&p.name().to_lowercase()))
+            .filter(|p| {
+                !tried.contains(&p.id().to_lowercase()) && !tried.contains(&p.name().to_lowercase())
+            })
             .filter(|p| item.media_type != MediaType::Series || p.supports_series())
             .cloned()
             .collect::<Vec<_>>();
@@ -334,8 +352,13 @@ impl Aggregator {
                     .unwrap_or_default();
                 let hit = list
                     .iter()
-                    .find(|x| x.media_type == media_type && net::normalize_title(&x.title) == wanted)
-                    .or_else(|| list.iter().find(|x| net::normalize_title(&x.title) == wanted))
+                    .find(|x| {
+                        x.media_type == media_type && net::normalize_title(&x.title) == wanted
+                    })
+                    .or_else(|| {
+                        list.iter()
+                            .find(|x| net::normalize_title(&x.title) == wanted)
+                    })
                     .map(|x| x.url.clone());
                 hit.map(|u| (p, u))
             }
@@ -351,7 +374,11 @@ impl Aggregator {
 
     /// Episode playback: the series' own provider first; if that fails, the
     /// same season/episode is looked up on alternate providers.
-    async fn episode_stream_uncached(&self, series: &MediaItem, episode: &EpisodeItem) -> Option<StreamResult> {
+    async fn episode_stream_uncached(
+        &self,
+        series: &MediaItem,
+        episode: &EpisodeItem,
+    ) -> Option<StreamResult> {
         if let Some(p) = self.provider_for(&series.provider_id, &series.provider_name) {
             if let Some(res) = self.resolve_targets(vec![(p, episode.url.clone())]).await {
                 return Some(res);
@@ -366,7 +393,10 @@ impl Aggregator {
             Some((p, alt.url.clone()))
         });
         let lookups = alts.map(|(p, url)| async move {
-            let d = tokio::time::timeout(EXTRACT_TIMEOUT, p.get_details(&url)).await.ok().flatten()?;
+            let d = tokio::time::timeout(EXTRACT_TIMEOUT, p.get_details(&url))
+                .await
+                .ok()
+                .flatten()?;
             let ep = d
                 .episodes
                 .iter()
@@ -399,7 +429,8 @@ impl Aggregator {
             })
             .collect();
 
-        let mut collected: Vec<(usize, &'static str, Vec<(Verdict, StreamVariant)>)> = Vec::new();
+        type Checked = (usize, &'static str, Vec<(Verdict, StreamVariant)>);
+        let mut collected: Vec<Checked> = Vec::new();
         let mut deadline: Option<tokio::time::Instant> = None;
         loop {
             let next = match deadline {
@@ -410,7 +441,9 @@ impl Aggregator {
                 None => pending.next().await,
             };
             let Some(done) = next else { break };
-            let Some((idx, name, sources)) = done else { continue };
+            let Some((idx, name, sources)) = done else {
+                continue;
+            };
             if sources.is_empty() {
                 continue;
             }
@@ -429,7 +462,14 @@ impl Aggregator {
         for (_, name, sources) in collected {
             for (verdict, mut v) in sources {
                 if prefix {
-                    v.label = format!("[{name}] {}", if v.label.is_empty() { "Kaynak" } else { &v.label });
+                    v.label = format!(
+                        "[{name}] {}",
+                        if v.label.is_empty() {
+                            "Kaynak"
+                        } else {
+                            &v.label
+                        }
+                    );
                 } else if v.label.is_empty() {
                     v.label = name.to_string();
                 }
@@ -481,7 +521,11 @@ async fn checked_sources(res: StreamResult) -> Vec<(Verdict, StreamVariant)> {
             StreamKind::Progressive => v.is_hls = false,
             StreamKind::Unknown => {}
         }
-        let verdict = if v.is_hls { verify_hls(&v.stream_url, &v.referer).await } else { Verdict::Ok };
+        let verdict = if v.is_hls {
+            verify_hls(&v.stream_url, &v.referer).await
+        } else {
+            Verdict::Ok
+        };
         (verdict != Verdict::Broken).then_some((verdict, v))
     });
     join_all(checks).await.into_iter().flatten().collect()
@@ -524,7 +568,10 @@ fn title_variants(item: &MediaItem) -> Vec<String> {
         }
         // Bilingual titles ("Inception – Başlangıç"). A colon is not a separator:
         // "Joker: Folie à Deux" must not collapse into "Joker".
-        let parts: Vec<&str> = r.split(['–', '—', '|']).flat_map(|p| p.split(" - ")).collect();
+        let parts: Vec<&str> = r
+            .split(['–', '—', '|'])
+            .flat_map(|p| p.split(" - "))
+            .collect();
         if parts.len() > 1 {
             for p in parts {
                 let n = net::normalize_title(p);
@@ -538,7 +585,10 @@ fn title_variants(item: &MediaItem) -> Vec<String> {
 }
 
 fn year_of(item: &MediaItem) -> Option<i32> {
-    item.year.as_deref().and_then(|y| y.trim().get(..4)).and_then(|y| y.parse().ok())
+    item.year
+        .as_deref()
+        .and_then(|y| y.trim().get(..4))
+        .and_then(|y| y.parse().ok())
 }
 
 /// Different releases share titles (remakes, "Dune" 1984/2021); a year gap of
@@ -555,21 +605,34 @@ fn merge_keys(item: &MediaItem) -> Vec<String> {
         MediaType::Movie => "m",
         MediaType::Series => "s",
     };
-    title_variants(item).into_iter().map(|n| format!("{kind}:{n}")).collect()
+    title_variants(item)
+        .into_iter()
+        .map(|n| format!("{kind}:{n}"))
+        .collect()
 }
 
 /// 0 = exact title, 1 = all query words, 2 = some query word, 3 = unrelated.
 fn relevance(item: &MediaItem, query_norm: &str) -> u8 {
-    let words: Vec<&str> = query_norm.split_whitespace().filter(|w| w.chars().count() >= 2).collect();
+    let words: Vec<&str> = query_norm
+        .split_whitespace()
+        .filter(|w| w.chars().count() >= 2)
+        .collect();
     let mut best = 3;
     let mut titles = title_variants(item);
-    titles.extend(item.alternate_matches.iter().map(|a| net::normalize_title(&a.title)));
+    titles.extend(
+        item.alternate_matches
+            .iter()
+            .map(|a| net::normalize_title(&a.title)),
+    );
     for t in &titles {
         let score = if t == query_norm {
             0
         } else if !words.is_empty() && words.iter().all(|w| t.contains(w)) {
             1
-        } else if words.iter().any(|w| w.chars().count() >= 3 && t.contains(w)) {
+        } else if words
+            .iter()
+            .any(|w| w.chars().count() >= 3 && t.contains(w))
+        {
             2
         } else {
             3
@@ -584,7 +647,9 @@ fn relevance(item: &MediaItem, query_norm: &str) -> u8 {
 /// kept: a site may only know the Turkish title ("Baba" for "The Godfather").
 fn is_filler(list: &[MediaItem], query_norm: &str) -> bool {
     const FILLER_MIN: usize = 6;
-    !query_norm.is_empty() && list.len() >= FILLER_MIN && list.iter().all(|i| relevance(i, query_norm) >= 3)
+    !query_norm.is_empty()
+        && list.len() >= FILLER_MIN
+        && list.iter().all(|i| relevance(i, query_norm) >= 3)
 }
 
 /// Short filler lists slip past `is_filler` (one unrelated "latest" title).
@@ -614,14 +679,18 @@ fn merge_lists(lists: Vec<Vec<MediaItem>>) -> Vec<MediaItem> {
     let mut out: Vec<MediaItem> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     let mut seen_urls: HashSet<String> = HashSet::new();
-    let mut iters: Vec<std::vec::IntoIter<MediaItem>> = lists.into_iter().map(|l| l.into_iter()).collect();
+    let mut iters: Vec<std::vec::IntoIter<MediaItem>> =
+        lists.into_iter().map(|l| l.into_iter()).collect();
 
     loop {
         let mut progressed = false;
         for it in iters.iter_mut() {
             let Some(item) = it.next() else { continue };
             progressed = true;
-            if item.title.trim().is_empty() || item.url.is_empty() || !seen_urls.insert(item.url.to_lowercase()) {
+            if item.title.trim().is_empty()
+                || item.url.is_empty()
+                || !seen_urls.insert(item.url.to_lowercase())
+            {
                 continue;
             }
             let keys = merge_keys(&item);
@@ -634,14 +703,18 @@ fn merge_lists(lists: Vec<Vec<MediaItem>>) -> Vec<MediaItem> {
             let merge_into = matched.filter(|&pos| {
                 let existing = &out[pos];
                 let dup_provider = existing.provider_id == item.provider_id
-                    || existing.alternate_matches.iter().any(|a| a.provider_id == item.provider_id);
+                    || existing
+                        .alternate_matches
+                        .iter()
+                        .any(|a| a.provider_id == item.provider_id);
                 years_compatible(existing, &item) && !dup_provider
             });
             if merge_into.is_none() {
                 if let Some(pos) = matched {
                     let existing = &out[pos];
                     let exact_dup = existing.provider_id == item.provider_id
-                        && net::normalize_title(&existing.title) == net::normalize_title(&item.title)
+                        && net::normalize_title(&existing.title)
+                            == net::normalize_title(&item.title)
                         && years_compatible(existing, &item);
                     if exact_dup {
                         continue;
@@ -735,7 +808,10 @@ fn with_referer(req: reqwest::RequestBuilder, referer: &str) -> reqwest::Request
 }
 
 async fn read_limited(url: &Url, referer: &str, limit: usize) -> Option<(Url, Vec<u8>)> {
-    let mut res = with_referer(net::client().get(url.clone()), referer).send().await.ok()?;
+    let mut res = with_referer(net::client().get(url.clone()), referer)
+        .send()
+        .await
+        .ok()?;
     if !res.status().is_success() {
         return Some((res.url().clone(), Vec::new()));
     }
@@ -751,13 +827,18 @@ async fn read_limited(url: &Url, referer: &str, limit: usize) -> Option<(Url, Ve
 }
 
 fn first_media_uri(playlist: &str) -> Option<&str> {
-    playlist.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#'))
+    playlist
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with('#'))
 }
 
 /// Walks master → media playlist → first segment and checks for real video.
 async fn verify_hls(stream_url: &str, referer: &str) -> Verdict {
     let fut = async {
-        let Ok(mut url) = Url::parse(stream_url) else { return Verdict::Broken };
+        let Ok(mut url) = Url::parse(stream_url) else {
+            return Verdict::Broken;
+        };
         for _ in 0..3 {
             let Some((final_url, body)) = read_limited(&url, referer, MAX_PLAYLIST).await else {
                 return Verdict::Unknown;
@@ -766,16 +847,27 @@ async fn verify_hls(stream_url: &str, referer: &str) -> Verdict {
                 return Verdict::Broken;
             }
             let text = String::from_utf8_lossy(&body);
-            if !text.trim_start_matches('\u{feff}').trim_start().starts_with("#EXTM3U") {
+            if !text
+                .trim_start_matches('\u{feff}')
+                .trim_start()
+                .starts_with("#EXTM3U")
+            {
                 return Verdict::Broken;
             }
-            let Some(uri) = first_media_uri(&text) else { return Verdict::Broken };
-            let Ok(next) = final_url.join(uri) else { return Verdict::Broken };
+            let Some(uri) = first_media_uri(&text) else {
+                return Verdict::Broken;
+            };
+            let Ok(next) = final_url.join(uri) else {
+                return Verdict::Broken;
+            };
             if text.contains("#EXT-X-STREAM-INF") {
                 url = next; // master playlist: descend into the first rendition
                 continue;
             }
-            if text.lines().any(|l| l.starts_with("#EXT-X-KEY") && !l.contains("METHOD=NONE")) {
+            if text
+                .lines()
+                .any(|l| l.starts_with("#EXT-X-KEY") && !l.contains("METHOD=NONE"))
+            {
                 return Verdict::Ok; // encrypted segments are opaque by design
             }
             let Some((_, seg)) = read_limited(&next, referer, 4096).await else {
@@ -792,12 +884,21 @@ async fn verify_hls(stream_url: &str, referer: &str) -> Verdict {
                 return Verdict::Ok;
             }
             // An error page or file path where video should be.
-            let is_text = seg.iter().take(64).all(|b| b.is_ascii_graphic() || b.is_ascii_whitespace());
-            return if is_text { Verdict::Broken } else { Verdict::Unknown };
+            let is_text = seg
+                .iter()
+                .take(64)
+                .all(|b| b.is_ascii_graphic() || b.is_ascii_whitespace());
+            return if is_text {
+                Verdict::Broken
+            } else {
+                Verdict::Unknown
+            };
         }
         Verdict::Unknown
     };
-    tokio::time::timeout(VERIFY_TIMEOUT, fut).await.unwrap_or(Verdict::Unknown)
+    tokio::time::timeout(VERIFY_TIMEOUT, fut)
+        .await
+        .unwrap_or(Verdict::Unknown)
 }
 
 async fn probe_stream(stream_url: &str, referer: &str) -> Option<StreamKind> {
@@ -826,7 +927,10 @@ async fn probe_stream(stream_url: &str, referer: &str) -> Option<StreamKind> {
         let head = res.chunk().await.ok().flatten().unwrap_or_default();
         Some(sniff_kind(&head, &ct))
     };
-    tokio::time::timeout(REACH_TIMEOUT, fut).await.ok().flatten()
+    tokio::time::timeout(REACH_TIMEOUT, fut)
+        .await
+        .ok()
+        .flatten()
 }
 
 #[cfg(test)]
@@ -834,7 +938,11 @@ mod filler_tests {
     use super::*;
 
     fn item(title: &str) -> MediaItem {
-        MediaItem { title: title.into(), url: format!("https://x/{title}"), ..Default::default() }
+        MediaItem {
+            title: title.into(),
+            url: format!("https://x/{title}"),
+            ..Default::default()
+        }
     }
 
     #[test]

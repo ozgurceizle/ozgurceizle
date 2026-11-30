@@ -1,0 +1,4 @@
+home.html https://filmmodu.cc/
+series_list.html https://filmmodu.cc/yabanci-dizi-izle-hd
+series.html https://filmmodu.cc/dizi/breaking-bad
+movie.html https://filmmodu.cc/film/kaptan-marvel-2-izle/

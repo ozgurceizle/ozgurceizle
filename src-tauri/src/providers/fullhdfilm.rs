@@ -332,7 +332,11 @@ impl MediaProvider for FullhdfilmProvider {
         let description = doc
             .select(&SEL_OZET)
             .next()
-            .map(|n| net::decode_entities(&n.text().collect::<String>()).trim().to_string())
+            .map(|n| {
+                net::decode_entities(&n.text().collect::<String>())
+                    .trim()
+                    .to_string()
+            })
             .filter(|s| !s.is_empty())
             .or_else(|| {
                 doc.select(&SEL_META_DESC)
@@ -381,33 +385,36 @@ impl MediaProvider for FullhdfilmProvider {
             return None;
         }
 
-        let tasks = candidates.into_iter().take(4).map(|(embed_url, label)| async move {
-            let resolved = tokio::time::timeout(
-                Duration::from_secs(8),
-                net::resolve_embed(&embed_url, url),
-            )
-            .await
-            .ok()??;
-            if resolved.stream_url.is_empty() {
-                return None;
-            }
-            Some(StreamVariant {
-                label,
-                stream_url: resolved.stream_url,
-                referer: if resolved.referer.trim().is_empty() {
-                    embed_url
-                } else {
-                    resolved.referer
-                },
-                quality: if resolved.quality.trim().is_empty() {
-                    "1080p HLS".to_string()
-                } else {
-                    resolved.quality
-                },
-                is_hls: resolved.is_hls,
-                subtitles: resolved.subtitles,
-            })
-        });
+        let tasks = candidates
+            .into_iter()
+            .take(4)
+            .map(|(embed_url, label)| async move {
+                let resolved = tokio::time::timeout(
+                    Duration::from_secs(8),
+                    net::resolve_embed(&embed_url, url),
+                )
+                .await
+                .ok()??;
+                if resolved.stream_url.is_empty() {
+                    return None;
+                }
+                Some(StreamVariant {
+                    label,
+                    stream_url: resolved.stream_url,
+                    referer: if resolved.referer.trim().is_empty() {
+                        embed_url
+                    } else {
+                        resolved.referer
+                    },
+                    quality: if resolved.quality.trim().is_empty() {
+                        "1080p HLS".to_string()
+                    } else {
+                        resolved.quality
+                    },
+                    is_hls: resolved.is_hls,
+                    subtitles: resolved.subtitles,
+                })
+            });
 
         let resolved_list = join_all(tasks).await;
         let mut variants = Vec::new();

@@ -12,7 +12,9 @@ use url::Url;
 
 use super::common::*;
 use super::trait_def::MediaProvider;
-use crate::models::{EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack};
+use crate::models::{
+    EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack,
+};
 use crate::net;
 
 const NAME: &str = "DiziGOM";
@@ -23,13 +25,15 @@ static NUM: Lazy<Regex> = Lazy::new(|| Regex::new(r"(\d+(?:\.\d+)?)").unwrap());
 static YEAR: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b((?:19|20)\d{2})\b").unwrap());
 static EP_NUMS: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)-(\d+)-sezon-(\d+)-bolum").unwrap());
 static CORE_JS: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"(?i)<script[^>]+src=["'](https?://[^"']+/(?:assets/js/core|e/c)\.js[^"']*)["']"#).unwrap()
+    Regex::new(r#"(?i)<script[^>]+src=["'](https?://[^"']+/(?:assets/js/core|e/c)\.js[^"']*)["']"#)
+        .unwrap()
 });
 static PLAYER_JSON_A: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)window\.__PLAYER__\s*=\s*(\{[\s\S]*?\});\s*</script>").unwrap());
 static PLAYER_JSON_B: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)window\.__PLAYER__\s*=\s*(\{[^\n]+\});").unwrap());
-static SUFFIX_IZLE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\s+(?:Dizi|Film)\s+izle.*$").unwrap());
+static SUFFIX_IZLE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)\s+(?:Dizi|Film)\s+izle.*$").unwrap());
 static SUFFIX_SITE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\s*\|\s*Dizigom.*$").unwrap());
 
 pub struct DizillaProvider;
@@ -68,10 +72,16 @@ fn parse_cards(html: &str, base: &str) -> Vec<MediaItem> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for a in d.select(&sel("a[href*='/diziler/'], a[href*='/film/']")) {
-        let Some(img) = first(&a, "img") else { continue };
+        let Some(img) = first(&a, "img") else {
+            continue;
+        };
         let href = net::absolute_url(&attr(&a, "href"), base);
         let lower = href.to_lowercase();
-        if href.is_empty() || lower.contains("/tur/") || lower.contains("/platform/") || !seen.insert(lower.clone()) {
+        if href.is_empty()
+            || lower.contains("/tur/")
+            || lower.contains("/platform/")
+            || !seen.insert(lower.clone())
+        {
             continue;
         }
         let mut raw = first(&a, "h3")
@@ -90,7 +100,8 @@ fn parse_cards(html: &str, base: &str) -> Vec<MediaItem> {
         }
         let rating = first(&a, "[class*='badge-rating']")
             .and_then(|n| NUM.captures(&text_of(&n)).map(|c| c[1].to_string()));
-        let year = first(&a, "p").and_then(|n| YEAR.captures(&text_of(&n)).map(|c| c[1].to_string()));
+        let year =
+            first(&a, "p").and_then(|n| YEAR.captures(&text_of(&n)).map(|c| c[1].to_string()));
         let is_movie = lower.contains("/film/");
         out.push(MediaItem {
             url: href,
@@ -99,7 +110,11 @@ fn parse_cards(html: &str, base: &str) -> Vec<MediaItem> {
             rating,
             year,
             provider_name: NAME.into(),
-            media_type: if is_movie { MediaType::Movie } else { MediaType::Series },
+            media_type: if is_movie {
+                MediaType::Movie
+            } else {
+                MediaType::Series
+            },
             ..Default::default()
         });
         if out.len() >= 24 {
@@ -109,11 +124,18 @@ fn parse_cards(html: &str, base: &str) -> Vec<MediaItem> {
     out
 }
 
-fn collect_episodes(html: &str, page_url: &str, eps: &mut Vec<EpisodeItem>, seen: &mut HashSet<String>) {
+fn collect_episodes(
+    html: &str,
+    page_url: &str,
+    eps: &mut Vec<EpisodeItem>,
+    seen: &mut HashSet<String>,
+) {
     let d = doc(html);
     for a in d.select(&sel("a[href*='-bolum']")) {
         let abs = strip_hash(&net::absolute_url(&attr(&a, "href"), page_url));
-        let Some(m) = EP_NUMS.captures(&abs) else { continue };
+        let Some(m) = EP_NUMS.captures(&abs) else {
+            continue;
+        };
         if abs.is_empty() || !seen.insert(abs.to_lowercase()) {
             continue;
         }
@@ -133,15 +155,21 @@ fn parse_details_head(html: &str, url: &str) -> (MediaItem, Vec<String>) {
     let d = doc(html);
     let mut raw = doc_first(&d, "h1").map(|h| text_of(&h)).unwrap_or_default();
     if raw.trim().is_empty() {
-        raw = doc_first(&d, "meta[property='og:title']").map(|m| attr(&m, "content")).unwrap_or_default();
+        raw = doc_first(&d, "meta[property='og:title']")
+            .map(|m| attr(&m, "content"))
+            .unwrap_or_default();
     }
     let title = clean(if raw.trim().is_empty() { "Dizi" } else { &raw });
     let poster = net::absolute_url(
-        &doc_first(&d, "meta[property='og:image']").map(|m| attr(&m, "content")).unwrap_or_default(),
+        &doc_first(&d, "meta[property='og:image']")
+            .map(|m| attr(&m, "content"))
+            .unwrap_or_default(),
         url,
     );
     let desc = net::decode_entities(
-        &doc_first(&d, "meta[name='description']").map(|m| attr(&m, "content")).unwrap_or_default(),
+        &doc_first(&d, "meta[name='description']")
+            .map(|m| attr(&m, "content"))
+            .unwrap_or_default(),
     )
     .trim()
     .to_string();
@@ -165,7 +193,11 @@ fn parse_details_head(html: &str, url: &str) -> (MediaItem, Vec<String>) {
             poster,
             description: (!desc.is_empty()).then_some(desc),
             provider_name: NAME.into(),
-            media_type: if is_movie { MediaType::Movie } else { MediaType::Series },
+            media_type: if is_movie {
+                MediaType::Movie
+            } else {
+                MediaType::Series
+            },
             ..Default::default()
         },
         seasons,
@@ -173,7 +205,10 @@ fn parse_details_head(html: &str, url: &str) -> (MediaItem, Vec<String>) {
 }
 
 /// Returns `(first episode url, pilavyer slugs, core.js url, iframe urls)`.
-fn page_players(html: &str, page_url: &str) -> (Option<String>, Vec<String>, Option<String>, Vec<String>) {
+fn page_players(
+    html: &str,
+    page_url: &str,
+) -> (Option<String>, Vec<String>, Option<String>, Vec<String>) {
     let d = doc(html);
     let first_ep = doc_first(&d, "a[href*='-sezon-'][href*='-bolum']")
         .map(|a| net::absolute_url(&attr(&a, "href"), page_url))
@@ -190,7 +225,11 @@ fn page_players(html: &str, page_url: &str) -> (Option<String>, Vec<String>, Opt
     for ifr in d.select(&sel("iframe")) {
         let abs = net::absolute_url(&iframe_src(&ifr), page_url);
         let l = abs.to_lowercase();
-        if !abs.is_empty() && !l.contains("youtube") && !l.contains("youtu.be") && !iframes.contains(&abs) {
+        if !abs.is_empty()
+            && !l.contains("youtube")
+            && !l.contains("youtu.be")
+            && !iframes.contains(&abs)
+        {
             iframes.push(abs);
         }
     }
@@ -207,7 +246,13 @@ fn parse_pilavyer(player_html: &str, play_origin: &str) -> Option<StreamVariant>
     if stream_url.is_empty() {
         return None;
     }
-    let s = |v: &Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    let s = |v: &Value, k: &str| {
+        v.get(k)
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
 
     let mut subs = Vec::new();
     if let Some(arr) = root.get("subs").and_then(|v| v.as_array()) {
@@ -216,9 +261,15 @@ fn parse_pilavyer(player_html: &str, play_origin: &str) -> Option<StreamVariant>
             if file.is_empty() {
                 continue;
             }
-            let label = Some(s(sub, "label")).filter(|x| !x.is_empty()).unwrap_or_else(|| "Altyazı".into());
+            let label = Some(s(sub, "label"))
+                .filter(|x| !x.is_empty())
+                .unwrap_or_else(|| "Altyazı".into());
             let lang_raw = s(sub, "lang");
-            let lang = net::guess_language_code(if lang_raw.is_empty() { &label } else { &lang_raw });
+            let lang = net::guess_language_code(if lang_raw.is_empty() {
+                &label
+            } else {
+                &lang_raw
+            });
             let is_def = match sub.get("default") {
                 Some(Value::Bool(b)) => *b,
                 Some(Value::Number(n)) => n.as_i64() == Some(1),
@@ -236,7 +287,8 @@ fn parse_pilavyer(player_html: &str, play_origin: &str) -> Option<StreamVariant>
     let mut label = "DiziGOM HLS".to_string();
     if let Some(auds) = root.get("audios").and_then(|v| v.as_array()) {
         let has_tr = auds.iter().any(|a| {
-            s(a, "lang").eq_ignore_ascii_case("tr") || s(a, "label").to_lowercase().contains("dublaj")
+            s(a, "lang").eq_ignore_ascii_case("tr")
+                || s(a, "label").to_lowercase().contains("dublaj")
         });
         label = if auds.len() > 1 && has_tr {
             "Dual (TR+EN)".into()
@@ -259,7 +311,11 @@ fn parse_pilavyer(player_html: &str, play_origin: &str) -> Option<StreamVariant>
     })
 }
 
-async fn extract_pilavyer(play_origin: &str, slug: &str, episode_url: &str) -> Option<StreamVariant> {
+async fn extract_pilavyer(
+    play_origin: &str,
+    slug: &str,
+    episode_url: &str,
+) -> Option<StreamVariant> {
     let player_url = format!("{play_origin}/assets/js/s.php?s={}", enc(slug));
     let html = net::get_html(&player_url, Some(episode_url)).await?;
     parse_pilavyer(&html, play_origin)
@@ -297,8 +353,13 @@ impl MediaProvider for DizillaProvider {
         };
         if items.len() < 8 {
             if let Some((h, base)) = fetch_with_mirror("/dizi-izle/").await {
-                let mut seen: HashSet<String> = items.iter().map(|i| i.url.to_lowercase()).collect();
-                items.extend(parse_cards(&h, base).into_iter().filter(|i| seen.insert(i.url.to_lowercase())));
+                let mut seen: HashSet<String> =
+                    items.iter().map(|i| i.url.to_lowercase()).collect();
+                items.extend(
+                    parse_cards(&h, base)
+                        .into_iter()
+                        .filter(|i| seen.insert(i.url.to_lowercase())),
+                );
             }
         }
         items
@@ -359,7 +420,10 @@ impl MediaProvider for DizillaProvider {
         {
             if !slugs.is_empty() {
                 let origin_ref = origin.as_str();
-                let tasks = slugs.iter().take(3).map(|s| extract_pilavyer(origin_ref, s, target_ref));
+                let tasks = slugs
+                    .iter()
+                    .take(3)
+                    .map(|s| extract_pilavyer(origin_ref, s, target_ref));
                 variants.extend(join_all(tasks).await.into_iter().flatten());
             }
         }
@@ -376,5 +440,47 @@ impl MediaProvider for DizillaProvider {
             variants.extend(join_all(tasks).await.into_iter().flatten());
         }
         build_result(variants)
+    }
+}
+
+/// Parsers run on saved pages (`cargo run --example fixturegrab` refreshes them).
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use crate::providers::common::fixture_support::*;
+
+    const HOME: &str = include_str!("../../tests/fixtures/dizilla/home.html");
+    const SERIES: &str = include_str!("../../tests/fixtures/dizilla/series.html");
+    const EPISODE: &str = include_str!("../../tests/fixtures/dizilla/episode.html");
+    const SERIES_URL: &str = "https://www.dizigom.news/diziler/carrie/";
+    const EPISODE_URL: &str = "https://www.dizigom.news/carrie-1-sezon-1-bolum/";
+
+    #[test]
+    fn home_cards() {
+        let cards = parse_cards(HOME, MIRRORS[0]);
+        assert_cards(&cards, 5);
+        assert!(
+            cards.iter().any(|c| c.url == SERIES_URL),
+            "the saved series is not on the home page"
+        );
+    }
+
+    #[test]
+    fn series_page() {
+        let (item, _seasons) = parse_details_head(SERIES, SERIES_URL);
+        assert_eq!(item.title, "Carrie");
+        assert_eq!(item.media_type, MediaType::Series);
+        let mut eps = Vec::new();
+        collect_episodes(SERIES, SERIES_URL, &mut eps, &mut HashSet::new());
+        assert_episodes(&eps);
+    }
+
+    #[test]
+    fn episode_players() {
+        let (_, slugs, core, iframes) = page_players(EPISODE, EPISODE_URL);
+        assert!(
+            (core.is_some() && !slugs.is_empty()) || !iframes.is_empty(),
+            "no player: slugs {slugs:?}, core {core:?}, iframes {iframes:?}"
+        );
     }
 }

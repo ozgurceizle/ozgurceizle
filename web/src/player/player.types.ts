@@ -104,6 +104,8 @@ export interface HlsPlayerProps extends PlayerEventProps {
   startAt?: number;
   /** Özgürce İzle (rastgele mod): `startAt` yoksa sürenin bu oranından başlar (0–1). */
   startAtFraction?: number;
+  /** Özgürce İzle: videonun üstünde sağ altta gösterilen öğe (ör. "Girişi atla"). */
+  overlay?: ReactNode;
 }
 
 export interface PlayerStageProps {

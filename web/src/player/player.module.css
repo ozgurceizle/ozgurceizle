@@ -697,3 +697,11 @@
 .urlButton {
   flex: 0 0 auto;
 }
+
+/* Özgürce İzle: "Girişi atla" gibi düğmeler için sağ alt köşe. */
+.overlaySlot {
+  position: absolute;
+  right: 24px;
+  bottom: 104px;
+  z-index: 6;
+}

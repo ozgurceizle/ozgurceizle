@@ -2,7 +2,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {AppShell} from '@astryxdesign/core/AppShell';
 import {TopNav, TopNavHeading, TopNavItem} from '@astryxdesign/core/TopNav';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
-import {Heading} from '@astryxdesign/core/Text';
+import {Heading, Text} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {Selector} from '@astryxdesign/core/Selector';
 import {Switch} from '@astryxdesign/core/Switch';
@@ -18,6 +18,7 @@ import {useMediaQuery} from '@astryxdesign/core/hooks';
 import {
   ArrowsClockwise,
   ArrowsLeftRight,
+  Screencast,
   BookmarkSimple,
   Heart,
   ChartBar,
@@ -27,6 +28,7 @@ import {
   FilmReel,
   FilmSlate,
   GearSix,
+  Keyboard,
   House,
   ImageSquare,
   ListBullets,
@@ -39,6 +41,7 @@ import {
 import type {MediaItem} from './api';
 import {useOzgurceizle} from './useOzgurceizle';
 import {fold, ratingOf, yearOf} from './robot';
+import {GENRES, metaOf, useMetaVersion} from './meta';
 import {MediaGrid} from './MediaGrid';
 import {Discover} from './Discover';
 import {ProfileSwitcher} from './ProfileSwitcher';
@@ -46,6 +49,8 @@ import {ContentRobot} from './ContentRobot';
 import {SeriesDialog} from './SeriesDialog';
 import {Player} from './Player';
 import {SourcePicker} from './SourcePicker';
+import {CastBar} from './CastDialog';
+import {resumePosition} from './history';
 import {ListNameDialog} from './ListMenu';
 import {LiveTv} from './LiveTv';
 import {PanicSettings} from './PanicSettings';
@@ -58,6 +63,11 @@ import {PersonPage} from './PersonPage';
 import {matchCatalog} from './TmdbCards';
 import type {TmdbTitle} from './TmdbCards';
 import type {TmdbRef} from './artwork';
+import {TvPageDialog} from './TvPageDialog';
+import {SettingsDialog} from './SettingsDialog';
+import {ShortcutsDialog} from './ShortcutsDialog';
+import {clearRecentSearches, useRecentSearches} from './recentSearches';
+import {initTvPage} from './cast';
 import {qualityLabel, useMaxVideoHeight} from './quality';
 import {hasNativePlayer} from './nativePlayer';
 import {initPanicShortcut, usePanicShortcut} from './panic';
@@ -118,7 +128,9 @@ export function App() {
   const [yearFilter, setYearFilter] = useState('all');
   const [ratingFilter, setRatingFilter] = useState('0');
   const [multiOnly, setMultiOnly] = useState(false);
-  const hasFilters = yearFilter !== 'all' || ratingFilter !== '0' || multiOnly;
+  const [genreFilter, setGenreFilter] = useState('all');
+  const metaVersion = useMetaVersion();
+  const hasFilters = yearFilter !== 'all' || ratingFilter !== '0' || multiOnly || genreFilter !== 'all';
   const byFilters = useCallback(
     (item: MediaItem) => {
       const year = yearOf(item);
@@ -126,9 +138,12 @@ export function App() {
       if (yearFilter !== 'all' && yearFilter !== 'old' && year < Number(yearFilter)) return false;
       if (ratingOf(item) < Number(ratingFilter)) return false;
       if (multiOnly && item.alternateMatches.length === 0) return false;
+      if (genreFilter !== 'all' && !metaOf(item)?.genres.includes(genreFilter)) return false;
       return true;
     },
-    [yearFilter, ratingFilter, multiOnly],
+    // metaVersion: re-filter as genres arrive.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [yearFilter, ratingFilter, multiOnly, genreFilter, metaVersion],
   );
   const [query, setQuery] = useState('');
   const lists = useLists();
@@ -137,6 +152,10 @@ export function App() {
   const [isQualityOpen, setIsQualityOpen] = useState(false);
   const [isStatsOpen, setIsStatsOpen] = useState(false);
   const [isTransferOpen, setIsTransferOpen] = useState(false);
+  const [isTvPageOpen, setIsTvPageOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
+  useEffect(() => initTvPage(), []);
   const maxHeight = useMaxVideoHeight();
   // The quality cap applies to Android's native player.
   const hasQualitySetting = hasNativePlayer();
@@ -189,7 +208,13 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if (player || series) return;
       const target = e.target as HTMLElement | null;
-      if (e.key === '/' && target?.tagName !== 'INPUT' && target?.tagName !== 'TEXTAREA' && !target?.isContentEditable) {
+      const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || Boolean(target?.isContentEditable);
+      if (e.key === '?' && !typing) {
+        e.preventDefault();
+        setIsShortcutsOpen(true);
+        return;
+      }
+      if (e.key === '/' && !typing) {
         e.preventDefault();
         setIsSearchOpen(true);
         window.setTimeout(() => searchBox.current?.querySelector('input')?.focus(), 0);
@@ -244,6 +269,7 @@ export function App() {
   const refresh = () => (isSearchView ? void runSearch(activeQuery) : void loadPopular(true));
 
   const isSearchVisible = isSearchOpen || query.length > 0;
+  const recentSearches = useRecentSearches();
   const navItem = (target: BrowseSection, label: string, icon: typeof House) => (
     <TopNavItem
       label={label}
@@ -268,8 +294,11 @@ export function App() {
     {id: 'new', label: 'Yeni liste', icon: <Icon icon={Plus} />, onClick: () => setNaming({mode: 'new', withItem: null})},
   ];
   const settingsItems: DropdownMenuOption[] = [
+    {id: 'settings', label: 'Ayarlar', icon: <Icon icon={GearSix} />, onClick: () => setIsSettingsOpen(true)},
+    {id: 'shortcuts', label: 'Klavye kısayolları', icon: <Icon icon={Keyboard} />, endContent: '?', onClick: () => setIsShortcutsOpen(true)},
     {id: 'stats', label: 'İzleme istatistikleri', icon: <Icon icon={ChartBar} />, onClick: () => setIsStatsOpen(true)},
     {id: 'transfer', label: 'Cihazlar arası taşı', icon: <Icon icon={ArrowsLeftRight} />, onClick: () => setIsTransferOpen(true)},
+    {id: 'tvpage', label: 'Televizyona gönderme', icon: <Icon icon={Screencast} />, onClick: () => setIsTvPageOpen(true)},
     {id: 'tmdb', label: 'Görseller (TMDB)', icon: <Icon icon={ImageSquare} />, onClick: () => setIsTmdbOpen(true)},
     ...(hasQualitySetting
       ? [{id: 'quality', label: 'Video kalitesi', icon: <Icon icon={FilmReel} />, endContent: qualityLabel(maxHeight), onClick: () => setIsQualityOpen(true)}]
@@ -365,7 +394,37 @@ export function App() {
         />
       }>
       <VStack gap={6}>
+        <CastBar />
+        {isSearchOpen && query.length === 0 && recentSearches.length > 0 && (
+          <HStack gap={2} wrap="wrap" vAlign="center">
+            <Text type="supporting" color="secondary">
+              Son aramalar:
+            </Text>
+            {recentSearches.map(q => (
+              <Button
+                key={q}
+                label={q}
+                variant="secondary"
+                size="sm"
+                onMouseDown={e => e.preventDefault()}
+                onClick={() => {
+                  setQuery(q);
+                  void runSearch(q);
+                }}
+              />
+            ))}
+            <Button label="Temizle" variant="ghost" size="sm" onMouseDown={e => e.preventDefault()} onClick={clearRecentSearches} />
+          </HStack>
+        )}
         {error && <Banner status="error" title="İçerikler yüklenemedi" description={error} collapsible={false} />}
+        {zs.offlineSince !== null && (
+          <Banner
+            status="warning"
+            title="İnternet bağlantısı yok"
+            description={`${new Date(zs.offlineSince).toLocaleDateString('tr-TR')} tarihinde kaydedilen liste gösteriliyor. Bağlantı gelince kendiliğinden yenilenir.`}
+            collapsible={false}
+          />
+        )}
         {noTitleMatch && (
           <Banner
             status="info"
@@ -425,6 +484,14 @@ export function App() {
                   onChange={v => setYearFilter(v ?? 'all')}
                 />
                 <Selector
+                  label="Tür"
+                  isLabelHidden
+                  width={170}
+                  options={[{value: 'all', label: 'Her tür'}, ...GENRES.map(g => ({value: g, label: g}))]}
+                  value={genreFilter}
+                  onChange={v => setGenreFilter(v ?? 'all')}
+                />
+                <Selector
                   label="IMDb puanı"
                   isLabelHidden
                   width={150}
@@ -446,6 +513,7 @@ export function App() {
                       setYearFilter('all');
                       setRatingFilter('0');
                       setMultiOnly(false);
+                      setGenreFilter('all');
                     }}
                   />
                 )}
@@ -535,6 +603,9 @@ export function App() {
           onOpenTitle={openTitle}
         />
       )}
+      {isTvPageOpen && <TvPageDialog onClose={() => setIsTvPageOpen(false)} />}
+      {isShortcutsOpen && <ShortcutsDialog onClose={() => setIsShortcutsOpen(false)} />}
+      {isSettingsOpen && <SettingsDialog providers={zs.providers} onClose={() => setIsSettingsOpen(false)} />}
 
       {naming && (
         <ListNameDialog
@@ -571,6 +642,7 @@ export function App() {
           stream={zs.picker.stream}
           isLoading={zs.picker.isLoading}
           item={zs.picker.item}
+          castStartAt={resumePosition(zs.picker.item, zs.picker.episode)}
           onChoose={zs.chooseSource}
           onClose={zs.closePicker}
         />
@@ -590,6 +662,7 @@ export function App() {
           onShuffle={player.randomStart ? () => void zs.playRandom(player.item?.url) : undefined}
           isShuffling={zs.isRandomLoading}
           onChannelStep={player.isLive ? zs.stepChannel : undefined}
+          isLive={player.isLive}
           loadingEpisodeUrl={loadingEpisodeUrl}
           onEpisodeSelect={ep => player.series && void playEpisode(player.series, ep, true)}
           onClose={() => setPlayer(null)}

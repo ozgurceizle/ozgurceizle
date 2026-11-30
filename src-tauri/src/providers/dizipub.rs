@@ -44,7 +44,10 @@ static OG_IMAGE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?i)<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']"#).unwrap()
 });
 static RELEASE_YEAR: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"(?i)<div[^>]+class=["'][^"']*release[^"']*"[^>]*>[\s\S]{0,120}?\b((?:19|20)\d{2})\b"#).unwrap()
+    Regex::new(
+        r#"(?i)<div[^>]+class=["'][^"']*release[^"']*"[^>]*>[\s\S]{0,120}?\b((?:19|20)\d{2})\b"#,
+    )
+    .unwrap()
 });
 static SERIES_SLUG: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)/diziler/([^/]+)/?$").unwrap());
 static SLUG_SUFFIX: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)-izle(?:-(?:hd|\d+))?$").unwrap());
@@ -56,12 +59,14 @@ static EP_TEXT: Lazy<Regex> =
 static V_PARAM: Lazy<Regex> = Lazy::new(|| Regex::new(r"[?&]v=([^&]+)").unwrap());
 static OK_ID: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)ok\.ru/video(?:embed)?/(\d+)").unwrap());
 static VIDMOLY_SRC: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"(?i)sources\s*:\s*\[\s*\{[^}]*?file\s*:\s*['"](https?://[^'"]+\.m3u8[^'"]*)['"]"#).unwrap()
+    Regex::new(r#"(?i)sources\s*:\s*\[\s*\{[^}]*?file\s*:\s*['"](https?://[^'"]+\.m3u8[^'"]*)['"]"#)
+        .unwrap()
 });
 static ANY_M3U8: Lazy<Regex> =
     Lazy::new(|| Regex::new(r#"(?i)https?://[^\s"'<>\\]+\.m3u8[^\s"'<>\\]*"#).unwrap());
-static CRYPTO_AES: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r#"CryptoJS\.AES\.decrypt\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)"#).unwrap());
+static CRYPTO_AES: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"CryptoJS\.AES\.decrypt\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)"#).unwrap()
+});
 static FILE_URL: Lazy<Regex> =
     Lazy::new(|| Regex::new(r#"(?i)file\s*:\s*['"](https?://[^'"]+)['"]"#).unwrap());
 static SEASON_SUFFIX: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\s+\d+\.\s*Sezon\s*$").unwrap());
@@ -134,7 +139,11 @@ fn parse_index(html: &str) -> Vec<IndexEntry> {
         if norm.is_empty() {
             continue;
         }
-        out.push(IndexEntry { title, norm, url: href });
+        out.push(IndexEntry {
+            title,
+            norm,
+            url: href,
+        });
     }
     out
 }
@@ -144,7 +153,12 @@ async fn search_index(query: &str) -> Vec<(String, String)> {
     let mut cache = INDEX.lock().await;
     let fresh = cache.expires.map(|e| Instant::now() < e).unwrap_or(false);
     if !fresh || cache.entries.is_empty() {
-        if let Some(html) = net::get_html(&format!("{BASE_URL}/diziler/"), Some(&format!("{BASE_URL}/"))).await {
+        if let Some(html) = net::get_html(
+            &format!("{BASE_URL}/diziler/"),
+            Some(&format!("{BASE_URL}/")),
+        )
+        .await
+        {
             let parsed = parse_index(&html);
             if !parsed.is_empty() {
                 cache.entries = parsed;
@@ -213,8 +227,10 @@ fn parse_popular(html: &str) -> Vec<MediaItem> {
         if title.is_empty() || poster.is_empty() {
             continue;
         }
-        let rating = first(&art, "[class*='imdb']").and_then(|n| NUM.captures(&text_of(&n)).map(|c| c[1].to_string()));
-        let year = first(&art, "[class*='release']").and_then(|n| YEAR.captures(&text_of(&n)).map(|c| c[1].to_string()));
+        let rating = first(&art, "[class*='imdb']")
+            .and_then(|n| NUM.captures(&text_of(&n)).map(|c| c[1].to_string()));
+        let year = first(&art, "[class*='release']")
+            .and_then(|n| YEAR.captures(&text_of(&n)).map(|c| c[1].to_string()));
         out.push(MediaItem {
             url: href,
             title,
@@ -231,9 +247,14 @@ fn parse_popular(html: &str) -> Vec<MediaItem> {
         if out.len() >= 24 {
             break;
         }
-        let Some(img) = first(&a, "img") else { continue };
+        let Some(img) = first(&a, "img") else {
+            continue;
+        };
         let href = net::absolute_url(&attr(&a, "href"), BASE_URL);
-        if href.is_empty() || href.to_lowercase().contains("-bolum") || !seen.insert(href.to_lowercase()) {
+        if href.is_empty()
+            || href.to_lowercase().contains("-bolum")
+            || !seen.insert(href.to_lowercase())
+        {
             continue;
         }
         let mut raw = attr(&a, "title");
@@ -260,7 +281,12 @@ fn parse_popular(html: &str) -> Vec<MediaItem> {
     out
 }
 
-fn collect_episodes(html: &str, page_url: &str, eps: &mut Vec<EpisodeItem>, seen: &mut HashSet<String>) {
+fn collect_episodes(
+    html: &str,
+    page_url: &str,
+    eps: &mut Vec<EpisodeItem>,
+    seen: &mut HashSet<String>,
+) {
     let d = doc(html);
     for a in d.select(&sel(EP_LINKS)) {
         let href = net::absolute_url(&attr(&a, "href"), page_url);
@@ -271,7 +297,12 @@ fn collect_episodes(html: &str, page_url: &str, eps: &mut Vec<EpisodeItem>, seen
         let nums = EP_URL
             .captures(&href)
             .or_else(|| EP_TEXT.captures(&txt))
-            .map(|m| (m[1].parse::<u32>().unwrap_or(1), m[2].parse::<u32>().unwrap_or(1)));
+            .map(|m| {
+                (
+                    m[1].parse::<u32>().unwrap_or(1),
+                    m[2].parse::<u32>().unwrap_or(1),
+                )
+            });
         let Some((s, e)) = nums else { continue };
         let (s, e) = (s.max(1), e.max(1));
         eps.push(EpisodeItem {
@@ -285,13 +316,17 @@ fn collect_episodes(html: &str, page_url: &str, eps: &mut Vec<EpisodeItem>, seen
 
 fn parse_details_head(html: &str, url: &str) -> (MediaItem, Vec<String>) {
     let d = doc(html);
-    let mut raw = doc_first(&d, "meta[property='og:title']").map(|m| attr(&m, "content")).unwrap_or_default();
+    let mut raw = doc_first(&d, "meta[property='og:title']")
+        .map(|m| attr(&m, "content"))
+        .unwrap_or_default();
     if raw.trim().is_empty() {
         raw = doc_first(&d, "h1").map(|h| text_of(&h)).unwrap_or_default();
     }
     let title = clean(if raw.trim().is_empty() { "Dizi" } else { &raw });
     let mut poster = net::absolute_url(
-        &doc_first(&d, "meta[property='og:image']").map(|m| attr(&m, "content")).unwrap_or_default(),
+        &doc_first(&d, "meta[property='og:image']")
+            .map(|m| attr(&m, "content"))
+            .unwrap_or_default(),
         url,
     );
     if poster.is_empty() {
@@ -367,7 +402,9 @@ fn player_options(html: &str, target_url: &str) -> Vec<PlayerOption> {
         if abs.is_empty() || !seen.insert(abs.to_lowercase()) {
             continue;
         }
-        let is_current = abs.trim_end_matches('/').eq_ignore_ascii_case(target_url.trim_end_matches('/'))
+        let is_current = abs
+            .trim_end_matches('/')
+            .eq_ignore_ascii_case(target_url.trim_end_matches('/'))
             || opt.value().attr("selected").is_some();
         let lower = text.to_lowercase();
         let rank = if lower.contains("moly+") {
@@ -379,7 +416,11 @@ fn player_options(html: &str, target_url: &str) -> Vec<PlayerOption> {
         };
         out.push(PlayerOption {
             url: abs,
-            label: if text.is_empty() { "Alternatif".into() } else { text },
+            label: if text.is_empty() {
+                "Alternatif".into()
+            } else {
+                text
+            },
             rank,
             preloaded: is_current,
         });
@@ -409,7 +450,9 @@ fn try_decode_base64_utf8(input: &str) -> String {
 
 /// Decrypts an OpenSSL `Salted__` base64 payload (CryptoJS passphrase mode).
 fn decrypt_openssl_salted(b64: &str, passphrase: &str) -> Option<String> {
-    let raw = base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok()?;
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(b64.trim())
+        .ok()?;
     if raw.len() < 17 || &raw[..8] != b"Salted__" {
         return None;
     }
@@ -487,7 +530,9 @@ async fn resolve_option(page_url: &str, label: &str, page_html: &str) -> Option<
     for outer_url in page_iframes(page_html, page_url) {
         if outer_url.to_lowercase().contains("haydi.php") {
             if let Some(v) = V_PARAM.captures(&outer_url) {
-                let unescaped = urlencoding::decode(&v[1]).map(|c| c.into_owned()).unwrap_or_default();
+                let unescaped = urlencoding::decode(&v[1])
+                    .map(|c| c.into_owned())
+                    .unwrap_or_default();
                 let decoded = try_decode_base64_utf8(&unescaped);
                 if let Some(ok) = OK_ID.captures(&decoded) {
                     let ok_embed = format!("https://ok.ru/videoembed/{}", &ok[1]);
@@ -551,11 +596,12 @@ impl MediaProvider for DizipubProvider {
         let base = format!("{BASE_URL}/");
         let base_ref = base.as_str();
         let tasks = matches.into_iter().map(|(title, url)| async move {
-            let html = tokio::time::timeout(Duration::from_secs(4), net::get_html(&url, Some(base_ref)))
-                .await
-                .ok()
-                .flatten()
-                .unwrap_or_default();
+            let html =
+                tokio::time::timeout(Duration::from_secs(4), net::get_html(&url, Some(base_ref)))
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default();
             let mut poster = OG_IMAGE
                 .captures(&html)
                 .map(|c| net::absolute_url(&c[1], &url))
@@ -646,7 +692,8 @@ impl MediaProvider for DizipubProvider {
             .ok()??;
             Some((v, opt.rank))
         });
-        let mut resolved: Vec<(StreamVariant, u8)> = join_all(tasks).await.into_iter().flatten().collect();
+        let mut resolved: Vec<(StreamVariant, u8)> =
+            join_all(tasks).await.into_iter().flatten().collect();
         resolved.sort_by_key(|(_, r)| *r);
 
         let mut variants = Vec::new();
@@ -658,5 +705,51 @@ impl MediaProvider for DizipubProvider {
             variants.push(v);
         }
         build_result(variants)
+    }
+}
+
+/// Parsers run on saved pages (`cargo run --example fixturegrab` refreshes them).
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use crate::providers::common::fixture_support::*;
+
+    const HOME: &str = include_str!("../../tests/fixtures/dizipub/home.html");
+    const SERIES: &str = include_str!("../../tests/fixtures/dizipub/series.html");
+    const EPISODE: &str = include_str!("../../tests/fixtures/dizipub/episode.html");
+    const SERIES_URL: &str = "https://www.dizibox.live/diziler/fool-night/";
+    const EPISODE_URL: &str = "https://www.dizibox.live/fool-night-1-sezon-1-bolum-izle/";
+
+    #[test]
+    fn home_cards() {
+        let cards = parse_popular(HOME);
+        assert_cards(&cards, 5);
+        assert!(
+            cards.iter().any(|c| c.url == SERIES_URL),
+            "the saved series is not on the home page"
+        );
+    }
+
+    #[test]
+    fn series_page() {
+        let (item, _seasons) = parse_details_head(SERIES, SERIES_URL);
+        assert_eq!(item.title, "Fool Night");
+        assert!(is_abs_url(&item.poster));
+        let mut eps = Vec::new();
+        collect_episodes(SERIES, SERIES_URL, &mut eps, &mut HashSet::new());
+        assert_episodes(&eps);
+    }
+
+    #[test]
+    fn episode_players() {
+        let options = player_options(EPISODE, EPISODE_URL);
+        assert!(!options.is_empty(), "no player options");
+        assert!(options
+            .iter()
+            .all(|o| is_abs_url(&o.url) && !o.label.is_empty()));
+        assert!(
+            !page_iframes(EPISODE, EPISODE_URL).is_empty(),
+            "no player iframe"
+        );
     }
 }

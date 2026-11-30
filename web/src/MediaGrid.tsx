@@ -103,6 +103,7 @@ export const MediaCard = memo(function MediaCard({
 
   return (
     <ClickableCard
+      data-card=""
       label={item.title}
       padding={0}
       width={width}
@@ -207,6 +208,7 @@ export const BackdropCard = memo(function BackdropCard({
 
   return (
     <ClickableCard
+      data-card=""
       label={item.title}
       padding={0}
       width={width}

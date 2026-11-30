@@ -1,3 +1,4 @@
+import { useSettings } from '../settings';
 import {
   forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState,
 } from 'react';
@@ -9,7 +10,7 @@ import {
   ArrowsIn, ArrowsOut, Broadcast, ClosedCaptioning, FastForward, GearSix, Pause, PictureInPicture,
   Play, Playlist, Rewind, SkipBack, SkipForward, SpeakerHigh, SpeakerLow, SpeakerSlash,
 } from '@phosphor-icons/react';
-import type { AudioTrackInfo, Episode, HlsPlayerProps, PlayerHandle } from './player.types.ts';
+import type { AudioTrackInfo, Episode, HlsPlayerProps, PlayerHandle, SubtitleTrack } from './player.types.ts';
 import PlayerTimeline from './PlayerTimeline.tsx';
 import PlayerSettings from './PlayerSettings.tsx';
 import type { SettingsSection } from './PlayerSettings.tsx';
@@ -145,6 +146,7 @@ const Subtitles = memo(function Subtitles({
 const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   media,
   contentInfo,
+  overlay,
   currentSourceUrl,
   onEpisodeSelect,
   loadingEpisode,
@@ -166,6 +168,43 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
   const attachVideo = useCallback((element: HTMLVideoElement | null) => { videoRef.current = element; setVideo(element); }, []);
+
+  /* Ses dengeleme (Ayarlar): kaynaklar arası seviye farkını sıkıştırıcıyla yumuşatır.
+     Bir video öğesi Web Audio'ya bir kez bağlanabildiği için zincir ilk açılışta
+     kurulur, kapatınca sıkıştırıcı atlanır. */
+  const {normalizeVolume} = useSettings();
+  const audioGraph = useRef<{ video: HTMLVideoElement; ctx: AudioContext; source: MediaElementAudioSourceNode; chain: AudioNode; makeup: GainNode } | null>(null);
+  useEffect(() => {
+    if (!video || (!normalizeVolume && audioGraph.current?.video !== video)) return;
+    try {
+      if (audioGraph.current?.video !== video) {
+        const ctx = new AudioContext();
+        const source = ctx.createMediaElementSource(video);
+        const compressor = ctx.createDynamicsCompressor();
+        compressor.threshold.value = -28;
+        compressor.knee.value = 24;
+        compressor.ratio.value = 6;
+        compressor.attack.value = 0.005;
+        compressor.release.value = 0.25;
+        const makeup = ctx.createGain();
+        makeup.gain.value = 1.6;
+        compressor.connect(makeup);
+        audioGraph.current = { video, ctx, source, chain: compressor, makeup };
+      }
+      const graph = audioGraph.current!;
+      graph.source.disconnect();
+      graph.makeup.disconnect();
+      if (normalizeVolume) {
+        graph.source.connect(graph.chain);
+        graph.makeup.connect(graph.ctx.destination);
+      } else {
+        graph.source.connect(graph.ctx.destination);
+      }
+      void graph.ctx.resume();
+    } catch {
+      /* Web Audio yok ya da öğe başka bir bağlamda */
+    }
+  }, [video, normalizeVolume]);
   const hlsRef = useRef<Hls | null>(null);
   const recoveryTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const recoveryRef = useRef({ network: 0, media: 0 });
@@ -308,7 +347,27 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     setSelectedSubtitle(index);
   }, []);
 
-  const subtitleTracks = media.tracks || [];
+  /* Dışarıdan altyazı: bilgisayardaki .srt / .vtt dosyası bu oynatmaya eklenir. */
+  const [localTracks, setLocalTracks] = useState<SubtitleTrack[]>([]);
+  const subtitleFile = useRef<HTMLInputElement | null>(null);
+  const subtitleTracks = useMemo(() => [...(media.tracks || []), ...localTracks], [media.tracks, localTracks]);
+  const loadSubtitleFile = useCallback((file: File | undefined) => {
+    if (!file) return;
+    void file.text().then((raw) => {
+      const text = raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+      const vtt = text.trimStart().startsWith('WEBVTT')
+        ? text
+        : `WEBVTT\n\n${text.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2')}`;
+      const url = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }));
+      const label = file.name.replace(/\.(srt|vtt)$/i, '');
+      setLocalTracks((list) => {
+        const next = [...list, { file: url, label, language: 'tr' }];
+        const index = (media.tracks?.length ?? 0) + next.length - 1;
+        window.setTimeout(() => selectSubtitle(index), 50);
+        return next;
+      });
+    });
+  }, [media.tracks, selectSubtitle]);
   const toggleSubtitles = useCallback(() => {
     if (!subtitleTracks.length) return;
     selectSubtitle(selectedSubtitle >= 0 ? -1 : Math.min(lastSubtitleRef.current, subtitleTracks.length - 1));
@@ -753,13 +812,15 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         onChange: (value) => selectQuality(Number(value)),
       });
     }
-    if (subtitleTracks.length) {
-      sections.push({
-        id: 'subtitle', label: 'Altyazı', value: String(selectedSubtitle),
-        options: [{ value: '-1', label: 'Kapalı' }, ...subtitleTracks.map((track, index) => ({ value: String(index), label: languageLabel(track.label) }))],
-        onChange: (value) => selectSubtitle(Number(value)),
-      });
-    }
+    sections.push({
+      id: 'subtitle', label: 'Altyazı', value: String(selectedSubtitle),
+      options: [
+        { value: '-1', label: 'Kapalı' },
+        ...subtitleTracks.map((track, index) => ({ value: String(index), label: languageLabel(track.label) })),
+        { value: 'file', label: 'Dosyadan yükle…', description: '.srt ya da .vtt' },
+      ],
+      onChange: (value) => (value === 'file' ? subtitleFile.current?.click() : selectSubtitle(Number(value))),
+    });
     if (audioTracks.length > 1) {
       sections.push({
         id: 'audio', label: 'Ses / dublaj', value: String(selectedAudio),
@@ -870,6 +931,15 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
           <track key={`${track.file}-${index}`} src={track.file} label={languageLabel(track.label) || 'Altyazı'} srcLang={track.language} kind="subtitles" default={Boolean(track.default)} />
         ))}
       </video>
+      <input
+        ref={subtitleFile}
+        type="file"
+        accept=".srt,.vtt,text/vtt"
+        hidden
+        onChange={(event) => { loadSubtitleFile(event.target.files?.[0]); event.target.value = ''; }}
+      />
+
+      {overlay && <div className={styles.overlaySlot}>{overlay}</div>}
 
       {previewImage && (
         <div className={styles.artwork} style={{ backgroundImage: `url("${previewImage}")` }} data-hidden={started} aria-hidden="true" />

@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Özgürce İzle TV</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0b0c; color: #f2f2f2; overflow: hidden;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #video { position: fixed; inset: 0; width: 100%; height: 100%; background: #000; display: none; }
+  .screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; text-align: center; padding: 6vh 8vw; box-sizing: border-box; gap: 2.5vh; }
+  h1 { font-size: 5vh; margin: 0; font-weight: 800; letter-spacing: -0.02em; }
+  p { font-size: 2.8vh; margin: 0; color: #b5b5bb; max-width: 70vw; line-height: 1.4; }
+  .title { font-size: 3.6vh; color: #fff; font-weight: 700; }
+  button { font: inherit; font-size: 3vh; padding: 1.6vh 4vh; border-radius: 1.2vh; border: 0;
+    background: #e8e8ec; color: #111; cursor: pointer; }
+  button:focus { outline: 0.6vh solid #5b8cff; outline-offset: 0.4vh; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 3vh 4vw; display: none;
+    background: linear-gradient(transparent, rgba(0,0,0,.85)); font-size: 2.6vh; }
+  #bar .t { font-weight: 700; margin-bottom: .8vh; }
+  #progress { height: .7vh; background: rgba(255,255,255,.25); border-radius: .4vh; overflow: hidden; }
+  #progress div { height: 100%; width: 0; background: #fff; }
+  .spinner { width: 6vh; height: 6vh; border: .7vh solid rgba(255,255,255,.2); border-top-color: #fff;
+    border-radius: 50%; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<video id="video" playsinline></video>
+
+<div id="idle" class="screen">
+  <h1>Özgürce İzle TV</h1>
+  <p id="idleText">Hazır. Bilgisayarda ya da telefonda bir film aç ve “Televizyona gönder”e bas.</p>
+</div>
+
+<div id="loading" class="screen hidden">
+  <div class="spinner"></div>
+  <div class="title" id="loadingTitle"></div>
+  <p>Yükleniyor…</p>
+</div>
+
+<div id="tap" class="screen hidden">
+  <div class="title" id="tapTitle"></div>
+  <p>Televizyon, videonun kendiliğinden başlamasına izin vermedi.</p>
+  <button id="start">Oynat (kumandada OK)</button>
+</div>
+
+<div id="error" class="screen hidden">
+  <h1>Oynatılamadı</h1>
+  <p id="errorText"></p>
+</div>
+
+<div id="bar"><div class="t" id="barTitle"></div><div id="progress"><div></div></div></div>
+
+<script>
+(function () {
+  var base = location.pathname.replace(/\/+$/, '');
+  var video = document.getElementById('video');
+  var id = null;
+  try { id = localStorage.getItem('oz-tv-id'); } catch (e) {}
+  if (!id) {
+    id = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    try { localStorage.setItem('oz-tv-id', id); } catch (e) {}
+  }
+
+  var lastSeq = -1, lastCommand = -1, currentUrl = null, current = null, hls = null, hlsLoading = null;
+  var errorText = null, barTimer = null;
+
+  function show(which) {
+    ['idle', 'loading', 'tap', 'error'].forEach(function (n) {
+      document.getElementById(n).classList.toggle('hidden', n !== which);
+    });
+    video.style.display = which ? 'none' : 'block';
+    if (which === 'tap') document.getElementById('start').focus();
+  }
+
+  function flashBar() {
+    if (!current) return;
+    var bar = document.getElementById('bar');
+    document.getElementById('barTitle').textContent = current.title;
+    var d = video.duration;
+    document.querySelector('#progress div').style.width = (isFinite(d) && d > 0 ? (video.currentTime / d) * 100 : 0) + '%';
+    bar.style.display = 'block';
+    clearTimeout(barTimer);
+    barTimer = setTimeout(function () { bar.style.display = 'none'; }, 3500);
+  }
+
+  function loadHlsJs() {
+    if (window.Hls) return Promise.resolve();
+    if (hlsLoading) return hlsLoading;
+    hlsLoading = new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js';
+      s.onload = resolve;
+      s.onerror = function () { reject(new Error('hls.js yüklenemedi')); };
+      document.head.appendChild(s);
+    });
+    return hlsLoading;
+  }
+
+  function fail(message) {
+    errorText = message;
+    document.getElementById('errorText').textContent = message;
+    show('error');
+  }
+
+  function tryPlay() {
+    var p = video.play();
+    if (p && p.catch) {
+      p.then(function () { show(null); flashBar(); }).catch(function () {
+        document.getElementById('tapTitle').textContent = current ? current.title : '';
+        show('tap');
+      });
+    } else {
+      show(null);
+    }
+  }
+
+  function stop() {
+    if (hls) { hls.destroy(); hls = null; }
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+    current = null;
+    currentUrl = null;
+    show('idle');
+  }
+
+  function load(media) {
+    if (hls) { hls.destroy(); hls = null; }
+    errorText = null;
+    current = media;
+    currentUrl = media.url;
+    document.getElementById('loadingTitle').textContent = media.title;
+    show('loading');
+    var started = false;
+    video.onloadedmetadata = function () {
+      if (started) return;
+      started = true;
+      if (media.startAt > 1 && !media.isLive) {
+        try { video.currentTime = media.startAt; } catch (e) {}
+      }
+      tryPlay();
+    };
+    video.onerror = function () { fail('Televizyon bu yayını açamadı.'); };
+    // hls.js first: several TV and desktop browsers claim native HLS
+    // ("maybe") and then fail. Native playback only when hls.js cannot run.
+    var native = video.canPlayType('application/vnd.apple.mpegurl');
+    var mse = !!(window.MediaSource || window.WebKitMediaSource);
+    if (media.isHls && (mse || !native)) {
+      loadHlsJs().then(function () {
+        if (!window.Hls || !window.Hls.isSupported()) {
+          if (native) { video.src = media.url; return; }
+          return fail('Bu tarayıcı bu yayın türünü oynatamıyor.');
+        }
+        hls = new window.Hls({ maxBufferLength: 60 });
+        hls.on(window.Hls.Events.ERROR, function (_, data) {
+          if (data && data.fatal) fail('Yayın kesildi (' + (data.details || data.type) + ').');
+        });
+        hls.loadSource(media.url);
+        hls.attachMedia(video);
+      }).catch(function (e) {
+        // No internet for the hls.js download: try the browser's own player.
+        if (native) video.src = media.url;
+        else fail(e.message);
+      });
+    } else {
+      video.src = media.url;
+    }
+  }
+
+  function apply(cmd) {
+    if (!cmd || cmd.seq === lastCommand) return;
+    lastCommand = cmd.seq;
+    if (cmd.action === 'pause') video.pause();
+    else if (cmd.action === 'play') tryPlay();
+    else if (cmd.action === 'seek') { try { video.currentTime = cmd.seconds; } catch (e) {} }
+    else if (cmd.action === 'stop') stop();
+    flashBar();
+  }
+
+  function poll() {
+    fetch(base + '/state?id=' + encodeURIComponent(id), { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (s) {
+        if (!s) {
+          document.getElementById('idleText').textContent = 'Uygulamaya ulaşılamıyor. Bilgisayarda Özgürce İzle açık mı?';
+          return;
+        }
+        if (s.seq !== lastSeq) {
+          lastSeq = s.seq;
+          if (s.media && s.media.url !== currentUrl) load(s.media);
+          else if (!s.media && current) stop();
+          apply(s.command);
+        }
+      })
+      .catch(function () {
+        document.getElementById('idleText').textContent = 'Uygulamaya ulaşılamıyor. Bilgisayarda Özgürce İzle açık mı?';
+      })
+      .then(function () { setTimeout(poll, 1000); });
+  }
+
+  function report() {
+    var state = !current ? 'IDLE' : video.ended ? 'IDLE' : video.paused ? 'PAUSED' : video.readyState < 3 ? 'BUFFERING' : 'PLAYING';
+    if (current && !document.getElementById('tap').classList.contains('hidden')) state = 'PAUSED';
+    fetch(base + '/status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: id,
+        state: state,
+        position: video.currentTime || 0,
+        duration: isFinite(video.duration) ? video.duration : 0,
+        error: errorText
+      })
+    }).catch(function () {}).then(function () { setTimeout(report, 2000); });
+  }
+
+  document.getElementById('start').addEventListener('click', function () {
+    if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(function () {});
+    tryPlay();
+  });
+
+  // Remote: OK pauses / resumes, left / right seek 10 s.
+  document.addEventListener('keydown', function (e) {
+    if (!current || !document.getElementById('tap').classList.contains('hidden')) return;
+    var k = e.key || '', c = e.keyCode;
+    if (k === 'Enter' || c === 13 || k === 'MediaPlayPause' || c === 10252) { video.paused ? tryPlay() : video.pause(); }
+    else if (k === 'ArrowLeft' || c === 37 || c === 412) { video.currentTime = Math.max(0, video.currentTime - 10); }
+    else if (k === 'ArrowRight' || c === 39 || c === 417) { video.currentTime = video.currentTime + 10; }
+    else return;
+    e.preventDefault();
+    flashBar();
+  });
+
+  show('idle');
+  poll();
+  report();
+})();
+</script>
+</body>
+</html>

@@ -11,7 +11,12 @@ async fn main() {
         None => println!("kaynak yok"),
         Some(res) => {
             for v in &res.sources {
-                println!("{} | {} | {} altyazı", v.label, v.quality, v.subtitles.len());
+                println!(
+                    "{} | {} | {} altyazı",
+                    v.label,
+                    v.quality,
+                    v.subtitles.len()
+                );
             }
             for s in &res.subtitles {
                 println!("altyazı: {} {} {}", s.language, s.label, s.file);
