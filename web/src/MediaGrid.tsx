@@ -108,6 +108,7 @@ export const MediaCard = memo(function MediaCard({
       width={width}
       onClick={() => onOpen(item)}
       {...dragItemProps(item)}
+      data-media-url={item.url}
       onFocus={onFocusItem ? () => onFocusItem(item) : undefined}>
       <VStack gap={0}>
         {/* No Overlay here: it registers as a nested pressable container,

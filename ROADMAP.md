@@ -124,11 +124,15 @@ Amaç: kumandayla izlemeye başlamak için gereken tuş sayısını azaltmak. Ş
 kaldığı bölümünü açmak 3–4 basış istiyor (kart → dizi penceresi → bölüm → kaynak seçici).
 Yukarıdan aşağıya önem sırasıyla:
 
-- [ ] 🟡 **OK ile kaldığı yerden oynatma.** Kartta OK: film kaldığı yerden, dizi sıradaki
-  bölümden doğrudan açılır. Hiç izlenmemiş dizide ilk bölüm açılır (`TvApp.tsx` → `openItem`).
-- [ ] 🟡 **TV'de kaynak seçiciyi atlamak.** İlk çalışan kaynak otomatik açılır, açılmazsa
-  sessizce sıradakine geçilir; kaynak değiştirmek oynatıcının ayar menüsünden yapılır
-  (`useOzgurceizle.ts` → `chooseSource`, `SourcePicker.tsx`).
+- [x] 🟡 **OK ile kaldığı yerden oynatma.** Kartta kısa OK: film kaldığı yerden, dizi
+  kalınan ya da sıradaki bölümden, hiç izlenmemişse ilk bölümden açılır
+  (`useOzgurceizle.ts` → `playDirect`). OK basılı tutulursa (0,55 sn) eski seçenekler açılır:
+  dizide bölüm penceresi, filmde kaynak seçici. Vitrindeki ipucu metni buna göre değişti.
+- [x] 🟡 **TV'de kaynak seçiciyi atlamak.** Kartta OK ile açılınca seçici gösterilmez, ilk
+  kaynak başlar; açılmazsa oynatıcı sıradakine kendisi geçer (web: `Player.tsx` →
+  `fallbackAfterError`, Android: yerel oynatıcı). Seçici, OK basılı tutulunca hâlâ açılır.
+  - [ ] 🟢 Gerçek Android TV kumandasında denenmeli: DPAD_CENTER'ın WebView'de `Enter`
+    olarak geldiği ve basılı tutunca `keydown` tekrarladığı varsayıldı (`TvApp.tsx`).
 - [ ] 🟡 **TV içerik sayfası.** Kartta OK'u basılı tutunca açılır. Üstte arka plan + logo ve
   odak hazır bekleyen "▶ Devam et" düğmesi; altında yatay bölüm şeridi (TMDB bölüm görseli,
   adı, açıklaması) ve oyuncu şeridi. Masaüstündeki `DetailPage.tsx` verisini kullanır;

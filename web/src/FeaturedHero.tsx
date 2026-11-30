@@ -121,9 +121,15 @@ export function FeaturedHero({
               </HStack>
             ) : variant === 'tv' ? (
               <HStack gap={2} vAlign="center">
-                <Icon icon={isSeries ? ListBullets : Play} color="secondary" />
+                <Icon icon={Play} color="secondary" />
                 <Text type="large" color="secondary" maxLines={1}>
-                  {progress > 0 ? `OK: kaldığın yerden devam (%${Math.round(progress * 100)})` : isSeries ? 'OK: bölümleri aç' : 'OK: oynat'}
+                  {resumeEpisode
+                    ? `OK: ${resumeEpisode.episode.season}. Sezon ${resumeEpisode.episode.episode}. Bölüm • Basılı tut: bölümler`
+                    : progress > 0
+                      ? `OK: kaldığın yerden devam (%${Math.round(progress * 100)}) • Basılı tut: kaynaklar`
+                      : isSeries
+                        ? 'OK: ilk bölümü oynat • Basılı tut: bölümler'
+                        : 'OK: oynat • Basılı tut: kaynaklar'}
                 </Text>
               </HStack>
             ) : (

@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {AppShell} from '@astryxdesign/core/AppShell';
 import {Layout, LayoutContent, LayoutHeader} from '@astryxdesign/core/Layout';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
@@ -53,6 +53,8 @@ type View = 'home' | 'movie' | 'series' | 'live' | 'lists' | 'search' | 'robot';
 const CARD_WIDTH = 140;
 const HERO_POSTER_WIDTH = 92;
 const SEARCH_DEBOUNCE_MS = 600;
+/** Bu süreden uzun basılan OK, oynatmak yerine seçenekleri açar. */
+const LONG_PRESS_MS = 550;
 
 function useClock(): string {
   const format = () => new Date().toLocaleTimeString('tr-TR', {hour: '2-digit', minute: '2-digit'});
@@ -211,7 +213,9 @@ function TvGrid({
  */
 export function TvApp() {
   const zs = useOzgurceizle();
-  const {catalog, results, isLoading, isSearching, error, activeQuery, busyUrl, openItem} = zs;
+  const {catalog, results, isLoading, isSearching, error, activeQuery, busyUrl, openItem, playDirect} = zs;
+  /** Kartta OK: kaynak seçici olmadan doğrudan oynat (kaldığı yerden / sıradaki bölüm). */
+  const play = useCallback((item: MediaItem) => void playDirect(item), [playDirect]);
   const clock = useClock();
 
   const [view, setView] = useState<View>('home');
@@ -247,6 +251,53 @@ export function TvApp() {
     ],
     [newEpisodesRail, continueRail, listRails, catalogRails],
   );
+
+  // OK'u basılı tutmak (kartta): dizide bölüm penceresi, filmde kaynak seçici.
+  // Kısa basış oynatır. Tarayıcı Enter'da tıklamayı keydown'da ürettiği için
+  // tuş burada yakalanır ve karar tuş bırakılınca (ya da süre dolunca) verilir.
+  const itemsByUrl = useRef(new Map<string, MediaItem>());
+  itemsByUrl.current = new Map([...catalog, ...results].map(i => [i.url, i]));
+  useEffect(() => {
+    let pressedUrl: string | null = null;
+    let longFired = false;
+    let timer: number | undefined;
+    const isOk = (e: KeyboardEvent) => e.key === 'Enter' || e.key === 'Select' || e.key === 'NumpadEnter';
+    const cardUrl = () =>
+      (document.activeElement as HTMLElement | null)?.closest('[data-media-url]')?.getAttribute('data-media-url') ?? null;
+    const onDown = (e: KeyboardEvent) => {
+      if (!isOk(e)) return;
+      const url = cardUrl();
+      if (!url) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (pressedUrl) return; // basılı tutarken gelen tekrarlar
+      pressedUrl = url;
+      longFired = false;
+      timer = window.setTimeout(() => {
+        longFired = true;
+        const item = itemsByUrl.current.get(url);
+        if (item) openItem(item);
+      }, LONG_PRESS_MS);
+    };
+    const onUp = (e: KeyboardEvent) => {
+      if (!isOk(e) || !pressedUrl) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      window.clearTimeout(timer);
+      const url = pressedUrl;
+      pressedUrl = null;
+      if (longFired) return;
+      const item = itemsByUrl.current.get(url);
+      if (item) play(item);
+    };
+    window.addEventListener('keydown', onDown, true);
+    window.addEventListener('keyup', onUp, true);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('keydown', onDown, true);
+      window.removeEventListener('keyup', onUp, true);
+    };
+  }, [openItem, play]);
 
   // Like a TV launcher, start on the first poster. The Android WebView focuses
   // its first element (the "Ana sayfa" tab) by itself when the view gains
@@ -326,7 +377,7 @@ export function TvApp() {
             items={rail.items}
             captions={rail.captions}
             busyUrl={busyUrl}
-            onOpen={openItem}
+            onOpen={play}
             onFocusItem={setFocused}
           />
         ))}
@@ -334,7 +385,7 @@ export function TvApp() {
     );
   } else if (view === 'movie' || view === 'series') {
     body = (
-      <TvGrid items={view === 'movie' ? movies : series} busyUrl={busyUrl} onOpen={openItem} onFocusItem={setFocused} />
+      <TvGrid items={view === 'movie' ? movies : series} busyUrl={busyUrl} onOpen={play} onFocusItem={setFocused} />
     );
   } else if (view === 'live') {
     body = <LiveTvRows onPlay={zs.playLive} cardWidth={CARD_WIDTH + 60} />;
@@ -355,7 +406,7 @@ export function TvApp() {
               subtitle={`${items.length} içerik`}
               items={items}
               busyUrl={busyUrl}
-              onOpen={openItem}
+              onOpen={play}
               onFocusItem={setFocused}
             />
           ))}
@@ -384,14 +435,14 @@ export function TvApp() {
             description={`“${activeQuery}” için hiçbir kaynakta eşleşme yok.`}
           />
         ) : (
-          <TvGrid items={results} busyUrl={busyUrl} onOpen={openItem} onFocusItem={setFocused} />
+          <TvGrid items={results} busyUrl={busyUrl} onOpen={play} onFocusItem={setFocused} />
         )}
       </VStack>
     );
   } else {
     body = (
       <Card padding={0} height="70dvh">
-        <ContentRobot catalog={catalog} busyUrl={busyUrl} onOpen={openItem} />
+        <ContentRobot catalog={catalog} busyUrl={busyUrl} onOpen={play} />
       </Card>
     );
   }
