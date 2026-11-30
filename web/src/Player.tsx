@@ -9,7 +9,7 @@ import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
 import {useToast} from '@astryxdesign/core/Toast';
 import {Button} from '@astryxdesign/core/Button';
-import {ArrowLeft, CaretDown, CaretUp, Moon, Screencast, Shuffle, Stack as StackIcon} from '@phosphor-icons/react';
+import {ArrowLeft, CaretDown, CaretUp, Moon, Screencast, Shuffle, Stack as StackIcon, Warning} from '@phosphor-icons/react';
 import {CastBar, CastDialog} from './CastDialog';
 import {useCastStatus} from './cast';
 
@@ -23,6 +23,7 @@ import {api, episodeTitle, looksLikeHls, playableSources, subtitlesFor} from './
 import {recordProgress, resumePosition} from './history';
 import {usePanicPause, usePanicShortcut} from './panic';
 import {addWatchTime} from './stats';
+import {recordSourceResult} from './health';
 import {SLEEP_MINUTES, getSleepTimer, setSleepTimer, sleepLabel, useSleepTimer} from './sleep';
 import {formatTime} from './player/playerUtils';
 
@@ -113,6 +114,7 @@ export function Player({
   // Random mode only records once the user has actually stayed a while, so
   // channel surfing does not fill "Kaldığın yerden devam et".
   const lastPosition = useRef({time: 0, duration: 0, savedAt: 0, watched: 0});
+  const reportedOk = useRef<string | null>(null);
   const saveProgress = useCallback(() => {
     const {time, duration, watched} = lastPosition.current;
     if (historyItem && (!randomStart || watched >= RANDOM_RECORD_AFTER_S)) {
@@ -125,13 +127,18 @@ export function Player({
       const delta = time - lastPosition.current.time;
       if (delta > 0 && delta < 5) {
         lastPosition.current.watched += delta;
+        // 20 sn sorunsuz oynayan kaynak "açıldı" sayılır (sağlık puanı).
+        if (variant && reportedOk.current !== variant.label && lastPosition.current.watched >= 20) {
+          reportedOk.current = variant.label;
+          recordSourceResult(variant.label, true);
+        }
         addWatchTime(delta, historyItem ? (episode ? 'series' : 'movie') : 'live', historyItem?.title ?? title);
       }
       lastPosition.current.time = time;
       lastPosition.current.duration = duration;
       if (Date.now() - lastPosition.current.savedAt >= SAVE_INTERVAL_MS) saveProgress();
     },
-    [saveProgress, historyItem, episode, title],
+    [saveProgress, historyItem, episode, title, variant],
   );
   const onStateChange = useCallback(
     (playing: boolean, time: number) => {
@@ -224,6 +231,7 @@ export function Player({
         setMode(other);
         return;
       }
+      if (variant) recordSourceResult(variant.label, false);
       if (variantIndex + 1 < sources.length) {
         const next = sources[variantIndex + 1];
         showToast({body: `${variant?.label ?? 'Kaynak'} açılamadı, “${next.label}” deneniyor…`, uniqueID: 'player-fallback'});
@@ -313,6 +321,26 @@ export function Player({
     [sleep, series, episode],
   );
 
+  /** "Bu kaynak çalışmıyor": sağlık puanına işlenir, sıradaki kaynağa geçilir, GitHub için metin panoya. */
+  const reportBroken = useCallback(() => {
+    if (!variant) return;
+    recordSourceResult(variant.label, false);
+    recordSourceResult(variant.label, false);
+    const where = [title, episode ? episodeTitle(episode) : null].filter(Boolean).join(' • ');
+    const text = `Çalışmayan kaynak: ${variant.label}
+İçerik: ${where}
+Adres: ${variant.streamUrl.split('?')[0]}`;
+    void navigator.clipboard?.writeText(text).catch(() => {});
+    const hasNext = variantIndex + 1 < sources.length;
+    showToast({
+      body: hasNext
+        ? 'Teşekkürler. Bildirim panoya kopyalandı (GitHub Issues için); sıradaki kaynağa geçiliyor.'
+        : 'Teşekkürler. Bildirim panoya kopyalandı (GitHub Issues için).',
+      uniqueID: 'player-report',
+    });
+    if (hasNext) activateVariant(variantIndex + 1, true);
+  }, [variant, title, episode, variantIndex, sources, showToast, activateVariant]);
+
   const sourceSections = useMemo<SettingsSection[]>(
     () => [
       ...(sources.length > 1
@@ -332,8 +360,26 @@ export function Player({
           ]
         : []),
       sleepSection,
+      ...(variant
+        ? [
+            {
+              id: 'report',
+              label: 'Sorun bildir',
+              icon: <Icon icon={Warning} />,
+              value: '',
+              options: [
+                {
+                  value: 'broken',
+                  label: 'Bu kaynak çalışmıyor',
+                  description: 'Site bir hafta boyunca listenin sonuna iner; bildirim metni panoya kopyalanır.',
+                },
+              ],
+              onChange: () => reportBroken(),
+            },
+          ]
+        : []),
     ],
-    [sources, variantIndex, activateVariant, sleepSection],
+    [sources, variantIndex, activateVariant, sleepSection, variant, reportBroken],
   );
 
   const toggleFullscreen = useCallback(async () => {
