@@ -71,7 +71,7 @@ import {initTvPage} from './cast';
 import {qualityLabel, useMaxVideoHeight} from './quality';
 import {hasNativePlayer} from './nativePlayer';
 import {initPanicShortcut, usePanicShortcut} from './panic';
-import {FAVORITES_ID, WATCH_LATER_ID, addToList, createList, deleteList, isBuiltInList, listItems, renameList, useLists} from './lists';
+import {FAVORITES_ID, WATCH_LATER_ID, addToList, createList, deleteList, isBuiltInList, listItems, removeFromList, renameList, useLists} from './lists';
 
 type BrowseSection = 'discover' | 'all' | 'movie' | 'series' | 'live';
 /** A browse section, or one of the user's lists (`list:<id>`). */
@@ -168,6 +168,8 @@ export function App() {
   useEffect(() => {
     if (section.startsWith('list:') && !activeList) setSection('discover');
   }, [section, activeList]);
+  const [isEditingList, setIsEditingList] = useState(false);
+  useEffect(() => setIsEditingList(false), [section]);
   const activeListItems = useMemo(() => (activeList ? listItems(activeList, catalog) : []), [activeList, catalog]);
 
   // Debounced search as the user types.
@@ -442,6 +444,13 @@ export function App() {
                   {!busy && !showLive && <Token label={`${count} içerik`} size="sm" />}
                 </HStack>
               </StackItem>
+              {showList && activeListItems.length > 0 && (
+                <Button
+                  label={isEditingList ? 'Bitti' : 'Düzenle'}
+                  variant={isEditingList ? 'primary' : 'ghost'}
+                  onClick={() => setIsEditingList(v => !v)}
+                />
+              )}
               {showList && !isBuiltInList(activeList.id) && (
                 <DropdownMenu
                   button={{label: 'Liste', variant: 'ghost'}}
@@ -537,6 +546,8 @@ export function App() {
             query=""
             onOpen={openDetail}
             onRetry={refresh}
+            onRemove={isEditingList ? item => removeFromList(activeList.id, item) : undefined}
+            removeLabel="Listeden çıkar"
           />
         ) : showDiscover ? (
           <Discover

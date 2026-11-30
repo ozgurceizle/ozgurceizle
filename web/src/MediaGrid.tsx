@@ -33,9 +33,12 @@ interface MediaGridProps {
   query: string;
   onOpen: (item: MediaItem) => void;
   onRetry: () => void;
+  /** Liste sayfası: her kartın altında "Listeden çıkar". */
+  onRemove?: (item: MediaItem) => void;
+  removeLabel?: string;
 }
 
-export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry}: MediaGridProps) {
+export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry, onRemove, removeLabel}: MediaGridProps) {
   if (isLoading && items.length === 0) {
     return (
       <Grid columns={GRID_COLUMNS} gap={4}>
@@ -72,9 +75,16 @@ export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry}: M
 
   return (
     <Grid columns={GRID_COLUMNS} gap={4}>
-      {items.map(item => (
-        <BackdropCard key={item.url} item={item} isBusy={busyUrl === item.url} onOpen={onOpen} />
-      ))}
+      {items.map(item =>
+        onRemove ? (
+          <VStack key={item.url} gap={2}>
+            <BackdropCard item={item} isBusy={busyUrl === item.url} onOpen={onOpen} />
+            <Button label={removeLabel ?? 'Kaldır'} variant="secondary" size="sm" onClick={() => onRemove(item)} />
+          </VStack>
+        ) : (
+          <BackdropCard key={item.url} item={item} isBusy={busyUrl === item.url} onOpen={onOpen} />
+        ),
+      )}
     </Grid>
   );
 }
