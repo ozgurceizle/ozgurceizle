@@ -181,7 +181,7 @@ fn extract_embedded_json(html: &str, marker: &str) -> Option<String> {
                 backslashes += 1;
                 j -= 1;
             }
-            if backslashes % 2 == 0 {
+            if backslashes.is_multiple_of(2) {
                 return Some(
                     html[from..i]
                         .replace("\\u0022", "\"")

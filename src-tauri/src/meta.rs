@@ -122,14 +122,14 @@ fn fold(raw: &str) -> String {
 /// "Bilim Kurgu & Fantastik" → ["Bilim Kurgu", "Fantastik"]; unknown words are dropped.
 pub fn canonical_genres(raw: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for part in raw.split(|c: char| matches!(c, ',' | '&' | '/' | '|' | ';') || c == '\n') {
+    for part in raw.split([',', '&', '/', '|', ';', '\n']) {
         let f = fold(part.trim());
         if f.is_empty() {
             continue;
         }
         // "aksiyon-macera" → both.
         let mut hit = false;
-        for token in f.split(|c: char| c == '-' || c == ' ').filter(|t| t.len() >= 3) {
+        for token in f.split(['-', ' ']).filter(|t| t.len() >= 3) {
             if let Some((_, name)) = GENRES.iter().find(|(pat, _)| token.starts_with(pat)) {
                 hit = true;
                 if !out.iter().any(|g| g == name) {
@@ -315,12 +315,11 @@ fn genres_from_label(html: &str) -> Vec<String> {
     let text = TAGS.replace_all(html, "|");
     let Some(m) = LABEL.find(&text) else { return Vec::new() };
     let mut out: Vec<String> = Vec::new();
-    let mut taken = 0;
-    for seg in text[m.end()..].split('|').map(str::trim).filter(|s| !s.is_empty() && *s != ",") {
-        if seg.chars().count() > 30 || seg.contains(':') || taken >= 6 {
+    let segments = text[m.end()..].split('|').map(str::trim).filter(|s| !s.is_empty() && *s != ",");
+    for seg in segments.take(6) {
+        if seg.chars().count() > 30 || seg.contains(':') {
             break;
         }
-        taken += 1;
         for g in canonical_genres(&net::decode_entities(seg)) {
             if !out.contains(&g) {
                 out.push(g);

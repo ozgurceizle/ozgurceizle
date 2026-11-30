@@ -1298,9 +1298,8 @@ fn collect_nested_embed_candidates(html: &str, embed_url: &str) -> Vec<String> {
 
     fn rank(u: &str) -> u8 {
         let lower = u.to_ascii_lowercase();
-        if FIREPLAYER_HASH_RE.is_match(&lower) {
-            0
-        } else if lower.contains("ok.ru")
+        if FIREPLAYER_HASH_RE.is_match(&lower)
+            || lower.contains("ok.ru")
             || lower.contains("odnoklassniki")
             || lower.contains("vidrame")
             || lower.contains("videopark")

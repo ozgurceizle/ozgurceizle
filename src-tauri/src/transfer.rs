@@ -139,7 +139,7 @@ pub async fn receive_stop() {
 
 /// Sends `payload` to the device showing `code`.
 pub async fn send(code: &str, payload: String) -> Result<(), String> {
-    let parts: Vec<&str> = code.trim().split(|c: char| c == '-' || c == ' ' || c == '.').filter(|p| !p.is_empty()).collect();
+    let parts: Vec<&str> = code.trim().split(['-', ' ', '.']).filter(|p| !p.is_empty()).collect();
     let [octet, slot, pin] = parts.as_slice() else {
         return Err("Kod üç parçalı olmalı, örneğin 23-07-4821".into());
     };

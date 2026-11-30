@@ -29,7 +29,8 @@ static DOH_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
         .expect("failed to build DoH client")
 });
 
-static CACHE: Lazy<Mutex<HashMap<String, (Vec<IpAddr>, Instant)>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+type Resolved = (Vec<IpAddr>, Instant);
+static CACHE: Lazy<Mutex<HashMap<String, Resolved>>> = Lazy::new(|| Mutex::new(HashMap::new()));
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DohResolver;

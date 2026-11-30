@@ -399,7 +399,8 @@ impl Aggregator {
             })
             .collect();
 
-        let mut collected: Vec<(usize, &'static str, Vec<(Verdict, StreamVariant)>)> = Vec::new();
+        type Checked = (usize, &'static str, Vec<(Verdict, StreamVariant)>);
+        let mut collected: Vec<Checked> = Vec::new();
         let mut deadline: Option<tokio::time::Instant> = None;
         loop {
             let next = match deadline {

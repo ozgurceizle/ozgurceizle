@@ -76,7 +76,8 @@ pub struct LiveChannel {
     pub has_catchup: bool,
 }
 
-static CACHE: Lazy<Mutex<Option<(Instant, Vec<LiveChannel>)>>> = Lazy::new(|| Mutex::new(None));
+type Cached = (Instant, Vec<LiveChannel>);
+static CACHE: Lazy<Mutex<Option<Cached>>> = Lazy::new(|| Mutex::new(None));
 
 pub async fn channels(force_refresh: bool) -> Result<Vec<LiveChannel>, String> {
     let mut cache = CACHE.lock().await;
@@ -135,7 +136,7 @@ async fn is_playing(channel: &LiveChannel) -> bool {
         let mut target = base.join(first).ok()?;
         if body.contains("#EXT-X-STREAM-INF") {
             let (base2, body2) = fetch_text(target.as_str(), &channel.referer).await?;
-            let last = body2.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).last()?;
+            let last = body2.lines().map(str::trim).rfind(|l| !l.is_empty() && !l.starts_with('#'))?;
             target = base2.join(last).ok()?;
         }
         let mut req = net::client().get(target).timeout(CHECK_TIMEOUT);

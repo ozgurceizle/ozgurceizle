@@ -108,7 +108,7 @@ async fn discover_mdns(wait_ms: u64) -> Result<Vec<CastDevice>, String> {
         }
         let _ = daemon.shutdown();
         let mut list: Vec<CastDevice> = found.into_values().collect();
-        list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        list.sort_by_key(|a| a.name.to_lowercase());
         Ok(list)
     })
     .await
@@ -156,7 +156,7 @@ async fn scan_subnet() -> Vec<CastDevice> {
             port: 8009,
         });
     }
-    list.sort_by(|x, y| x.name.to_lowercase().cmp(&y.name.to_lowercase()));
+    list.sort_by_key(|x| x.name.to_lowercase());
     list
 }
 

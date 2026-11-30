@@ -985,7 +985,7 @@ impl MediaProvider for FilmmoduProvider {
                 let gs_tasks = pairs.iter().map(|&(typ, label)| async move {
                     let gs_url = format!(
                         "{page_base_ref}/get-source?movie_id={}&type={typ}",
-                        urlencoding::encode(&mid)
+                        urlencoding::encode(mid)
                     );
                     let gs_page = fetch_page(&gs_url, Some(final_url_ref)).await?;
                     let doc = serde_json::from_str::<Value>(&gs_page.html).ok()?;

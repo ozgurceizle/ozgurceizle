@@ -195,7 +195,7 @@ async fn resolve_tau(resolve_url: &str, page: &str, label: &str) -> Vec<StreamVa
                 .collect()
         })
         .unwrap_or_default();
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
     files
         .into_iter()
         .map(|(_, quality, url)| StreamVariant {
