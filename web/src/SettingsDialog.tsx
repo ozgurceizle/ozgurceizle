@@ -7,6 +7,7 @@ import {Button} from '@astryxdesign/core/Button';
 import {Selector} from '@astryxdesign/core/Selector';
 import {Switch} from '@astryxdesign/core/Switch';
 import {Divider} from '@astryxdesign/core/Divider';
+import {Link} from '@astryxdesign/core/Link';
 
 import type {ProviderInfo} from './api';
 import {alwaysAskProfile, setAlwaysAskProfile} from './profiles';
@@ -103,6 +104,19 @@ export function SettingsDialog({providers, onClose}: {providers: ProviderInfo[];
                     onChange={v => toggleProvider(p.id, v)}
                   />
                 ))}
+              </VStack>
+              <Divider />
+              <VStack gap={3}>
+                <Heading level={3}>Hakkında / Geliştirici</Heading>
+                <Text>
+                  Özgürce İzle — açık kaynak film ve dizi istemcisi
+                </Text>
+                <Text type="supporting" color="secondary">
+                  Geliştirici: <Link href="https://zers.dev" target="_blank">delphierohikmet</Link>
+                </Text>
+                <Link href="https://github.com/zersjs/ozgurceizle" target="_blank">
+                  GitHub deposu
+                </Link>
               </VStack>
             </VStack>
           </LayoutContent>

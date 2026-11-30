@@ -1,4 +1,4 @@
-import {memo, useState} from 'react';
+import {memo, useEffect, useState} from 'react';
 import {Grid} from '@astryxdesign/core/Grid';
 import {ClickableCard} from '@astryxdesign/core/ClickableCard';
 import {Card} from '@astryxdesign/core/Card';
@@ -21,6 +21,7 @@ import {dragItemProps} from './dnd';
 import {newEpisodeCount, useFollowState} from './follow';
 import type {HistoryEntry, Progress} from './history';
 import {useArtwork, useNearViewport} from './artwork';
+import {useMediaQuery} from '@astryxdesign/core/hooks';
 import styles from './card.module.css';
 
 const GRID_COLUMNS = {minWidth: 260, max: 6} as const;
@@ -39,6 +40,10 @@ interface MediaGridProps {
 }
 
 export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry, onRemove, removeLabel}: MediaGridProps) {
+  const isPhone = useMediaQuery('(max-width: 560px)', false);
+  const [visibleLimit, setVisibleLimit] = useState(isPhone ? 60 : 180);
+  useEffect(() => setVisibleLimit(isPhone ? 60 : 180), [isPhone, items]);
+
   if (isLoading && items.length === 0) {
     return (
       <Grid columns={GRID_COLUMNS} gap={4}>
@@ -74,18 +79,29 @@ export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry, on
   }
 
   return (
-    <Grid columns={GRID_COLUMNS} gap={4}>
-      {items.map(item =>
-        onRemove ? (
-          <VStack key={item.url} gap={2}>
-            <BackdropCard item={item} isBusy={busyUrl === item.url} onOpen={onOpen} />
-            <Button label={removeLabel ?? 'Kaldır'} variant="secondary" size="sm" onClick={() => onRemove(item)} />
-          </VStack>
-        ) : (
-          <BackdropCard key={item.url} item={item} isBusy={busyUrl === item.url} onOpen={onOpen} />
-        ),
+    <VStack gap={4}>
+      <Grid columns={GRID_COLUMNS} gap={4}>
+        {items.slice(0, visibleLimit).map(item =>
+          onRemove ? (
+            <VStack key={item.url} gap={2}>
+              <BackdropCard item={item} isBusy={busyUrl === item.url} onOpen={onOpen} />
+              <Button label={removeLabel ?? 'Kaldır'} variant="secondary" size="sm" onClick={() => onRemove(item)} />
+            </VStack>
+          ) : (
+            <BackdropCard key={item.url} item={item} isBusy={busyUrl === item.url} onOpen={onOpen} />
+          ),
+        )}
+      </Grid>
+      {visibleLimit < items.length && (
+        <Center>
+          <Button
+            label={`Daha fazla göster (${Math.min(isPhone ? 60 : 180, items.length - visibleLimit)}+)`}
+            variant="secondary"
+            onClick={() => setVisibleLimit(limit => limit + (isPhone ? 60 : 180))}
+          />
+        </Center>
       )}
-    </Grid>
+    </VStack>
   );
 }
 
@@ -274,6 +290,11 @@ export const BackdropCard = memo(function BackdropCard({
           )}
         </div>
         <HStack gap={2} vAlign="center" justify="between" padding={2}>
+          {art?.isUpcoming && (
+            <Text type="supporting" color="accent" weight="semibold" maxLines={1}>
+              Yakında
+            </Text>
+          )}
           {newEpisodes > 0 ? (
             <Text type="supporting" color="accent" weight="semibold" maxLines={1}>
               {newEpisodes === 1 ? 'Yeni bölüm' : `${newEpisodes} yeni bölüm`}

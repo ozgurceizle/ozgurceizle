@@ -90,6 +90,43 @@ export function Player({
   usePanicPause(playerRef);
   const {shortcut: panicShortcut} = usePanicShortcut();
 
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+    const session = navigator.mediaSession;
+    const poster = series?.poster ?? historyItem?.poster ?? '';
+    session.metadata = new MediaMetadata({
+      title: episode ? `${series?.title ?? title} — ${episodeTitle(episode)}` : title,
+      artist: series?.title ?? 'Özgürce İzle',
+      artwork: poster ? [{src: poster}] : [],
+    });
+    session.setActionHandler('play', () => playerRef.current?.play());
+    session.setActionHandler('pause', () => playerRef.current?.pause());
+    session.setActionHandler('seekbackward', details => {
+      const current = playerRef.current?.getCurrentTime() ?? 0;
+      playerRef.current?.seekTo(Math.max(0, current - (details.seekOffset ?? 10)));
+    });
+    session.setActionHandler('seekforward', details => {
+      const current = playerRef.current?.getCurrentTime() ?? 0;
+      const duration = playerRef.current?.getDuration() ?? Number.MAX_SAFE_INTEGER;
+      playerRef.current?.seekTo(Math.min(duration, current + (details.seekOffset ?? 10)));
+    });
+    if (isLive && onChannelStep) {
+      session.setActionHandler('previoustrack', () => onChannelStep(-1));
+      session.setActionHandler('nexttrack', () => onChannelStep(1));
+    } else if (series && episode) {
+      const sorted = [...series.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode);
+      const index = sorted.findIndex(e => e.url === episode.url);
+      session.setActionHandler('previoustrack', index > 0 ? () => onEpisodeSelect(sorted[index - 1]) : null);
+      session.setActionHandler('nexttrack', index >= 0 && index + 1 < sorted.length ? () => onEpisodeSelect(sorted[index + 1]) : null);
+    }
+    return () => {
+      session.metadata = null;
+      for (const action of ['play', 'pause', 'seekbackward', 'seekforward', 'previoustrack', 'nexttrack'] as MediaSessionAction[]) {
+        session.setActionHandler(action, null);
+      }
+    };
+  }, [title, episode, series, historyItem, isLive, onChannelStep, onEpisodeSelect]);
+
   const firstIndex = Math.min(Math.max(initialIndex, 0), Math.max(sources.length - 1, 0));
   const [variantIndex, setVariantIndex] = useState(firstIndex);
   const [mode, setMode] = useState<LoadMode>(() =>

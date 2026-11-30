@@ -150,7 +150,10 @@ export function useOzgurceizle() {
   // Genres, cast and plots: read from the titles' pages in the background.
   useEffect(() => {
     if (!catalogReady) return undefined;
-    const t = window.setTimeout(() => void crawlCatalog(catalog), 3000);
+    const probe = navigator as Navigator & {deviceMemory?: number};
+    const lowMemory = (probe.deviceMemory ?? 8) <= 4 || (navigator.hardwareConcurrency ?? 8) <= 4;
+    const work = lowMemory ? catalog.slice(0, 120) : catalog;
+    const t = window.setTimeout(() => void crawlCatalog(work), lowMemory ? 10000 : 3000);
     return () => window.clearTimeout(t);
   }, [catalogReady, catalog]);
   const toldNewCount = useRef(0);

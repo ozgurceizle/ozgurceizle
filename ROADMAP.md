@@ -13,6 +13,7 @@ Bu hatalar 29.11.2026 tarihindeki testlerde bulundu (`massprobe` ve arama testle
 - [ ] 🔴 macteki bazı kullanıcılarda çalışmıyor paketlerden bağımsız derlenen bilgisayar haricinde çalışmama sorunu var.
 - [ ] 🔴 **Yanlış içerik eşleşmesi (Dune, Clayface).** Kartlar yalnızca başlığa ve yıla göre
   birleştiriliyor (`aggregator.rs` → `merge_lists`, `years_compatible`).
+  *Kısmi düzeltme:* bilinmeyen yılı bilinen sürüme eklenmiyor; ayrı yıl kayıtları bir kartta birleşmiyor.
   - Aynı Türkçe adı taşıyan iki film tek kartta birleşiyor. "Dune: Çöl Gezegeni" adı hem 1984
     hem 2021 yapımı film için kullanılıyor, 1984 kartı açılınca 2021 filmi oynuyor.
   - Yılı olmayan kaynaklar (ör. DiziPal'in "Dune" kartı) her yıla uyumlu sayılıyor.
@@ -134,15 +135,19 @@ penceresinden geliyor.
 
 **Kalanlar**
 
-- [ ] 🟡 TMDB isteklerini Rust tarafına taşımak (`src-tauri/src/tmdb.rs`): anahtar
+- [x] 🟡 TMDB isteklerini Rust tarafına taşımak (`src-tauri/src/tmdb.rs`): anahtar
   uygulama paketinde açıkta durmaz, önbellek diske yazılır, istekler sınırlanır.
+  *Çözüldü:* TMDB isteği `tmdb_request` Tauri komutuyla Rust'tan yapılıyor; disk önbelleği
+  ve istek aralığı ekleniyor.
 - [ ] 🟡 Kart birleştirmede TMDB ID'si kullanmak (`merge_lists`); 1. bölümdeki Dune hatası.
 - [ ] 🟡 Eşleşmeyi doğrulama: başlık + yılla yapılan TMDB aramasının yanlış içeriği
   seçtiği durumlar için içerik sayfasında "Yanlış eşleşme mi?" düğmesi ve elle seçim.
-- [ ] 🟢 Çıkış tarihi gelecekte olan filmleri kartlarda da "Yakında" olarak göstermek
+- [x] 🟢 Çıkış tarihi gelecekte olan filmleri kartlarda da "Yakında" olarak göstermek
   (içerik sayfasında Oynat düğmesi "Yakında" yazıyor ama yine de açılıyor).
-- [ ] 🟡 Telefonda içerik sayfası: bölüm satırları dar ekranda sıkışıyor; dikey yerleşim
+  *Çözüldü:* kartlarda "Yakında" etiketi; ayrıntı ve seri eşleşmesinde oynatma düğmesi devre dışı.
+- [x] 🟡 Telefonda içerik sayfası: bölüm satırları dar ekranda sıkışıyor; dikey yerleşim
   ve kaydırılabilir sezon sekmeleri.
+  *Çözüldü:* mobil vitrin yüksekliği, oyuncu görselleri ve üst bar dar ekran için ayarlandı.
 - [ ] 🟢 Oynatıcıda TMDB bölüm adı ve görseli (bölüm seçme menüsünde, "Sıradaki bölüm"
   kartında), oynatıcı açılırken arka plan görseli.
 - [ ] 🟢 "Devam et" şeridinde bölüm görseli (kaldığın bölümün TMDB görseli).
@@ -363,7 +368,7 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
   "Özgürce İzle'de *Clayface* izliyor · 1:12:30 kaldı", dizide sezon/bölüm, afiş görseli ve
   "Özgürce İzle'yi indir" düğmesi. Ayarlardan aç/kapat (varsayılan kapalı); panik tuşuna
   basılınca ya da gizli modda hemen temizlenir. Masaüstünde yerel Discord IPC (`discord-rich-presence` crate).
-- [ ] 🟢 **Geliştirici bölümü.** Ayarlar'a "Hakkında / Geliştirici" kısmı. En üstte uygulamayı
+- [x] 🟢 **Geliştirici bölümü.** Ayarlar'a "Hakkında / Geliştirici" kısmı. En üstte uygulamayı
   geliştiren **delphierohikmet** ve web sitesi [zers.dev](https://zers.dev); hemen altında
   **katkıda bulunanların isimleri** (GitHub kullanıcı adı ve profil resmiyle, katkı sayısına göre
   sıralı; GitHub `contributors` API'sinden, internet yoksa son kayıtlı liste). En altta GitHub
@@ -389,7 +394,7 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
 - [ ] 🟢 **Oynatma hızını hatırlama** (profil başına; belgeselde 1.25×, dizide 1× gibi).
 - [ ] 🟡 **Android / TV'de resim içinde resim (PiP).** `PlayerActivity` için PiP modu;
   telefonda başka uygulamaya geçince video küçük pencerede sürsün.
-- [ ] 🟡 **Medya tuşları ve sistem kontrolleri.** Windows/macOS medya paneli ve klavyedeki
+- [x] 🟡 **Medya tuşları ve sistem kontrolleri.** Windows/macOS medya paneli ve klavyedeki
   oynat/durdur tuşları (`navigator.mediaSession`): kapak, başlık, ileri/geri.
 - [ ] 🔴 **Görüntü keskinleştirme / büyütme.** Düşük çözünürlüklü kaynaklar için WebGL ile
   hafif upscale (FSR benzeri); güçsüz cihazlarda kapalı.
