@@ -227,3 +227,45 @@ impl MediaProvider for DizifilmizleProvider {
         build_result(variants)
     }
 }
+
+/// Parsers run on saved pages (`cargo run --example fixturegrab` refreshes them).
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use crate::providers::common::fixture_support::*;
+
+    const HOME: &str = include_str!("../../tests/fixtures/dizifilmizle/home.html");
+    const SERIES: &str = include_str!("../../tests/fixtures/dizifilmizle/series.html");
+    const MOVIE: &str = include_str!("../../tests/fixtures/dizifilmizle/movie.html");
+    const EPISODE: &str = include_str!("../../tests/fixtures/dizifilmizle/episode.html");
+    const SERIES_URL: &str = "https://dizifilmizle.to/dizi/dokuzdan-altiya";
+    const MOVIE_URL: &str = "https://dizifilmizle.to/film/predator-vahsi-topraklar-izle14";
+    const EPISODE_URL: &str = "https://dizifilmizle.to/dizi/dokuzdan-altiya/sezon-1/bolum-1";
+
+    #[test]
+    fn home_cards() {
+        let cards = parse_home(HOME);
+        assert_cards(&cards, 5);
+        assert!(
+            cards.iter().any(|c| c.url == SERIES_URL),
+            "the saved series is not on the home page"
+        );
+    }
+
+    #[test]
+    fn series_page() {
+        let item = parse_details(SERIES, SERIES_URL);
+        assert_eq!(item.title, "Dokuzdan Altıya");
+        assert_episodes(&item.episodes);
+    }
+
+    #[test]
+    fn movie_and_episode_embeds() {
+        let item = parse_details(MOVIE, MOVIE_URL);
+        assert!(item.title.contains("Predator"), "title: {:?}", item.title);
+        assert!(!embeds_of(MOVIE, MOVIE_URL).is_empty(), "no film sources");
+        let eps = embeds_of(EPISODE, EPISODE_URL);
+        assert!(!eps.is_empty(), "no episode sources");
+        assert!(eps.iter().all(|(u, _)| is_abs_url(u)));
+    }
+}

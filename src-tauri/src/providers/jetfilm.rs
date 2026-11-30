@@ -406,3 +406,41 @@ impl MediaProvider for JetfilmProvider {
         })
     }
 }
+
+/// Parsers run on saved pages (`cargo run --example fixturegrab` refreshes them).
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use crate::providers::common::fixture_support::*;
+
+    const HOME: &str = include_str!("../../tests/fixtures/jetfilm/home.html");
+    const MOVIE: &str = include_str!("../../tests/fixtures/jetfilm/movie.html");
+
+    #[test]
+    fn home_cards() {
+        let cards = JetfilmProvider.parse_cards(HOME);
+        assert_cards(&cards, 5);
+        assert!(cards.iter().all(|c| !c.poster.is_empty()));
+        assert!(cards
+            .iter()
+            .any(|c| c.url == "https://jetfilmizle.app/film/ali-g-who-iz-i"));
+    }
+
+    /// `get_details` reads the h1 and `extract_stream` the hidden `film_id`.
+    #[test]
+    fn movie_page() {
+        let d = Html::parse_document(MOVIE);
+        let h1 = d
+            .select(&SEL_H1)
+            .next()
+            .map(|n| n.text().collect::<String>())
+            .unwrap_or_default();
+        assert!(net::clean_title(&h1).contains("Ali G"), "h1: {h1:?}");
+        let film_id = d
+            .select(&SEL_FILM_ID)
+            .next()
+            .and_then(|e| e.value().attr("value"))
+            .unwrap_or("");
+        assert!(!film_id.trim().is_empty(), "no film_id input");
+    }
+}

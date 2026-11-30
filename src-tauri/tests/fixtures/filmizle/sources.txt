@@ -1,0 +1,4 @@
+home.html https://filmizle.ink/
+series_list.html https://filmizle.ink/Kategori/dizi-izle/
+series.html https://filmizle.ink/yuzuklerin-efendisi-guc-yuzukleri-the-rings-of-power-3-sezon-2026-s3.html/
+movie.html https://filmizle.ink/f1-the-movie-2025-izle.html/

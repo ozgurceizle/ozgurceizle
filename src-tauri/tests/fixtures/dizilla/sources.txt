@@ -1,0 +1,3 @@
+home.html https://www.dizigom.news/
+series.html https://www.dizigom.news/diziler/carrie/
+episode.html https://www.dizigom.news/carrie-1-sezon-1-bolum/

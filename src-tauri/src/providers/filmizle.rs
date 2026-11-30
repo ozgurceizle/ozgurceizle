@@ -325,3 +325,59 @@ impl MediaProvider for FilmizleProvider {
         build_result(variants)
     }
 }
+
+/// Parsers run on saved pages (`cargo run --example fixturegrab` refreshes them).
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use crate::providers::common::fixture_support::*;
+
+    const HOME: &str = include_str!("../../tests/fixtures/filmizle/home.html");
+    const SERIES_LIST: &str = include_str!("../../tests/fixtures/filmizle/series_list.html");
+    const SERIES: &str = include_str!("../../tests/fixtures/filmizle/series.html");
+    const MOVIE: &str = include_str!("../../tests/fixtures/filmizle/movie.html");
+    const SERIES_URL: &str =
+        "https://filmizle.ink/yuzuklerin-efendisi-guc-yuzukleri-the-rings-of-power-3-sezon-2026-s3.html/";
+    const MOVIE_URL: &str = "https://filmizle.ink/f1-the-movie-2025-izle.html/";
+
+    #[test]
+    fn listings() {
+        assert_cards(&parse_cards(HOME, false), 5);
+        let series = parse_cards(SERIES_LIST, true);
+        assert_cards(&series, 5);
+        assert_eq!(count_of(&series, MediaType::Series), series.len());
+    }
+
+    #[test]
+    fn series_page() {
+        let item = parse_details(SERIES, SERIES_URL);
+        assert_eq!(item.media_type, MediaType::Series);
+        assert!(
+            item.title.contains("Yüzüklerin Efendisi"),
+            "title: {:?}",
+            item.title
+        );
+        assert_episodes(&item.episodes);
+        assert!(item.episodes.iter().all(|e| e.season == 3));
+    }
+
+    #[test]
+    fn movie_page() {
+        let item = parse_details(MOVIE, MOVIE_URL);
+        assert!(item.title.contains("F1"), "title: {:?}", item.title);
+        assert!(is_abs_url(&item.poster));
+        assert!(
+            !iframe_urls(MOVIE, MOVIE_URL).is_empty(),
+            "no player iframe"
+        );
+    }
+
+    /// Broken against the current site: `parse_details` calls a page a series
+    /// when its HTML contains `/kategori/dizi-izle/`, and the site menu on
+    /// every page links to `/Kategori/dizi-izle/`, so films come out as series.
+    #[test]
+    #[ignore = "menu link /Kategori/dizi-izle/ makes every Filmizle page a series"]
+    fn movie_page_is_a_film() {
+        assert_eq!(parse_details(MOVIE, MOVIE_URL).media_type, MediaType::Movie);
+    }
+}

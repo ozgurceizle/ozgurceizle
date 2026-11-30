@@ -154,3 +154,40 @@ impl MediaProvider for IzleMovieProvider {
         build_result(variants)
     }
 }
+
+/// Parsers run on saved pages (`cargo run --example fixturegrab` refreshes them).
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use crate::providers::common::fixture_support::*;
+
+    const HOME: &str = include_str!("../../tests/fixtures/izlemovie/home.html");
+    const TREND: &str = include_str!("../../tests/fixtures/izlemovie/trend.html");
+    const MOVIE: &str = include_str!("../../tests/fixtures/izlemovie/movie.html");
+    const WATCH: &str = include_str!("../../tests/fixtures/izlemovie/watch.html");
+    const MOVIE_URL: &str = "https://izle.movie/forrest-gump";
+
+    #[test]
+    fn listings() {
+        let home = parse_cards(HOME);
+        assert_cards(&home, 5);
+        let trend = parse_cards(TREND);
+        assert_cards(&trend, 5);
+        assert!(trend.iter().chain(home.iter()).any(|c| c.url == MOVIE_URL));
+    }
+
+    #[test]
+    fn movie_page_and_servers() {
+        let d = doc(MOVIE);
+        let h1 = doc_first(&d, "h1")
+            .map(|h| net::clean_title(&text_of(&h)))
+            .unwrap_or_default();
+        assert_eq!(h1, "Forrest Gump");
+        let slug = slug_of(MOVIE_URL).expect("slug");
+        let list = servers(WATCH, &slug);
+        assert!(!list.is_empty(), "no servers in data-psrc");
+        assert!(list
+            .iter()
+            .all(|(u, l)| u.starts_with(BASE) && !l.is_empty()));
+    }
+}

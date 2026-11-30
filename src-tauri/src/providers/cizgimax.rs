@@ -301,3 +301,46 @@ mod tests {
         );
     }
 }
+
+/// Parsers run on saved pages (`cargo run --example fixturegrab` refreshes them).
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use crate::providers::common::fixture_support::*;
+
+    const HOME: &str = include_str!("../../tests/fixtures/cizgimax/home.html");
+    const SERIES: &str = include_str!("../../tests/fixtures/cizgimax/series.html");
+    const EPISODE: &str = include_str!("../../tests/fixtures/cizgimax/episode.html");
+    const SERIES_URL: &str =
+        "https://cizgimax.online/diziler/miraculous-tales-of-ladybug-cat-noir-izle/";
+
+    #[test]
+    fn home_cards() {
+        let cards = parse_cards(HOME);
+        assert_cards(&cards, 5);
+        assert!(
+            cards.iter().any(|c| c.url == SERIES_URL),
+            "the saved series is not on the home page"
+        );
+    }
+
+    #[test]
+    fn series_page() {
+        let item = parse_details(SERIES, SERIES_URL);
+        assert_eq!(item.title, "Mucize Uğur Böceği ile Kara Kedi");
+        assert_episodes(&item.episodes);
+    }
+
+    /// Broken against the current site: the `servers` list now holds only
+    /// `{"type":"media","streamUrl":…,"fallbackSrc":"/oynat/?t=…"}` entries,
+    /// which `servers` skips (it knows `resolveUrl` and `type: "iframe"`), so
+    /// episodes get no sources.
+    #[test]
+    #[ignore = "Çizgimax servers are now type \"media\"; parser finds none"]
+    fn episode_servers() {
+        assert!(
+            !servers(EPISODE).is_empty(),
+            "no servers in the page script"
+        );
+    }
+}

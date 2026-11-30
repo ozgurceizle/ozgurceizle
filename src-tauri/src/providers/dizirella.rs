@@ -255,3 +255,41 @@ impl MediaProvider for DizirellaProvider {
         build_result(variants)
     }
 }
+
+/// Parsers run on saved pages (`cargo run --example fixturegrab` refreshes them).
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use crate::providers::common::fixture_support::*;
+
+    const ARCHIVE: &str = include_str!("../../tests/fixtures/dizirella/archive.html");
+    const SERIES: &str = include_str!("../../tests/fixtures/dizirella/series.html");
+    const EPISODE: &str = include_str!("../../tests/fixtures/dizirella/episode.html");
+    const SERIES_URL: &str = "https://dizirella.one/dizi/the-melody-of-love/";
+    const EPISODE_URL: &str = "https://dizirella.one/the-melody-of-love-1-sezon-1-bolum/";
+
+    #[test]
+    fn archive_cards() {
+        let cards = parse_archive(ARCHIVE);
+        assert_cards(&cards, 5);
+        assert!(
+            cards.iter().any(|c| c.url == SERIES_URL),
+            "the saved series is not in the archive"
+        );
+    }
+
+    #[test]
+    fn series_page() {
+        let item = parse_details(SERIES, SERIES_URL);
+        assert_eq!(item.title, "The Melody of Love");
+        assert!(is_abs_url(&item.poster));
+        assert_episodes(&item.episodes);
+    }
+
+    #[test]
+    fn episode_embeds() {
+        let embeds = page_embeds(EPISODE, EPISODE_URL);
+        assert!(!embeds.is_empty(), "no player iframe");
+        assert!(embeds.iter().all(|u| is_abs_url(u)));
+    }
+}

@@ -133,3 +133,61 @@ pub fn push_embed(
     out.push((abs, label.into()));
     true
 }
+
+/// Shared checks for the parser tests that run on saved pages
+/// (`tests/fixtures/<provider>/`, written by `cargo run --example fixturegrab`).
+#[cfg(test)]
+pub mod fixture_support {
+    use crate::models::{EpisodeItem, MediaItem, MediaType};
+
+    pub fn is_abs_url(u: &str) -> bool {
+        u.starts_with("http://") || u.starts_with("https://")
+    }
+
+    /// At least `min` cards, each with a title and an absolute URL, and most
+    /// with a poster.
+    pub fn assert_cards(items: &[MediaItem], min: usize) {
+        assert!(
+            items.len() >= min,
+            "expected at least {min} cards, got {}",
+            items.len()
+        );
+        for i in items {
+            assert!(!i.title.trim().is_empty(), "card without a title: {i:?}");
+            assert!(is_abs_url(&i.url), "card URL is not absolute: {:?}", i.url);
+        }
+        let with_poster = items.iter().filter(|i| is_abs_url(&i.poster)).count();
+        assert!(
+            with_poster * 4 >= items.len() * 3,
+            "only {with_poster} of {} cards have a poster",
+            items.len()
+        );
+    }
+
+    /// Fails unless some card's title contains `needle` (case-insensitive).
+    pub fn assert_has_title(items: &[MediaItem], needle: &str) {
+        let n = needle.to_lowercase();
+        assert!(
+            items.iter().any(|i| i.title.to_lowercase().contains(&n)),
+            "no card titled like {needle:?} in {:?}",
+            items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>()
+        );
+    }
+
+    pub fn count_of(items: &[MediaItem], kind: MediaType) -> usize {
+        items.iter().filter(|i| i.media_type == kind).count()
+    }
+
+    /// A non-empty episode list with real season and episode numbers.
+    pub fn assert_episodes(eps: &[EpisodeItem]) {
+        assert!(!eps.is_empty(), "no episodes");
+        for e in eps {
+            assert!(e.season >= 1 && e.episode >= 1, "bad numbers: {e:?}");
+            assert!(
+                is_abs_url(&e.url),
+                "episode URL is not absolute: {:?}",
+                e.url
+            );
+        }
+    }
+}

@@ -378,3 +378,45 @@ impl MediaProvider for DizillaProvider {
         build_result(variants)
     }
 }
+
+/// Parsers run on saved pages (`cargo run --example fixturegrab` refreshes them).
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use crate::providers::common::fixture_support::*;
+
+    const HOME: &str = include_str!("../../tests/fixtures/dizilla/home.html");
+    const SERIES: &str = include_str!("../../tests/fixtures/dizilla/series.html");
+    const EPISODE: &str = include_str!("../../tests/fixtures/dizilla/episode.html");
+    const SERIES_URL: &str = "https://www.dizigom.news/diziler/carrie/";
+    const EPISODE_URL: &str = "https://www.dizigom.news/carrie-1-sezon-1-bolum/";
+
+    #[test]
+    fn home_cards() {
+        let cards = parse_cards(HOME, MIRRORS[0]);
+        assert_cards(&cards, 5);
+        assert!(
+            cards.iter().any(|c| c.url == SERIES_URL),
+            "the saved series is not on the home page"
+        );
+    }
+
+    #[test]
+    fn series_page() {
+        let (item, _seasons) = parse_details_head(SERIES, SERIES_URL);
+        assert_eq!(item.title, "Carrie");
+        assert_eq!(item.media_type, MediaType::Series);
+        let mut eps = Vec::new();
+        collect_episodes(SERIES, SERIES_URL, &mut eps, &mut HashSet::new());
+        assert_episodes(&eps);
+    }
+
+    #[test]
+    fn episode_players() {
+        let (_, slugs, core, iframes) = page_players(EPISODE, EPISODE_URL);
+        assert!(
+            (core.is_some() && !slugs.is_empty()) || !iframes.is_empty(),
+            "no player: slugs {slugs:?}, core {core:?}, iframes {iframes:?}"
+        );
+    }
+}

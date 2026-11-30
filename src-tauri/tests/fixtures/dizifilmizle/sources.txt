@@ -1,0 +1,4 @@
+home.html https://dizifilmizle.to/
+series.html https://dizifilmizle.to/dizi/dokuzdan-altiya
+movie.html https://dizifilmizle.to/film/predator-vahsi-topraklar-izle14
+episode.html https://dizifilmizle.to/dizi/dokuzdan-altiya/sezon-1/bolum-1

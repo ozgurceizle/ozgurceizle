@@ -230,3 +230,45 @@ impl MediaProvider for DizipalProvider {
         build_result(vec![variant_from(res, NAME)])
     }
 }
+
+/// Parsers run on saved pages (`cargo run --example fixturegrab` refreshes them).
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use crate::providers::common::fixture_support::*;
+
+    const HOME: &str = include_str!("../../tests/fixtures/dizipal/home.html");
+    const SERIES: &str = include_str!("../../tests/fixtures/dizipal/series.html");
+    const EPISODE: &str = include_str!("../../tests/fixtures/dizipal/episode.html");
+    const SERIES_URL: &str = "https://dizipal3010.com/dizi/widows-bay/";
+    const EPISODE_URL: &str = "https://dizipal3010.com/bolum/widows-bay-1-sezon-1-bolum-izle/";
+
+    #[test]
+    fn home_cards() {
+        let cards = parse_cards(HOME);
+        assert_cards(&cards, 5);
+        assert!(count_of(&cards, MediaType::Series) >= 5);
+        assert!(
+            cards.iter().any(|c| c.url == SERIES_URL),
+            "the saved series is not on the home page"
+        );
+    }
+
+    #[test]
+    fn series_page() {
+        let Details { item, .. } = parse_details(SERIES, SERIES_URL);
+        assert!(item.title.contains("Widow"), "title: {:?}", item.title);
+        assert_eq!(item.media_type, MediaType::Series);
+        assert_episodes(&item.episodes);
+    }
+
+    #[test]
+    fn episode_embed() {
+        assert!(
+            page_embed(EPISODE, EPISODE_URL)
+                .as_deref()
+                .is_some_and(is_abs_url),
+            "no player iframe"
+        );
+    }
+}

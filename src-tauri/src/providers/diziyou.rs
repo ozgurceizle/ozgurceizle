@@ -215,3 +215,43 @@ impl MediaProvider for DiziyouProvider {
         build_result(variants)
     }
 }
+
+/// Parsers run on saved pages (`cargo run --example fixturegrab` refreshes them).
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use crate::providers::common::fixture_support::*;
+
+    const HOME: &str = include_str!("../../tests/fixtures/diziyou/home.html");
+    const SERIES: &str = include_str!("../../tests/fixtures/diziyou/series.html");
+    const EPISODE: &str = include_str!("../../tests/fixtures/diziyou/episode.html");
+    const SERIES_URL: &str = "https://www.diziyou.love/the-law-of-beasts/";
+    const EPISODE_URL: &str = "https://www.diziyou.love/the-law-of-beasts-1-sezon-1-bolum/";
+
+    #[test]
+    fn home_cards() {
+        let cards = parse_popular(HOME);
+        assert_cards(&cards, 5);
+        assert!(
+            cards.iter().any(|c| c.url == SERIES_URL),
+            "the saved series is not on the home page"
+        );
+    }
+
+    #[test]
+    fn series_page() {
+        let item = parse_details(SERIES, SERIES_URL);
+        // The page has no og:image any more, so the poster stays empty.
+        assert_eq!(item.title, "The Law of Beasts");
+        assert_episodes(&item.episodes);
+    }
+
+    #[test]
+    fn episode_player() {
+        let (player, _) = find_player(EPISODE, EPISODE_URL);
+        assert!(
+            player.as_deref().is_some_and(is_abs_url),
+            "no player iframe"
+        );
+    }
+}

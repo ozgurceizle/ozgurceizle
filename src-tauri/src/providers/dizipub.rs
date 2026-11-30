@@ -660,3 +660,49 @@ impl MediaProvider for DizipubProvider {
         build_result(variants)
     }
 }
+
+/// Parsers run on saved pages (`cargo run --example fixturegrab` refreshes them).
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use crate::providers::common::fixture_support::*;
+
+    const HOME: &str = include_str!("../../tests/fixtures/dizipub/home.html");
+    const SERIES: &str = include_str!("../../tests/fixtures/dizipub/series.html");
+    const EPISODE: &str = include_str!("../../tests/fixtures/dizipub/episode.html");
+    const SERIES_URL: &str = "https://www.dizibox.live/diziler/fool-night/";
+    const EPISODE_URL: &str = "https://www.dizibox.live/fool-night-1-sezon-1-bolum-izle/";
+
+    #[test]
+    fn home_cards() {
+        let cards = parse_popular(HOME);
+        assert_cards(&cards, 5);
+        assert!(
+            cards.iter().any(|c| c.url == SERIES_URL),
+            "the saved series is not on the home page"
+        );
+    }
+
+    #[test]
+    fn series_page() {
+        let (item, _seasons) = parse_details_head(SERIES, SERIES_URL);
+        assert_eq!(item.title, "Fool Night");
+        assert!(is_abs_url(&item.poster));
+        let mut eps = Vec::new();
+        collect_episodes(SERIES, SERIES_URL, &mut eps, &mut HashSet::new());
+        assert_episodes(&eps);
+    }
+
+    #[test]
+    fn episode_players() {
+        let options = player_options(EPISODE, EPISODE_URL);
+        assert!(!options.is_empty(), "no player options");
+        assert!(options
+            .iter()
+            .all(|o| is_abs_url(&o.url) && !o.label.is_empty()));
+        assert!(
+            !page_iframes(EPISODE, EPISODE_URL).is_empty(),
+            "no player iframe"
+        );
+    }
+}

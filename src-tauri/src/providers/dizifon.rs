@@ -328,3 +328,47 @@ impl MediaProvider for DizifonProvider {
         build_result(variants)
     }
 }
+
+/// Parsers run on saved pages (`cargo run --example fixturegrab` refreshes them).
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use crate::providers::common::fixture_support::*;
+
+    const HOME: &str = include_str!("../../tests/fixtures/dizifon/home.html");
+    const SERIES: &str = include_str!("../../tests/fixtures/dizifon/series.html");
+    const EPISODE: &str = include_str!("../../tests/fixtures/dizifon/episode.html");
+    const SERIES_URL: &str = "https://www.dizifon.cc/dizi/the-melody-of-love-2026-cin/";
+    const EPISODE_URL: &str = "https://www.dizifon.cc/bolum/the-melody-of-love-2026-cin-1-3-bolum/";
+
+    #[test]
+    fn home_cards() {
+        let cards = parse_cards(HOME, MIRRORS[0]);
+        assert_cards(&cards, 5);
+        assert!(
+            cards.iter().any(|c| c.url == SERIES_URL),
+            "the saved series is not on the home page"
+        );
+    }
+
+    #[test]
+    fn series_page() {
+        let item = parse_details(SERIES, SERIES_URL);
+        assert!(
+            item.title.contains("The Melody of Love"),
+            "title: {:?}",
+            item.title
+        );
+        assert!(is_abs_url(&item.poster));
+        assert_episodes(&item.episodes);
+    }
+
+    #[test]
+    fn episode_embeds() {
+        let mut embeds = Vec::new();
+        let mut seen = HashSet::new();
+        collect_page_embeds(EPISODE, EPISODE_URL, &mut embeds, &mut seen, None);
+        assert!(!embeds.is_empty(), "no player iframe");
+        assert!(embeds.iter().all(|(u, _)| is_abs_url(u)));
+    }
+}

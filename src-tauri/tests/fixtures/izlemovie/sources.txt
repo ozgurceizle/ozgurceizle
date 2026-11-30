@@ -1,0 +1,4 @@
+home.html https://izle.movie/
+trend.html https://izle.movie/trend
+movie.html https://izle.movie/forrest-gump
+watch.html https://izle.movie/izle/forrest-gump

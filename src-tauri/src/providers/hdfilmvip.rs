@@ -751,3 +751,87 @@ mod tests {
         assert!(!upcoming.contains("hizli-ve-ofkeli-7"));
     }
 }
+
+/// Parsers run on saved pages (`cargo run --example fixturegrab` refreshes them).
+/// The listing and detail parsing lives inside the async methods, so these
+/// check the selectors and helpers those methods use.
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+
+    const HOME: &str = include_str!("../../tests/fixtures/hdfilmvip/home.html");
+    const SERIES_LIST: &str = include_str!("../../tests/fixtures/hdfilmvip/series_list.html");
+    const SERIES: &str = include_str!("../../tests/fixtures/hdfilmvip/series.html");
+    const MOVIE: &str = include_str!("../../tests/fixtures/hdfilmvip/movie.html");
+
+    /// `(href, title, poster)` of the cards `get_popular` would keep.
+    fn cards(html: &str, selector: &Selector) -> Vec<(String, String, String)> {
+        let (html, upcoming) = strip_upcoming(html);
+        let doc = Html::parse_document(&html);
+        let base = format!("{PRIMARY_BASE}/");
+        doc.select(selector)
+            .filter_map(|a| {
+                let href = net::absolute_url(a.value().attr("href").unwrap_or(""), &base);
+                if film_slug(&href).is_some_and(|s| upcoming.contains(&s)) {
+                    return None;
+                }
+                let img = a.select(&SEL_IMG).next()?;
+                let alt = img.value().attr("alt").or_else(|| a.value().attr("title"));
+                let title = net::clean_title(alt.unwrap_or(""));
+                let poster = net::get_image_src(&img, &base);
+                (!title.is_empty() && !poster.is_empty()).then_some((href, title, poster))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn home_and_series_listings() {
+        let films = cards(HOME, &SEL_FILM_LINK);
+        assert!(films.len() >= 5, "film cards: {}", films.len());
+        let series = cards(SERIES_LIST, &SEL_SERIES_LINK);
+        assert!(
+            series
+                .iter()
+                .filter(|(h, _, _)| SERIES_ROOT_RE.is_match(h))
+                .count()
+                >= 5
+        );
+        assert!(series.iter().any(|(_, t, _)| t == "Black Mirror"));
+    }
+
+    #[test]
+    fn series_page() {
+        let doc = Html::parse_document(SERIES);
+        let h1 = doc
+            .select(&SEL_H1)
+            .next()
+            .map(|n| n.text().collect::<String>())
+            .unwrap_or_default();
+        assert_eq!(net::clean_title(&h1), "Black Mirror");
+        let eps: Vec<(u32, u32)> = doc
+            .select(&SEL_EP_LINK)
+            .filter_map(|a| {
+                let c = EPISODE_URL_RE.captures(a.value().attr("href")?)?;
+                Some((c[1].parse().ok()?, c[2].parse().ok()?))
+            })
+            .collect();
+        assert!(eps.len() >= 3, "episode links: {}", eps.len());
+        assert!(eps.iter().all(|(s, e)| *s >= 1 && *e >= 1));
+        assert!(
+            doc.select(&SEL_POSTER_IMG).next().is_some()
+                || doc.select(&SEL_OG_IMG).next().is_some()
+        );
+    }
+
+    /// `extract_stream` reads the players from the embedded `videoPlayerData`.
+    #[test]
+    fn movie_players() {
+        let json = extract_embedded_json(MOVIE, "videoPlayerData(JSON.parse('")
+            .expect("no videoPlayerData");
+        let players = collect_player_candidates(&json, PRIMARY_BASE);
+        assert!(!players.is_empty(), "no player in {json:?}");
+        assert!(players
+            .iter()
+            .all(|p| p.embed_url.starts_with("http") && !p.label.is_empty()));
+    }
+}

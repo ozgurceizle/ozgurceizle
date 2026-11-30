@@ -1,0 +1,2 @@
+home.html https://jetfilmizle.app/
+movie.html https://jetfilmizle.app/film/ali-g-who-iz-i

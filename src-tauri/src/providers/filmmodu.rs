@@ -1073,3 +1073,86 @@ impl MediaProvider for FilmmoduProvider {
         })
     }
 }
+
+/// Parsers run on saved pages (`cargo run --example fixturegrab` refreshes them).
+/// The listing and detail parsing lives inside the async methods, so these
+/// check the selectors and helpers those methods use.
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use crate::providers::common::fixture_support::*;
+
+    const HOME: &str = include_str!("../../tests/fixtures/filmmodu/home.html");
+    const SERIES_LIST: &str = include_str!("../../tests/fixtures/filmmodu/series_list.html");
+    const SERIES: &str = include_str!("../../tests/fixtures/filmmodu/series.html");
+    const MOVIE: &str = include_str!("../../tests/fixtures/filmmodu/movie.html");
+
+    /// Card links with a poster image, as `get_popular` collects them.
+    fn card_links(html: &str, selector: &Selector) -> Vec<(String, String)> {
+        let doc = Html::parse_document(html);
+        doc.select(selector)
+            .filter_map(|a| {
+                let href = net::absolute_url(a.value().attr("href").unwrap_or(""), PRIMARY_BASE);
+                let img = a.select(&SEL_IMG).next()?;
+                let poster = net::get_image_src(&img, PRIMARY_BASE);
+                (!href.is_empty() && !EPISODE_URL_RE.is_match(&href)).then_some((href, poster))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn home_and_series_listings() {
+        let home = card_links(HOME, &SEL_ARTICLE_CARDS);
+        assert!(home.len() >= 5, "home cards: {}", home.len());
+        assert!(home.iter().all(|(h, p)| is_abs_url(h) && is_abs_url(p)));
+        let series = card_links(SERIES_LIST, &SEL_SERIES_CARDS);
+        assert!(series.iter().filter(|(h, _)| h.contains("/dizi/")).count() >= 5);
+    }
+
+    #[test]
+    fn series_page() {
+        let doc = Html::parse_document(SERIES);
+        let ld_types: Vec<String> = doc
+            .select(&SEL_LD_JSON)
+            .filter_map(|s| serde_json::from_str::<Value>(&s.text().collect::<String>()).ok())
+            .filter_map(|v| v.get("@type").and_then(|t| t.as_str()).map(str::to_string))
+            .collect();
+        assert!(
+            ld_types.iter().any(|t| t == "TVSeries"),
+            "JSON-LD types: {ld_types:?}"
+        );
+        let h1 = doc
+            .select(&SEL_H1)
+            .next()
+            .map(|n| n.text().collect::<String>())
+            .unwrap_or_default();
+        assert_eq!(net::clean_title(&h1), "Breaking Bad");
+        let eps: Vec<(u32, u32)> = doc
+            .select(&SEL_EP_LINK)
+            .filter_map(|a| {
+                let c = EPISODE_URL_RE.captures(a.value().attr("href")?)?;
+                Some((c[1].parse().ok()?, c[2].parse().ok()?))
+            })
+            .collect();
+        assert!(!eps.is_empty(), "no episode links");
+        assert!(eps.iter().all(|(s, e)| *s >= 1 && *e >= 1));
+    }
+
+    /// `extract_stream` reads the sources from `data-k` and their labels
+    /// from `li.psec`.
+    #[test]
+    fn movie_sources() {
+        assert!(!read_csrf(MOVIE).is_empty(), "no csrf-token meta");
+        let doc = Html::parse_document(MOVIE);
+        let raw_k = doc
+            .select(&SEL_DATA_K)
+            .next()
+            .and_then(|n| n.value().attr("data-k"))
+            .map(net::decode_entities)
+            .unwrap_or_default();
+        let sources = parse_data_k_sources(&raw_k);
+        assert!(!sources.is_empty(), "no data-k sources in {raw_k:?}");
+        // The page has no `li.psec` labels any more; sources get generic names.
+        let _ = read_psec_labels(&doc);
+    }
+}

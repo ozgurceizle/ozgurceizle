@@ -492,3 +492,43 @@ impl MediaProvider for DrfilmProvider {
         })
     }
 }
+
+/// Parsers run on saved pages (`cargo run --example fixturegrab` refreshes them).
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use crate::providers::common::fixture_support::*;
+
+    const HOME: &str = include_str!("../../tests/fixtures/drfilm/home.html");
+    const MOVIE: &str = include_str!("../../tests/fixtures/drfilm/movie.html");
+    const MOVIE_URL: &str = "https://drfilmizle.com/filmlers/vahsinin-kalbi-izle-s2/";
+
+    #[test]
+    fn home_cards() {
+        let cards = DrfilmProvider.parse_cards(HOME);
+        assert_cards(&cards, 5);
+        assert!(
+            cards.iter().any(|c| c.url == MOVIE_URL),
+            "the saved film is not on the home page"
+        );
+    }
+
+    #[test]
+    fn movie_page() {
+        let d = Html::parse_document(MOVIE);
+        let h1 = d
+            .select(&SEL_H1)
+            .next()
+            .map(|n| n.text().collect::<String>())
+            .unwrap_or_default();
+        assert!(
+            net::clean_title(&h1).contains("Vahşinin Kalbi"),
+            "h1: {h1:?}"
+        );
+        let mut embeds = Vec::new();
+        let mut seen = HashSet::new();
+        DrfilmProvider::collect_embeds_from_page(MOVIE, MOVIE_URL, None, &mut embeds, &mut seen);
+        assert!(!embeds.is_empty(), "no player iframe");
+        assert!(embeds.iter().all(|(u, l)| is_abs_url(u) && !l.is_empty()));
+    }
+}
