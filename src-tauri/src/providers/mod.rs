@@ -1,6 +1,7 @@
 pub mod common;
 pub mod trait_def;
 
+pub mod archive;
 pub mod drfilm;
 pub mod filmmodu;
 pub mod fullhdfilm;
