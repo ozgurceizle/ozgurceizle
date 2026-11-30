@@ -147,6 +147,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   media,
   contentInfo,
   overlay,
+  analyseAudio = false,
   currentSourceUrl,
   onEpisodeSelect,
   loadingEpisode,
@@ -173,9 +174,10 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
      Bir video öğesi Web Audio'ya bir kez bağlanabildiği için zincir ilk açılışta
      kurulur, kapatınca sıkıştırıcı atlanır. */
   const {normalizeVolume} = useSettings();
-  const audioGraph = useRef<{ video: HTMLVideoElement; ctx: AudioContext; source: MediaElementAudioSourceNode; chain: AudioNode; makeup: GainNode } | null>(null);
+  const audioGraph = useRef<{ video: HTMLVideoElement; ctx: AudioContext; source: MediaElementAudioSourceNode; chain: AudioNode; makeup: GainNode; analyser: AnalyserNode } | null>(null);
   useEffect(() => {
-    if (!video || (!normalizeVolume && audioGraph.current?.video !== video)) return;
+    // Ses dengeleme ya da giriş jeneriği analizi istendiğinde zincir kurulur.
+    if (!video || (!normalizeVolume && !analyseAudio && audioGraph.current?.video !== video)) return;
     try {
       if (audioGraph.current?.video !== video) {
         const ctx = new AudioContext();
@@ -189,22 +191,27 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         const makeup = ctx.createGain();
         makeup.gain.value = 1.6;
         compressor.connect(makeup);
-        audioGraph.current = { video, ctx, source, chain: compressor, makeup };
+        // Analiz düğümü yolun üstünde: ses ondan geçerek çıkışa gider (çekilmesi garanti).
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 2048;
+        analyser.smoothingTimeConstant = 0;
+        source.connect(analyser);
+        audioGraph.current = { video, ctx, source: source, chain: compressor, makeup, analyser };
       }
       const graph = audioGraph.current!;
-      graph.source.disconnect();
+      graph.analyser.disconnect();
       graph.makeup.disconnect();
       if (normalizeVolume) {
-        graph.source.connect(graph.chain);
+        graph.analyser.connect(graph.chain);
         graph.makeup.connect(graph.ctx.destination);
       } else {
-        graph.source.connect(graph.ctx.destination);
+        graph.analyser.connect(graph.ctx.destination);
       }
       void graph.ctx.resume();
     } catch {
       /* Web Audio yok ya da öğe başka bir bağlamda */
     }
-  }, [video, normalizeVolume]);
+  }, [video, normalizeVolume, analyseAudio]);
   const hlsRef = useRef<Hls | null>(null);
   const recoveryTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const recoveryRef = useRef({ network: 0, media: 0 });
@@ -417,6 +424,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     /* iPhone'da öğe tam ekranı yok: App `webkitEnterFullscreen` için videoyu alır. */
     getFullscreenElement: () => (needsVideoElementFullscreen(videoRef.current) ? videoRef.current : wrapperRef.current || videoRef.current),
     getVideoElement: () => videoRef.current,
+    getAnalyser: () => audioGraph.current?.analyser ?? null,
     getQualityLevels: () => qualityLevels,
     togglePictureInPicture,
     selectAudioTrack: selectAudio,

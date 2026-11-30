@@ -278,7 +278,9 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
 - [x] **"Girişi atla" / "Özeti atla".** Dizi başına jenerik başlangıç-bitiş süresi; ilk
   bölümde kullanıcı işaretler, sonraki bölümlerde düğme çıkar. İleride aynı dizinin bölümleri
   arasında ses parmak izi karşılaştırmasıyla otomatik bulma.
-  *Yapıldı:* Elle işaretleme yapıldı; ses parmak iziyle otomatik bulma yok.
+  *Yapıldı:* Elle işaretleme ve ses parmak iziyle otomatik bulma (`introDetect.ts`): iki bölüm izlenince
+  ortak giriş öğrenilir, sonraki bölümlerde duyulduğu anda "Girişi atla" çıkar. Android/TV yerel
+  oynatıcısında henüz yok (ExoPlayer ses verisini web tarafına vermiyor).
 - [x] **Jenerikte sıradaki bölüm kartı.** Bitime 30 sn kala köşede "Sıradaki: 2x04" kartı
   (TMDB bölüm görseli ve adıyla).
   *Yapıldı:* Bitime 30 sn kala sağ altta "Sıradaki: 2x04" (TMDB görseli henüz yok).

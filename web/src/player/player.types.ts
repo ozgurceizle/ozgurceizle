@@ -66,6 +66,8 @@ export interface PlayerHandle {
   selectSubtitleTrack?: (index: number) => void;
   togglePictureInPicture?: () => Promise<void>;
   getVideoElement?: () => HTMLVideoElement | null;
+  /** Ses analizi açıksa frekans verisi okunabilen düğüm (giriş jeneriği bulucu). */
+  getAnalyser?: () => AnalyserNode | null;
 }
 
 export type FullscreenTarget = HTMLElement & {
@@ -106,6 +108,8 @@ export interface HlsPlayerProps extends PlayerEventProps {
   startAtFraction?: number;
   /** Özgürce İzle: videonun üstünde sağ altta gösterilen öğe (ör. "Girişi atla"). */
   overlay?: ReactNode;
+  /** Özgürce İzle: sesi analiz için dinle (giriş jeneriği otomatik bulucu). */
+  analyseAudio?: boolean;
 }
 
 export interface PlayerStageProps {

@@ -27,6 +27,9 @@ import {usePanicPause, usePanicShortcut} from './panic';
 import {addWatchTime} from './stats';
 import {recordSourceResult} from './health';
 import {clearIntro, introFor, markIntro} from './intro';
+import type {IntroMark} from './intro';
+import {FPS, LISTEN_SECONDS, createPrinter, findTemplateStart, forgetTemplate, introTemplate, learnFromEpisode, newPrint} from './introDetect';
+import {episodeKey as historyEpisodeKey} from './history';
 import {SLEEP_MINUTES, getSleepTimer, setSleepTimer, sleepLabel, useSleepTimer} from './sleep';
 import {formatTime} from './player/playerUtils';
 
@@ -158,6 +161,55 @@ export function Player({
   const introKey = series?.url ?? null;
   const [intro, setIntro] = useState(() => (introKey ? introFor(introKey) : null));
   const [inIntro, setInIntro] = useState(false);
+
+  /* Giriş jeneriği otomatik bulucu (elle işaret yoksa). İlk 10 dakikanın ses
+     izi çıkarılır; dizinin şablonu varsa duyulduğu anda "Girişi atla" çıkar,
+     yoksa bölüm kapanınca öğrenilir (iki bölüm yeter). */
+  const [autoIntro, setAutoIntro] = useState<IntroMark | null>(null);
+  const activeIntro = intro ?? autoIntro;
+  const activeIntroRef = useRef<IntroMark | null>(activeIntro);
+  activeIntroRef.current = activeIntro;
+  const listenForIntro = Boolean(introKey && episode) && !intro;
+  useEffect(() => {
+    if (!listenForIntro || !introKey || !episode) return undefined;
+    const seriesKey = introKey;
+    const epKey = historyEpisodeKey(episode);
+    const print = newPrint();
+    const template = introTemplate(seriesKey);
+    let printer: ReturnType<typeof createPrinter> | null = null;
+    let analyserSeen: AnalyserNode | null = null;
+    let found = false;
+    let heard = 0;
+    const timer = window.setInterval(() => {
+      const player = playerRef.current;
+      if (!player?.isPlaying?.()) return;
+      const t = player.getCurrentTime();
+      if (t >= LISTEN_SECONDS) return;
+      const analyser = player.getAnalyser?.() ?? null;
+      if (!analyser) return;
+      if (analyser !== analyserSeen) {
+        analyserSeen = analyser;
+        printer = createPrinter(analyser);
+      }
+      const idx = Math.floor(t * FPS);
+      const bits = printer!.frame();
+      print[idx] = bits;
+      if (bits) heard += 1;
+      if (template && !found && idx % 5 === 0) {
+        const start = findTemplateStart(print, template, idx);
+        if (start !== null) {
+          found = true;
+          const begin = start / FPS;
+          setAutoIntro({start: begin, end: begin + template.length / FPS});
+        }
+      }
+    }, 1000 / FPS);
+    return () => {
+      window.clearInterval(timer);
+      // Şablon yoksa bu bölümün izinden öğren (eşleştirme ~yarım saniye sürebilir).
+      if (!template && heard > 60 * FPS) window.setTimeout(() => learnFromEpisode(seriesKey, epKey, print), 0);
+    };
+  }, [listenForIntro, introKey, episode]);
   // Jenerik: bitime 30 sn kala sıradaki bölüm kartı.
   const [inCredits, setInCredits] = useState(false);
   const nextEpisode = useMemo(() => {
@@ -187,7 +239,8 @@ export function Player({
       }
       lastPosition.current.time = time;
       lastPosition.current.duration = duration;
-      setInIntro(Boolean(intro && time >= intro.start && time < intro.end - 1));
+      const mark = activeIntroRef.current;
+      setInIntro(Boolean(mark && time >= mark.start && time < mark.end - 1));
       setInCredits(Boolean(nextEpisode) && duration > 120 && duration - time <= 30 && duration - time > 1);
       if (Date.now() - lastPosition.current.savedAt >= SAVE_INTERVAL_MS) saveProgress();
     },
@@ -461,9 +514,18 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
                 {value: 'start', label: 'Giriş şu an başlıyor', description: 'Bu dizinin bütün bölümleri için'},
                 {value: 'end', label: 'Giriş şu an bitti', description: 'Sonraki bölümlerde “Girişi atla” çıkar'},
                 ...(intro ? [{value: 'clear', label: 'İşareti sil'}] : []),
+                ...(!intro && autoIntro
+                  ? [{value: 'forget', label: 'Otomatik bulunan yanlış', description: 'Bu dizi için yeniden öğrenilir'}]
+                  : []),
               ],
               onChange: (value: string) => {
                 if (!introKey) return;
+                if (value === 'forget') {
+                  forgetTemplate(introKey);
+                  setAutoIntro(null);
+                  showToast({body: 'Otomatik giriş işareti silindi; sonraki bölümlerden yeniden öğrenilecek', uniqueID: 'player-intro'});
+                  return;
+                }
                 if (value === 'clear') clearIntro(introKey);
                 else markIntro(introKey, value as 'start' | 'end', playerRef.current?.getCurrentTime() ?? 0);
                 setIntro(introFor(introKey));
@@ -524,7 +586,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
           ]
         : []),
     ],
-    [sources, variantIndex, activateVariant, sleepSection, variant, reportBroken, introKey, intro, showToast, listTarget, lists, inLists, openCast],
+    [sources, variantIndex, activateVariant, sleepSection, variant, reportBroken, introKey, intro, autoIntro, showToast, listTarget, lists, inLists, openCast],
   );
 
   const toggleFullscreen = useCallback(async () => {
@@ -596,6 +658,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
       <HlsPlayer
         key={`${variant.streamUrl}|${mode}|${refreshNonce}`}
         ref={playerRef}
+        analyseAudio={listenForIntro}
         media={media}
         contentInfo={contentInfo}
         currentSourceUrl={episode?.url}
@@ -621,13 +684,13 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
                 onEpisodeSelect(nextEpisode);
               }}
             />
-          ) : inIntro && intro ? (
+          ) : inIntro && activeIntro ? (
             <Button
               label="Girişi atla"
               variant="secondary"
               icon={<Icon icon={FastForward} />}
               onClick={() => {
-                playerRef.current?.seekTo(intro.end);
+                playerRef.current?.seekTo(activeIntro.end);
                 setInIntro(false);
               }}
             />
