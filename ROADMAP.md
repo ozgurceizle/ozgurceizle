@@ -80,7 +80,7 @@ altında. Yeni sağlayıcı yazma adımları [CONTRIBUTING.md](CONTRIBUTING.md#y
 İçeriği lisanslı ya da kamu malı olan, ücretsiz kaynaklar. Bunlar kaynak listesine
 eklendiğinde uygulama, korsan sitelerin kapanmasından etkilenmeyen bir temel katalog kazanır.
 
-- [ ] 🟢 **Internet Archive** (`archive.org`, `feature_films` ve `classic_tv` koleksiyonları):
+- [x] **Internet Archive** (`archive.org`, `feature_films` ve `classic_tv` koleksiyonları):
   kamu malı filmler ve diziler; resmî arama API'si (`advancedsearch.php`) ve doğrudan MP4.
 - [ ] 🟡 **YouTube'daki resmî ücretsiz yayınlar:** kanal sahiplerinin kendi yüklediği tam
   diziler ve filmler (TRT, yapım şirketlerinin resmî kanalları). YouTube Data API ile kanal
@@ -171,13 +171,13 @@ Yukarıdan aşağıya önem sırasıyla:
   harf harf yazmak TV'deki en yavaş iş.
 - [ ] 🟢 **TV kartlarında arka plan görseli ve logo.** TV hâlâ dikey afiş kullanıyor;
   masaüstündeki `BackdropCard` TV boyutuna uyarlanır, vitrin odaktaki kartı izlemeye devam eder.
-- [ ] 🟢 **Belirgin odak.** Odaktaki kart büyür ve kalın, açık renkli çerçeve alır; 3 metreden
+- [x] **Belirgin odak.** Odaktaki kart büyür ve kalın, açık renkli çerçeve alır; 3 metreden
   hangi kartın seçili olduğu hemen görünmeli.
-- [ ] 🟢 **Oynatıcıda kanal/medya tuşları.** Filmde ve dizide ⏭/⏮ ya da Kanal +/− sonraki/önceki
+- [x] **Oynatıcıda kanal/medya tuşları.** Filmde ve dizide ⏭/⏮ ya da Kanal +/− sonraki/önceki
   bölüme geçer (canlı TV'de zaten kanal değiştiriyor).
 - [ ] 🟢 **Daha az sekme.** Robot ve Listelerim ana sayfada şerit olur; üst sekmeler
   Ana sayfa, Filmler, Diziler, Canlı TV, Ara olarak kalır.
-- [ ] 🟢 **Tek profilde "Kim izliyor?" ekranını atlamak** (ayarla kapatılabilir).
+- [x] **Tek profilde "Kim izliyor?" ekranını atlamak** (ayarla kapatılabilir).
 
 ## 5. Canlı TV ve IPTV
 
@@ -245,42 +245,49 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
 - [x] Dizi takibi, arama filtreleri, uyku zamanlayıcısı, istatistikler, telefonda kalite sınırı (PR #4–#5).
 - [x] 🟢 Listeleri ve izleme geçmişini cihazlar arasında aktarma: aynı Wi-Fi'da kodla (PR #5).
   Dosyaya dışa/içe aktarma henüz yok.
-- [ ] 🟡 Dizide "sonraki bölüm" otomatik geçişi (native Android oynatıcıda da; TV için bkz. 4. bölüm).
-- [ ] 🟡 Android oynatıcıda kaynak değiştirme menüsü (şu an yalnızca hata olunca sıradakine geçiyor).
-- [ ] 🟢 Ayarlar ekranı: varsayılan dil (dublaj/altyazı), altyazı boyutu, kapatılacak kaynaklar.
-- [ ] 🟡 Chromecast / DLNA ile televizyona gönderme.
+- [x] Dizide "sonraki bölüm" otomatik geçişi (native Android oynatıcıda da; TV için bkz. 4. bölüm).
+- [x] Android oynatıcıda kaynak değiştirme menüsü. *Yapıldı:* sağ üstte "Kaynak" (kumandada Menü), aynı saniyeden devam.
+- [x] Ayarlar ekranı: varsayılan dil (dublaj/altyazı), altyazı boyutu, kapatılacak kaynaklar. *Yapıldı:* Ayarlar penceresi (tema, dublaj/altyazı, gizli siteler, bildirim, ses dengeleme); altyazı boyutu oynatıcıda.
+- [x] Chromecast ile televizyona gönderme; Chromecast'siz TV'ler için tarayıcıdan açılan TV sayfası. DLNA yok.
 - [ ] 🟢 İngilizce arayüz çevirisi.
 
 **İzleme**
 
-- [ ] 🟡 **"Girişi atla" / "Özeti atla".** Dizi başına jenerik başlangıç-bitiş süresi; ilk
+- [x] **"Girişi atla" / "Özeti atla".** Dizi başına jenerik başlangıç-bitiş süresi; ilk
   bölümde kullanıcı işaretler, sonraki bölümlerde düğme çıkar. İleride aynı dizinin bölümleri
   arasında ses parmak izi karşılaştırmasıyla otomatik bulma.
-- [ ] 🟢 **Jenerikte sıradaki bölüm kartı.** Bitime 30 sn kala köşede "Sıradaki: 2x04" kartı
+  *Yapıldı:* Elle işaretleme yapıldı; ses parmak iziyle otomatik bulma yok.
+- [x] **Jenerikte sıradaki bölüm kartı.** Bitime 30 sn kala köşede "Sıradaki: 2x04" kartı
   (TMDB bölüm görseli ve adıyla).
-- [ ] 🟢 **Altyazı görünümü:** yazı tipi, boyut, arka plan kutusu, kenar gölgesi; profil başına saklanır.
-- [ ] 🟡 **Dışarıdan altyazı:** dosyadan `.srt`/`.vtt` yükleme ve OpenSubtitles araması
+  *Yapıldı:* Bitime 30 sn kala sağ altta "Sıradaki: 2x04" (TMDB görseli henüz yok).
+- [x] **Altyazı görünümü:** yazı tipi, boyut, arka plan kutusu, kenar gölgesi; profil başına saklanır.
+- [x] **Dışarıdan altyazı:** dosyadan `.srt`/`.vtt` yükleme ve OpenSubtitles araması
   (TMDB/IMDb kimliğiyle; Türkçe öncelikli).
-- [ ] 🟢 **Dil tercihi hatırlama:** bir dizide dublaj ya da altyazı seçildiyse sonraki bölümlerde
+  *Yapıldı:* Dosyadan .srt/.vtt yükleme yapıldı; OpenSubtitles araması yok (API anahtarı gerekir).
+- [x] **Dil tercihi hatırlama:** bir dizide dublaj ya da altyazı seçildiyse sonraki bölümlerde
   aynı seçenek otomatik açılır.
-- [ ] 🟢 **Uyku zamanlayıcısı ekranı:** "bu bölüm bitince dur", 15/30/60 dk (oynatıcıda
+- [x] **Uyku zamanlayıcısı ekranı:** "bu bölüm bitince dur", 15/30/60 dk (oynatıcıda
   `sleep.ts` var, ayar menüsüne ve TV'ye taşınmalı).
-- [ ] 🟢 **Ses normalleştirme:** reklam/kaynak arasında ses seviyesi sıçramalarını yumuşatan
+  *Yapıldı:* Web oynatıcıda var ("bu bölüm bitince dur" dahil); TV düzeninde ayrı ekran yok.
+- [x] **Ses normalleştirme:** reklam/kaynak arasında ses seviyesi sıçramalarını yumuşatan
   Web Audio kompresörü (aç/kapat).
+  *Yapıldı:* Ayarlardan açılır (web oynatıcı, sıkıştırıcı).
 
 **Keşif ve kişiselleştirme**
 
-- [ ] 🟡 **İzleme geçmişinden öneri.** İzlenenlerin TMDB türleri, oyuncuları ve
+- [x] **İzleme geçmişinden öneri.** İzlenenlerin TMDB türleri, oyuncuları ve
   `recommendations` sonuçları ağırlıklandırılarak "Sana özel" şeridi.
-- [ ] 🟢 **Beğendim / beğenmedim.** İçerik sayfasında iki düğme; öneri ve robot seçkisi bunu
+  *Yapıldı:* "Sana özel" şeridi; türler/oyuncular sitelerin sayfalarından (TMDB gerekmez).
+- [x] **Beğendim / beğenmedim.** İçerik sayfasında iki düğme; öneri ve robot seçkisi bunu
   hesaba katar, beğenilmeyenler şeritlerden düşer.
-- [ ] 🟢 **"İzlendi olarak işaretle"** (içerik, sezon ya da bölüm) ve geçmişten tek tek silme.
+- [x] **"İzlendi olarak işaretle"** (içerik, sezon ya da bölüm) ve geçmişten tek tek silme.
 - [ ] 🟡 **Yayın takvimi.** Takip edilen dizilerin önümüzdeki bölümleri haftalık takvimde
   (TMDB `next_episode_to_air` ve sezon yayın tarihleri).
-- [ ] 🟢 **Masaüstü bildirimi:** takip edilen diziye yeni bölüm gelince sistem bildirimi
+- [x] **Masaüstü bildirimi:** takip edilen diziye yeni bölüm gelince sistem bildirimi
   (`tauri-plugin-notification`); şu an yalnızca uygulama içi bildirim var.
-- [ ] 🟢 **Arama iyileştirmeleri:** son aramalar, yazarken öneri (TMDB `search/multi`),
+- [x] **Arama iyileştirmeleri:** son aramalar, yazarken öneri (TMDB `search/multi`),
   Türkçe karakter ve yazım hatası toleransı ("kurulus osman").
+  *Yapıldı:* Son aramalar yapıldı; yazarken TMDB önerisi yok.
 - [ ] 🟢 **Gelişmiş filtreler:** tür, ülke, dil, süre aralığı, "dublajlı" (kaynak dil bilgisi
   geldikçe), sıralama (puan, yıl, eklenme).
 - [ ] 🟢 **"Bugün ne izlesem?" sihirbazı:** ruh hali, süre ve kiminle izlendiği sorulur, robot
@@ -305,19 +312,20 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
 
 **Erişilebilirlik ve görünüm**
 
-- [ ] 🟢 **Açık tema** ve sistem temasını izleme (Astryx teması zaten açık modu destekliyor).
-- [ ] 🟢 **Klavye kısayolları ekranı** (`?` tuşu): oynatıcı ve gezinme kısayollarının listesi.
+- [x] **Açık tema** ve sistem temasını izleme (Astryx teması zaten açık modu destekliyor).
+- [x] **Klavye kısayolları ekranı** (`?` tuşu): oynatıcı ve gezinme kısayollarının listesi.
 - [ ] 🟢 **Ekran okuyucu kontrolü:** kartlar, oynatıcı denetimleri ve içerik sayfası için
   etiket ve odak sırası denetimi.
 - [ ] 🟢 **Yoğunluk ayarı:** küçük ekranlar için sıkı, TV için geniş kart ızgarası.
 
 **Güvenilirlik**
 
-- [ ] 🟡 **Kaynak sağlık puanı.** Her kaynağın son 7 gündeki açılma oranı tutulur; kaynak
+- [x] **Kaynak sağlık puanı.** Her kaynağın son 7 gündeki açılma oranı tutulur; kaynak
   seçici ve otomatik oynatma en sağlıklı kaynakla başlar.
-- [ ] 🟢 **"Bu kaynak çalışmıyor" bildirimi:** oynatıcıdan tek tuşla, hangi site/sunucu
+- [x] **"Bu kaynak çalışmıyor" bildirimi:** oynatıcıdan tek tuşla, hangi site/sunucu
   olduğu otomatik doldurulmuş GitHub Issue taslağı.
-- [ ] 🟢 **Çevrimdışı durum ekranı:** internet yokken son katalog önbellekten gösterilir,
+  *Yapıldı:* Puana işlenir, metin panoya kopyalanır (GitHub Issues için).
+- [x] **Çevrimdışı durum ekranı:** internet yokken son katalog önbellekten gösterilir,
   oynatma denemesi açık bir mesajla engellenir.
 
 ## 7. Test ve altyapı
@@ -326,4 +334,4 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
   bir site bozulunca hemen fark edilir. *Çözüldü (#6):* `.github/workflows/probe.yml`.
 - [ ] 🟢 Sağlayıcı ayrıştırıcıları için kayıtlı HTML örnekleriyle birim testleri
   (`parse_cards`, `parse_details` gibi saf fonksiyonlar).
-- [ ] 🟢 `cargo clippy -D warnings` ve `cargo fmt --check` adımlarını CI'a eklemek.
+- [x] `cargo clippy -D warnings` ve `cargo fmt --check` adımlarını CI'a eklemek.
