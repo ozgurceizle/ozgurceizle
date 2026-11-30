@@ -77,6 +77,49 @@ export interface LiveChannel {
   isPartTime: boolean;
   /** Opens only from Turkey. */
   isGeoBlocked: boolean;
+  /** Guide matching (`tvg-id` / `tvg-name`). */
+  tvgId: string;
+  tvgName: string;
+  /** `tvg-chno` / Xtream number: number keys in the player. */
+  chno: number | null;
+  /** The list offers catch-up (not playable yet). */
+  hasCatchup: boolean;
+  /** Set on the page: id of the user's list ("" / missing = public list). */
+  source?: string;
+}
+
+/** The user's own list, as the backend loads it. */
+export type IptvSourceInput =
+  | {kind: 'm3u'; url?: string; text?: string}
+  | {kind: 'xtream'; server: string; username: string; password: string};
+
+export interface XtreamAccount {
+  /** Unix seconds; null = no end date. */
+  expiresAt: number | null;
+  maxConnections: number | null;
+  activeConnections: number | null;
+  status: string;
+}
+
+export interface IptvList {
+  channels: LiveChannel[];
+  /** XMLTV address from the list (`url-tvg`) or Xtream. */
+  epgUrl: string;
+  account: XtreamAccount | null;
+}
+
+/** One guide entry; times are Unix seconds. */
+export interface Programme {
+  start: number;
+  stop: number;
+  title: string;
+  desc: string;
+}
+
+export interface EpgQuery {
+  id: string;
+  tvgId: string;
+  names: string[];
 }
 
 export const api = {
@@ -95,6 +138,10 @@ export const api = {
   /** "Ctrl+Shift+H" / "F9"; "" turns it off. Returns the shortcut now in use. */
   setPanicShortcut: (shortcut: string) => invoke<string | null>('set_panic_shortcut', {shortcut}),
   liveChannels: (forceRefresh = false) => invoke<LiveChannel[]>('live_channels', {forceRefresh}),
+  iptvLoad: (source: IptvSourceInput, forceRefresh = false) => invoke<IptvList>('iptv_load', {source, forceRefresh}),
+  /** Now / next per channel id from an XMLTV guide. */
+  iptvEpg: (url: string, channels: EpgQuery[], forceRefresh = false) =>
+    invoke<Record<string, Programme[]>>('iptv_epg', {url, channels, forceRefresh}),
 };
 
 /** Sources with at least one playable URL, falling back to the top-level stream. */

@@ -12,6 +12,7 @@ import {rememberAudio} from './audioPref';
 import {notifyNewEpisodes} from './notify';
 import {rememberSearch} from './recentSearches';
 import {cachedCatalog, saveCatalog} from './catalogCache';
+import {useLiveKeys} from './useLiveKeys';
 
 export interface PlayerState {
   title: string;
@@ -404,6 +405,8 @@ export function useOzgurceizle() {
     });
     setStatus(`${channel.name} canlı yayını açılıyor`);
   }, []);
+  // Live TV: number keys pick a channel, Backspace goes back to the last one.
+  useLiveKeys(player, playLive, showToast);
 
   const closePicker = useCallback(() => {
     extractId.current += 1;

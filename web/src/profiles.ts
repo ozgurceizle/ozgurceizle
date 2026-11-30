@@ -24,6 +24,7 @@ const SCOPED_KEYS = new Set([
   'ozgurceizle.follow.v1',
   'ozgurceizle.stats.v1',
   'ozgurceizle.liveFavorites',
+  'ozgurceizle.iptv.v1',
 ]);
 
 export type AvatarStyle = 'adventurer' | 'bottts' | 'funEmoji' | 'lorelei' | 'thumbs' | 'bigSmile';

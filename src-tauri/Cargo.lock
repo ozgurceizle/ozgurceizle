@@ -2995,6 +2995,7 @@ dependencies = [
  "base64 0.22.1",
  "cbc",
  "encoding_rs",
+ "flate2",
  "futures",
  "getrandom 0.2.17",
  "hex",

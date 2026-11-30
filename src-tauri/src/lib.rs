@@ -1,6 +1,7 @@
 pub mod aggregator;
 pub mod cast;
 pub mod dns;
+pub mod iptv;
 pub mod live;
 pub mod meta;
 pub mod transfer;
@@ -119,8 +120,11 @@ async fn live_channels(
     force_refresh: Option<bool>,
 ) -> Result<Vec<live::LiveChannel>, String> {
     let list = live::channels(force_refresh.unwrap_or(false)).await?;
-    Ok(list
-        .into_iter()
+    Ok(proxify_channels(&state, list))
+}
+
+fn proxify_channels(state: &AppState, list: Vec<live::LiveChannel>) -> Vec<live::LiveChannel> {
+    list.into_iter()
         .map(|mut c| {
             let referer = if c.referer.is_empty() { None } else { Some(c.referer.as_str()) };
             c.url = state.proxy.proxy_stream_url(&c.url, referer);
@@ -129,7 +133,33 @@ async fn live_channels(
             }
             c
         })
-        .collect())
+        .collect()
+}
+
+/// The user's own IPTV list (M3U address / pasted text, or Xtream Codes
+/// login). Credentials only travel from this device to the user's server.
+#[tauri::command]
+async fn iptv_load(
+    state: State<'_, AppState>,
+    source: iptv::IptvSource,
+    force_refresh: Option<bool>,
+) -> Result<iptv::IptvList, String> {
+    let mut list = iptv::load(source, force_refresh.unwrap_or(false)).await?;
+    list.channels = proxify_channels(&state, std::mem::take(&mut list.channels));
+    Ok(list)
+}
+
+/// "Now / next" from an XMLTV guide (plain or .gz), cached on disk for a day.
+#[tauri::command]
+async fn iptv_epg<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    url: String,
+    channels: Vec<iptv::EpgQuery>,
+    force_refresh: Option<bool>,
+) -> Result<std::collections::HashMap<String, Vec<iptv::Programme>>, String> {
+    use tauri::Manager;
+    let dir = app.path().app_cache_dir().ok();
+    iptv::epg(&url, channels, dir, force_refresh.unwrap_or(false)).await
 }
 
 /// Device-to-device transfer on the local network (see transfer.rs).
@@ -504,6 +534,8 @@ pub fn run() {
             panic_shortcut,
             set_panic_shortcut,
             live_channels,
+            iptv_load,
+            iptv_epg,
             media_meta,
             transfer_receive_start,
             transfer_receive_poll,

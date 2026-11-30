@@ -1,4 +1,4 @@
-import {memo, useCallback, useEffect, useMemo, useState} from 'react';
+import {memo, useMemo, useState} from 'react';
 import {Grid} from '@astryxdesign/core/Grid';
 import {ClickableCard} from '@astryxdesign/core/ClickableCard';
 import {AspectRatio} from '@astryxdesign/core/AspectRatio';
@@ -13,45 +13,56 @@ import {Button} from '@astryxdesign/core/Button';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {TabList, Tab} from '@astryxdesign/core/TabList';
 import {IconButton} from '@astryxdesign/core/IconButton';
-import {Broadcast, Star, WarningCircle} from '@phosphor-icons/react';
+import {Selector} from '@astryxdesign/core/Selector';
+import {ProgressBar} from '@astryxdesign/core/ProgressBar';
+import {Banner} from '@astryxdesign/core/Banner';
+import {ArrowCounterClockwise, Broadcast, ListPlus, Star, WarningCircle} from '@phosphor-icons/react';
 
-import {api, errorText} from './api';
 import type {LiveChannel} from './api';
 import {toggleFavorite, useFavoriteIds} from './liveFavorites';
+import {PUBLIC_SOURCE, clockLabel, useLastPlayed, useLiveChannels, useLiveState, useNowNext} from './liveChannels';
+import {setGroupHidden, useIptvConfig} from './iptvStore';
+import {IptvSettingsDialog} from './IptvSettingsDialog';
+
+export {useLiveChannels} from './liveChannels';
 
 /** Plays a channel; `list` is what the remote's channel up / down steps through. */
 export type PlayChannel = (channel: LiveChannel, list: LiveChannel[]) => void;
 
-/** Order of the category tabs; anything else falls under "Genel". */
+/** Order of the public list's categories; the user's own groups follow alphabetically. */
 const GROUP_ORDER = ['Genel', 'Haber', 'Spor', 'Film ve dizi', 'Çocuk', 'Belgesel', 'Müzik', 'Ekonomi', 'Dini', 'Eğitim', 'Meclis'];
+/** Cards drawn at once; big subscription lists have thousands of channels. */
+const PAGE = 120;
 
-let cache: LiveChannel[] | null = null;
+function sortedGroups(channels: LiveChannel[], hidden: string[]): string[] {
+  const present = new Set(channels.map(c => c.group));
+  hidden.forEach(g => present.delete(g));
+  const known = GROUP_ORDER.filter(g => present.has(g));
+  const rest = [...present].filter(g => !GROUP_ORDER.includes(g)).sort((a, b) => a.localeCompare(b, 'tr'));
+  return [...known, ...rest];
+}
 
-/** Channel list, loaded once per session (the backend caches it for an hour). */
-export function useLiveChannels() {
-  const [channels, setChannels] = useState<LiveChannel[]>(cache ?? []);
-  const [isLoading, setIsLoading] = useState(cache === null);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async (forceRefresh: boolean) => {
-    setIsLoading(true);
-    setError(null);
-    try {
-      const list = await api.liveChannels(forceRefresh);
-      cache = list;
-      setChannels(list);
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (cache === null) void load(false);
-  }, [load]);
-
-  return {channels, isLoading, error, reload: () => void load(true)};
+/** "Şimdi / sonra" from the guide, when the channel has one. */
+function NowNextInfo({channelId}: {channelId: string}) {
+  const info = useNowNext(channelId);
+  if (!info) return null;
+  return (
+    <VStack gap={1}>
+      {info.now && (
+        <>
+          <Text type="supporting" maxLines={1}>
+            {info.now.title || 'Program'}
+          </Text>
+          <ProgressBar label={`${info.now.title} ne kadar ilerledi`} isLabelHidden value={info.progress} max={100} />
+        </>
+      )}
+      {info.next && (
+        <Text type="supporting" color="secondary" maxLines={1}>
+          {`Sonra ${clockLabel(info.next.start)} · ${info.next.title}`}
+        </Text>
+      )}
+    </VStack>
+  );
 }
 
 export const ChannelCard = memo(function ChannelCard({
@@ -78,13 +89,14 @@ export const ChannelCard = memo(function ChannelCard({
             </Center>
           )}
         </AspectRatio>
-        <VStack gap={1} padding={3}>
+        <VStack gap={2} padding={3}>
           <Text weight="semibold" maxLines={1}>
             {channel.name}
           </Text>
+          <NowNextInfo channelId={channel.id} />
           <HStack gap={2} vAlign="center" justify="between">
             <Text type="supporting" color="secondary" maxLines={1}>
-              {[channel.group, channel.quality].filter(Boolean).join(' • ')}
+              {[channel.chno != null ? String(channel.chno) : null, channel.group, channel.quality].filter(Boolean).join(' • ')}
             </Text>
             <HStack gap={1} vAlign="center">
               {channel.isPartTime && <Token label="Saatli" size="sm" />}
@@ -103,109 +115,222 @@ export const ChannelCard = memo(function ChannelCard({
   );
 });
 
-/** Desktop "Canlı TV" page: category tabs, a name filter and the channel grid. */
+/** Lists that failed while others loaded. */
+function ListErrors() {
+  const config = useIptvConfig();
+  const {errors} = useLiveState();
+  const entries = Object.entries(errors);
+  if (entries.length === 0) return null;
+  const name = (id: string) => (id === PUBLIC_SOURCE ? 'Herkese açık liste' : config.lists.find(l => l.id === id)?.name ?? 'Liste');
+  return (
+    <VStack gap={2}>
+      {entries.map(([id, msg]) => (
+        <Banner key={id} status="warning" title={`${name(id)} açılmadı`} description={msg} collapsible={false} />
+      ))}
+    </VStack>
+  );
+}
+
+/** Desktop "Canlı TV" page: search, list and group filters, the channel grid. */
 export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
   const {channels, isLoading, error, reload} = useLiveChannels();
+  const config = useIptvConfig();
   const favoriteIds = useFavoriteIds();
-  const favorites = useMemo(() => channels.filter(c => favoriteIds.includes(c.id)), [channels, favoriteIds]);
-  const [group, setGroup] = useState(() => (favoriteIds.length > 0 ? 'fav' : 'all'));
+  const last = useLastPlayed();
+  const [tab, setTab] = useState(() => (favoriteIds.length > 0 ? 'fav' : 'all'));
+  const [group, setGroup] = useState('all');
+  const [source, setSource] = useState('all');
   const [filter, setFilter] = useState('');
+  const [shown, setShown] = useState(PAGE);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
-  const groups = useMemo(() => {
-    const present = new Set(channels.map(c => c.group));
-    return GROUP_ORDER.filter(g => present.has(g));
-  }, [channels]);
+  const hidden = config.hiddenGroups;
+  const inSource = useMemo(
+    () => (source === 'all' ? channels : channels.filter(c => (c.source || PUBLIC_SOURCE) === source)),
+    [channels, source],
+  );
+  const groups = useMemo(() => sortedGroups(inSource, hidden), [inSource, hidden]);
+  const favorites = useMemo(() => channels.filter(c => favoriteIds.includes(c.id)), [channels, favoriteIds]);
 
   const visible = useMemo(() => {
     const needle = filter.trim().toLocaleLowerCase('tr-TR');
-    return channels.filter(
+    return inSource.filter(
       c =>
-        (group === 'all' || (group === 'fav' ? favoriteIds.includes(c.id) : c.group === group)) &&
-        (!needle || c.name.toLocaleLowerCase('tr-TR').includes(needle)),
+        (tab === 'fav' ? favoriteIds.includes(c.id) : !hidden.includes(c.group)) &&
+        (group === 'all' || c.group === group) &&
+        (!needle || c.name.toLocaleLowerCase('tr-TR').includes(needle) || (c.chno != null && String(c.chno) === needle)),
     );
-  }, [channels, group, filter, favoriteIds]);
+  }, [inSource, tab, group, filter, favoriteIds, hidden]);
+
+  const sourceOptions = [
+    {value: 'all', label: 'Tüm listeler'},
+    ...config.lists.map(l => ({value: l.id, label: l.name})),
+    ...(config.showPublic ? [{value: PUBLIC_SOURCE, label: 'Herkese açık'}] : []),
+  ];
+  const settings = isSettingsOpen && <IptvSettingsDialog onClose={() => setIsSettingsOpen(false)} />;
 
   if (isLoading && channels.length === 0) {
     return (
       <Center padding={10}>
-        <Spinner size="lg" label="Kanallar getiriliyor ve yayında olanlar denetleniyor (yarım dakika sürebilir)…" />
+        <Spinner
+          size="lg"
+          label={
+            config.showPublic
+              ? 'Kanallar getiriliyor ve yayında olanlar denetleniyor (yarım dakika sürebilir)…'
+              : 'Kanallar getiriliyor…'
+          }
+        />
       </Center>
     );
   }
 
-  if (error && channels.length === 0) {
+  if (channels.length === 0) {
     return (
-      <EmptyState
-        icon={<Icon icon={WarningCircle} size="lg" />}
-        title="Kanal listesi alınamadı"
-        description={error}
-        actions={<Button label="Tekrar dene" onClick={reload} />}
-      />
+      <>
+        <EmptyState
+          icon={<Icon icon={error ? WarningCircle : Broadcast} size="lg" />}
+          title={error ? 'Kanal listesi alınamadı' : 'Henüz kanal yok'}
+          description={error ?? 'Kendi IPTV listeni ekleyebilir ya da herkese açık kanalları açabilirsin.'}
+          actions={
+            <HStack gap={2}>
+              <Button label="Listeleri yönet" variant="primary" onClick={() => setIsSettingsOpen(true)} />
+              {error && <Button label="Tekrar dene" onClick={reload} />}
+            </HStack>
+          }
+        />
+        {settings}
+      </>
     );
   }
 
   return (
     <VStack gap={5}>
-      <HStack gap={3} vAlign="center">
+      <HStack gap={3} vAlign="center" wrap="wrap">
         <StackItem size="fill">
           <TextInput
             label="Kanal ara"
             isLabelHidden
             type="search"
-            placeholder="Kanal adı…"
+            placeholder="Kanal adı ya da numarası…"
             value={filter}
-            onChange={setFilter}
+            onChange={v => {
+              setFilter(v);
+              setShown(PAGE);
+            }}
             startIcon="search"
             hasClear
           />
         </StackItem>
-        <Button label="Listeyi yenile" variant="ghost" isLoading={isLoading} onClick={reload} />
+        {sourceOptions.length > 2 && (
+          <Selector
+            label="Liste"
+            isLabelHidden
+            width={190}
+            options={sourceOptions}
+            value={source}
+            onChange={v => {
+              setSource(v ?? 'all');
+              setGroup('all');
+              setShown(PAGE);
+            }}
+          />
+        )}
+        <Selector
+          label="Grup"
+          isLabelHidden
+          width={200}
+          hasSearch={groups.length > 12}
+          options={[{value: 'all', label: 'Tüm gruplar'}, ...groups.map(g => ({value: g, label: g}))]}
+          value={groups.includes(group) ? group : 'all'}
+          onChange={v => {
+            setGroup(v ?? 'all');
+            setShown(PAGE);
+          }}
+        />
+        {group !== 'all' && groups.includes(group) && (
+          <Button
+            label="Bu grubu gizle"
+            variant="ghost"
+            onClick={() => {
+              setGroupHidden(group, true);
+              setGroup('all');
+            }}
+          />
+        )}
+        {last && (
+          <Button
+            label={`Son kanal: ${last.channel.name}`}
+            variant="ghost"
+            icon={<Icon icon={ArrowCounterClockwise} />}
+            onClick={() => onPlay(last.channel, last.list)}
+          />
+        )}
+        <Button
+          label="Listeler"
+          variant="secondary"
+          icon={<Icon icon={ListPlus} />}
+          onClick={() => setIsSettingsOpen(true)}
+        />
+        <Button label="Yenile" variant="ghost" isLoading={isLoading} onClick={reload} />
       </HStack>
-      <TabList value={group} onChange={setGroup} hasDivider>
+      <TabList value={tab} onChange={setTab} hasDivider>
         {favorites.length > 0 && <Tab value="fav" label={`Favoriler (${favorites.length})`} />}
         <Tab value="all" label={`Tümü (${channels.length})`} />
-        {groups.map(g => (
-          <Tab key={g} value={g} label={g} />
-        ))}
       </TabList>
+      <ListErrors />
       {visible.length === 0 ? (
         <EmptyState
           isCompact
           title="Kanal yok"
-          description={group === 'fav' ? 'Kanal kartındaki yıldızla favori ekleyebilirsin.' : 'Bu filtreye uyan kanal bulunamadı.'}
+          description={tab === 'fav' ? 'Kanal kartındaki yıldızla favori ekleyebilirsin.' : 'Bu filtreye uyan kanal bulunamadı.'}
         />
       ) : (
-        <Grid columns={{minWidth: 200, max: 8}} gap={4}>
-          {visible.map(c => (
-            <ChannelCard
-              key={c.id + c.url}
-              channel={c}
-              isFavorite={favoriteIds.includes(c.id)}
-              onPlay={ch => onPlay(ch, visible)}
-            />
-          ))}
-        </Grid>
+        <VStack gap={4}>
+          <Grid columns={{minWidth: 200, max: 8}} gap={4}>
+            {visible.slice(0, shown).map(c => (
+              <ChannelCard
+                key={c.id + c.url}
+                channel={c}
+                isFavorite={favoriteIds.includes(c.id)}
+                onPlay={ch => onPlay(ch, visible)}
+              />
+            ))}
+          </Grid>
+          {visible.length > shown && (
+            <HStack hAlign="center">
+              <Button
+                label={`Daha fazla göster (${visible.length - shown} kanal daha)`}
+                variant="secondary"
+                onClick={() => setShown(n => n + PAGE * 2)}
+              />
+            </HStack>
+          )}
+        </VStack>
       )}
       <Text type="supporting" color="secondary">
-        Kanallar iptv-org'un herkese açık listesinden gelir; yalnızca şifresiz yayın yapan ve şu an açılabilenler gösterilir. Bazı
-        yayınlar zaman zaman kapanabilir. “Saatli” kanallar günün her saati yayında olmayabilir.
+        Herkese açık kanallar iptv-org listesinden gelir; yalnızca şifresiz yayın yapan ve şu an açılabilenler gösterilir.
+        Kendi listen ancak senin aboneliğinle açılır. Oynatıcıda rakamlarla kanal numarasına, Backspace ile son kanala
+        geçebilirsin.
       </Text>
+      {settings}
     </VStack>
   );
 }
 
-/** TV layout: one row per category. */
+/** TV layout: one row per group. */
 export function LiveTvRows({onPlay, cardWidth}: {onPlay: PlayChannel; cardWidth: number}) {
   const {channels, isLoading, error, reload} = useLiveChannels();
+  const config = useIptvConfig();
   const favoriteIds = useFavoriteIds();
-  const rows = useMemo(
-    () =>
-      [
-        {group: 'Favoriler', items: channels.filter(c => favoriteIds.includes(c.id))},
-        ...GROUP_ORDER.map(g => ({group: g, items: channels.filter(c => c.group === g)})),
-      ].filter(r => r.items.length > 0),
-    [channels, favoriteIds],
-  );
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const settings = isSettingsOpen && <IptvSettingsDialog onClose={() => setIsSettingsOpen(false)} />;
+  const rows = useMemo(() => {
+    const visible = channels.filter(c => !config.hiddenGroups.includes(c.group));
+    return [
+      {group: 'Favoriler', items: channels.filter(c => favoriteIds.includes(c.id))},
+      ...sortedGroups(visible, config.hiddenGroups).map(g => ({group: g, items: visible.filter(c => c.group === g)})),
+    ].filter(r => r.items.length > 0);
+  }, [channels, favoriteIds, config.hiddenGroups]);
 
   if (isLoading && channels.length === 0) {
     return (
@@ -214,23 +339,37 @@ export function LiveTvRows({onPlay, cardWidth}: {onPlay: PlayChannel; cardWidth:
       </Center>
     );
   }
-  if (error && channels.length === 0) {
+  if (channels.length === 0) {
     return (
-      <EmptyState
-        icon={<Icon icon={WarningCircle} size="lg" />}
-        title="Kanal listesi alınamadı"
-        description={error}
-        actions={<Button label="Tekrar dene" onClick={reload} />}
-      />
+      <>
+        <EmptyState
+          icon={<Icon icon={WarningCircle} size="lg" />}
+          title={error ? 'Kanal listesi alınamadı' : 'Henüz kanal yok'}
+          description={error ?? 'Kendi IPTV listeni ekleyebilir ya da herkese açık kanalları açabilirsin.'}
+          actions={
+            <HStack gap={2}>
+              <Button label="Listeleri yönet" variant="primary" onClick={() => setIsSettingsOpen(true)} />
+              {error && <Button label="Tekrar dene" onClick={reload} />}
+            </HStack>
+          }
+        />
+        {settings}
+      </>
     );
   }
   return (
     <VStack gap={6}>
+      <HStack gap={3}>
+        <Button label="IPTV listeleri" variant="secondary" icon={<Icon icon={ListPlus} />} onClick={() => setIsSettingsOpen(true)} />
+        <Button label="Yenile" variant="ghost" isLoading={isLoading} onClick={reload} />
+      </HStack>
+      <ListErrors />
+      {settings}
       {rows.map(row => (
         <VStack key={row.group} gap={3}>
           <Heading level={2}>{row.group}</Heading>
           <Grid columns={{minWidth: cardWidth, max: 10}} gap={3}>
-            {row.items.map(c => (
+            {row.items.slice(0, 60).map(c => (
               <ChannelCard
                 key={c.id + c.url}
                 channel={c}
