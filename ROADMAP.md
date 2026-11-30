@@ -100,8 +100,6 @@ penceresinden geliyor.
   seçtiği durumlar için içerik sayfasında "Yanlış eşleşme mi?" düğmesi ve elle seçim.
 - [ ] 🟢 Çıkış tarihi gelecekte olan filmleri kartlarda da "Yakında" olarak göstermek
   (içerik sayfasında Oynat düğmesi "Yakında" yazıyor ama yine de açılıyor).
-- [ ] 🟡 TV (kumanda) arayüzüne içerik sayfası, bölüm görselleri ve oyuncu sayfası
-  (`TvApp.tsx` şu an eski dizi penceresini kullanıyor).
 - [ ] 🟡 Telefonda içerik sayfası: bölüm satırları dar ekranda sıkışıyor; dikey yerleşim
   ve kaydırılabilir sezon sekmeleri.
 - [ ] 🟢 Oynatıcıda TMDB bölüm adı ve görseli (bölüm seçme menüsünde, "Sıradaki bölüm"
@@ -120,17 +118,50 @@ penceresinden geliyor.
   bir "Listeye bırak" çekmecesi.
 - [ ] 🟢 Arama sonuçlarında TMDB'den kişi araması ("Tom Hanks" yazınca oyuncu kartı).
 
-## 4. Uygulama özellikleri
+## 4. TV (kumanda) deneyimi
+
+Amaç: kumandayla izlemeye başlamak için gereken tuş sayısını azaltmak. Şu an bir dizinin
+kaldığı bölümünü açmak 3–4 basış istiyor (kart → dizi penceresi → bölüm → kaynak seçici).
+Yukarıdan aşağıya önem sırasıyla:
+
+- [ ] 🟡 **OK ile kaldığı yerden oynatma.** Kartta OK: film kaldığı yerden, dizi sıradaki
+  bölümden doğrudan açılır. Hiç izlenmemiş dizide ilk bölüm açılır (`TvApp.tsx` → `openItem`).
+- [ ] 🟡 **TV'de kaynak seçiciyi atlamak.** İlk çalışan kaynak otomatik açılır, açılmazsa
+  sessizce sıradakine geçilir; kaynak değiştirmek oynatıcının ayar menüsünden yapılır
+  (`useOzgurceizle.ts` → `chooseSource`, `SourcePicker.tsx`).
+- [ ] 🟡 **TV içerik sayfası.** Kartta OK'u basılı tutunca açılır. Üstte arka plan + logo ve
+  odak hazır bekleyen "▶ Devam et" düğmesi; altında yatay bölüm şeridi (TMDB bölüm görseli,
+  adı, açıklaması) ve oyuncu şeridi. Masaüstündeki `DetailPage.tsx` verisini kullanır;
+  `TvApp.tsx` şu an eski dizi penceresini (`SeriesDialog`) açıyor.
+- [ ] 🟡 **Sıradaki bölüme otomatik geçiş** (bkz. 5. bölüm): bölüm bitince 10 saniyelik
+  sayaç, OK ile hemen geç, Geri ile iptal. TV'de koltuktan kalkmadan dizi izlemenin şartı.
+- [ ] 🟡 **Telefonla eşleştirme (QR).** TV'de QR kod; telefonla okutunca TMDB anahtarı,
+  listeler ve geçmiş TV'ye aktarılır. TV klavyesiyle uzun anahtar yazmak pratikte imkânsız.
+  Mevcut "Cihazlar arası taşı" (`transfer.rs`, `TransferDialog.tsx`) altyapısı kullanılır.
+- [ ] 🟡 **Sesli arama.** Android TV kumandasındaki mikrofonla arama (Android
+  `SpeechRecognizer` / `RecognizerIntent` için küçük bir Tauri eklentisi). Ekran klavyesiyle
+  harf harf yazmak TV'deki en yavaş iş.
+- [ ] 🟢 **TV kartlarında arka plan görseli ve logo.** TV hâlâ dikey afiş kullanıyor;
+  masaüstündeki `BackdropCard` TV boyutuna uyarlanır, vitrin odaktaki kartı izlemeye devam eder.
+- [ ] 🟢 **Belirgin odak.** Odaktaki kart büyür ve kalın, açık renkli çerçeve alır; 3 metreden
+  hangi kartın seçili olduğu hemen görünmeli.
+- [ ] 🟢 **Oynatıcıda kanal/medya tuşları.** Filmde ve dizide ⏭/⏮ ya da Kanal +/− sonraki/önceki
+  bölüme geçer (canlı TV'de zaten kanal değiştiriyor).
+- [ ] 🟢 **Daha az sekme.** Robot ve Listelerim ana sayfada şerit olur; üst sekmeler
+  Ana sayfa, Filmler, Diziler, Canlı TV, Ara olarak kalır.
+- [ ] 🟢 **Tek profilde "Kim izliyor?" ekranını atlamak** (ayarla kapatılabilir).
+
+## 5. Uygulama özellikleri
 
 - [x] İzleme geçmişi, listeler, rastgele mod, panik tuşu, canlı TV (topluluk katkıları, PR #1–#3).
 - [ ] 🟢 Listeleri ve izleme geçmişini cihazlar arasında dışa/içe aktarma (JSON dosyası).
-- [ ] 🟡 Dizide "sonraki bölüm" otomatik geçişi (native Android oynatıcıda da).
+- [ ] 🟡 Dizide "sonraki bölüm" otomatik geçişi (native Android oynatıcıda da; TV için bkz. 4. bölüm).
 - [ ] 🟡 Android oynatıcıda kaynak değiştirme menüsü (şu an yalnızca hata olunca sıradakine geçiyor).
 - [ ] 🟢 Ayarlar ekranı: varsayılan dil (dublaj/altyazı), altyazı boyutu, kapatılacak kaynaklar.
 - [ ] 🟡 Chromecast / DLNA ile televizyona gönderme.
 - [ ] 🟢 İngilizce arayüz çevirisi.
 
-## 5. Test ve altyapı
+## 6. Test ve altyapı
 
 - [ ] 🟢 `massprobe` testini haftada bir GitHub Actions'ta çalıştırıp sonucu Issue olarak açmak;
   bir site bozulunca hemen fark edilir.
