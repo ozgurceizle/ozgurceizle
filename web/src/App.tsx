@@ -37,6 +37,7 @@ import {
 import type {MediaItem} from './api';
 import {useOzgurceizle} from './useOzgurceizle';
 import {ratingOf, yearOf} from './robot';
+import {GENRES, metaOf, useMetaVersion} from './meta';
 import {MediaGrid} from './MediaGrid';
 import {Discover} from './Discover';
 import {ProfileSwitcher} from './ProfileSwitcher';
@@ -149,7 +150,9 @@ export function App() {
   const [yearFilter, setYearFilter] = useState('all');
   const [ratingFilter, setRatingFilter] = useState('0');
   const [multiOnly, setMultiOnly] = useState(false);
-  const hasFilters = yearFilter !== 'all' || ratingFilter !== '0' || multiOnly;
+  const [genreFilter, setGenreFilter] = useState('all');
+  const metaVersion = useMetaVersion();
+  const hasFilters = yearFilter !== 'all' || ratingFilter !== '0' || multiOnly || genreFilter !== 'all';
   const byFilters = useCallback(
     (item: MediaItem) => {
       const year = yearOf(item);
@@ -157,9 +160,12 @@ export function App() {
       if (yearFilter !== 'all' && yearFilter !== 'old' && year < Number(yearFilter)) return false;
       if (ratingOf(item) < Number(ratingFilter)) return false;
       if (multiOnly && item.alternateMatches.length === 0) return false;
+      if (genreFilter !== 'all' && !metaOf(item)?.genres.includes(genreFilter)) return false;
       return true;
     },
-    [yearFilter, ratingFilter, multiOnly],
+    // metaVersion: re-filter as genres arrive.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [yearFilter, ratingFilter, multiOnly, genreFilter, metaVersion],
   );
   const [query, setQuery] = useState('');
   const lists = useLists();
@@ -392,6 +398,14 @@ export function App() {
                     onChange={v => setYearFilter(v ?? 'all')}
                   />
                   <Selector
+                    label="Tür"
+                    isLabelHidden
+                    width={170}
+                    options={[{value: 'all', label: 'Her tür'}, ...GENRES.map(g => ({value: g, label: g}))]}
+                    value={genreFilter}
+                    onChange={v => setGenreFilter(v ?? 'all')}
+                  />
+                  <Selector
                     label="IMDb puanı"
                     isLabelHidden
                     width={150}
@@ -414,6 +428,7 @@ export function App() {
                         setYearFilter('all');
                         setRatingFilter('0');
                         setMultiOnly(false);
+                        setGenreFilter('all');
                       }}
                     />
                   )}

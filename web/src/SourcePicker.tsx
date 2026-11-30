@@ -15,6 +15,7 @@ import {Lightning, PlayCircle} from '@phosphor-icons/react';
 import {playableSources} from './api';
 import type {MediaItem, StreamResult, StreamVariant} from './api';
 import {AddToListButton} from './ListMenu';
+import {MetaInfo} from './MetaInfo';
 
 interface SourcePickerProps {
   title: string;
@@ -61,6 +62,9 @@ export function SourcePicker({title, stream, isLoading, item, onChoose, onClose}
     <Dialog isOpen onOpenChange={open => !open && onClose()} width={620} maxHeight="88dvh">
       <DialogHeader title={title} subtitle={subtitle} onOpenChange={open => !open && onClose()} />
       <Section variant="transparent" paddingInline={6} paddingBlockStart={4} paddingBlockEnd={6}>
+        <VStack gap={4}>
+        {/* Shown while sources resolve too: something to read during the wait. */}
+        {item && item.mediaType === 'movie' && <MetaInfo item={item} />}
         {isLoading ? (
           <Center padding={8}>
             <VStack gap={3} hAlign="center">
@@ -119,6 +123,7 @@ export function SourcePicker({title, stream, isLoading, item, onChoose, onClose}
             </List>
           </VStack>
         )}
+        </VStack>
       </Section>
     </Dialog>
   );

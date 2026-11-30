@@ -4,6 +4,7 @@
  * başlık araması olarak bütün sağlayıcılarda aranır. Ağ dışında model yok.
  */
 import type {MediaItem, MediaType} from './api';
+import {metaOf} from './meta';
 
 export interface RobotReply {
   text: string;
@@ -17,6 +18,8 @@ export interface RobotSuggestion {
 
 export const ROBOT_SUGGESTIONS: RobotSuggestion[] = [
   {label: 'Şaşırt beni', prompt: 'Şaşırt beni'},
+  {label: 'Güldürecek bir şey', prompt: 'Bu akşam güldürecek bir film'},
+  {label: 'Korku', prompt: 'Korku filmi'},
   {label: 'Yüksek puanlı filmler', prompt: 'En yüksek puanlı filmler'},
   {label: 'Yeni diziler', prompt: 'Yeni çıkan diziler'},
   {label: 'Dublaj + altyazı', prompt: 'Çok kaynaklı içerikler'},
@@ -44,6 +47,26 @@ const INTENTS = {
   random: /\b(rastgele|sasirt|ne izlesem|bilmiyorum|fark etmez|oner|surpriz|karar veremedim)\w*/,
   multi: /\b(dublaj|altyazi|cok kaynak|kaynakli|kaynak)\w*/,
 };
+
+/** Mood / genre words (folded) → genre names from meta.ts. */
+const GENRE_WORDS: [RegExp, string][] = [
+  [/\b(gul|guldur|komik|komedi|eglen|kahkaha)\w*/, 'Komedi'],
+  [/\b(kork|gerilim|gergin|heyecan|thriller)\w*/, 'Korku'],
+  [/\b(aksiyon|patlama|dovus)\w*/, 'Aksiyon'],
+  [/\b(romant|ask|sevgili)\w*/, 'Romantik'],
+  [/\b(dram|duygusal|aglat|hüzün|huzun)\w*/, 'Dram'],
+  [/\b(bilim ?kurgu|uzay|gelecek)\w*/, 'Bilim Kurgu'],
+  [/\b(fantastik|buyu|ejderha)\w*/, 'Fantastik'],
+  [/\b(animasyon|cizgi|cocuk)\w*/, 'Animasyon'],
+  [/\b(anime)\b/, 'Anime'],
+  [/\b(aile)\w*/, 'Aile'],
+  [/\b(macera)\w*/, 'Macera'],
+  [/\b(suc|polisiye|dedektif|mafya)\w*/, 'Suç'],
+  [/\b(gizem|esrar)\w*/, 'Gizem'],
+  [/\b(belgesel)\w*/, 'Belgesel'],
+  [/\b(savas)\w*/, 'Savaş'],
+  [/\b(tarih)\w*/, 'Tarih'],
+];
 
 /** Words that only steer the robot and are dropped before a title search. */
 const FILLER =
@@ -107,6 +130,16 @@ export async function askRobot(
   let pool = catalog.filter(item => !type || item.mediaType === type);
   const reasons: string[] = [];
 
+  // "Bu akşam güldürecek bir şey" → Komedi; genres come from the titles' pages (meta.ts).
+  const genres = GENRE_WORDS.filter(([re]) => re.test(text)).map(([, g]) => g);
+  if (genres.length > 0) {
+    const matching = pool.filter(item => metaOf(item)?.genres.some(g => genres.includes(g)));
+    if (matching.length > 0) {
+      pool = seededShuffle(matching, Date.now() % 2147483647);
+      reasons.push(genres.map(g => g.toLocaleLowerCase('tr-TR')).join(' / ') + ' türünde');
+    }
+  }
+
   if (year) {
     pool = pool.filter(item => yearOf(item) === year);
     reasons.push(`${year} yapımı`);
@@ -129,8 +162,10 @@ export async function askRobot(
     reasons.push('rastgele seçilmiş');
   }
 
-  const understood = Boolean(year) || Object.values(flags).some(Boolean) || type !== null;
-  const leftover = text
+  const understood = Boolean(year) || Object.values(flags).some(Boolean) || type !== null || genres.length > 0;
+  let leftover = text;
+  for (const [re] of GENRE_WORDS) leftover = leftover.replace(new RegExp(re.source, 'g'), ' ');
+  leftover = leftover
     .replace(INTENTS.series, ' ')
     .replace(INTENTS.movie, ' ')
     .replace(INTENTS.newest, ' ')
