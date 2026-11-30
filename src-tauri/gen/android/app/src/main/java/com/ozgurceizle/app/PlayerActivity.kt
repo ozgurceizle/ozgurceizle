@@ -1,13 +1,21 @@
 package com.ozgurceizle.app
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.KeyEvent
+import android.view.View
 import android.view.WindowManager
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.core.view.WindowCompat
@@ -33,6 +41,10 @@ import org.json.JSONObject
  * layer hands over every source of the chosen title (already routed through
  * the app's local proxy); when one fails, the next one takes over at the same
  * position, so a broken source never ends playback with an error screen.
+ *
+ * With the controls up, a "Kaynak" button lists the sources to switch by hand
+ * and, for a series, "Sonraki bölüm" asks the page to open the next episode;
+ * at the end of an episode that happens on its own after a short countdown.
  */
 @OptIn(UnstableApi::class)
 class PlayerActivity : Activity() {
@@ -48,6 +60,26 @@ class PlayerActivity : Activity() {
   private var title = ""
   /** Highest video height to pick (720 = up to 720p); 0 = no limit. Set from the app's quality setting. */
   private var maxHeight = 0
+  /** Title of the next episode, when there is one. */
+  private var nextTitle: String? = null
+
+  private lateinit var overlay: LinearLayout
+  private var sourceButton: Button? = null
+  private var nextButton: Button? = null
+  private var countdown = 0
+  private var counting = false
+  private val autoNext = object : Runnable {
+    override fun run() {
+      if (countdown <= 0) {
+        counting = false
+        goNext()
+        return
+      }
+      nextButton?.text = "Sonraki bölüm: $countdown"
+      countdown--
+      handler.postDelayed(this, 1_000)
+    }
+  }
 
   /** Every few seconds while on screen, the position goes back to the app's watch history. */
   private val handler = Handler(Looper.getMainLooper())
@@ -78,6 +110,7 @@ class PlayerActivity : Activity() {
     index = payload.optInt("startIndex", 0).coerceIn(0, (sources.size - 1).coerceAtLeast(0))
     startIndexForRefresh = index
     canRefresh = payload.optBoolean("canRefresh", false)
+    nextTitle = payload.optString("next").takeIf { it.isNotBlank() && it != "null" }
     if (sources.isEmpty()) {
       finish()
       return
@@ -91,9 +124,118 @@ class PlayerActivity : Activity() {
       keepScreenOn = true
       setBackgroundColor(Color.BLACK)
     }
-    setContentView(playerView)
+    overlay = buildOverlay()
+    playerView.setControllerVisibilityListener(
+      PlayerView.ControllerVisibilityListener { visibility ->
+        if (!counting) overlay.visibility = visibility
+      },
+    )
+    setContentView(
+      FrameLayout(this).apply {
+        addView(playerView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        addView(
+          overlay,
+          FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END)
+            .apply { setMargins(dp(16), dp(16), dp(16), dp(16)) },
+        )
+      },
+    )
     createPlayer()
     play(index, startMs = (payload.optDouble("startAt", 0.0) * 1000).toLong())
+  }
+
+  private fun dp(v: Int): Int =
+    TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+  private fun overlayButton(text: String, onClick: () -> Unit): Button =
+    Button(this).apply {
+      this.text = text
+      isAllCaps = false
+      setTextColor(Color.WHITE)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+      setPadding(dp(16), dp(8), dp(16), dp(8))
+      minHeight = 0
+      minimumHeight = 0
+      isFocusable = true
+      background = GradientDrawable().apply {
+        cornerRadius = dp(20).toFloat()
+        setColor(Color.argb(170, 0, 0, 0))
+        setStroke(dp(1), Color.argb(90, 255, 255, 255))
+      }
+      setOnFocusChangeListener { v, focused ->
+        (v.background as? GradientDrawable)?.setColor(if (focused) Color.argb(230, 22, 95, 167) else Color.argb(170, 0, 0, 0))
+      }
+      setOnClickListener { onClick() }
+    }
+
+  /** Top-right buttons, shown together with the player controls. */
+  private fun buildOverlay(): LinearLayout {
+    val row = LinearLayout(this).apply {
+      orientation = LinearLayout.HORIZONTAL
+      visibility = View.GONE
+    }
+    if (sources.size > 1) {
+      sourceButton = overlayButton(sourceLabel()) { showSourceMenu() }.also { row.addView(it) }
+    }
+    nextTitle?.let {
+      nextButton = overlayButton("Sonraki bölüm ▶") { goNext() }.also { b ->
+        b.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+          .apply { marginStart = dp(8) }
+        row.addView(b)
+      }
+    }
+    return row
+  }
+
+  private fun sourceLabel(): String = "Kaynak: ${sources.getOrNull(index)?.label ?: ""}  ▾"
+
+  /** Lets the user pick another source; playback continues from the same second. */
+  private fun showSourceMenu() {
+    val exo = player ?: return
+    val labels = sources.mapIndexed { i, s -> s.label.ifBlank { "Kaynak ${i + 1}" } }.toTypedArray()
+    AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+      .setTitle("Kaynak seç")
+      .setSingleChoiceItems(labels, index) { dialog, which ->
+        dialog.dismiss()
+        if (which != index) {
+          startIndexForRefresh = which
+          play(which, exo.currentPosition)
+        }
+      }
+      .setNegativeButton("Kapat", null)
+      .show()
+  }
+
+  /** Hands over to the page, which opens the next episode in a new player. */
+  private fun goNext() {
+    if (nextTitle == null) return
+    handler.removeCallbacks(autoNext)
+    counting = false
+    countdown = 0
+    reportProgress()
+    Toast.makeText(this, "Sonraki bölüm açılıyor: $nextTitle", Toast.LENGTH_SHORT).show()
+    MainActivity.requestNext()
+    finish()
+  }
+
+  /** Episode over: count down on the next button, then go on (Back or any other key cancels). */
+  private fun startAutoNext() {
+    val button = nextButton ?: return
+    if (counting) return
+    countdown = AUTO_NEXT_SECONDS
+    counting = true
+    overlay.visibility = View.VISIBLE
+    button.requestFocus()
+    handler.post(autoNext)
+  }
+
+  private fun cancelAutoNext(): Boolean {
+    if (!counting) return false
+    handler.removeCallbacks(autoNext)
+    counting = false
+    countdown = 0
+    nextButton?.text = "Sonraki bölüm ▶"
+    return true
   }
 
   private fun parseSources(arr: JSONArray?): List<Source> {
@@ -138,7 +280,10 @@ class PlayerActivity : Activity() {
     exo.addListener(object : Player.Listener {
       override fun onPlayerError(error: PlaybackException) = recover(error)
       override fun onPlaybackStateChanged(playbackState: Int) {
-        if (playbackState == Player.STATE_ENDED) reportProgress()
+        if (playbackState == Player.STATE_ENDED) {
+          reportProgress()
+          startAutoNext()
+        }
       }
     })
     exo.playWhenReady = true
@@ -167,6 +312,7 @@ class PlayerActivity : Activity() {
     val exo = player ?: return
     index = i
     retriedSame = false
+    sourceButton?.text = sourceLabel()
     exo.setMediaItem(mediaItemFor(sources[i]), startMs.coerceAtLeast(0))
     exo.prepare()
     exo.play()
@@ -202,6 +348,28 @@ class PlayerActivity : Activity() {
   }
 
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (event.action == KeyEvent.ACTION_DOWN) {
+      // While counting down to the next episode, OK goes on and anything else stops the countdown.
+      if (counting) {
+        if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER) {
+          goNext()
+        } else {
+          cancelAutoNext()
+        }
+        return true
+      }
+      when (event.keyCode) {
+        KeyEvent.KEYCODE_MEDIA_NEXT -> { goNext(); return true }
+        KeyEvent.KEYCODE_MENU -> { if (sources.size > 1) showSourceMenu(); return true }
+      }
+    }
+    // Controls up: Up from the bar reaches the source / next buttons.
+    if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_UP &&
+      playerView.isControllerFullyVisible && overlay.visibility == View.VISIBLE && !overlay.hasFocus()
+    ) {
+      (sourceButton ?: nextButton)?.requestFocus()
+      return true
+    }
     // Remote: OK / arrows bring up the controls, media keys work directly.
     if (event.action == KeyEvent.ACTION_DOWN && !playerView.isControllerFullyVisible) {
       when (event.keyCode) {
@@ -226,6 +394,7 @@ class PlayerActivity : Activity() {
 
   override fun onStop() {
     super.onStop()
+    cancelAutoNext()
     player?.pause()
     handler.removeCallbacks(reporter)
     reportProgress()
@@ -257,6 +426,7 @@ class PlayerActivity : Activity() {
     const val EXTRA_PAYLOAD = "payload"
     private const val REPORT_INTERVAL_MS = 5_000L
     private const val REFRESH_AFTER_MS = 60_000L
+    private const val AUTO_NEXT_SECONDS = 8
     private val RETRYABLE = setOf(
       PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
       PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
