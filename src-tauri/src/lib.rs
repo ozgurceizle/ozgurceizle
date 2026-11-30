@@ -148,6 +148,26 @@ async fn transfer_receive_stop() {
     transfer::receive_stop().await
 }
 
+/// Writes a backup (lists, history, followed series) to the Downloads folder
+/// and returns the full path. `name` is a bare file name chosen by the page.
+#[tauri::command]
+fn save_backup<R: tauri::Runtime>(app: tauri::AppHandle<R>, name: String, contents: String) -> Result<String, String> {
+    use tauri::Manager;
+    if name.is_empty() || name.contains(['/', '\\', ':']) || !name.ends_with(".json") {
+        return Err("geçersiz dosya adı".into());
+    }
+    let dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().document_dir())
+        .or_else(|_| app.path().app_data_dir())
+        .map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(name);
+    std::fs::write(&path, contents).map_err(|e| format!("yazılamadı: {e}"))?;
+    Ok(path.display().to_string())
+}
+
 #[tauri::command]
 async fn transfer_send(code: String, payload: String) -> Result<(), String> {
     transfer::send(&code, payload).await
@@ -489,6 +509,7 @@ pub fn run() {
             transfer_receive_poll,
             transfer_receive_stop,
             transfer_send,
+            save_backup,
             cast_discover,
             cast_play,
             cast_command,
