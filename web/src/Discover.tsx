@@ -7,7 +7,7 @@ import {Heading, Text} from '@astryxdesign/core/Text';
 import {Button} from '@astryxdesign/core/Button';
 
 import type {MediaItem} from './api';
-import {MediaCard, MediaGrid} from './MediaGrid';
+import {BackdropCard, MediaGrid} from './MediaGrid';
 import {FeaturedHero} from './FeaturedHero';
 import {ratingOf, seededShuffle, todaySeed, yearOf} from './robot';
 import {continueEpisode, remainingLabel, useContinueWatching} from './history';
@@ -15,7 +15,7 @@ import {listItems, useLists} from './lists';
 import {useNewEpisodeSeries} from './follow';
 
 const RAIL_SIZE = 16;
-const CARD_WIDTH = 168;
+const CARD_WIDTH = 300;
 
 export interface Rail {
   id: string;
@@ -152,7 +152,8 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onRetry, onS
     ],
     [newEpisodesRail, continueRail, listRails, catalogRails],
   );
-  const robotAfter = (newEpisodesRail ? 1 : 0) + (continueRail ? 1 : 0) + listRails.length;
+  // Robot, kişisel şeritlerden sonraki üçüncü katalog şeridinin altında.
+  const robotAfter = Math.min((newEpisodesRail ? 1 : 0) + (continueRail ? 1 : 0) + listRails.length + 2, rails.length - 1);
   // Vitrin: günün seçkisinden afişi ve açıklaması olan ilk içerik (gün boyu sabit).
   const featured = useMemo(() => {
     const pool = catalogRails.find(r => r.id === 'pick')?.items ?? items;
@@ -171,12 +172,12 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onRetry, onS
         <VStack gap={3}>
           <HStack gap={3} vAlign="end">
             <StackItem size="fill">
-              <VStack gap={0.5}>
-                <Heading level={2}>{rail.title}</Heading>
+              <HStack gap={3} vAlign="end" wrap="wrap">
+                <Heading level={3}>{rail.title}</Heading>
                 <Text type="supporting" color="secondary">
                   {rail.subtitle}
                 </Text>
-              </VStack>
+              </HStack>
             </StackItem>
             {rail.target && (
               <Button label="Tümü" variant="ghost" size="sm" onClick={() => onShowAll(rail.target as 'movie' | 'series')} />
@@ -184,7 +185,7 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onRetry, onS
           </HStack>
           <Carousel gap={3} aria-label={rail.title}>
             {rail.items.map(item => (
-              <MediaCard
+              <BackdropCard
                 key={item.url}
                 item={item}
                 width={CARD_WIDTH}
