@@ -1,4 +1,4 @@
-import {Fragment, useMemo} from 'react';
+import {Fragment, useMemo, useState} from 'react';
 import type {ReactNode} from 'react';
 import {Card} from '@astryxdesign/core/Card';
 import {Carousel} from '@astryxdesign/core/Carousel';
@@ -10,8 +10,8 @@ import type {MediaItem} from './api';
 import {BackdropCard, MediaGrid} from './MediaGrid';
 import {FeaturedHero} from './FeaturedHero';
 import {ratingOf, seededShuffle, todaySeed, yearOf} from './robot';
-import {continueEpisode, remainingLabel, useContinueWatching} from './history';
-import {listItems, useLists} from './lists';
+import {continueEpisode, forgetEntry, historyKey, remainingLabel, useContinueWatching, useFinishedEntries} from './history';
+import {listItems, removeFromList, useLists} from './lists';
 import {useGenreGroups} from './meta';
 import {useNewEpisodeSeries} from './follow';
 import {useForYou} from './tastes';
@@ -28,6 +28,9 @@ export interface Rail {
   target?: 'movie' | 'series';
   /** Per-card caption by item URL (replaces the year/type line). */
   captions?: Record<string, string>;
+  /** Kişisel şeritlerde "Düzenle" ile kartın altında "Kaldır" çıkar. */
+  onRemove?: (item: MediaItem) => void;
+  removeLabel?: string;
 }
 
 /** Followed series that got new episodes since the user last opened them. */
@@ -89,6 +92,8 @@ export function useContinueRail(catalog: MediaItem[]): Rail | null {
       subtitle: `${entries.length} yarım kalan içerik`,
       items: entries.slice(0, RAIL_SIZE).map(e => e.item),
       captions,
+      onRemove: (item: MediaItem) => forgetEntry(historyKey(item)),
+      removeLabel: 'Listeden kaldır',
     };
   }, [entries]);
 }
@@ -163,10 +168,28 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
           title: l.name,
           subtitle: `Listen • ${l.entries.length} içerik`,
           items: listItems(l, items).slice(0, RAIL_SIZE),
+          onRemove: (item: MediaItem) => removeFromList(l.id, item),
+          removeLabel: 'Listeden çıkar',
         })),
     [lists, items],
   );
   const genreRails = useGenreRails(items);
+  const finished = useFinishedEntries(RAIL_SIZE);
+  const watchedRail = useMemo<Rail | null>(
+    () =>
+      finished.length > 0
+        ? {
+            id: 'watched',
+            title: 'İzlediklerin',
+            subtitle: `Son izlenen ${finished.length} içerik`,
+            items: finished.map(e => e.item),
+            onRemove: (item: MediaItem) => forgetEntry(historyKey(item)),
+            removeLabel: 'Geçmişten sil',
+          }
+        : null,
+    [finished],
+  );
+  const [editing, setEditing] = useState<string | null>(null);
   const forYou = useForYou(items, RAIL_SIZE);
   const forYouRail = useMemo<Rail | null>(
     () =>
@@ -183,8 +206,9 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
       ...listRails,
       ...catalogRails,
       ...genreRails,
+      ...(watchedRail ? [watchedRail] : []),
     ],
-    [newEpisodesRail, continueRail, forYouRail, listRails, catalogRails, genreRails],
+    [newEpisodesRail, continueRail, forYouRail, listRails, catalogRails, genreRails, watchedRail],
   );
   // Robot, kişisel şeritlerden sonraki üçüncü katalog şeridinin altında.
   const robotAfter = Math.min(
@@ -216,21 +240,47 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
                 </Text>
               </HStack>
             </StackItem>
+            {rail.onRemove && (
+              <Button
+                label={editing === rail.id ? 'Bitti' : 'Düzenle'}
+                variant={editing === rail.id ? 'primary' : 'ghost'}
+                size="sm"
+                onClick={() => setEditing(editing === rail.id ? null : rail.id)}
+              />
+            )}
             {rail.target && (
               <Button label="Tümü" variant="ghost" size="sm" onClick={() => onShowAll(rail.target as 'movie' | 'series')} />
             )}
           </HStack>
           <Carousel gap={3} aria-label={rail.title}>
-            {rail.items.map(item => (
-              <BackdropCard
-                key={item.url}
-                item={item}
-                width={CARD_WIDTH}
-                isBusy={busyUrl === item.url}
-                onOpen={onOpen}
-                caption={rail.captions?.[item.url]}
-              />
-            ))}
+            {rail.items.map(item =>
+              editing === rail.id && rail.onRemove ? (
+                <VStack key={item.url} gap={2} width={CARD_WIDTH}>
+                  <BackdropCard
+                    item={item}
+                    width={CARD_WIDTH}
+                    isBusy={busyUrl === item.url}
+                    onOpen={onOpen}
+                    caption={rail.captions?.[item.url]}
+                  />
+                  <Button
+                    label={rail.removeLabel ?? 'Kaldır'}
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => rail.onRemove?.(item)}
+                  />
+                </VStack>
+              ) : (
+                <BackdropCard
+                  key={item.url}
+                  item={item}
+                  width={CARD_WIDTH}
+                  isBusy={busyUrl === item.url}
+                  onOpen={onOpen}
+                  caption={rail.captions?.[item.url]}
+                />
+              ),
+            )}
           </Carousel>
         </VStack>
         {index === robotAfter && robot && (

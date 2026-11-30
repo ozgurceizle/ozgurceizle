@@ -9,8 +9,10 @@ import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
 import {useToast} from '@astryxdesign/core/Toast';
 import {Button} from '@astryxdesign/core/Button';
-import {ArrowLeft, CaretDown, CaretUp, Moon, Screencast, Shuffle, Stack as StackIcon, Warning, FastForward} from '@phosphor-icons/react';
+import {ArrowLeft, CaretDown, CaretUp, Moon, Screencast, Shuffle, Stack as StackIcon, Warning, FastForward, BookmarkSimple} from '@phosphor-icons/react';
 import {CastBar, CastDialog} from './CastDialog';
+import {AddToListButton} from './ListMenu';
+import {toggleInList, useListIdsFor, useLists} from './lists';
 import {useCastStatus} from './cast';
 
 import HlsPlayer from './player/HlsPlayer.tsx';
@@ -284,6 +286,10 @@ export function Player({
 
   // Chromecast: the stream continues on the TV from where it is here; the app pauses.
   const [isCastOpen, setIsCastOpen] = useState(false);
+  // Oynatırken listeye / favorilere ekleme (dizide dizinin kendisi).
+  const listTarget = series ?? historyItem ?? null;
+  const lists = useLists();
+  const inLists = useListIdsFor(listTarget);
   const cast = useCastStatus();
 
   // Film / dizi: kumandanın ⏭ / ⏮ (ve Kanal +/−) tuşları sonraki / önceki bölüm.
@@ -353,6 +359,21 @@ export function Player({
     [sleep, series, episode],
   );
 
+  /** Tam ekranda pencereler görünmez: önce tam ekrandan çıkıp gönderme penceresini aç. */
+  const openCast = useCallback(async () => {
+    try {
+      const win = getCurrentWindow();
+      if (await win.isFullscreen()) {
+        await win.setFullscreen(false);
+        setIsFullscreen(false);
+      }
+    } catch {
+      setIsFullscreen(false);
+    }
+    if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+    setIsCastOpen(true);
+  }, []);
+
   /** "Bu kaynak çalışmıyor": sağlık puanına işlenir, sıradaki kaynağa geçilir, GitHub için metin panoya. */
   const reportBroken = useCallback(() => {
     if (!variant) return;
@@ -417,6 +438,36 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
             },
           ]
         : []),
+      ...(listTarget
+        ? [
+            {
+              id: 'lists',
+              label: 'Listeye ekle',
+              icon: <Icon icon={BookmarkSimple} />,
+              value: '',
+              options: lists.map(l => ({
+                value: l.id,
+                label: `${inLists.has(l.id) ? '✓ ' : ''}${l.name}`,
+                description: inLists.has(l.id) ? 'Listede; seçince çıkar' : undefined,
+              })),
+              onChange: (id: string) => {
+                const list = lists.find(l => l.id === id);
+                if (!list || !listTarget) return;
+                const had = inLists.has(id);
+                toggleInList(id, listTarget);
+                showToast({body: had ? `“${list.name}” listesinden çıkarıldı` : `“${list.name}” listesine eklendi`, uniqueID: 'player-list'});
+              },
+            },
+          ]
+        : []),
+      {
+        id: 'cast',
+        label: 'Televizyona gönder',
+        icon: <Icon icon={Screencast} />,
+        value: '',
+        options: [{value: 'open', label: 'Chromecast ya da TV sayfası…', description: 'Video televizyonda kaldığı yerden sürer'}],
+        onChange: () => void openCast(),
+      },
       ...(variant
         ? [
             {
@@ -436,7 +487,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
           ]
         : []),
     ],
-    [sources, variantIndex, activateVariant, sleepSection, variant, reportBroken, introKey, intro, showToast],
+    [sources, variantIndex, activateVariant, sleepSection, variant, reportBroken, introKey, intro, showToast, listTarget, lists, inLists, openCast],
   );
 
   const toggleFullscreen = useCallback(async () => {
@@ -578,6 +629,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
                     </Text>
                   </VStack>
                 </StackItem>
+                {listTarget && <AddToListButton item={listTarget} size="md" />}
                 <IconButton
                   label="Televizyona gönder"
                   tooltip="Chromecast / Google TV'ye gönder"

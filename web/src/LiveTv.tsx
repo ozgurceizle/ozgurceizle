@@ -18,6 +18,7 @@ import {ProgressBar} from '@astryxdesign/core/ProgressBar';
 import {Banner} from '@astryxdesign/core/Banner';
 import {ArrowCounterClockwise, Broadcast, ListPlus, Star, WarningCircle} from '@phosphor-icons/react';
 
+import {fold} from './robot';
 import type {LiveChannel} from './api';
 import {toggleFavorite, useFavoriteIds} from './liveFavorites';
 import {PUBLIC_SOURCE, clockLabel, useLastPlayed, useLiveChannels, useLiveState, useNowNext} from './liveChannels';
@@ -153,12 +154,12 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
   const favorites = useMemo(() => channels.filter(c => favoriteIds.includes(c.id)), [channels, favoriteIds]);
 
   const visible = useMemo(() => {
-    const needle = filter.trim().toLocaleLowerCase('tr-TR');
+    const needle = fold(filter.trim());
     return inSource.filter(
       c =>
         (tab === 'fav' ? favoriteIds.includes(c.id) : !hidden.includes(c.group)) &&
         (group === 'all' || c.group === group) &&
-        (!needle || c.name.toLocaleLowerCase('tr-TR').includes(needle) || (c.chno != null && String(c.chno) === needle)),
+        (!needle || fold(c.name).includes(needle) || (c.chno != null && String(c.chno) === needle)),
     );
   }, [inSource, tab, group, filter, favoriteIds, hidden]);
 

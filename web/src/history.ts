@@ -208,6 +208,19 @@ export function historyEntries(): HistoryEntry[] {
   return Object.values(store);
 }
 
+/** İzlenip bitmiş içerikler, en son izlenen önce ("İzlediklerin" şeridi). */
+export function useFinishedEntries(limit = 24): HistoryEntry[] {
+  const all = useSyncExternalStore(subscribe, () => store);
+  return useMemo(
+    () =>
+      Object.values(all)
+        .filter(e => e.finished && (e.item.mediaType !== 'series' || !e.next))
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .slice(0, limit),
+    [all, limit],
+  );
+}
+
 /** Kaldığı saniye; izlenmemiş, bitmiş ya da çok kısa izlenmişse 0. */
 export function resumePosition(item: MediaItem | null, episode: EpisodeItem | null): number {
   if (!item) return 0;
