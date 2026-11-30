@@ -262,9 +262,22 @@ fn parse_http_url(raw: Option<&str>) -> Option<Url> {
 ///
 /// Only literal addresses are checked: a public name that resolves to a
 /// private address is not caught here.
+/// Test-only: the Range tests run a fake video host on one loopback port.
+/// Only that exact port is let through, so the LAN tests still see 127.x refused.
+#[cfg(test)]
+static TEST_LOOPBACK_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+
 fn is_public_host(u: &Url) -> bool {
     use std::net::{Ipv4Addr, Ipv6Addr};
     use url::Host;
+
+    #[cfg(test)]
+    {
+        let port = TEST_LOOPBACK_PORT.load(std::sync::atomic::Ordering::Relaxed);
+        if port != 0 && u.host_str() == Some("127.0.0.1") && u.port() == Some(port) {
+            return true;
+        }
+    }
 
     fn v4_ok(ip: Ipv4Addr) -> bool {
         !(ip.is_private()
@@ -335,10 +348,24 @@ async fn handle_stream_proxy(
 
     // Segments the read-ahead already downloaded are answered from memory, and
     // every segment request starts downloading the next few in the background.
+    let wanted_range = req_headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(parse_range);
     if method != Method::HEAD && !req_headers.contains_key(header::RANGE) {
         prefetch_after(&state.segments, &target_str);
         if let Some(seg) = take_segment(&state.segments, &target_str).await {
             return segment_response(&seg);
+        }
+    }
+    // A Range request for a segment the read-ahead already holds: answer the
+    // slice from memory instead of asking a CDN that may not do ranges.
+    if method != Method::HEAD {
+        if let Some((start, end)) = wanted_range {
+            prefetch_after(&state.segments, &target_str);
+            if let Some(seg) = peek_segment(&state.segments, &target_str) {
+                return ranged_segment_response(&seg, start, end);
+            }
         }
     }
 
@@ -362,18 +389,25 @@ async fn handle_stream_proxy(
     // One retry on a connection-level failure (reset, timeout): CDNs drop
     // connections now and then, and a single failed playlist stalls playback.
     let retry = req.try_clone();
-    let mut upstream = match req.send().await {
-        Ok(r) => r,
-        Err(_) => {
-            let Some(retry) = retry else {
-                return StatusCode::BAD_GATEWAY.into_response();
-            };
-            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-            match retry.send().await {
-                Ok(r) => r,
-                Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
+    let first_try = match req.send().await {
+        Ok(r) => Some(r),
+        Err(_) => match retry {
+            Some(retry) => {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                retry.send().await.ok()
             }
-        }
+            None => None,
+        },
+    };
+    let mut upstream = match first_try {
+        Some(r) => r,
+        // Some CDNs drop the connection on a Range request they cannot serve:
+        // ask once more for the whole file; it is cut to the range below.
+        None if wanted_range.is_some() => match whole_file(&target_uri, &req_method, &referer).await {
+            Some(r) => r,
+            None => return StatusCode::BAD_GATEWAY.into_response(),
+        },
+        None => return StatusCode::BAD_GATEWAY.into_response(),
     };
     // Same for a 5xx from the edge: one more attempt before giving up.
     if upstream.status().is_server_error() {
@@ -389,6 +423,14 @@ async fn handle_stream_proxy(
             if !r.status().is_server_error() {
                 upstream = r;
             }
+        }
+    }
+    // Still failing (or 416) with a Range: the whole file usually works.
+    if wanted_range.is_some()
+        && (upstream.status().is_server_error() || upstream.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE)
+    {
+        if let Some(r) = whole_file(&target_uri, &req_method, &referer).await {
+            upstream = r;
         }
     }
 
@@ -448,6 +490,14 @@ async fn handle_stream_proxy(
     // Some hosts serve playlists from extension-less URLs as text/plain or
     // octet-stream. Peek at the first chunk: a playlist must be rewritten, or
     // its nested URLs would bypass the proxy (and fail CORS in the webview).
+    // The host answered a Range request with the whole file. A player asking
+    // for "bytes=N-" would read the wrong bytes; skip to N and answer 206.
+    if let Some((start, end)) = wanted_range {
+        if req_method == reqwest::Method::GET && status == StatusCode::OK && (start > 0 || end.is_some()) {
+            return cut_to_range(upstream, &content_type, start, end, content_length);
+        }
+    }
+
     let body = if req_method == reqwest::Method::HEAD {
         Body::empty()
     } else {
@@ -489,6 +539,134 @@ async fn handle_stream_proxy(
         content_range.as_deref(),
         accept_ranges.as_deref(),
     );
+    resp
+}
+
+/// "bytes=100-199" → (100, Some(199)), "bytes=100-" → (100, None). Suffix
+/// ("bytes=-500") and multi-part ranges are left to the host.
+fn parse_range(value: &str) -> Option<(u64, Option<u64>)> {
+    let spec = value.trim().strip_prefix("bytes=")?;
+    if spec.contains(',') {
+        return None;
+    }
+    let (a, b) = spec.split_once('-')?;
+    let start: u64 = a.trim().parse().ok()?;
+    let end = match b.trim() {
+        "" => None,
+        e => Some(e.parse::<u64>().ok().filter(|e| *e >= start)?),
+    };
+    Some((start, end))
+}
+
+/// The same request without Range.
+async fn whole_file(target: &Url, method: &reqwest::Method, referer: &str) -> Option<reqwest::Response> {
+    let req = apply_referer_and_origin(net::client().request(method.clone(), target.clone()).header(ACCEPT, "*/*"), referer);
+    let resp = req.send().await.ok()?;
+    resp.status().is_success().then_some(resp)
+}
+
+fn peek_segment(cache: &Mutex<SegmentCache>, url: &str) -> Option<Arc<CachedSegment>> {
+    cache.lock().ok()?.ready.get(url).cloned()
+}
+
+fn ranged_segment_response(seg: &CachedSegment, start: u64, end: Option<u64>) -> Response {
+    let total = seg.bytes.len() as u64;
+    if start >= total {
+        let mut resp = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+        if let Ok(hv) = HeaderValue::from_str(&format!("bytes */{total}")) {
+            resp.headers_mut().insert(header::CONTENT_RANGE, hv);
+        }
+        return resp;
+    }
+    let last = end.unwrap_or(total - 1).min(total - 1);
+    let mut resp = Response::new(Body::from(seg.bytes.slice(start as usize..=last as usize)));
+    *resp.status_mut() = StatusCode::PARTIAL_CONTENT;
+    let h = resp.headers_mut();
+    if let Ok(hv) = HeaderValue::from_str(&seg.content_type) {
+        h.insert(header::CONTENT_TYPE, hv);
+    }
+    if let Ok(hv) = HeaderValue::from_str(&format!("bytes {start}-{last}/{total}")) {
+        h.insert(header::CONTENT_RANGE, hv);
+    }
+    h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    resp
+}
+
+/// Turns a whole-file 200 into the 206 the player asked for, streaming: the
+/// first `start` bytes are read and dropped, the rest is passed on.
+fn cut_to_range(
+    upstream: reqwest::Response,
+    content_type: &str,
+    start: u64,
+    end: Option<u64>,
+    total: Option<u64>,
+) -> Response {
+    if let Some(total) = total {
+        if start >= total {
+            let mut resp = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+            if let Ok(hv) = HeaderValue::from_str(&format!("bytes */{total}")) {
+                resp.headers_mut().insert(header::CONTENT_RANGE, hv);
+            }
+            return resp;
+        }
+    }
+    let last = match (end, total) {
+        (Some(e), Some(t)) => Some(e.min(t - 1)),
+        (Some(e), None) => Some(e),
+        (None, Some(t)) => Some(t - 1),
+        (None, None) => None,
+    };
+    let length = last.map(|l| l - start + 1);
+    let stream = upstream
+        .bytes_stream()
+        .scan((start, length), |(skip, left), chunk| {
+            let out = match chunk {
+                Err(e) => Some(Some(Err(e))),
+                Ok(mut bytes) => {
+                    if *left == Some(0) {
+                        None
+                    } else {
+                        let n = bytes.len() as u64;
+                        if *skip >= n {
+                            *skip -= n;
+                            Some(None)
+                        } else {
+                            bytes = bytes.slice(*skip as usize..);
+                            *skip = 0;
+                            if let Some(l) = left.as_mut() {
+                                if (bytes.len() as u64) > *l {
+                                    bytes = bytes.slice(..*l as usize);
+                                }
+                                *l -= bytes.len() as u64;
+                            }
+                            Some(Some(Ok(bytes)))
+                        }
+                    }
+                }
+            };
+            futures::future::ready(out)
+        })
+        .filter_map(futures::future::ready);
+    let mut resp = Response::new(Body::from_stream(stream));
+    *resp.status_mut() = StatusCode::PARTIAL_CONTENT;
+    let h = resp.headers_mut();
+    if let Ok(hv) = HeaderValue::from_str(content_type) {
+        h.insert(header::CONTENT_TYPE, hv);
+    }
+    let total_txt = total.map(|t| t.to_string()).unwrap_or_else(|| "*".into());
+    let range_txt = match last {
+        Some(l) => format!("bytes {start}-{l}/{total_txt}"),
+        None => format!("bytes {start}-/{total_txt}"),
+    };
+    if let Ok(hv) = HeaderValue::from_str(&range_txt) {
+        h.insert(header::CONTENT_RANGE, hv);
+    }
+    if let Some(len) = length {
+        if let Ok(hv) = HeaderValue::from_str(&len.to_string()) {
+            h.insert(header::CONTENT_LENGTH, hv);
+        }
+    }
+    h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     resp
 }
 
@@ -754,7 +932,71 @@ pub fn decode_subtitle_bytes(bytes: &[u8]) -> String {
     cow.into_owned()
 }
 
+/// SubStation Alpha (.ass / .ssa), the usual anime subtitle format, to
+/// WebVTT: the `[Events]` dialogue lines with their times, override tags
+/// (`{\\i1}`, karaoke, positioning) removed and `\\N` turned into line breaks.
+pub fn ass_to_webvtt(raw: &str) -> Option<String> {
+    static TAGS: Lazy<Regex> = Lazy::new(|| Regex::new(r"\{[^}]*\}").unwrap());
+    fn vtt_time(t: &str) -> Option<String> {
+        // "0:00:09.64" (centiseconds) -> "00:00:09.640"
+        let (hms, frac) = t.trim().split_once('.')?;
+        let mut parts = hms.split(':').map(|p| p.parse::<u32>());
+        let (h, m, sec) = (parts.next()?.ok()?, parts.next()?.ok()?, parts.next()?.ok()?);
+        let ms: u32 = format!("{frac:0<3}")[..3].parse().ok()?;
+        Some(format!("{h:02}:{m:02}:{sec:02}.{ms:03}"))
+    }
+
+    let events = raw.find("[Events]")?;
+    let mut fields: Vec<String> = Vec::new();
+    let mut cues: Vec<(String, String, String)> = Vec::new();
+    for line in raw[events..].lines() {
+        let line = line.trim_start_matches('\u{feff}').trim();
+        if let Some(f) = line.strip_prefix("Format:") {
+            fields = f.split(',').map(|x| x.trim().to_ascii_lowercase()).collect();
+        } else if let Some(d) = line.strip_prefix("Dialogue:") {
+            if fields.is_empty() {
+                fields = ["layer", "start", "end", "style", "name", "marginl", "marginr", "marginv", "effect", "text"]
+                    .map(String::from)
+                    .to_vec();
+            }
+            let parts: Vec<&str> = d.splitn(fields.len(), ',').collect();
+            let get = |name: &str| fields.iter().position(|f| f == name).and_then(|i| parts.get(i)).copied();
+            let (Some(start), Some(end), Some(text)) = (get("start"), get("end"), get("text")) else { continue };
+            let text = TAGS
+                .replace_all(text, "")
+                .replace("\\N", "\n")
+                .replace("\\n", "\n")
+                .replace("\\h", " ");
+            let text = text.trim();
+            if text.is_empty() {
+                continue;
+            }
+            if let (Some(a), Some(b)) = (vtt_time(start), vtt_time(end)) {
+                cues.push((a, b, text.to_string()));
+            }
+        } else if line.starts_with('[') && !line.starts_with("[Events]") {
+            break;
+        }
+    }
+    if cues.is_empty() {
+        return None;
+    }
+    // Same text at the same time (karaoke / sign layers) only once.
+    cues.sort();
+    cues.dedup();
+    let mut out = String::from("WEBVTT\n\n");
+    for (a, b, text) in cues {
+        out.push_str(&format!("{a} --> {b}\n{text}\n\n"));
+    }
+    Some(out)
+}
+
 pub fn ensure_webvtt(raw: &str) -> String {
+    if raw.contains("[Events]") && raw.contains("Dialogue:") {
+        if let Some(vtt) = ass_to_webvtt(raw) {
+            return vtt;
+        }
+    }
     static RE_SRT_FULL: Lazy<Regex> = Lazy::new(|| {
         Regex::new(r"^(\d{1,2}:\d{2}:\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,2}:\d{2}:\d{2})[,.](\d{1,3})(.*)$").unwrap()
     });
@@ -1097,5 +1339,95 @@ mod tests {
         // A foreign origin gets no CORS header even with a valid key.
         let resp = client.get(&lan).header("Origin", "https://evil.example").send().await.unwrap();
         assert!(resp.headers().get("access-control-allow-origin").is_none());
+    }
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::*;
+
+    #[test]
+    fn parses_ranges() {
+        assert_eq!(parse_range("bytes=0-"), Some((0, None)));
+        assert_eq!(parse_range("bytes=100-199"), Some((100, Some(199))));
+        assert_eq!(parse_range("bytes=-500"), None);
+        assert_eq!(parse_range("bytes=0-1,5-9"), None);
+        assert_eq!(parse_range("bytes=200-100"), None);
+    }
+
+    #[test]
+    fn slices_cached_segment() {
+        let seg = CachedSegment { bytes: axum::body::Bytes::from_static(b"0123456789"), content_type: "video/mp2t".into() };
+        let resp = ranged_segment_response(&seg, 2, Some(5));
+        assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(resp.headers()[header::CONTENT_RANGE], "bytes 2-5/10");
+        let resp = ranged_segment_response(&seg, 4, None);
+        assert_eq!(resp.headers()[header::CONTENT_RANGE], "bytes 4-9/10");
+        assert_eq!(ranged_segment_response(&seg, 10, None).status(), StatusCode::RANGE_NOT_SATISFIABLE);
+    }
+
+    /// A host that ignores Range (always 200 + whole file) and one that fails
+    /// on Range (500): through the proxy both give the player a correct 206.
+    #[tokio::test]
+    async fn range_through_proxy() {
+        let data: Vec<u8> = (0..2000u32).map(|i| (i % 251) as u8).collect();
+        let whole = axum::body::Bytes::from(data.clone());
+        let ignores = whole.clone();
+        let fails = whole.clone();
+        let app = Router::new()
+            .route(
+                "/ignores.mp4",
+                get(move || {
+                    let b = ignores.clone();
+                    async move { ([(header::CONTENT_TYPE, "video/mp4")], b) }
+                }),
+            )
+            .route(
+                "/fails.mp4",
+                get(move |h: HeaderMap| {
+                    let b = fails.clone();
+                    async move {
+                        if h.contains_key(header::RANGE) {
+                            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+                        } else {
+                            ([(header::CONTENT_TYPE, "video/mp4")], b).into_response()
+                        }
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        // The proxy refuses loopback targets (#10); let this test host's port through.
+        TEST_LOOPBACK_PORT.store(listener.local_addr().unwrap().port(), std::sync::atomic::Ordering::Relaxed);
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let proxy = StreamProxy::start().await.unwrap();
+        for path in ["ignores.mp4", "fails.mp4"] {
+            let url = proxy.proxy_stream_url(&format!("{origin}/{path}"), None);
+            let resp = reqwest::Client::new().get(&url).header("Range", "bytes=1000-1099").send().await.unwrap();
+            assert_eq!(resp.status().as_u16(), 206, "{path}");
+            assert_eq!(resp.headers()["content-range"], "bytes 1000-1099/2000", "{path}");
+            let body = resp.bytes().await.unwrap();
+            assert_eq!(&body[..], &data[1000..1100], "{path}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod ass_tests {
+    use super::*;
+
+    #[test]
+    fn ass_becomes_vtt() {
+        let ass = "[Script Info]\nTitle: x\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+Dialogue: 0,0:00:15.89,0:00:18.85,Default,,0,0,0,,Şu paltolular mı?\\NKaptanlar mı?\n\
+Dialogue: 0,0:00:09.64,0:00:11.60,Default,,0,0,0,,{\\i1}Çok fazla var!{\\i0}\n\
+Comment: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,not shown\n";
+        let vtt = ensure_webvtt(ass);
+        assert!(vtt.starts_with("WEBVTT"));
+        let first = vtt.find("00:00:09.640 --> 00:00:11.600\nÇok fazla var!").unwrap();
+        let second = vtt.find("00:00:15.890 --> 00:00:18.850\nŞu paltolular mı?\nKaptanlar mı?").unwrap();
+        assert!(first < second, "cues sorted by time");
+        assert!(!vtt.contains("not shown"));
     }
 }

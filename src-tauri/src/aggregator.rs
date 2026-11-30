@@ -18,6 +18,7 @@ use crate::models::{
 use crate::net;
 use crate::providers::trait_def::MediaProvider;
 use crate::providers::{
+    cizgimax::CizgimaxProvider,
     dizifilmizle::DizifilmizleProvider, dizipal::DizipalProvider,
     dizirella::DizirellaProvider, izlemovie::IzleMovieProvider,
     dizifon::DizifonProvider, dizilla::DizillaProvider, dizipub::DizipubProvider,
@@ -71,6 +72,7 @@ impl Aggregator {
             Arc::new(DizifilmizleProvider),
             Arc::new(IzleMovieProvider),
             Arc::new(DizirellaProvider),
+            Arc::new(CizgimaxProvider),
         ];
         // Stable sort keeps the declared order inside each priority tier.
         providers.sort_by_key(|p| p.priority());
