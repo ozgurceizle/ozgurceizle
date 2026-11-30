@@ -822,7 +822,71 @@ pub fn decode_subtitle_bytes(bytes: &[u8]) -> String {
     cow.into_owned()
 }
 
+/// SubStation Alpha (.ass / .ssa), the usual anime subtitle format, to
+/// WebVTT: the `[Events]` dialogue lines with their times, override tags
+/// (`{\\i1}`, karaoke, positioning) removed and `\\N` turned into line breaks.
+pub fn ass_to_webvtt(raw: &str) -> Option<String> {
+    static TAGS: Lazy<Regex> = Lazy::new(|| Regex::new(r"\{[^}]*\}").unwrap());
+    fn vtt_time(t: &str) -> Option<String> {
+        // "0:00:09.64" (centiseconds) -> "00:00:09.640"
+        let (hms, frac) = t.trim().split_once('.')?;
+        let mut parts = hms.split(':').map(|p| p.parse::<u32>());
+        let (h, m, sec) = (parts.next()?.ok()?, parts.next()?.ok()?, parts.next()?.ok()?);
+        let ms: u32 = format!("{frac:0<3}")[..3].parse().ok()?;
+        Some(format!("{h:02}:{m:02}:{sec:02}.{ms:03}"))
+    }
+
+    let events = raw.find("[Events]")?;
+    let mut fields: Vec<String> = Vec::new();
+    let mut cues: Vec<(String, String, String)> = Vec::new();
+    for line in raw[events..].lines() {
+        let line = line.trim_start_matches('\u{feff}').trim();
+        if let Some(f) = line.strip_prefix("Format:") {
+            fields = f.split(',').map(|x| x.trim().to_ascii_lowercase()).collect();
+        } else if let Some(d) = line.strip_prefix("Dialogue:") {
+            if fields.is_empty() {
+                fields = ["layer", "start", "end", "style", "name", "marginl", "marginr", "marginv", "effect", "text"]
+                    .map(String::from)
+                    .to_vec();
+            }
+            let parts: Vec<&str> = d.splitn(fields.len(), ',').collect();
+            let get = |name: &str| fields.iter().position(|f| f == name).and_then(|i| parts.get(i)).copied();
+            let (Some(start), Some(end), Some(text)) = (get("start"), get("end"), get("text")) else { continue };
+            let text = TAGS
+                .replace_all(text, "")
+                .replace("\\N", "\n")
+                .replace("\\n", "\n")
+                .replace("\\h", " ");
+            let text = text.trim();
+            if text.is_empty() {
+                continue;
+            }
+            if let (Some(a), Some(b)) = (vtt_time(start), vtt_time(end)) {
+                cues.push((a, b, text.to_string()));
+            }
+        } else if line.starts_with('[') && !line.starts_with("[Events]") {
+            break;
+        }
+    }
+    if cues.is_empty() {
+        return None;
+    }
+    // Same text at the same time (karaoke / sign layers) only once.
+    cues.sort();
+    cues.dedup();
+    let mut out = String::from("WEBVTT\n\n");
+    for (a, b, text) in cues {
+        out.push_str(&format!("{a} --> {b}\n{text}\n\n"));
+    }
+    Some(out)
+}
+
 pub fn ensure_webvtt(raw: &str) -> String {
+    if raw.contains("[Events]") && raw.contains("Dialogue:") {
+        if let Some(vtt) = ass_to_webvtt(raw) {
+            return vtt;
+        }
+    }
     static RE_SRT_FULL: Lazy<Regex> = Lazy::new(|| {
         Regex::new(r"^(\d{1,2}:\d{2}:\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,2}:\d{2}:\d{2})[,.](\d{1,3})(.*)$").unwrap()
     });
@@ -1152,5 +1216,24 @@ mod range_tests {
             let body = resp.bytes().await.unwrap();
             assert_eq!(&body[..], &data[1000..1100], "{path}");
         }
+    }
+}
+
+#[cfg(test)]
+mod ass_tests {
+    use super::*;
+
+    #[test]
+    fn ass_becomes_vtt() {
+        let ass = "[Script Info]\nTitle: x\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+Dialogue: 0,0:00:15.89,0:00:18.85,Default,,0,0,0,,Şu paltolular mı?\\NKaptanlar mı?\n\
+Dialogue: 0,0:00:09.64,0:00:11.60,Default,,0,0,0,,{\\i1}Çok fazla var!{\\i0}\n\
+Comment: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,not shown\n";
+        let vtt = ensure_webvtt(ass);
+        assert!(vtt.starts_with("WEBVTT"));
+        let first = vtt.find("00:00:09.640 --> 00:00:11.600\nÇok fazla var!").unwrap();
+        let second = vtt.find("00:00:15.890 --> 00:00:18.850\nŞu paltolular mı?\nKaptanlar mı?").unwrap();
+        assert!(first < second, "cues sorted by time");
+        assert!(!vtt.contains("not shown"));
     }
 }

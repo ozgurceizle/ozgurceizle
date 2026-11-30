@@ -34,6 +34,7 @@ fn providers() -> Vec<Arc<dyn MediaProvider>> {
         Arc::new(dizifilmizle::DizifilmizleProvider),
         Arc::new(izlemovie::IzleMovieProvider),
         Arc::new(dizirella::DizirellaProvider),
+        Arc::new(cizgimax::CizgimaxProvider),
     ]
 }
 

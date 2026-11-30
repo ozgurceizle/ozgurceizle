@@ -43,10 +43,11 @@ Bu hatalar 29.11.2026 tarihindeki testlerde bulundu (`massprobe` ve arama testle
 Hepsi test edildi; erişilebilir ama her birinin bir engeli var. Ayrıntılı notlar her maddenin
 altında. Yeni sağlayıcı yazma adımları [CONTRIBUTING.md](CONTRIBUTING.md#yeni-bir-kaynak-site-eklemek) içinde.
 
-- [ ] 🟡 **Çizgimax** (`cizgimax.online`, çizgi film/anime). Kod hazır (`providers/cizgimax.rs`)
-  ama kayıtlı değil. Yeni bölümlerde `var servers = JSON.parse(atob(...))` bloğu yok, sunucular
-  başka bir yolla yükleniyor; o yol bulunmalı. VidMoly sunucuları oynuyor, Google Drive ve Dzen
-  oynamıyor.
+- [x] **Çizgimax** (`cizgimax.online`, çizgi film/anime). Kayıtlı. Yeni bölümlerde sunucular
+  `/api/np-resolve/` ile bir Tau video kimliğine çözülüyor; 480p/720p/1080p düz MP4 geliyor, Türkçe
+  `.ass` altyazı AnimeciX bölüm listesinden alınıp vekilde WebVTT'ye çevriliyor. Eski bölümlerde
+  VidMoly oynuyor. Kalan: bazı bölümlerin tek sunucusu sitenin kendi `mrc` vekili; o da sitede 502
+  veriyor.
 - [ ] 🔴 **DiziWatch** (`diziwatch.app`, anime ağırlıklı). Oynatıcı adresi şifreli
   (PBKDF2-SHA512 + AES-256-CBC) ve HLS listesi küçük bir proof-of-work ister
   (`sha256("{N}|{salt}|{gate.n}")`). Arama: `POST /api/mj` (`Origin` ve `Sec-Fetch-Site:
