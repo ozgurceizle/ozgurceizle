@@ -49,11 +49,14 @@ impl JetfilmProvider {
             }
             // The "Yakında / Vizyonda" carousel lists films that only have a
             // trailer on JetFilm; they never play, so they are not offered.
-            let is_upcoming = a.ancestors().filter_map(scraper::ElementRef::wrap).any(|el| {
-                el.value()
-                    .attr("class")
-                    .is_some_and(|c| c.contains("upcoming-film") || c.contains("up-card"))
-            });
+            let is_upcoming = a
+                .ancestors()
+                .filter_map(scraper::ElementRef::wrap)
+                .any(|el| {
+                    el.value()
+                        .attr("class")
+                        .is_some_and(|c| c.contains("upcoming-film") || c.contains("up-card"))
+                });
             if is_upcoming {
                 continue;
             }
@@ -238,8 +241,7 @@ impl MediaProvider for JetfilmProvider {
             }
         }
 
-        if let Some(html) =
-            net::get_html(&format!("{BASE_URL}/?s={encoded}"), Some(BASE_URL)).await
+        if let Some(html) = net::get_html(&format!("{BASE_URL}/?s={encoded}"), Some(BASE_URL)).await
         {
             return self.parse_cards(&html);
         }
@@ -343,9 +345,9 @@ impl MediaProvider for JetfilmProvider {
                 ("altyazili", "Türkçe Altyazılı"),
                 ("genel", "Alternatif"),
             ];
-            let tasks = player_types.iter().map(|&(key, label)| {
-                Self::resolve_jetplayer_type(&film_id, key, label, url)
-            });
+            let tasks = player_types
+                .iter()
+                .map(|&(key, label)| Self::resolve_jetplayer_type(&film_id, key, label, url));
 
             for list in join_all(tasks).await {
                 for v in list {
@@ -374,8 +376,7 @@ impl MediaProvider for JetfilmProvider {
                 });
 
             for v in join_all(tasks).await.into_iter().flatten() {
-                if !v.stream_url.is_empty() && seen_urls.insert(v.stream_url.to_ascii_lowercase())
-                {
+                if !v.stream_url.is_empty() && seen_urls.insert(v.stream_url.to_ascii_lowercase()) {
                     variants.push(v);
                 }
             }

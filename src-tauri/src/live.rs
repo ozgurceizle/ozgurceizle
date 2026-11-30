@@ -101,7 +101,13 @@ pub async fn channels(force_refresh: bool) -> Result<Vec<LiveChannel>, String> {
     let total = parsed.len();
     // Only channels that actually answer with a playable HLS list are kept.
     let list: Vec<LiveChannel> = stream::iter(parsed)
-        .map(|c| async move { if is_playing(&c).await { Some(c) } else { None } })
+        .map(|c| async move {
+            if is_playing(&c).await {
+                Some(c)
+            } else {
+                None
+            }
+        })
         .buffered(CHECK_CONCURRENCY)
         .filter_map(|c| async move { c })
         .collect()
@@ -132,11 +138,17 @@ async fn is_playing(channel: &LiveChannel) -> bool {
         if !body.contains("#EXTM3U") {
             return None;
         }
-        let first = body.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#'))?;
+        let first = body
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty() && !l.starts_with('#'))?;
         let mut target = base.join(first).ok()?;
         if body.contains("#EXT-X-STREAM-INF") {
             let (base2, body2) = fetch_text(target.as_str(), &channel.referer).await?;
-            let last = body2.lines().map(str::trim).rfind(|l| !l.is_empty() && !l.starts_with('#'))?;
+            let last = body2
+                .lines()
+                .map(str::trim)
+                .rfind(|l| !l.is_empty() && !l.starts_with('#'))?;
             target = base2.join(last).ok()?;
         }
         let mut req = net::client().get(target).timeout(CHECK_TIMEOUT);
@@ -146,7 +158,11 @@ async fn is_playing(channel: &LiveChannel) -> bool {
         let resp = req.send().await.ok()?;
         resp.status().is_success().then_some(())
     };
-    tokio::time::timeout(CHECK_TIMEOUT * 3, check).await.ok().flatten().is_some()
+    tokio::time::timeout(CHECK_TIMEOUT * 3, check)
+        .await
+        .ok()
+        .flatten()
+        .is_some()
 }
 
 fn group_label(raw: &str) -> &'static str {
@@ -184,18 +200,26 @@ pub fn parse(text: &str) -> Vec<LiveChannel> {
         let mut quality = String::new();
         if let Some(open) = name.rfind(" (") {
             let inner = name[open + 2..].trim_end_matches(')');
-            if inner.ends_with('p') && inner[..inner.len() - 1].chars().all(|c| c.is_ascii_digit()) {
+            if inner.ends_with('p') && inner[..inner.len() - 1].chars().all(|c| c.is_ascii_digit())
+            {
                 quality = inner.to_string();
                 name.truncate(open);
             }
         }
         let name = name.replace(" (Turkiye)", "").trim().to_string();
         let group = group_label(&e.group);
-        if out.iter().any(|c| c.url == e.url || (c.name == name && c.group == group)) {
+        if out
+            .iter()
+            .any(|c| c.url == e.url || (c.name == name && c.group == group))
+        {
             continue;
         }
         out.push(LiveChannel {
-            id: if e.tvg_id.is_empty() { name.clone() } else { e.tvg_id.clone() },
+            id: if e.tvg_id.is_empty() {
+                name.clone()
+            } else {
+                e.tvg_id.clone()
+            },
             name,
             logo: e.tvg_logo,
             group: group.to_string(),

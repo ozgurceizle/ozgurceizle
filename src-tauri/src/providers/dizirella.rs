@@ -10,9 +10,13 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use serde_json::Value;
 
-use crate::models::{EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack};
+use crate::models::{
+    EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack,
+};
 use crate::net;
-use crate::providers::common::{attr, build_result, doc, doc_first, enc, first, iframe_src, sel, text_of, variant_from};
+use crate::providers::common::{
+    attr, build_result, doc, doc_first, enc, first, iframe_src, sel, text_of, variant_from,
+};
 use crate::providers::trait_def::MediaProvider;
 
 pub struct DizirellaProvider;
@@ -20,7 +24,8 @@ pub struct DizirellaProvider;
 const BASE: &str = "https://dizirella.one";
 const NAME: &str = "Dizirella";
 
-static EP_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)(\d+)\.\s*Sezon\s*(\d+)\.\s*B[öo]l[üu]m").unwrap());
+static EP_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)(\d+)\.\s*Sezon\s*(\d+)\.\s*B[öo]l[üu]m").unwrap());
 
 /// Extract a JSON array following `"key":` while respecting nested brackets and strings.
 fn extract_json_array(html: &str, key: &str) -> Option<Value> {
@@ -84,7 +89,9 @@ fn parse_search(html: &str) -> Vec<MediaItem> {
                 return None;
             }
             let title = net::clean_title(&text_of(&a));
-            let poster = first(&card, ".cat-img img").map(|i| net::get_image_src(&i, BASE)).unwrap_or_default();
+            let poster = first(&card, ".cat-img img")
+                .map(|i| net::get_image_src(&i, BASE))
+                .unwrap_or_default();
             let year = net::extract_year(&text_of(&card));
             (!title.is_empty()).then(|| series_item(url, title, poster, year))
         })
@@ -100,8 +107,12 @@ fn parse_archive(html: &str) -> Vec<MediaItem> {
             if !url.contains("/dizi/") || !seen.insert(url.clone()) {
                 return None;
             }
-            let title = first(&a, ".r-cap-t").map(|t| net::clean_title(&text_of(&t))).unwrap_or_default();
-            let poster = first(&a, ".r-poster img").map(|i| net::get_image_src(&i, BASE)).unwrap_or_default();
+            let title = first(&a, ".r-cap-t")
+                .map(|t| net::clean_title(&text_of(&t)))
+                .unwrap_or_default();
+            let poster = first(&a, ".r-poster img")
+                .map(|i| net::get_image_src(&i, BASE))
+                .unwrap_or_default();
             let year = first(&a, ".r-cap-s").and_then(|y| net::extract_year(&text_of(&y)));
             (!title.is_empty()).then(|| series_item(url, title, poster, year))
         })
@@ -110,8 +121,12 @@ fn parse_archive(html: &str) -> Vec<MediaItem> {
 
 fn parse_details(html: &str, url: &str) -> MediaItem {
     let d = doc(html);
-    let title = doc_first(&d, "h1").map(|h| net::clean_title(&text_of(&h))).unwrap_or_default();
-    let poster = doc_first(&d, ".r-dposter img").map(|i| net::get_image_src(&i, BASE)).unwrap_or_default();
+    let title = doc_first(&d, "h1")
+        .map(|h| net::clean_title(&text_of(&h)))
+        .unwrap_or_default();
+    let poster = doc_first(&d, ".r-dposter img")
+        .map(|i| net::get_image_src(&i, BASE))
+        .unwrap_or_default();
     let description = doc_first(&d, "meta[name=description]")
         .map(|m| net::decode_entities(&attr(&m, "content")))
         .filter(|s| !s.is_empty());
@@ -120,18 +135,29 @@ fn parse_details(html: &str, url: &str) -> MediaItem {
         .select(&sel(".bolumust a[href]"))
         .filter_map(|a| {
             let href = net::absolute_url(&attr(&a, "href"), BASE);
-            let label = first(&a, ".r-sr").map(|s| text_of(&s)).unwrap_or_else(|| text_of(&a));
+            let label = first(&a, ".r-sr")
+                .map(|s| text_of(&s))
+                .unwrap_or_else(|| text_of(&a));
             let caps = EP_RE.captures(&label)?;
             if !seen.insert(href.clone()) {
                 return None;
             }
             let season: u32 = caps[1].parse().ok()?;
             let episode: u32 = caps[2].parse().ok()?;
-            Some(EpisodeItem { title: format!("{season}. Sezon {episode}. Bölüm"), url: href, season, episode })
+            Some(EpisodeItem {
+                title: format!("{season}. Sezon {episode}. Bölüm"),
+                url: href,
+                season,
+                episode,
+            })
         })
         .collect();
     MediaItem {
-        title: if title.is_empty() { "Dizi".into() } else { title.trim_end_matches(" izle").to_string() },
+        title: if title.is_empty() {
+            "Dizi".into()
+        } else {
+            title.trim_end_matches(" izle").to_string()
+        },
         url: url.to_string(),
         poster,
         description,
@@ -245,13 +271,21 @@ impl MediaProvider for DizirellaProvider {
                 let body = net::get_html(&embed, Some(page_ref)).await?;
                 Some(katre_variants(&body, &embed))
             } else {
-                let res = tokio::time::timeout(Duration::from_secs(8), net::resolve_embed(&embed, page_ref))
-                    .await
-                    .ok()??;
+                let res = tokio::time::timeout(
+                    Duration::from_secs(8),
+                    net::resolve_embed(&embed, page_ref),
+                )
+                .await
+                .ok()??;
                 Some(vec![variant_from(res, "Alternatif")])
             }
         });
-        let variants: Vec<StreamVariant> = join_all(tasks).await.into_iter().flatten().flatten().collect();
+        let variants: Vec<StreamVariant> = join_all(tasks)
+            .await
+            .into_iter()
+            .flatten()
+            .flatten()
+            .collect();
         build_result(variants)
     }
 }

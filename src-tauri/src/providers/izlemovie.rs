@@ -8,7 +8,9 @@ use serde_json::Value;
 
 use crate::models::{MediaItem, MediaType, StreamResult, StreamVariant};
 use crate::net;
-use crate::providers::common::{attr, build_result, doc, doc_first, enc, first, sel, text_of, variant_from};
+use crate::providers::common::{
+    attr, build_result, doc, doc_first, enc, first, sel, text_of, variant_from,
+};
 use crate::providers::trait_def::MediaProvider;
 
 pub struct IzleMovieProvider;
@@ -21,7 +23,9 @@ fn parse_cards(html: &str) -> Vec<MediaItem> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for card in d.select(&sel("[itemprop=itemListElement][data-film]")) {
-        let Some(a) = first(&card, "a[itemprop=url][href]") else { continue };
+        let Some(a) = first(&card, "a[itemprop=url][href]") else {
+            continue;
+        };
         let url = net::absolute_url(&attr(&a, "href"), BASE);
         if url.is_empty() || !seen.insert(url.clone()) {
             continue;
@@ -50,7 +54,11 @@ fn parse_cards(html: &str) -> Vec<MediaItem> {
 }
 
 fn slug_of(url: &str) -> Option<String> {
-    let path = url::Url::parse(url).ok()?.path().trim_matches('/').to_string();
+    let path = url::Url::parse(url)
+        .ok()?
+        .path()
+        .trim_matches('/')
+        .to_string();
     let slug = path.strip_prefix("izle/").unwrap_or(&path).to_string();
     (!slug.is_empty() && !slug.contains('/')).then_some(slug)
 }
@@ -58,17 +66,28 @@ fn slug_of(url: &str) -> Option<String> {
 /// `(go URL, label)` for each server listed in the watch page's `data-psrc`.
 fn servers(html: &str, slug: &str) -> Vec<(String, String)> {
     let d = doc(html);
-    let Some(el) = doc_first(&d, "[data-psrc]") else { return Vec::new() };
+    let Some(el) = doc_first(&d, "[data-psrc]") else {
+        return Vec::new();
+    };
     let raw = net::decode_entities(&attr(&el, "data-psrc"));
-    let Ok(Value::Array(list)) = serde_json::from_str::<Value>(&raw) else { return Vec::new() };
+    let Ok(Value::Array(list)) = serde_json::from_str::<Value>(&raw) else {
+        return Vec::new();
+    };
     list.iter()
         .filter(|s| s["t"].as_str() == Some("go"))
         .filter_map(|s| {
             let kind = s["s"].as_str()?;
             let i = s["i"].as_i64().unwrap_or(0);
-            let audio = if kind.contains("dublaj") { "Türkçe Dublaj" } else { "Türkçe Altyazılı" };
+            let audio = if kind.contains("dublaj") {
+                "Türkçe Dublaj"
+            } else {
+                "Türkçe Altyazılı"
+            };
             let label = format!("{audio} • {}", s["label"].as_str().unwrap_or("Sunucu"));
-            Some((format!("{BASE}/go?m={}&s={}&i={i}", enc(slug), enc(kind)), label))
+            Some((
+                format!("{BASE}/go?m={}&s={}&i={i}", enc(slug), enc(kind)),
+                label,
+            ))
         })
         .collect()
 }
@@ -101,9 +120,13 @@ impl MediaProvider for IzleMovieProvider {
 
     async fn get_popular(&self) -> Vec<MediaItem> {
         let (home_url, trend_url) = (format!("{BASE}/"), format!("{BASE}/trend"));
-        let (home, trend) = tokio::join!(net::get_html(&home_url, None), net::get_html(&trend_url, Some(BASE)));
+        let (home, trend) = tokio::join!(
+            net::get_html(&home_url, None),
+            net::get_html(&trend_url, Some(BASE))
+        );
         let mut items = trend.map(|h| parse_cards(&h)).unwrap_or_default();
-        let mut seen: std::collections::HashSet<String> = items.iter().map(|i| i.url.clone()).collect();
+        let mut seen: std::collections::HashSet<String> =
+            items.iter().map(|i| i.url.clone()).collect();
         for i in home.map(|h| parse_cards(&h)).unwrap_or_default() {
             if seen.insert(i.url.clone()) {
                 items.push(i);
@@ -115,10 +138,20 @@ impl MediaProvider for IzleMovieProvider {
     async fn get_details(&self, url: &str) -> Option<MediaItem> {
         let html = net::get_html(url, Some(BASE)).await?;
         let d = doc(&html);
-        let title = doc_first(&d, "h1").map(|h| net::clean_title(&text_of(&h))).unwrap_or_default();
-        let meta = |css: &str| doc_first(&d, css).map(|m| attr(&m, "content")).filter(|s| !s.is_empty());
+        let title = doc_first(&d, "h1")
+            .map(|h| net::clean_title(&text_of(&h)))
+            .unwrap_or_default();
+        let meta = |css: &str| {
+            doc_first(&d, css)
+                .map(|m| attr(&m, "content"))
+                .filter(|s| !s.is_empty())
+        };
         Some(MediaItem {
-            title: if title.is_empty() { "Film".into() } else { title },
+            title: if title.is_empty() {
+                "Film".into()
+            } else {
+                title
+            },
             url: url.to_string(),
             poster: meta("meta[property='og:image']").unwrap_or_default(),
             description: meta("meta[name=description]").map(|s| net::decode_entities(&s)),
@@ -139,14 +172,22 @@ impl MediaProvider for IzleMovieProvider {
             async move {
                 // /go answers with a redirect to the real embed; its final URL is
                 // the referer the video host expects.
-                let resp = net::client().get(&go).header("Referer", &watch).send().await.ok()?;
+                let resp = net::client()
+                    .get(&go)
+                    .header("Referer", &watch)
+                    .send()
+                    .await
+                    .ok()?;
                 let embed = resp.url().to_string();
                 if embed.starts_with(BASE) {
                     return None;
                 }
-                let res = tokio::time::timeout(std::time::Duration::from_secs(8), net::resolve_embed(&embed, &watch))
-                    .await
-                    .ok()??;
+                let res = tokio::time::timeout(
+                    std::time::Duration::from_secs(8),
+                    net::resolve_embed(&embed, &watch),
+                )
+                .await
+                .ok()??;
                 Some(variant_from(res, &label))
             }
         });

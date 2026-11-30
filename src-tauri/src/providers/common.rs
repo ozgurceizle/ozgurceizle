@@ -109,11 +109,14 @@ pub async fn resolve_candidates(
     referer: &str,
     max: usize,
 ) -> Option<StreamResult> {
-    let tasks = candidates.into_iter().take(max).map(|(u, label)| async move {
-        net::resolve_embed(&u, referer)
-            .await
-            .map(|r| variant_from(r, &label))
-    });
+    let tasks = candidates
+        .into_iter()
+        .take(max)
+        .map(|(u, label)| async move {
+            net::resolve_embed(&u, referer)
+                .await
+                .map(|r| variant_from(r, &label))
+        });
     let variants: Vec<StreamVariant> = join_all(tasks).await.into_iter().flatten().collect();
     build_result(variants)
 }

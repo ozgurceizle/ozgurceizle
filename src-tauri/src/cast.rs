@@ -77,25 +77,40 @@ pub async fn discover(wait_ms: u64) -> Result<Vec<CastDevice>, String> {
 
 async fn discover_mdns(wait_ms: u64) -> Result<Vec<CastDevice>, String> {
     tokio::task::spawn_blocking(move || {
-        let daemon = mdns_sd::ServiceDaemon::new().map_err(|e| format!("ağ taraması başlatılamadı: {e}"))?;
+        let daemon =
+            mdns_sd::ServiceDaemon::new().map_err(|e| format!("ağ taraması başlatılamadı: {e}"))?;
         let receiver = daemon.browse(SERVICE).map_err(|e| e.to_string())?;
         let deadline = std::time::Instant::now() + Duration::from_millis(wait_ms);
         let mut found: HashMap<String, CastDevice> = HashMap::new();
         while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
             match receiver.recv_timeout(left) {
                 Ok(mdns_sd::ServiceEvent::ServiceResolved(info)) => {
-                    let Some(addr) = info.get_addresses().iter().find(|a| a.is_ipv4()).or(info.get_addresses().iter().next()) else {
+                    let Some(addr) = info
+                        .get_addresses()
+                        .iter()
+                        .find(|a| a.is_ipv4())
+                        .or(info.get_addresses().iter().next())
+                    else {
                         continue;
                     };
-                    let prop = |k: &str| info.get_property_val_str(k).unwrap_or_default().to_string();
+                    let prop =
+                        |k: &str| info.get_property_val_str(k).unwrap_or_default().to_string();
                     let id = prop("id");
                     let name = prop("fn");
-                    let key = if id.is_empty() { info.get_fullname().to_string() } else { id.clone() };
+                    let key = if id.is_empty() {
+                        info.get_fullname().to_string()
+                    } else {
+                        id.clone()
+                    };
                     found.insert(
                         key.clone(),
                         CastDevice {
                             id: key,
-                            name: if name.is_empty() { info.get_hostname().trim_end_matches('.').to_string() } else { name },
+                            name: if name.is_empty() {
+                                info.get_hostname().trim_end_matches('.').to_string()
+                            } else {
+                                name
+                            },
                             model: prop("md"),
                             host: addr.to_string(),
                             port: info.get_port(),
@@ -119,15 +134,20 @@ async fn discover_mdns(wait_ms: u64) -> Result<Vec<CastDevice>, String> {
 /// answers, asks the device its name (`/setup/eureka_info` on port 8008).
 async fn scan_subnet() -> Vec<CastDevice> {
     use futures::stream::{self, StreamExt};
-    let Ok(me) = crate::transfer::lan_ipv4() else { return Vec::new() };
+    let Ok(me) = crate::transfer::lan_ipv4() else {
+        return Vec::new();
+    };
     let [a, b, c, mine] = me.octets();
     let open: Vec<std::net::Ipv4Addr> = stream::iter((1u8..=254).filter(|d| *d != mine))
         .map(|d| async move {
             let ip = std::net::Ipv4Addr::new(a, b, c, d);
-            let ok = tokio::time::timeout(Duration::from_millis(500), tokio::net::TcpStream::connect((ip, 8009)))
-                .await
-                .map(|r| r.is_ok())
-                .unwrap_or(false);
+            let ok = tokio::time::timeout(
+                Duration::from_millis(500),
+                tokio::net::TcpStream::connect((ip, 8009)),
+            )
+            .await
+            .map(|r| r.is_ok())
+            .unwrap_or(false);
             ok.then_some(ip)
         })
         .buffer_unordered(64)
@@ -135,22 +155,38 @@ async fn scan_subnet() -> Vec<CastDevice> {
         .collect()
         .await;
 
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(3)).no_proxy().build();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(3))
+        .no_proxy()
+        .build();
     let mut list = Vec::new();
     for ip in open {
         let mut name = String::new();
         let mut model = String::new();
         if let Ok(client) = &client {
-            if let Ok(resp) = client.get(format!("http://{ip}:8008/setup/eureka_info?params=name,device_info")).send().await {
+            if let Ok(resp) = client
+                .get(format!(
+                    "http://{ip}:8008/setup/eureka_info?params=name,device_info"
+                ))
+                .send()
+                .await
+            {
                 if let Ok(v) = resp.json::<Value>().await {
                     name = v["name"].as_str().unwrap_or_default().to_string();
-                    model = v["device_info"]["model_name"].as_str().unwrap_or_default().to_string();
+                    model = v["device_info"]["model_name"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string();
                 }
             }
         }
         list.push(CastDevice {
             id: ip.to_string(),
-            name: if name.is_empty() { format!("Cast cihazı ({ip})") } else { name },
+            name: if name.is_empty() {
+                format!("Cast cihazı ({ip})")
+            } else {
+                name
+            },
             model,
             host: ip.to_string(),
             port: 8009,
@@ -241,7 +277,10 @@ fn decode(buf: &[u8]) -> Option<Incoming> {
             _ => return None,
         }
     }
-    Some(Incoming { namespace, payload: serde_json::from_str(&payload).unwrap_or(Value::Null) })
+    Some(Incoming {
+        namespace,
+        payload: serde_json::from_str(&payload).unwrap_or(Value::Null),
+    })
 }
 
 /* ------------------------------------------------------------ TLS */
@@ -268,7 +307,12 @@ impl rustls::client::danger::ServerCertVerifier for AcceptAnyCert {
         cert: &rustls::pki_types::CertificateDer<'_>,
         dss: &rustls::DigitallySignedStruct,
     ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
     }
     fn verify_tls13_signature(
         &self,
@@ -276,7 +320,12 @@ impl rustls::client::danger::ServerCertVerifier for AcceptAnyCert {
         cert: &rustls::pki_types::CertificateDer<'_>,
         dss: &rustls::DigitallySignedStruct,
     ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
     }
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
         self.0.signature_verification_algorithms.supported_schemes()
@@ -293,11 +342,16 @@ async fn connect_tls(host: &str, port: u16) -> Result<TlsStream, String> {
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(AcceptAnyCert(provider)))
         .with_no_client_auth();
-    let ip: IpAddr = host.parse().map_err(|_| format!("geçersiz cihaz adresi: {host}"))?;
-    let tcp = tokio::time::timeout(Duration::from_secs(6), tokio::net::TcpStream::connect((ip, port)))
-        .await
-        .map_err(|_| "Televizyona bağlanılamadı (zaman aşımı)".to_string())?
-        .map_err(|e| format!("Televizyona bağlanılamadı: {e}"))?;
+    let ip: IpAddr = host
+        .parse()
+        .map_err(|_| format!("geçersiz cihaz adresi: {host}"))?;
+    let tcp = tokio::time::timeout(
+        Duration::from_secs(6),
+        tokio::net::TcpStream::connect((ip, port)),
+    )
+    .await
+    .map_err(|_| "Televizyona bağlanılamadı (zaman aşımı)".to_string())?
+    .map_err(|e| format!("Televizyona bağlanılamadı: {e}"))?;
     let name = rustls::pki_types::ServerName::IpAddress(ip.into());
     tokio_rustls::TlsConnector::from(Arc::new(config))
         .connect(name, tcp)
@@ -307,18 +361,27 @@ async fn connect_tls(host: &str, port: u16) -> Result<TlsStream, String> {
 
 async fn read_message(stream: &mut TlsStream) -> Result<Incoming, String> {
     let mut len = [0u8; 4];
-    stream.read_exact(&mut len).await.map_err(|e| e.to_string())?;
+    stream
+        .read_exact(&mut len)
+        .await
+        .map_err(|e| e.to_string())?;
     let len = u32::from_be_bytes(len) as usize;
     if len > 1 << 20 {
         return Err("çok büyük mesaj".into());
     }
     let mut buf = vec![0u8; len];
-    stream.read_exact(&mut buf).await.map_err(|e| e.to_string())?;
+    stream
+        .read_exact(&mut buf)
+        .await
+        .map_err(|e| e.to_string())?;
     decode(&buf).ok_or_else(|| "çözülemeyen mesaj".into())
 }
 
 async fn send(stream: &mut TlsStream, dest: &str, ns: &str, payload: Value) -> Result<(), String> {
-    stream.write_all(&encode(SENDER, dest, ns, &payload.to_string())).await.map_err(|e| e.to_string())
+    stream
+        .write_all(&encode(SENDER, dest, ns, &payload.to_string()))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /* ------------------------------------------------------------ session */
@@ -336,7 +399,8 @@ struct Session {
 }
 
 static SESSION: Lazy<Mutex<Option<Session>>> = Lazy::new(|| Mutex::new(None));
-static STATUS: Lazy<Arc<Mutex<CastStatus>>> = Lazy::new(|| Arc::new(Mutex::new(CastStatus::default())));
+static STATUS: Lazy<Arc<Mutex<CastStatus>>> =
+    Lazy::new(|| Arc::new(Mutex::new(CastStatus::default())));
 
 pub struct LoadRequest {
     pub url: String,
@@ -351,8 +415,20 @@ pub struct LoadRequest {
 pub async fn play(device: CastDevice, req: LoadRequest) -> Result<(), String> {
     stop().await;
     let mut stream = connect_tls(&device.host, device.port).await?;
-    send(&mut stream, RECEIVER, NS_CONNECTION, json!({"type": "CONNECT"})).await?;
-    send(&mut stream, RECEIVER, NS_RECEIVER, json!({"type": "LAUNCH", "appId": DEFAULT_RECEIVER, "requestId": 1})).await?;
+    send(
+        &mut stream,
+        RECEIVER,
+        NS_CONNECTION,
+        json!({"type": "CONNECT"}),
+    )
+    .await?;
+    send(
+        &mut stream,
+        RECEIVER,
+        NS_RECEIVER,
+        json!({"type": "LAUNCH", "appId": DEFAULT_RECEIVER, "requestId": 1}),
+    )
+    .await?;
 
     // Wait for the media receiver app to come up and tell us where to talk to it.
     let transport = tokio::time::timeout(Duration::from_secs(20), async {
@@ -365,13 +441,21 @@ pub async fn play(device: CastDevice, req: LoadRequest) -> Result<(), String> {
                 NS_RECEIVER if msg.payload["type"] == "RECEIVER_STATUS" => {
                     let app = msg.payload["status"]["applications"]
                         .as_array()
-                        .and_then(|apps| apps.iter().find(|a| a["appId"] == DEFAULT_RECEIVER).cloned());
-                    if let Some(t) = app.and_then(|a| a["transportId"].as_str().map(str::to_string)) {
+                        .and_then(|apps| {
+                            apps.iter()
+                                .find(|a| a["appId"] == DEFAULT_RECEIVER)
+                                .cloned()
+                        });
+                    if let Some(t) = app.and_then(|a| a["transportId"].as_str().map(str::to_string))
+                    {
                         return Ok::<String, String>(t);
                     }
                 }
                 NS_RECEIVER if msg.payload["type"] == "LAUNCH_ERROR" => {
-                    return Err(format!("Televizyon oynatıcıyı açmadı: {}", msg.payload["reason"]));
+                    return Err(format!(
+                        "Televizyon oynatıcıyı açmadı: {}",
+                        msg.payload["reason"]
+                    ));
                 }
                 _ => {}
             }
@@ -380,7 +464,13 @@ pub async fn play(device: CastDevice, req: LoadRequest) -> Result<(), String> {
     .await
     .map_err(|_| "Televizyon yanıt vermedi".to_string())??;
 
-    send(&mut stream, &transport, NS_CONNECTION, json!({"type": "CONNECT"})).await?;
+    send(
+        &mut stream,
+        &transport,
+        NS_CONNECTION,
+        json!({"type": "CONNECT"}),
+    )
+    .await?;
     send(
         &mut stream,
         &transport,
@@ -417,7 +507,11 @@ pub async fn play(device: CastDevice, req: LoadRequest) -> Result<(), String> {
 }
 
 /// Answers heartbeats, forwards commands and keeps `STATUS` current until the session ends.
-async fn run_session(mut stream: TlsStream, transport: String, mut commands: mpsc::UnboundedReceiver<Command>) {
+async fn run_session(
+    mut stream: TlsStream,
+    transport: String,
+    mut commands: mpsc::UnboundedReceiver<Command>,
+) {
     let mut media_session: Option<i64> = None;
     let mut request_id = 10;
     let mut ping = tokio::time::interval(Duration::from_secs(5));
@@ -504,8 +598,13 @@ async fn run_session(mut stream: TlsStream, transport: String, mut commands: mps
 
 pub async fn command(cmd: Command) -> Result<(), String> {
     let guard = SESSION.lock().await;
-    let session = guard.as_ref().ok_or("Şu an televizyona gönderilen bir şey yok")?;
-    session.commands.send(cmd).map_err(|_| "Oturum kapanmış".to_string())
+    let session = guard
+        .as_ref()
+        .ok_or("Şu an televizyona gönderilen bir şey yok")?;
+    session
+        .commands
+        .send(cmd)
+        .map_err(|_| "Oturum kapanmış".to_string())
 }
 
 pub async fn stop() {
@@ -525,7 +624,12 @@ mod tests {
 
     #[test]
     fn frames_round_trip() {
-        let framed = encode(SENDER, RECEIVER, NS_RECEIVER, r#"{"type":"GET_STATUS","requestId":1}"#);
+        let framed = encode(
+            SENDER,
+            RECEIVER,
+            NS_RECEIVER,
+            r#"{"type":"GET_STATUS","requestId":1}"#,
+        );
         let len = u32::from_be_bytes([framed[0], framed[1], framed[2], framed[3]]) as usize;
         assert_eq!(len, framed.len() - 4);
         let msg = decode(&framed[4..]).unwrap();

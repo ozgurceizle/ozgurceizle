@@ -18,11 +18,13 @@ static ACTIVE_MIRROR: AtomicUsize = AtomicUsize::new(0);
 
 static YEAR: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b((?:19|20)\d{2})\b").unwrap());
 static SITE_SUFFIX: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\s*\|\s*Dizifon.*$").unwrap());
-static SEASON: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)(\d+)\s*\.?\s*(?:sezon|season)").unwrap());
+static SEASON: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)(\d+)\s*\.?\s*(?:sezon|season)").unwrap());
 static URL_EP: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)-(\d+)(?:-(\d+))?-bolum/?(?:#.*)?$").unwrap());
-static TEXT_EP: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?i)(\d+)\s*(?:-\s*(\d+))?\s*\.?\s*(?:bölüm|bolum|episode)").unwrap());
+static TEXT_EP: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(\d+)\s*(?:-\s*(\d+))?\s*\.?\s*(?:bölüm|bolum|episode)").unwrap()
+});
 static PLAIN_EP_LABEL: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^\d+\s*\.?\s*Bölüm$").unwrap());
 
 const EP_LINKS: &str = "a[href*='-bolum'], a[href*='/bolum/']";
@@ -41,12 +43,16 @@ fn is_dizifon_host(url: &str) -> bool {
 }
 
 fn clean(raw: &str) -> String {
-    SITE_SUFFIX.replace(&net::clean_title(raw), "").trim().to_string()
+    SITE_SUFFIX
+        .replace(&net::clean_title(raw), "")
+        .trim()
+        .to_string()
 }
 
 async fn fetch_with_mirror(path: &str) -> Option<(String, &'static str)> {
     let primary_idx = ACTIVE_MIRROR.load(Ordering::Relaxed) % MIRRORS.len();
-    let order = std::iter::once(primary_idx).chain((0..MIRRORS.len()).filter(move |i| *i != primary_idx));
+    let order =
+        std::iter::once(primary_idx).chain((0..MIRRORS.len()).filter(move |i| *i != primary_idx));
     for idx in order {
         let base = MIRRORS[idx];
         if let Some(h) = net::get_html(&format!("{base}{path}"), Some(&format!("{base}/"))).await {
@@ -81,7 +87,9 @@ fn parse_cards(html: &str, base: &str) -> Vec<MediaItem> {
         if title.is_empty() || poster.is_empty() {
             continue;
         }
-        let year = YEAR.captures(&format!("{title} {href}")).map(|c| c[1].to_string());
+        let year = YEAR
+            .captures(&format!("{title} {href}"))
+            .map(|c| c[1].to_string());
         out.push(MediaItem {
             url: href,
             title,
@@ -110,7 +118,10 @@ fn parse_season_episode(text: &str, url: &str) -> (u32, u32, u32) {
     if let Some(c) = URL_EP.captures(url).filter(|c| num(c, 1).unwrap_or(0) > 0) {
         ep = num(&c, 1).unwrap_or(1);
         range_end = num(&c, 2).filter(|r| *r > ep).unwrap_or(0);
-    } else if let Some(c) = TEXT_EP.captures(&combined).filter(|c| num(c, 1).unwrap_or(0) > 0) {
+    } else if let Some(c) = TEXT_EP
+        .captures(&combined)
+        .filter(|c| num(c, 1).unwrap_or(0) > 0)
+    {
         ep = num(&c, 1).unwrap_or(1);
         range_end = num(&c, 2).filter(|r| *r > ep).unwrap_or(0);
     }
@@ -125,9 +136,15 @@ fn parse_details(html: &str, url: &str) -> MediaItem {
             .map(|m| attr(&m, "content"))
             .unwrap_or_default();
     }
-    let title = clean(if raw_title.trim().is_empty() { "Dizi" } else { &raw_title });
+    let title = clean(if raw_title.trim().is_empty() {
+        "Dizi"
+    } else {
+        &raw_title
+    });
     let mut poster = net::absolute_url(
-        &doc_first(&d, "meta[property='og:image']").map(|m| attr(&m, "content")).unwrap_or_default(),
+        &doc_first(&d, "meta[property='og:image']")
+            .map(|m| attr(&m, "content"))
+            .unwrap_or_default(),
         url,
     );
     if poster.is_empty() {
@@ -136,11 +153,17 @@ fn parse_details(html: &str, url: &str) -> MediaItem {
     let desc = doc_first(&d, "meta[name='description']")
         .map(|m| attr(&m, "content"))
         .or_else(|| {
-            doc_first(&d, "div[class*='story'], div[class*='content'], div[class*='synopsis']").map(|n| text_of(&n))
+            doc_first(
+                &d,
+                "div[class*='story'], div[class*='content'], div[class*='synopsis']",
+            )
+            .map(|n| text_of(&n))
         })
         .unwrap_or_default();
     let desc = net::decode_entities(&desc).trim().to_string();
-    let year = YEAR.captures(&format!("{title} {url}")).map(|c| c[1].to_string());
+    let year = YEAR
+        .captures(&format!("{title} {url}"))
+        .map(|c| c[1].to_string());
 
     let mut episodes = Vec::new();
     let mut seen = HashSet::new();
@@ -199,7 +222,11 @@ fn collect_page_embeds(
         }
         let abs = net::absolute_url(&raw, page_url);
         let lower = abs.to_lowercase();
-        if abs.is_empty() || lower.contains("youtube") || lower.contains("youtu.be") || !seen.insert(lower.clone()) {
+        if abs.is_empty()
+            || lower.contains("youtube")
+            || lower.contains("youtu.be")
+            || !seen.insert(lower.clone())
+        {
             continue;
         }
         let label = match prefix.filter(|p| !p.trim().is_empty()) {
@@ -225,7 +252,14 @@ fn part_links(html: &str, target_url: &str) -> Vec<(String, String)> {
         {
             continue;
         }
-        out.push((url, if label.is_empty() { "Alternatif".into() } else { label }));
+        out.push((
+            url,
+            if label.is_empty() {
+                "Alternatif".into()
+            } else {
+                label
+            },
+        ));
     }
     out
 }
@@ -286,10 +320,16 @@ impl MediaProvider for DizifonProvider {
         let mut seen = HashSet::new();
         collect_page_embeds(&html, &target_url, &mut embeds, &mut seen, None);
 
-        let extra: Vec<(String, String)> = part_links(&html, &target_url).into_iter().take(3).collect();
+        let extra: Vec<(String, String)> =
+            part_links(&html, &target_url).into_iter().take(3).collect();
         if !extra.is_empty() {
             let target_ref = target_url.as_str();
-            let pages = join_all(extra.iter().map(|(u, _)| net::get_html(u, Some(target_ref)))).await;
+            let pages = join_all(
+                extra
+                    .iter()
+                    .map(|(u, _)| net::get_html(u, Some(target_ref))),
+            )
+            .await;
             for ((u, label), h) in extra.iter().zip(pages) {
                 if let Some(h) = h {
                     collect_page_embeds(&h, u, &mut embeds, &mut seen, Some(label));
@@ -308,11 +348,14 @@ impl MediaProvider for DizifonProvider {
                 if attempt > 0 {
                     tokio::time::sleep(Duration::from_millis(600)).await;
                 }
-                resolved = tokio::time::timeout(Duration::from_secs(8), net::resolve_embed(&embed, target_ref))
-                    .await
-                    .ok()
-                    .flatten()
-                    .filter(|r| !r.stream_url.is_empty());
+                resolved = tokio::time::timeout(
+                    Duration::from_secs(8),
+                    net::resolve_embed(&embed, target_ref),
+                )
+                .await
+                .ok()
+                .flatten()
+                .filter(|r| !r.stream_url.is_empty());
                 if resolved.is_some() {
                     break;
                 }

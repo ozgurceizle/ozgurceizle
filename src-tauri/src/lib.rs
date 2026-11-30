@@ -4,12 +4,12 @@ pub mod dns;
 pub mod iptv;
 pub mod live;
 pub mod meta;
-pub mod transfer;
-pub mod tvpage;
 pub mod models;
 pub mod net;
 pub mod providers;
 pub mod proxy;
+pub mod transfer;
+pub mod tvpage;
 
 use std::sync::Arc;
 
@@ -49,11 +49,17 @@ impl AppState {
         self.proxy.set_active_referer(&res.referer).await;
         let top_referer = res.referer.clone();
         for v in &mut res.sources {
-            let referer = if v.referer.is_empty() { top_referer.clone() } else { v.referer.clone() };
+            let referer = if v.referer.is_empty() {
+                top_referer.clone()
+            } else {
+                v.referer.clone()
+            };
             v.stream_url = self.proxy.proxy_stream_url(&v.stream_url, Some(&referer));
             self.proxify_subs(&mut v.subtitles, &referer);
         }
-        res.stream_url = self.proxy.proxy_stream_url(&res.stream_url, Some(&top_referer));
+        res.stream_url = self
+            .proxy
+            .proxy_stream_url(&res.stream_url, Some(&top_referer));
         self.proxify_subs(&mut res.subtitles, &top_referer);
         res
     }
@@ -69,7 +75,10 @@ async fn get_popular(
     state: State<'_, AppState>,
     force_refresh: Option<bool>,
 ) -> Result<Vec<MediaItem>, String> {
-    let items = state.aggregator.popular_all(force_refresh.unwrap_or(false)).await;
+    let items = state
+        .aggregator
+        .popular_all(force_refresh.unwrap_or(false))
+        .await;
     Ok(state.proxify_items(items))
 }
 
@@ -84,7 +93,11 @@ async fn get_media_details(
     state: State<'_, AppState>,
     item: MediaItem,
 ) -> Result<Option<MediaItem>, String> {
-    Ok(state.aggregator.details(&item).await.map(|d| state.proxify_item(d)))
+    Ok(state
+        .aggregator
+        .details(&item)
+        .await
+        .map(|d| state.proxify_item(d)))
 }
 
 #[tauri::command]
@@ -93,7 +106,11 @@ async fn extract_movie_stream(
     item: MediaItem,
     force_refresh: Option<bool>,
 ) -> Result<Option<StreamResult>, String> {
-    match state.aggregator.movie_stream(&item, force_refresh.unwrap_or(false)).await {
+    match state
+        .aggregator
+        .movie_stream(&item, force_refresh.unwrap_or(false))
+        .await
+    {
         Some(res) => Ok(Some(state.proxify_stream(res).await)),
         None => Ok(None),
     }
@@ -106,7 +123,11 @@ async fn extract_episode_stream(
     episode: EpisodeItem,
     force_refresh: Option<bool>,
 ) -> Result<Option<StreamResult>, String> {
-    match state.aggregator.episode_stream(&series, &episode, force_refresh.unwrap_or(false)).await {
+    match state
+        .aggregator
+        .episode_stream(&series, &episode, force_refresh.unwrap_or(false))
+        .await
+    {
         Some(res) => Ok(Some(state.proxify_stream(res).await)),
         None => Ok(None),
     }
@@ -126,7 +147,11 @@ async fn live_channels(
 fn proxify_channels(state: &AppState, list: Vec<live::LiveChannel>) -> Vec<live::LiveChannel> {
     list.into_iter()
         .map(|mut c| {
-            let referer = if c.referer.is_empty() { None } else { Some(c.referer.as_str()) };
+            let referer = if c.referer.is_empty() {
+                None
+            } else {
+                Some(c.referer.as_str())
+            };
             c.url = state.proxy.proxy_stream_url(&c.url, referer);
             if !c.logo.is_empty() {
                 c.logo = state.proxy.proxy_image_url(&c.logo, None);
@@ -181,7 +206,11 @@ async fn transfer_receive_stop() {
 /// Writes a backup (lists, history, followed series) to the Downloads folder
 /// and returns the full path. `name` is a bare file name chosen by the page.
 #[tauri::command]
-fn save_backup<R: tauri::Runtime>(app: tauri::AppHandle<R>, name: String, contents: String) -> Result<String, String> {
+fn save_backup<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    name: String,
+    contents: String,
+) -> Result<String, String> {
     use tauri::Manager;
     if name.is_empty() || name.contains(['/', '\\', ':']) || !name.ends_with(".json") {
         return Err("geçersiz dosya adı".into());
@@ -205,7 +234,9 @@ async fn transfer_send(code: String, payload: String) -> Result<(), String> {
 
 /// Genres, cast, director, runtime and plot from the titles' own pages.
 #[tauri::command]
-async fn media_meta(requests: Vec<meta::MetaRequest>) -> std::collections::HashMap<String, meta::MediaMeta> {
+async fn media_meta(
+    requests: Vec<meta::MetaRequest>,
+) -> std::collections::HashMap<String, meta::MediaMeta> {
     meta::fetch_many(requests).await
 }
 
@@ -238,7 +269,11 @@ async fn cast_play(
         device,
         cast::LoadRequest {
             url: lan_url,
-            content_type: if is_hls { "application/x-mpegurl".into() } else { "video/mp4".into() },
+            content_type: if is_hls {
+                "application/x-mpegurl".into()
+            } else {
+                "video/mp4".into()
+            },
             title,
             poster,
             is_live: is_live.unwrap_or(false),
@@ -370,7 +405,10 @@ async fn latest_release() -> Result<LatestRelease, String> {
             list.iter()
                 .map(|a| ReleaseAsset {
                     name: a["name"].as_str().unwrap_or_default().to_string(),
-                    url: a["browser_download_url"].as_str().unwrap_or_default().to_string(),
+                    url: a["browser_download_url"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
                     size: a["size"].as_u64().unwrap_or_default(),
                 })
                 .collect()
@@ -418,7 +456,9 @@ fn set_panic_shortcut(
 #[cfg(desktop)]
 mod panic_key {
     use tauri::{AppHandle, Emitter, Manager, Runtime};
-    use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+    use tauri_plugin_global_shortcut::{
+        Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState,
+    };
 
     /// F9 first: one key, rarely used by other programs. Ctrl+Shift+F9 if F9 is taken.
     fn candidates() -> [Shortcut; 2] {
@@ -459,13 +499,20 @@ mod panic_key {
         wanted: &str,
     ) -> Result<Option<String>, String> {
         let shortcuts = app.global_shortcut();
-        let mut slot = state.0.lock().map_err(|_| "panik tuşu ayarı kilitli".to_string())?;
+        let mut slot = state
+            .0
+            .lock()
+            .map_err(|_| "panik tuşu ayarı kilitli".to_string())?;
         let old: Option<Shortcut> = slot.as_deref().and_then(|s| s.parse().ok());
         let wanted = wanted.trim();
         let new: Option<Shortcut> = if wanted.is_empty() {
             None
         } else {
-            Some(wanted.parse::<Shortcut>().map_err(|e| format!("“{wanted}” geçerli bir kısayol değil: {e}"))?)
+            Some(
+                wanted
+                    .parse::<Shortcut>()
+                    .map_err(|e| format!("“{wanted}” geçerli bir kısayol değil: {e}"))?,
+            )
         };
         if old == new {
             return Ok(slot.clone());
@@ -478,7 +525,9 @@ mod panic_key {
                 if let Some(previous) = old {
                     let _ = shortcuts.register(previous);
                 }
-                return Err(format!("“{wanted}” kullanılamıyor, başka bir program almış olabilir ({err})"));
+                return Err(format!(
+                    "“{wanted}” kullanılamıyor, başka bir program almış olabilir ({err})"
+                ));
             }
         }
         *slot = new.map(|s| s.to_string());
@@ -486,7 +535,9 @@ mod panic_key {
     }
 
     fn toggle<R: Runtime>(app: &AppHandle<R>) {
-        let Some(window) = app.get_webview_window("main") else { return };
+        let Some(window) = app.get_webview_window("main") else {
+            return;
+        };
         let visible = window.is_visible().unwrap_or(true);
         if visible {
             // Pause first so the sound stops with the picture.

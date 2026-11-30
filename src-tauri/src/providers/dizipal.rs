@@ -11,9 +11,13 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use serde_json::Value;
 
-use crate::models::{EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack};
+use crate::models::{
+    EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack,
+};
 use crate::net;
-use crate::providers::common::{attr, build_result, doc, doc_first, enc, first, iframe_src, sel, text_of, variant_from};
+use crate::providers::common::{
+    attr, build_result, doc, doc_first, enc, first, iframe_src, sel, text_of, variant_from,
+};
 use crate::providers::trait_def::MediaProvider;
 
 pub struct DizipalProvider;
@@ -23,7 +27,8 @@ const NAME: &str = "DiziPal";
 const MAX_SEASONS: usize = 30;
 
 static EP_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)-(\d+)-sezon-(\d+)-bolum").unwrap());
-static STREAM_CALL_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r#"fetch\(\s*'(/dl\?op=get_stream[^']+)'"#).unwrap());
+static STREAM_CALL_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"fetch\(\s*'(/dl\?op=get_stream[^']+)'"#).unwrap());
 static SUB_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r#""subtitle"\s*:\s*"([^"]+)""#).unwrap());
 static SUB_ITEM_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\[([^\]]+)\]([^,\[]+)").unwrap());
 
@@ -41,14 +46,22 @@ fn parse_cards(html: &str) -> Vec<MediaItem> {
     d.select(&sel(".post-item > a[href]"))
         .filter_map(|a| {
             let url = net::absolute_url(&attr(&a, "href"), BASE);
-            if url.is_empty() || url.contains("/bolum/") || url.contains("/kategori/") || !seen.insert(url.clone()) {
+            if url.is_empty()
+                || url.contains("/bolum/")
+                || url.contains("/kategori/")
+                || !seen.insert(url.clone())
+            {
                 return None;
             }
             let title = net::clean_title(&net::decode_entities(&attr(&a, "title")));
             let poster = first(&a, ".poster img")
                 .map(|i| {
                     let lazy = attr(&i, "data-src");
-                    if lazy.is_empty() { net::get_image_src(&i, BASE) } else { net::absolute_url(&lazy, BASE) }
+                    if lazy.is_empty() {
+                        net::get_image_src(&i, BASE)
+                    } else {
+                        net::absolute_url(&lazy, BASE)
+                    }
                 })
                 .unwrap_or_default();
             (!title.is_empty()).then(|| MediaItem {
@@ -70,8 +83,14 @@ struct Details {
 
 fn parse_details(html: &str, url: &str) -> Details {
     let d = doc(html);
-    let title = doc_first(&d, "h1").map(|h| net::clean_title(&text_of(&h))).unwrap_or_default();
-    let meta = |css: &str| doc_first(&d, css).map(|m| attr(&m, "content")).filter(|s| !s.is_empty());
+    let title = doc_first(&d, "h1")
+        .map(|h| net::clean_title(&text_of(&h)))
+        .unwrap_or_default();
+    let meta = |css: &str| {
+        doc_first(&d, css)
+            .map(|m| attr(&m, "content"))
+            .filter(|s| !s.is_empty())
+    };
     let episodes = parse_episodes(&d);
     let mut seen = HashSet::new();
     let season_urls = d
@@ -82,7 +101,11 @@ fn parse_details(html: &str, url: &str) -> Details {
         .collect();
     Details {
         item: MediaItem {
-            title: if title.is_empty() { "İçerik".into() } else { title },
+            title: if title.is_empty() {
+                "İçerik".into()
+            } else {
+                title
+            },
             url: url.to_string(),
             poster: meta("meta[property='og:image']").unwrap_or_default(),
             description: meta("meta[name=description]").map(|s| net::decode_entities(&s)),
@@ -102,7 +125,12 @@ fn parse_episodes(d: &scraper::Html) -> Vec<EpisodeItem> {
             let caps = EP_RE.captures(&href)?;
             let season: u32 = caps[1].parse().ok()?;
             let episode: u32 = caps[2].parse().ok()?;
-            Some(EpisodeItem { title: format!("{season}. Sezon {episode}. Bölüm"), url: href, season, episode })
+            Some(EpisodeItem {
+                title: format!("{season}. Sezon {episode}. Bölüm"),
+                url: href,
+                season,
+                episode,
+            })
         })
         .collect()
 }
@@ -115,15 +143,25 @@ fn page_embed(html: &str, page: &str) -> Option<String> {
 }
 
 fn subtitles_of(embed_html: &str, embed: &str) -> Vec<SubtitleTrack> {
-    let Some(raw) = SUB_RE.captures(embed_html).map(|c| c[1].to_string()) else { return Vec::new() };
+    let Some(raw) = SUB_RE.captures(embed_html).map(|c| c[1].to_string()) else {
+        return Vec::new();
+    };
     let tracks = SUB_ITEM_RE
         .captures_iter(&raw)
         .map(|c| {
             let label = c[1].trim().to_string();
-            let lang = if label.to_lowercase().starts_with("t") { "tr" } else { "" };
+            let lang = if label.to_lowercase().starts_with("t") {
+                "tr"
+            } else {
+                ""
+            };
             SubtitleTrack {
                 file: net::absolute_url(c[2].trim(), embed),
-                label: if label.eq_ignore_ascii_case("turkce") { "Türkçe".into() } else { label },
+                label: if label.eq_ignore_ascii_case("turkce") {
+                    "Türkçe".into()
+                } else {
+                    label
+                },
                 language: lang.into(),
                 default: false,
             }
@@ -151,7 +189,10 @@ async fn resolve_embed_page(embed: &str, page: &str) -> Option<StreamVariant> {
         .json()
         .await
         .ok()?;
-    let stream = json["url"].as_str().filter(|u| u.starts_with("http"))?.to_string();
+    let stream = json["url"]
+        .as_str()
+        .filter(|u| u.starts_with("http"))?
+        .to_string();
     Some(StreamVariant {
         label: "DiziPal".into(),
         is_hls: true,
@@ -197,7 +238,10 @@ impl MediaProvider for DizipalProvider {
 
     async fn get_details(&self, url: &str) -> Option<MediaItem> {
         let html = net::get_html(url, Some(BASE)).await?;
-        let Details { mut item, season_urls } = parse_details(&html, url);
+        let Details {
+            mut item,
+            season_urls,
+        } = parse_details(&html, url);
         if item.media_type == MediaType::Series && season_urls.len() > 1 {
             // Each season lists its own episodes on `?sezon=N`.
             let pages = join_all(season_urls.iter().map(|u| net::get_html(u, Some(url)))).await;
@@ -218,15 +262,23 @@ impl MediaProvider for DizipalProvider {
         let mut page = url.to_string();
         let mut html = net::get_html(&page, Some(BASE)).await?;
         if kind_of(&page) == MediaType::Series {
-            let first_ep = parse_details(&html, &page).item.episodes.into_iter().next()?;
+            let first_ep = parse_details(&html, &page)
+                .item
+                .episodes
+                .into_iter()
+                .next()?;
             page = first_ep.url;
             html = net::get_html(&page, Some(url)).await?;
         }
         let embed = page_embed(&html, &page)?;
-        if let Ok(Some(v)) = tokio::time::timeout(Duration::from_secs(8), resolve_embed_page(&embed, &page)).await {
+        if let Ok(Some(v)) =
+            tokio::time::timeout(Duration::from_secs(8), resolve_embed_page(&embed, &page)).await
+        {
             return build_result(vec![v]);
         }
-        let res = tokio::time::timeout(Duration::from_secs(8), net::resolve_embed(&embed, &page)).await.ok()??;
+        let res = tokio::time::timeout(Duration::from_secs(8), net::resolve_embed(&embed, &page))
+            .await
+            .ok()??;
         build_result(vec![variant_from(res, NAME)])
     }
 }

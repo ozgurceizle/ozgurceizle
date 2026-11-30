@@ -189,24 +189,43 @@ fn clean_people(list: Vec<String>, max: usize) -> Vec<String> {
 }
 
 fn from_jsonld(html: &str) -> MediaMeta {
-    static SCRIPT: Lazy<Regex> =
-        Lazy::new(|| Regex::new(r#"(?is)<script[^>]+application/ld\+json[^>]*>(.*?)</script>"#).unwrap());
+    static SCRIPT: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r#"(?is)<script[^>]+application/ld\+json[^>]*>(.*?)</script>"#).unwrap()
+    });
     let mut meta = MediaMeta::default();
     for c in SCRIPT.captures_iter(html) {
-        let Ok(v) = serde_json::from_str::<Value>(c[1].trim()) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(c[1].trim()) else {
+            continue;
+        };
         let mut nodes: Vec<Value> = match v {
             Value::Array(a) => a,
-            Value::Object(ref o) if o.contains_key("@graph") => o["@graph"].as_array().cloned().unwrap_or_default(),
+            Value::Object(ref o) if o.contains_key("@graph") => {
+                o["@graph"].as_array().cloned().unwrap_or_default()
+            }
             other => vec![other],
         };
         nodes.retain(|n| {
             let t = strings(&n["@type"]);
-            t.iter().any(|t| matches!(t.as_str(), "Movie" | "TVSeries" | "TVSeason" | "TVEpisode" | "VideoObject"))
+            t.iter().any(|t| {
+                matches!(
+                    t.as_str(),
+                    "Movie" | "TVSeries" | "TVSeason" | "TVEpisode" | "VideoObject"
+                )
+            })
         });
         for n in nodes {
             let mut m = MediaMeta {
-                genres: strings(&n["genre"]).iter().flat_map(|g| canonical_genres(g)).collect(),
-                cast: clean_people(strings(&n["actor"]).into_iter().chain(strings(&n["actors"])).collect(), 8),
+                genres: strings(&n["genre"])
+                    .iter()
+                    .flat_map(|g| canonical_genres(g))
+                    .collect(),
+                cast: clean_people(
+                    strings(&n["actor"])
+                        .into_iter()
+                        .chain(strings(&n["actors"]))
+                        .collect(),
+                    8,
+                ),
                 directors: clean_people(strings(&n["director"]), 3),
                 duration_min: n["duration"].as_str().and_then(minutes),
                 description: n["description"]
@@ -215,7 +234,11 @@ fn from_jsonld(html: &str) -> MediaMeta {
                     .filter(|d| d.chars().count() >= 30),
                 rating: n["aggregateRating"]["ratingValue"]
                     .as_f64()
-                    .or_else(|| n["aggregateRating"]["ratingValue"].as_str().and_then(|s| s.replace(',', ".").parse().ok()))
+                    .or_else(|| {
+                        n["aggregateRating"]["ratingValue"]
+                            .as_str()
+                            .and_then(|s| s.replace(',', ".").parse().ok())
+                    })
                     .map(|r| r as f32)
                     .filter(|r| *r > 0.0 && *r <= 10.0),
             };
@@ -229,15 +252,21 @@ fn from_jsonld(html: &str) -> MediaMeta {
 fn from_itemprop(html: &str) -> MediaMeta {
     static GENRE: Lazy<Selector> = Lazy::new(|| Selector::parse(r#"[itemprop="genre"]"#).unwrap());
     static ACTOR: Lazy<Selector> = Lazy::new(|| Selector::parse(r#"[itemprop="actor"]"#).unwrap());
-    static DIRECTOR: Lazy<Selector> = Lazy::new(|| Selector::parse(r#"[itemprop="director"]"#).unwrap());
-    static DURATION: Lazy<Selector> = Lazy::new(|| Selector::parse(r#"[itemprop="duration"]"#).unwrap());
+    static DIRECTOR: Lazy<Selector> =
+        Lazy::new(|| Selector::parse(r#"[itemprop="director"]"#).unwrap());
+    static DURATION: Lazy<Selector> =
+        Lazy::new(|| Selector::parse(r#"[itemprop="duration"]"#).unwrap());
     static NAME: Lazy<Selector> = Lazy::new(|| Selector::parse(r#"[itemprop="name"]"#).unwrap());
     let doc = Html::parse_document(html);
     let text = |el: scraper::ElementRef| -> String {
         el.value()
             .attr("content")
             .map(str::to_string)
-            .or_else(|| el.select(&NAME).next().map(|n| n.text().collect::<String>()))
+            .or_else(|| {
+                el.select(&NAME)
+                    .next()
+                    .map(|n| n.text().collect::<String>())
+            })
             .unwrap_or_else(|| el.text().collect::<String>())
             .trim()
             .to_string()
@@ -254,7 +283,12 @@ fn from_itemprop(html: &str) -> MediaMeta {
         genres,
         cast: clean_people(doc.select(&ACTOR).map(text).collect(), 8),
         directors: clean_people(doc.select(&DIRECTOR).map(text).collect(), 3),
-        duration_min: doc.select(&DURATION).next().map(text).as_deref().and_then(minutes),
+        duration_min: doc
+            .select(&DURATION)
+            .next()
+            .map(text)
+            .as_deref()
+            .and_then(minutes),
         description: None,
         rating: None,
     }
@@ -264,20 +298,30 @@ fn from_itemprop(html: &str) -> MediaMeta {
 /// or genre-looking links inside an info box. Site-wide genre menus (nav,
 /// sidebar, footer, `cat-item` lists) are skipped.
 fn genres_from_links(html: &str) -> Vec<String> {
-    static TAGGED: Lazy<Selector> = Lazy::new(|| Selector::parse(r#"a[rel~="tag"], a[rel~="category"]"#).unwrap());
+    static TAGGED: Lazy<Selector> =
+        Lazy::new(|| Selector::parse(r#"a[rel~="tag"], a[rel~="category"]"#).unwrap());
     static ANY: Lazy<Selector> = Lazy::new(|| Selector::parse("a[href]").unwrap());
-    static GENRE_HREF: Lazy<Regex> =
-        Lazy::new(|| Regex::new(r"(?i)/(?:tur|turler|kategori|category|genre|film-turu|dizi-turu)/").unwrap());
-    static MENU: Lazy<Regex> =
-        Lazy::new(|| Regex::new(r"(?i)menu|nav|footer|sidebar|widget|cat-item|scrollbar|dropdown").unwrap());
-    static INFO: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)bilgi|info|meta|detail|genre|terms|tur").unwrap());
+    static GENRE_HREF: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"(?i)/(?:tur|turler|kategori|category|genre|film-turu|dizi-turu)/").unwrap()
+    });
+    static MENU: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"(?i)menu|nav|footer|sidebar|widget|cat-item|scrollbar|dropdown").unwrap()
+    });
+    static INFO: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r"(?i)bilgi|info|meta|detail|genre|terms|tur").unwrap());
 
     let doc = Html::parse_document(html);
     let classes = |a: &scraper::ElementRef| -> Vec<String> {
         a.ancestors()
             .take(4)
             .filter_map(scraper::ElementRef::wrap)
-            .map(|e| format!("{} {}", e.value().attr("class").unwrap_or(""), e.value().attr("id").unwrap_or("")))
+            .map(|e| {
+                format!(
+                    "{} {}",
+                    e.value().attr("class").unwrap_or(""),
+                    e.value().attr("id").unwrap_or("")
+                )
+            })
             .collect()
     };
     fn add(out: &mut Vec<String>, text: String) {
@@ -310,12 +354,19 @@ fn genres_from_links(html: &str) -> Vec<String> {
 /// Last resort: a "Tür:" / "Türler" label followed by plain-text genres.
 /// Title-case only, so the all-caps "TÜR" heading of a sidebar menu is ignored.
 fn genres_from_label(html: &str) -> Vec<String> {
-    static TAGS: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?s)<script.*?</script>|<style.*?</style>|<[^>]+>").unwrap());
-    static LABEL: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?:^|\|)\s*(?:Tür|Türler|Türü)\s*:?\s*\|").unwrap());
+    static TAGS: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r"(?s)<script.*?</script>|<style.*?</style>|<[^>]+>").unwrap());
+    static LABEL: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r"(?:^|\|)\s*(?:Tür|Türler|Türü)\s*:?\s*\|").unwrap());
     let text = TAGS.replace_all(html, "|");
-    let Some(m) = LABEL.find(&text) else { return Vec::new() };
+    let Some(m) = LABEL.find(&text) else {
+        return Vec::new();
+    };
     let mut out: Vec<String> = Vec::new();
-    let segments = text[m.end()..].split('|').map(str::trim).filter(|s| !s.is_empty() && *s != ",");
+    let segments = text[m.end()..]
+        .split('|')
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != ",");
     for seg in segments.take(6) {
         if seg.chars().count() > 30 || seg.contains(':') {
             break;
@@ -364,7 +415,10 @@ async fn fetch_one(url: &str) -> Option<MediaMeta> {
     if let Some(hit) = CACHE.lock().await.get(url) {
         return Some(hit.clone());
     }
-    let html = tokio::time::timeout(FETCH_TIMEOUT, net::get_html(url, None)).await.ok().flatten()?;
+    let html = tokio::time::timeout(FETCH_TIMEOUT, net::get_html(url, None))
+        .await
+        .ok()
+        .flatten()?;
     let meta = parse(&html);
     let mut cache = CACHE.lock().await;
     if cache.len() >= CACHE_MAX {
@@ -413,7 +467,10 @@ mod tests {
     fn genres_are_mapped() {
         assert_eq!(canonical_genres("Bilim kurgu"), ["Bilim Kurgu"]);
         assert_eq!(canonical_genres("aksiyon-macera"), ["Aksiyon", "Macera"]);
-        assert_eq!(canonical_genres("Bilim Kurgu & Fantastik"), ["Bilim Kurgu", "Fantastik"]);
+        assert_eq!(
+            canonical_genres("Bilim Kurgu & Fantastik"),
+            ["Bilim Kurgu", "Fantastik"]
+        );
         assert_eq!(canonical_genres("Suç"), ["Suç"]);
         assert!(canonical_genres("Yerli").is_empty());
     }

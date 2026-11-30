@@ -7,12 +7,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::future::join_all;
-use serde_json::json;
 use ozgurceizle_lib::aggregator::Aggregator;
 use ozgurceizle_lib::models::{MediaItem, MediaType, StreamResult};
 use ozgurceizle_lib::providers::trait_def::MediaProvider;
 use ozgurceizle_lib::providers::*;
 use ozgurceizle_lib::proxy::StreamProxy;
+use serde_json::json;
 use tokio::sync::Semaphore;
 
 const ITEM_TIMEOUT: Duration = Duration::from_secs(60);
@@ -42,7 +42,11 @@ fn providers() -> Vec<Arc<dyn MediaProvider>> {
 /// Reads at most `limit` bytes of a response body.
 async fn head_bytes(url: &str, limit: usize) -> Result<(u16, String, Vec<u8>), String> {
     let fut = async {
-        let mut res = reqwest::Client::new().get(url).send().await.map_err(|e| format!("send: {e}"))?;
+        let mut res = reqwest::Client::new()
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| format!("send: {e}"))?;
         let status = res.status().as_u16();
         let ct = res
             .headers()
@@ -65,7 +69,9 @@ async fn head_bytes(url: &str, limit: usize) -> Result<(u16, String, Vec<u8>), S
         }
         Ok((status, ct, buf))
     };
-    tokio::time::timeout(FETCH_TIMEOUT, fut).await.map_err(|_| "timeout".to_string())?
+    tokio::time::timeout(FETCH_TIMEOUT, fut)
+        .await
+        .map_err(|_| "timeout".to_string())?
 }
 
 fn first_uri(playlist: &str) -> Option<String> {
@@ -105,7 +111,11 @@ async fn deep_probe(proxied: &str) -> Result<String, String> {
         return Ok(format!("direct {kind}"));
     }
     let text = String::from_utf8_lossy(&body).to_string();
-    if !text.trim_start_matches('\u{feff}').trim_start().starts_with("#EXTM3U") {
+    if !text
+        .trim_start_matches('\u{feff}')
+        .trim_start()
+        .starts_with("#EXTM3U")
+    {
         let head: String = body.iter().take(12).map(|b| format!("{b:02x}")).collect();
         return Err(format!("not media/playlist ct={ct} head={head}"));
     }
@@ -115,9 +125,14 @@ async fn deep_probe(proxied: &str) -> Result<String, String> {
         hops += 1;
         let uri = first_uri(&playlist).ok_or("empty playlist")?;
         if !uri.starts_with("http://127.0.0.1") {
-            return Err(format!("playlist URI not proxied: {}", &uri[..uri.len().min(80)]));
+            return Err(format!(
+                "playlist URI not proxied: {}",
+                &uri[..uri.len().min(80)]
+            ));
         }
-        let (st, ct, b) = head_bytes(&uri, 4096).await.map_err(|e| format!("hop{hops}: {e}"))?;
+        let (st, ct, b) = head_bytes(&uri, 4096)
+            .await
+            .map_err(|e| format!("hop{hops}: {e}"))?;
         if !(200..300).contains(&st) {
             return Err(format!("hop{hops} HTTP {st}"));
         }
@@ -132,7 +147,10 @@ async fn deep_probe(proxied: &str) -> Result<String, String> {
             continue;
         }
         // Encrypted segment: fetch the key the way hls.js would and decrypt.
-        if let Some(key_line) = playlist.lines().find(|l| l.starts_with("#EXT-X-KEY") && l.contains("AES-128")) {
+        if let Some(key_line) = playlist
+            .lines()
+            .find(|l| l.starts_with("#EXT-X-KEY") && l.contains("AES-128"))
+        {
             return check_aes(&playlist, key_line, &b, hops).await;
         }
         let head: String = b.iter().take(12).map(|x| format!("{x:02x}")).collect();
@@ -150,13 +168,23 @@ fn attr(line: &str, name: &str) -> Option<String> {
     }
 }
 
-async fn check_aes(playlist: &str, key_line: &str, segment: &[u8], hops: u32) -> Result<String, String> {
+async fn check_aes(
+    playlist: &str,
+    key_line: &str,
+    segment: &[u8],
+    hops: u32,
+) -> Result<String, String> {
     use cbc::cipher::{block_padding::NoPadding, BlockDecryptMut, KeyIvInit};
     let key_uri = attr(key_line, "URI").ok_or("key without URI")?;
     if !key_uri.starts_with("http://127.0.0.1") {
-        return Err(format!("key URI not proxied: {}", &key_uri[..key_uri.len().min(80)]));
+        return Err(format!(
+            "key URI not proxied: {}",
+            &key_uri[..key_uri.len().min(80)]
+        ));
     }
-    let (kst, _, key) = head_bytes(&key_uri, 64).await.map_err(|e| format!("key: {e}"))?;
+    let (kst, _, key) = head_bytes(&key_uri, 64)
+        .await
+        .map_err(|e| format!("key: {e}"))?;
     if kst >= 300 || key.len() != 16 {
         return Err(format!("key HTTP {kst} len {}", key.len()));
     }
@@ -176,18 +204,28 @@ async fn check_aes(playlist: &str, key_line: &str, segment: &[u8], hops: u32) ->
         None => seq.to_be_bytes(),
     };
     let mut buf = segment[..(segment.len() / 16) * 16].to_vec();
-    let dec = cbc::Decryptor::<aes::Aes128>::new_from_slices(&key, &iv).map_err(|_| "bad key".to_string())?;
-    let plain = dec.decrypt_padded_mut::<NoPadding>(&mut buf).map_err(|_| "decrypt failed".to_string())?;
+    let dec = cbc::Decryptor::<aes::Aes128>::new_from_slices(&key, &iv)
+        .map_err(|_| "bad key".to_string())?;
+    let plain = dec
+        .decrypt_padded_mut::<NoPadding>(&mut buf)
+        .map_err(|_| "decrypt failed".to_string())?;
     match classify_media(plain) {
         Some(kind) => Ok(format!("hls aes-128 {kind} (hops={hops})")),
-        None => Err(format!("aes segment decrypts to non-media ({:02x}{:02x})", plain[0], plain[1])),
+        None => Err(format!(
+            "aes segment decrypts to non-media ({:02x}{:02x})",
+            plain[0], plain[1]
+        )),
     }
 }
 
 async fn check_stream(proxy: &StreamProxy, res: &StreamResult) -> Vec<serde_json::Value> {
     let mut out = Vec::new();
     for v in &res.sources {
-        let referer = if v.referer.is_empty() { res.referer.clone() } else { v.referer.clone() };
+        let referer = if v.referer.is_empty() {
+            res.referer.clone()
+        } else {
+            v.referer.clone()
+        };
         let proxied = proxy.proxy_stream_url(&v.stream_url, Some(&referer));
         let started = Instant::now();
         let r = deep_probe(&proxied).await;
@@ -201,13 +239,20 @@ async fn check_stream(proxy: &StreamProxy, res: &StreamResult) -> Vec<serde_json
     out
 }
 
-async fn test_item(p: Arc<dyn MediaProvider>, proxy: StreamProxy, item: MediaItem) -> serde_json::Value {
+async fn test_item(
+    p: Arc<dyn MediaProvider>,
+    proxy: StreamProxy,
+    item: MediaItem,
+) -> serde_json::Value {
     let started = Instant::now();
     let fut = async {
         let (target_url, episode) = if item.media_type == MediaType::Series {
             let d = p.get_details(&item.url).await;
             match d.as_ref().and_then(|d| d.episodes.first().cloned()) {
-                Some(ep) => (ep.url.clone(), Some(format!("S{}E{}", ep.season, ep.episode))),
+                Some(ep) => (
+                    ep.url.clone(),
+                    Some(format!("S{}E{}", ep.season, ep.episode)),
+                ),
                 None => {
                     return json!({"stage": "details", "error": format!("no episodes (details={})", d.is_some())});
                 }
@@ -228,7 +273,11 @@ async fn test_item(p: Arc<dyn MediaProvider>, proxy: StreamProxy, item: MediaIte
         Err(_) => json!({"stage": "timeout"}),
     };
     v["title"] = json!(item.title);
-    v["type"] = json!(if item.media_type == MediaType::Series { "series" } else { "movie" });
+    v["type"] = json!(if item.media_type == MediaType::Series {
+        "series"
+    } else {
+        "movie"
+    });
     v["url"] = json!(item.url);
     v["secs"] = json!(started.elapsed().as_secs());
     v
@@ -242,10 +291,19 @@ async fn user_mode(movies_n: usize, series_n: usize, out_path: &str, queries: &[
     let items: Vec<MediaItem> = if queries.is_empty() {
         let catalog = agg.popular_all(true).await;
         let pick = |t: MediaType, n: usize| -> Vec<MediaItem> {
-            catalog.iter().filter(|i| i.media_type == t).step_by(3).take(n).cloned().collect()
+            catalog
+                .iter()
+                .filter(|i| i.media_type == t)
+                .step_by(3)
+                .take(n)
+                .cloned()
+                .collect()
         };
         println!("catalog={}", catalog.len());
-        pick(MediaType::Movie, movies_n).into_iter().chain(pick(MediaType::Series, series_n)).collect()
+        pick(MediaType::Movie, movies_n)
+            .into_iter()
+            .chain(pick(MediaType::Series, series_n))
+            .collect()
     } else {
         // Search mode: what a user typing these titles would open (top hit).
         let mut found = Vec::new();
@@ -308,7 +366,10 @@ async fn user_mode(movies_n: usize, series_n: usize, out_path: &str, queries: &[
     let ok = results.iter().filter(|r| r["stage"] == "ok").count();
     let first = results.iter().filter(|r| r["firstOk"] == true).count();
     std::fs::write(out_path, serde_json::to_string_pretty(&results).unwrap()).unwrap();
-    println!("\nUSER playable {ok}/{} (first source ok {first}) -> {out_path}", results.len());
+    println!(
+        "\nUSER playable {ok}/{} (first source ok {first}) -> {out_path}",
+        results.len()
+    );
 }
 
 #[tokio::main]
@@ -316,7 +377,10 @@ async fn main() {
     let args: Vec<String> = std::env::args().collect();
     let movies_n: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(5);
     let series_n: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(3);
-    let out_path = args.get(3).cloned().unwrap_or_else(|| "massprobe.json".into());
+    let out_path = args
+        .get(3)
+        .cloned()
+        .unwrap_or_else(|| "massprobe.json".into());
     if args.get(4).map(String::as_str) == Some("user") {
         let queries: Vec<String> = args.iter().skip(5).cloned().collect();
         user_mode(movies_n, series_n, &out_path, &queries).await;
@@ -329,10 +393,23 @@ async fn main() {
         let proxy = proxy.clone();
         let sem = per_provider.clone();
         async move {
-            let popular = tokio::time::timeout(Duration::from_secs(30), p.get_popular()).await.unwrap_or_default();
-            let mut picked: Vec<MediaItem> = popular.iter().filter(|i| i.media_type == MediaType::Movie).take(movies_n).cloned().collect();
+            let popular = tokio::time::timeout(Duration::from_secs(30), p.get_popular())
+                .await
+                .unwrap_or_default();
+            let mut picked: Vec<MediaItem> = popular
+                .iter()
+                .filter(|i| i.media_type == MediaType::Movie)
+                .take(movies_n)
+                .cloned()
+                .collect();
             if p.supports_series() {
-                picked.extend(popular.iter().filter(|i| i.media_type == MediaType::Series).take(series_n).cloned());
+                picked.extend(
+                    popular
+                        .iter()
+                        .filter(|i| i.media_type == MediaType::Series)
+                        .take(series_n)
+                        .cloned(),
+                );
             }
             let _ = sem; // concurrency is per provider below
             let local = Arc::new(Semaphore::new(2));
@@ -356,7 +433,12 @@ async fn main() {
                 results
                     .iter()
                     .filter(|r| r["stage"] != "ok")
-                    .map(|r| format!("[{}:{}] {}", r["stage"].as_str().unwrap_or(""), r["type"].as_str().unwrap_or(""), r["title"].as_str().unwrap_or("")))
+                    .map(|r| format!(
+                        "[{}:{}] {}",
+                        r["stage"].as_str().unwrap_or(""),
+                        r["type"].as_str().unwrap_or(""),
+                        r["title"].as_str().unwrap_or("")
+                    ))
                     .collect::<Vec<_>>()
                     .join(" | ")
             );
@@ -365,7 +447,10 @@ async fn main() {
     });
     let all = join_all(tasks).await;
     std::fs::write(&out_path, serde_json::to_string_pretty(&all).unwrap()).unwrap();
-    let total: usize = all.iter().map(|p| p["results"].as_array().map(|a| a.len()).unwrap_or(0)).sum();
+    let total: usize = all
+        .iter()
+        .map(|p| p["results"].as_array().map(|a| a.len()).unwrap_or(0))
+        .sum();
     let ok: usize = all
         .iter()
         .flat_map(|p| p["results"].as_array().cloned().unwrap_or_default())

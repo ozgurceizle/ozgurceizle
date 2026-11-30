@@ -93,9 +93,20 @@ fn device_name(user_agent: &str) -> String {
 
 async fn page(Path(code): Path<String>) -> Response {
     if !code_ok(&code).await {
-        return (StatusCode::NOT_FOUND, "Bu TV adresi artık geçerli değil. Uygulamadaki güncel adresi aç.").into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            "Bu TV adresi artık geçerli değil. Uygulamadaki güncel adresi aç.",
+        )
+            .into_response();
     }
-    ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], PAGE).into_response()
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        PAGE,
+    )
+        .into_response()
 }
 
 #[derive(Deserialize)]
@@ -103,11 +114,18 @@ struct Hello {
     id: String,
 }
 
-async fn state(Path(code): Path<String>, Query(q): Query<Hello>, headers: axum::http::HeaderMap) -> Response {
+async fn state(
+    Path(code): Path<String>,
+    Query(q): Query<Hello>,
+    headers: axum::http::HeaderMap,
+) -> Response {
     if !code_ok(&code).await {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let ua = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let ua = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
     let mut s = STATE.lock().await;
     let client = s.clients.entry(q.id.clone()).or_insert_with(|| TvClient {
         id: q.id.clone(),
@@ -115,8 +133,14 @@ async fn state(Path(code): Path<String>, Query(q): Query<Hello>, headers: axum::
         ..Default::default()
     });
     client.last_seen = Some(Instant::now());
-    let media = s.media.clone().filter(|m| m.target.is_empty() || m.target == q.id);
-    let command = s.command.clone().map(|(seq, action, seconds)| json!({"seq": seq, "action": action, "seconds": seconds}));
+    let media = s
+        .media
+        .clone()
+        .filter(|m| m.target.is_empty() || m.target == q.id);
+    let command = s
+        .command
+        .clone()
+        .map(|(seq, action, seconds)| json!({"seq": seq, "action": action, "seconds": seconds}));
     Json(json!({"seq": s.seq, "media": media, "command": command})).into_response()
 }
 
@@ -194,7 +218,9 @@ pub async fn command(action: &str, seconds: f64) {
 /// What the app's "on the TV" bar shows: the TV that was sent the current media.
 pub async fn session() -> Value {
     let s = STATE.lock().await;
-    let Some(media) = s.media.as_ref() else { return json!({"active": false}) };
+    let Some(media) = s.media.as_ref() else {
+        return json!({"active": false});
+    };
     let client = s.clients.get(&media.target);
     let alive = client.is_some_and(|c| c.last_seen.is_some_and(|t| t.elapsed() < CLIENT_TIMEOUT));
     json!({

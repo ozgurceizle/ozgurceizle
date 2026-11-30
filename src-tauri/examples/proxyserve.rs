@@ -15,7 +15,10 @@ async fn main() {
         let Some(item) = items.first() else { continue };
         let res = if item.media_type == ozgurceizle_lib::models::MediaType::Series {
             let d = agg.details(item).await;
-            match d.as_ref().and_then(|d| d.episodes.first().map(|e| (d.clone(), e.clone()))) {
+            match d
+                .as_ref()
+                .and_then(|d| d.episodes.first().map(|e| (d.clone(), e.clone())))
+            {
                 Some((d, e)) => agg.episode_stream(&d, &e, false).await,
                 None => None,
             }
@@ -24,7 +27,11 @@ async fn main() {
         };
         if let Some(r) = res {
             for v in r.sources {
-                let referer = if v.referer.is_empty() { r.referer.clone() } else { v.referer.clone() };
+                let referer = if v.referer.is_empty() {
+                    r.referer.clone()
+                } else {
+                    v.referer.clone()
+                };
                 all.push(serde_json::json!({
                     "title": item.title, "label": v.label, "isHls": v.is_hls, "raw": v.stream_url,
                     "url": proxy.proxy_stream_url(&v.stream_url, Some(&referer)),

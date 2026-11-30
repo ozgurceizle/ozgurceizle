@@ -103,11 +103,16 @@ fn router(state: ProxyState, open_cors: bool) -> Router {
         )
         .route("/sub", get(handle_subtitle_proxy).options(handle_options))
         .route("/img", get(handle_image_proxy).options(handle_options))
-        .layer(axum::middleware::from_fn_with_state(state.clone(), token_middleware));
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            token_middleware,
+        ));
     if open_cors {
-        app.layer(axum::middleware::from_fn(any_origin_cors)).with_state(state)
+        app.layer(axum::middleware::from_fn(any_origin_cors))
+            .with_state(state)
     } else {
-        app.layer(axum::middleware::from_fn(cors_middleware)).with_state(state)
+        app.layer(axum::middleware::from_fn(cors_middleware))
+            .with_state(state)
     }
 }
 
@@ -214,7 +219,10 @@ impl StreamProxy {
         // Swap the app's key for the door's.
         let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
         let mut out = format!("{base}{path}?k={token}");
-        for p in query.split('&').filter(|p| !p.is_empty() && !p.starts_with("k=")) {
+        for p in query
+            .split('&')
+            .filter(|p| !p.is_empty() && !p.starts_with("k="))
+        {
             out.push('&');
             out.push_str(p);
         }
@@ -248,7 +256,13 @@ fn new_token() -> Result<String, std::io::Error> {
     Ok(hex::encode(bytes))
 }
 
-fn build_proxied_url(port: u16, token: &str, route: &str, target_url: &str, referer: Option<&str>) -> String {
+fn build_proxied_url(
+    port: u16,
+    token: &str,
+    route: &str,
+    target_url: &str,
+    referer: Option<&str>,
+) -> String {
     let trimmed = target_url.trim();
     if trimmed.is_empty() || port == 0 {
         return String::new();
@@ -359,11 +373,14 @@ fn parse_http_url(raw: Option<&str>) -> Option<Url> {
 
 /// Tests run fake hosts on 127.0.0.1; only their exact ports get through.
 #[cfg(test)]
-static TEST_PORTS: Lazy<Mutex<std::collections::HashSet<u16>>> = Lazy::new(|| Mutex::new(std::collections::HashSet::new()));
+static TEST_PORTS: Lazy<Mutex<std::collections::HashSet<u16>>> =
+    Lazy::new(|| Mutex::new(std::collections::HashSet::new()));
 
 #[cfg(test)]
 fn test_server(u: &Url) -> bool {
-    u.host_str() == Some("127.0.0.1") && u.port().is_some_and(|p| TEST_PORTS.lock().unwrap().contains(&p))
+    u.host_str() == Some("127.0.0.1")
+        && u.port()
+            .is_some_and(|p| TEST_PORTS.lock().unwrap().contains(&p))
 }
 
 #[cfg(not(test))]
@@ -505,10 +522,12 @@ async fn handle_stream_proxy(
         Some(r) => r,
         // Some CDNs drop the connection on a Range request they cannot serve:
         // ask once more for the whole file; it is cut to the range below.
-        None if wanted_range.is_some() => match whole_file(&target_uri, &req_method, &referer).await {
-            Some(r) => r,
-            None => return StatusCode::BAD_GATEWAY.into_response(),
-        },
+        None if wanted_range.is_some() => {
+            match whole_file(&target_uri, &req_method, &referer).await {
+                Some(r) => r,
+                None => return StatusCode::BAD_GATEWAY.into_response(),
+            }
+        }
         None => return StatusCode::BAD_GATEWAY.into_response(),
     };
     // Same for a 5xx from the edge: one more attempt before giving up.
@@ -529,14 +548,16 @@ async fn handle_stream_proxy(
     }
     // Still failing (or 416) with a Range: the whole file usually works.
     if wanted_range.is_some()
-        && (upstream.status().is_server_error() || upstream.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE)
+        && (upstream.status().is_server_error()
+            || upstream.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE)
     {
         if let Some(r) = whole_file(&target_uri, &req_method, &referer).await {
             upstream = r;
         }
     }
 
-    let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let status =
+        StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let final_uri = upstream.url().clone();
     let content_type = upstream
         .headers()
@@ -573,19 +594,22 @@ async fn handle_stream_proxy(
             return playlist_response(&state, &raw_bytes, &final_uri, &referer, status);
         }
 
-        let resolved_ct =
-            if raw_bytes.first() == Some(&0x47) || target_lower.contains(".ts") {
-                "video/mp2t".to_string()
-            } else {
-                content_type
-            };
+        let resolved_ct = if raw_bytes.first() == Some(&0x47) || target_lower.contains(".ts") {
+            "video/mp2t".to_string()
+        } else {
+            content_type
+        };
 
         let mut resp = Response::new(Body::from(raw_bytes));
         *resp.status_mut() = status;
         if let Ok(hv) = HeaderValue::from_str(&resolved_ct) {
             resp.headers_mut().insert(header::CONTENT_TYPE, hv);
         }
-        copy_range_headers(resp.headers_mut(), content_range.as_deref(), accept_ranges.as_deref());
+        copy_range_headers(
+            resp.headers_mut(),
+            content_range.as_deref(),
+            accept_ranges.as_deref(),
+        );
         return resp;
     }
 
@@ -595,7 +619,10 @@ async fn handle_stream_proxy(
     // The host answered a Range request with the whole file. A player asking
     // for "bytes=N-" would read the wrong bytes; skip to N and answer 206.
     if let Some((start, end)) = wanted_range {
-        if req_method == reqwest::Method::GET && status == StatusCode::OK && (start > 0 || end.is_some()) {
+        if req_method == reqwest::Method::GET
+            && status == StatusCode::OK
+            && (start > 0 || end.is_some())
+        {
             return cut_to_range(upstream, &content_type, start, end, content_length);
         }
     }
@@ -661,8 +688,17 @@ fn parse_range(value: &str) -> Option<(u64, Option<u64>)> {
 }
 
 /// The same request without Range.
-async fn whole_file(target: &Url, method: &reqwest::Method, referer: &str) -> Option<reqwest::Response> {
-    let req = apply_referer_and_origin(net::client().request(method.clone(), target.clone()).header(ACCEPT, "*/*"), referer);
+async fn whole_file(
+    target: &Url,
+    method: &reqwest::Method,
+    referer: &str,
+) -> Option<reqwest::Response> {
+    let req = apply_referer_and_origin(
+        net::client()
+            .request(method.clone(), target.clone())
+            .header(ACCEPT, "*/*"),
+        referer,
+    );
     let resp = req.send().await.ok()?;
     resp.status().is_success().then_some(resp)
 }
@@ -886,10 +922,9 @@ async fn handle_image_proxy(
         return resp;
     }
 
-    let mut req = net::client().get(target_uri).header(
-        ACCEPT,
-        "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-    );
+    let mut req = net::client()
+        .get(target_uri)
+        .header(ACCEPT, "image/avif,image/webp,image/apng,image/*,*/*;q=0.8");
     if !referer.is_empty() {
         if let Ok(hv) = HeaderValue::from_str(&referer) {
             req = req.header(REFERER, hv);
@@ -937,13 +972,33 @@ async fn handle_image_proxy(
 /// Largest playlist the proxy buffers for rewriting (a long film's VOD playlist is ~1 MB).
 const MAX_PLAYLIST_BYTES: usize = 8 * 1024 * 1024;
 
-fn playlist_response(state: &ProxyState, raw_bytes: &[u8], final_uri: &Url, referer: &str, status: StatusCode) -> Response {
-    let offset = if raw_bytes.starts_with(&[0xEF, 0xBB, 0xBF]) { 3 } else { 0 };
+fn playlist_response(
+    state: &ProxyState,
+    raw_bytes: &[u8],
+    final_uri: &Url,
+    referer: &str,
+    status: StatusCode,
+) -> Response {
+    let offset = if raw_bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        3
+    } else {
+        0
+    };
     let text = String::from_utf8_lossy(&raw_bytes[offset..]);
     let manifest = text.trim_start_matches(['\u{FEFF}', ' ', '\t', '\r', '\n']);
     let ref_opt = Some(referer).filter(|r| !r.trim().is_empty());
-    let rewritten = rewrite_playlist(manifest, final_uri, &state.public_base, &state.token, ref_opt);
-    remember_segments(&state.segments, media_segments(manifest, final_uri), referer);
+    let rewritten = rewrite_playlist(
+        manifest,
+        final_uri,
+        &state.public_base,
+        &state.token,
+        ref_opt,
+    );
+    remember_segments(
+        &state.segments,
+        media_segments(manifest, final_uri),
+        referer,
+    );
 
     let mut resp = Response::new(Body::from(rewritten.into_bytes()));
     *resp.status_mut() = status;
@@ -969,13 +1024,31 @@ pub fn is_genuine_hls_playlist(raw_bytes: &[u8]) -> bool {
     raw_bytes[offset..].starts_with(b"#EXTM3U")
 }
 
-pub fn rewrite_m3u8(manifest: &str, base_url: &Url, port: u16, token: &str, referer: Option<&str>) -> String {
-    rewrite_playlist(manifest, base_url, &format!("http://127.0.0.1:{port}"), token, referer)
+pub fn rewrite_m3u8(
+    manifest: &str,
+    base_url: &Url,
+    port: u16,
+    token: &str,
+    referer: Option<&str>,
+) -> String {
+    rewrite_playlist(
+        manifest,
+        base_url,
+        &format!("http://127.0.0.1:{port}"),
+        token,
+        referer,
+    )
 }
 
 /// Points every URI in an HLS playlist back at the proxy (`public_base`), so
 /// segments and keys get the site's headers too; each carries the key.
-fn rewrite_playlist(manifest: &str, base_url: &Url, public_base: &str, token: &str, referer: Option<&str>) -> String {
+fn rewrite_playlist(
+    manifest: &str,
+    base_url: &Url,
+    public_base: &str,
+    token: &str,
+    referer: Option<&str>,
+) -> String {
     static RE_URI_ATTR: Lazy<Regex> = Lazy::new(|| Regex::new(r#"URI="([^"]+)""#).unwrap());
 
     let r_param = match referer.map(str::trim).filter(|s| !s.is_empty()) {
@@ -1049,7 +1122,11 @@ pub fn ass_to_webvtt(raw: &str) -> Option<String> {
         // "0:00:09.64" (centiseconds) -> "00:00:09.640"
         let (hms, frac) = t.trim().split_once('.')?;
         let mut parts = hms.split(':').map(|p| p.parse::<u32>());
-        let (h, m, sec) = (parts.next()?.ok()?, parts.next()?.ok()?, parts.next()?.ok()?);
+        let (h, m, sec) = (
+            parts.next()?.ok()?,
+            parts.next()?.ok()?,
+            parts.next()?.ok()?,
+        );
         let ms: u32 = format!("{frac:0<3}")[..3].parse().ok()?;
         Some(format!("{h:02}:{m:02}:{sec:02}.{ms:03}"))
     }
@@ -1060,16 +1137,31 @@ pub fn ass_to_webvtt(raw: &str) -> Option<String> {
     for line in raw[events..].lines() {
         let line = line.trim_start_matches('\u{feff}').trim();
         if let Some(f) = line.strip_prefix("Format:") {
-            fields = f.split(',').map(|x| x.trim().to_ascii_lowercase()).collect();
+            fields = f
+                .split(',')
+                .map(|x| x.trim().to_ascii_lowercase())
+                .collect();
         } else if let Some(d) = line.strip_prefix("Dialogue:") {
             if fields.is_empty() {
-                fields = ["layer", "start", "end", "style", "name", "marginl", "marginr", "marginv", "effect", "text"]
-                    .map(String::from)
-                    .to_vec();
+                fields = [
+                    "layer", "start", "end", "style", "name", "marginl", "marginr", "marginv",
+                    "effect", "text",
+                ]
+                .map(String::from)
+                .to_vec();
             }
             let parts: Vec<&str> = d.splitn(fields.len(), ',').collect();
-            let get = |name: &str| fields.iter().position(|f| f == name).and_then(|i| parts.get(i)).copied();
-            let (Some(start), Some(end), Some(text)) = (get("start"), get("end"), get("text")) else { continue };
+            let get = |name: &str| {
+                fields
+                    .iter()
+                    .position(|f| f == name)
+                    .and_then(|i| parts.get(i))
+                    .copied()
+            };
+            let (Some(start), Some(end), Some(text)) = (get("start"), get("end"), get("text"))
+            else {
+                continue;
+            };
             let text = TAGS
                 .replace_all(text, "")
                 .replace("\\N", "\n")
@@ -1106,7 +1198,10 @@ pub fn ensure_webvtt(raw: &str) -> String {
         }
     }
     static RE_SRT_FULL: Lazy<Regex> = Lazy::new(|| {
-        Regex::new(r"^(\d{1,2}:\d{2}:\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,2}:\d{2}:\d{2})[,.](\d{1,3})(.*)$").unwrap()
+        Regex::new(
+            r"^(\d{1,2}:\d{2}:\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,2}:\d{2}:\d{2})[,.](\d{1,3})(.*)$",
+        )
+        .unwrap()
     });
     static RE_SRT_SHORT: Lazy<Regex> = Lazy::new(|| {
         Regex::new(r"^(\d{2}:\d{2})[,.](\d{1,3})\s*-->\s*(\d{2}:\d{2})[,.](\d{1,3})(.*)$").unwrap()
@@ -1227,7 +1322,9 @@ impl SegmentCache {
         }
         self.order.push_back(url);
         while self.bytes > SEG_CACHE_MAX_BYTES {
-            let Some(oldest) = self.order.pop_front() else { break };
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
             if let Some(old) = self.ready.remove(&oldest) {
                 self.bytes -= old.bytes.len();
             }
@@ -1278,12 +1375,16 @@ fn remember_segments(cache: &Mutex<SegmentCache>, segments: Vec<String>, referer
 
 fn prefetch_after(cache: &Arc<Mutex<SegmentCache>>, url: &str) {
     let Ok(mut c) = cache.lock() else { return };
-    let Some((following, referer)) = c.next.get(url).cloned() else { return };
+    let Some((following, referer)) = c.next.get(url).cloned() else {
+        return;
+    };
     for next_url in following {
         if c.ready.contains_key(&next_url) || c.inflight.contains_key(&next_url) {
             continue;
         }
-        let fut = fetch_segment(next_url.clone(), referer.clone()).boxed().shared();
+        let fut = fetch_segment(next_url.clone(), referer.clone())
+            .boxed()
+            .shared();
         c.inflight.insert(next_url.clone(), fut.clone());
         let cache = Arc::clone(cache);
         tokio::spawn(async move {
@@ -1328,7 +1429,9 @@ async fn fetch_segment(url: String, referer: String) -> Option<Arc<CachedSegment
             continue;
         }
         if !resp.status().is_success()
-            || resp.content_length().is_some_and(|n| n as usize > MAX_SEGMENT_BYTES)
+            || resp
+                .content_length()
+                .is_some_and(|n| n as usize > MAX_SEGMENT_BYTES)
         {
             return None;
         }
@@ -1354,8 +1457,15 @@ async fn fetch_segment(url: String, referer: String) -> Option<Arc<CachedSegment
         if buf.is_empty() || is_genuine_hls_playlist(&buf) {
             return None;
         }
-        let content_type = if buf[0] == 0x47 { "video/mp2t".to_string() } else { content_type };
-        return Some(Arc::new(CachedSegment { bytes: axum::body::Bytes::from(buf), content_type }));
+        let content_type = if buf[0] == 0x47 {
+            "video/mp2t".to_string()
+        } else {
+            content_type
+        };
+        return Some(Arc::new(CachedSegment {
+            bytes: axum::body::Bytes::from(buf),
+            content_type,
+        }));
     }
     None
 }
@@ -1365,7 +1475,8 @@ fn segment_response(seg: &CachedSegment) -> Response {
     if let Ok(hv) = HeaderValue::from_str(&seg.content_type) {
         resp.headers_mut().insert(header::CONTENT_TYPE, hv);
     }
-    resp.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from(seg.bytes.len()));
+    resp.headers_mut()
+        .insert(header::CONTENT_LENGTH, HeaderValue::from(seg.bytes.len()));
     resp
 }
 
@@ -1377,13 +1488,23 @@ mod tests {
 
     #[test]
     fn proxied_urls_carry_the_key() {
-        let url = build_proxied_url(4000, TOKEN, "img", "https://cdn.example.com/a.jpg", Some("https://site.example/"));
+        let url = build_proxied_url(
+            4000,
+            TOKEN,
+            "img",
+            "https://cdn.example.com/a.jpg",
+            Some("https://site.example/"),
+        );
         assert!(url.starts_with(&format!("http://127.0.0.1:4000/img?k={TOKEN}&u=")));
 
         let base = Url::parse("https://cdn.example.com/hls/index.m3u8").unwrap();
         let manifest = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n#EXTINF:6,\nseg1.ts\n";
         let out = rewrite_m3u8(manifest, &base, 4000, TOKEN, None);
-        assert_eq!(out.matches(&format!("/proxy?k={TOKEN}&u=")).count(), 2, "{out}");
+        assert_eq!(
+            out.matches(&format!("/proxy?k={TOKEN}&u=")).count(),
+            2,
+            "{out}"
+        );
     }
 
     #[test]
@@ -1405,10 +1526,20 @@ mod tests {
             "http://[::ffff:192.168.1.1]/",
             "file:///etc/passwd",
         ] {
-            assert!(parse_http_url(Some(bad)).is_none(), "{bad} should be refused");
+            assert!(
+                parse_http_url(Some(bad)).is_none(),
+                "{bad} should be refused"
+            );
         }
-        for good in ["https://cdn.example.com/x.m3u8", "http://93.184.215.14/a.ts", "https://[2606:4700::1111]/"] {
-            assert!(parse_http_url(Some(good)).is_some(), "{good} should be allowed");
+        for good in [
+            "https://cdn.example.com/x.m3u8",
+            "http://93.184.215.14/a.ts",
+            "https://[2606:4700::1111]/",
+        ] {
+            assert!(
+                parse_http_url(Some(good)).is_some(),
+                "{good} should be allowed"
+            );
         }
     }
 
@@ -1416,7 +1547,10 @@ mod tests {
     fn secret_comparison() {
         assert!(same_secret(TOKEN.as_bytes(), TOKEN.as_bytes()));
         assert!(!same_secret(b"0123", TOKEN.as_bytes()));
-        assert!(!same_secret(&TOKEN.as_bytes()[..31], &TOKEN.as_bytes()[1..]));
+        assert!(!same_secret(
+            &TOKEN.as_bytes()[..31],
+            &TOKEN.as_bytes()[1..]
+        ));
     }
 
     #[tokio::test]
@@ -1426,7 +1560,10 @@ mod tests {
         let port = proxy.port();
 
         // No key, or a wrong one: refused, and no CORS headers for a foreign page.
-        for path in ["/img?u=https%3A%2F%2Fexample.com%2F", "/proxy?k=00&u=https%3A%2F%2Fexample.com%2F"] {
+        for path in [
+            "/img?u=https%3A%2F%2Fexample.com%2F",
+            "/proxy?k=00&u=https%3A%2F%2Fexample.com%2F",
+        ] {
             let resp = client
                 .get(format!("http://127.0.0.1:{port}{path}"))
                 .header("Origin", "https://evil.example")
@@ -1440,12 +1577,25 @@ mod tests {
         // With the key the request gets through; a LAN target is still refused
         // (the image route answers 404 for a URL it will not fetch).
         let lan = proxy.proxy_image_url("http://192.168.1.1/admin", None);
-        let resp = client.get(&lan).header("Origin", "http://tauri.localhost").send().await.unwrap();
+        let resp = client
+            .get(&lan)
+            .header("Origin", "http://tauri.localhost")
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), reqwest::StatusCode::NOT_FOUND);
-        assert_eq!(resp.headers()["access-control-allow-origin"], "http://tauri.localhost");
+        assert_eq!(
+            resp.headers()["access-control-allow-origin"],
+            "http://tauri.localhost"
+        );
 
         // A foreign origin gets no CORS header even with a valid key.
-        let resp = client.get(&lan).header("Origin", "https://evil.example").send().await.unwrap();
+        let resp = client
+            .get(&lan)
+            .header("Origin", "https://evil.example")
+            .send()
+            .await
+            .unwrap();
         assert!(resp.headers().get("access-control-allow-origin").is_none());
     }
 }
@@ -1465,13 +1615,19 @@ mod range_tests {
 
     #[test]
     fn slices_cached_segment() {
-        let seg = CachedSegment { bytes: axum::body::Bytes::from_static(b"0123456789"), content_type: "video/mp2t".into() };
+        let seg = CachedSegment {
+            bytes: axum::body::Bytes::from_static(b"0123456789"),
+            content_type: "video/mp2t".into(),
+        };
         let resp = ranged_segment_response(&seg, 2, Some(5));
         assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(resp.headers()[header::CONTENT_RANGE], "bytes 2-5/10");
         let resp = ranged_segment_response(&seg, 4, None);
         assert_eq!(resp.headers()[header::CONTENT_RANGE], "bytes 4-9/10");
-        assert_eq!(ranged_segment_response(&seg, 10, None).status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(
+            ranged_segment_response(&seg, 10, None).status(),
+            StatusCode::RANGE_NOT_SATISFIABLE
+        );
     }
 
     /// A host that ignores Range (always 200 + whole file) and one that fails
@@ -1505,15 +1661,27 @@ mod range_tests {
             );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
-        TEST_PORTS.lock().unwrap().insert(listener.local_addr().unwrap().port());
+        TEST_PORTS
+            .lock()
+            .unwrap()
+            .insert(listener.local_addr().unwrap().port());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
         let proxy = StreamProxy::start().await.unwrap();
         for path in ["ignores.mp4", "fails.mp4"] {
             let url = proxy.proxy_stream_url(&format!("{origin}/{path}"), None);
-            let resp = reqwest::Client::new().get(&url).header("Range", "bytes=1000-1099").send().await.unwrap();
+            let resp = reqwest::Client::new()
+                .get(&url)
+                .header("Range", "bytes=1000-1099")
+                .send()
+                .await
+                .unwrap();
             assert_eq!(resp.status().as_u16(), 206, "{path}");
-            assert_eq!(resp.headers()["content-range"], "bytes 1000-1099/2000", "{path}");
+            assert_eq!(
+                resp.headers()["content-range"],
+                "bytes 1000-1099/2000",
+                "{path}"
+            );
             let body = resp.bytes().await.unwrap();
             assert_eq!(&body[..], &data[1000..1100], "{path}");
         }
@@ -1532,8 +1700,12 @@ Dialogue: 0,0:00:09.64,0:00:11.60,Default,,0,0,0,,{\\i1}Çok fazla var!{\\i0}\n\
 Comment: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,not shown\n";
         let vtt = ensure_webvtt(ass);
         assert!(vtt.starts_with("WEBVTT"));
-        let first = vtt.find("00:00:09.640 --> 00:00:11.600\nÇok fazla var!").unwrap();
-        let second = vtt.find("00:00:15.890 --> 00:00:18.850\nŞu paltolular mı?\nKaptanlar mı?").unwrap();
+        let first = vtt
+            .find("00:00:09.640 --> 00:00:11.600\nÇok fazla var!")
+            .unwrap();
+        let second = vtt
+            .find("00:00:15.890 --> 00:00:18.850\nŞu paltolular mı?\nKaptanlar mı?")
+            .unwrap();
         assert!(first < second, "cues sorted by time");
         assert!(!vtt.contains("not shown"));
     }

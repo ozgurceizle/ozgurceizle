@@ -119,7 +119,11 @@ fn split_extinf(rest: &str) -> (&str, &str) {
 }
 
 fn first_address(list: &str) -> String {
-    list.split([',', ' ']).map(str::trim).find(|s| !s.is_empty()).unwrap_or("").to_string()
+    list.split([',', ' '])
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or("")
+        .to_string()
 }
 
 /// Parses an extended M3U playlist. Handles `#EXTINF` attributes, `#EXTGRP`,
@@ -150,14 +154,22 @@ pub fn parse_m3u(text: &str) -> M3uPlaylist {
             extgrp.clear();
             let (head, title) = split_extinf(rest);
             let attrs = attributes(head);
-            let get = |k: &str| attrs.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
+            let get = |k: &str| {
+                attrs
+                    .get(k)
+                    .map(|v| v.trim().to_string())
+                    .unwrap_or_default()
+            };
             pending = Some(M3uEntry {
                 title: title.to_string(),
                 tvg_id: get("tvg-id"),
                 tvg_name: get("tvg-name"),
                 tvg_logo: get("tvg-logo"),
                 group: get("group-title"),
-                chno: get("tvg-chno").parse().ok().or_else(|| get("channel-number").parse().ok()),
+                chno: get("tvg-chno")
+                    .parse()
+                    .ok()
+                    .or_else(|| get("channel-number").parse().ok()),
                 catchup: get("catchup"),
                 catchup_source: get("catchup-source"),
                 catchup_days: get("catchup-days").parse().ok(),
@@ -179,7 +191,9 @@ pub fn parse_m3u(text: &str) -> M3uPlaylist {
             let (url, extra) = line.split_once('|').unwrap_or((line, ""));
             for pair in extra.split('&').filter(|p| !p.is_empty()) {
                 if let Some((k, v)) = pair.split_once('=') {
-                    let v = urlencoding::decode(v).map(|c| c.into_owned()).unwrap_or_else(|_| v.to_string());
+                    let v = urlencoding::decode(v)
+                        .map(|c| c.into_owned())
+                        .unwrap_or_else(|_| v.to_string());
                     match k.to_ascii_lowercase().as_str() {
                         "user-agent" if user_agent.is_empty() => user_agent = v,
                         "referer" | "referrer" if referer.is_empty() => referer = v,
@@ -211,9 +225,21 @@ pub fn to_channels(entries: Vec<M3uEntry>) -> Vec<LiveChannel> {
     entries
         .into_iter()
         .map(|e| {
-            let name = if e.title.is_empty() { "Adsız kanal".to_string() } else { e.title.clone() };
-            let group = if e.group.is_empty() { "Diğer".to_string() } else { e.group.clone() };
-            let base = if e.tvg_id.is_empty() { format!("{name}|{group}") } else { e.tvg_id.clone() };
+            let name = if e.title.is_empty() {
+                "Adsız kanal".to_string()
+            } else {
+                e.title.clone()
+            };
+            let group = if e.group.is_empty() {
+                "Diğer".to_string()
+            } else {
+                e.group.clone()
+            };
+            let base = if e.tvg_id.is_empty() {
+                format!("{name}|{group}")
+            } else {
+                e.tvg_id.clone()
+            };
             let n = seen.entry(base.clone()).or_insert(0);
             *n += 1;
             let id = if *n == 1 { base } else { format!("{base}#{n}") };
@@ -248,16 +274,28 @@ pub enum IptvSource {
         #[serde(default)]
         text: Option<String>,
     },
-    Xtream { server: String, username: String, password: String },
+    Xtream {
+        server: String,
+        username: String,
+        password: String,
+    },
 }
 
 impl IptvSource {
     fn cache_key(&self) -> String {
         match self {
             IptvSource::M3u { url, text } => {
-                format!("m3u\n{}\n{}", url.as_deref().unwrap_or(""), hash_hex(text.as_deref().unwrap_or("").as_bytes()))
+                format!(
+                    "m3u\n{}\n{}",
+                    url.as_deref().unwrap_or(""),
+                    hash_hex(text.as_deref().unwrap_or("").as_bytes())
+                )
             }
-            IptvSource::Xtream { server, username, password } => format!("xt\n{server}\n{username}\n{password}"),
+            IptvSource::Xtream {
+                server,
+                username,
+                password,
+            } => format!("xt\n{server}\n{username}\n{password}"),
         }
     }
 }
@@ -295,7 +333,10 @@ pub async fn load(source: IptvSource, force_refresh: bool) -> Result<IptvList, S
     }
     let list = match &source {
         IptvSource::M3u { url, text } => {
-            let body = match (url.as_deref().map(str::trim).filter(|u| !u.is_empty()), text) {
+            let body = match (
+                url.as_deref().map(str::trim).filter(|u| !u.is_empty()),
+                text,
+            ) {
                 (Some(u), _) => {
                     let bytes = fetch_limited(u, MAX_M3U_BYTES).await?;
                     String::from_utf8_lossy(&bytes).into_owned()
@@ -310,11 +351,22 @@ pub async fn load(source: IptvSource, force_refresh: bool) -> Result<IptvList, S
             if parsed.entries.is_empty() {
                 return Err("listede kanal bulunamadı".into());
             }
-            IptvList { channels: to_channels(parsed.entries), epg_url: parsed.epg_url, account: None }
+            IptvList {
+                channels: to_channels(parsed.entries),
+                epg_url: parsed.epg_url,
+                account: None,
+            }
         }
-        IptvSource::Xtream { server, username, password } => xtream_load(server, username, password).await?,
+        IptvSource::Xtream {
+            server,
+            username,
+            password,
+        } => xtream_load(server, username, password).await?,
     };
-    LISTS.lock().await.insert(key, (Instant::now(), list.clone()));
+    LISTS
+        .lock()
+        .await
+        .insert(key, (Instant::now(), list.clone()));
     Ok(list)
 }
 
@@ -339,13 +391,23 @@ async fn fetch_limited(raw: &str, limit: usize) -> Result<Vec<u8>, String> {
         return Err(format!("indirilemedi: HTTP {}", resp.status()));
     }
     if resp.content_length().is_some_and(|n| n as usize > limit) {
-        return Err(format!("dosya çok büyük (en fazla {} MB)", limit / (1024 * 1024)));
+        return Err(format!(
+            "dosya çok büyük (en fazla {} MB)",
+            limit / (1024 * 1024)
+        ));
     }
     let mut out = Vec::new();
-    while let Some(chunk) = resp.chunk().await.map_err(|e| format!("indirilemedi: {e}"))? {
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("indirilemedi: {e}"))?
+    {
         out.extend_from_slice(&chunk);
         if out.len() > limit {
-            return Err(format!("dosya çok büyük (en fazla {} MB)", limit / (1024 * 1024)));
+            return Err(format!(
+                "dosya çok büyük (en fazla {} MB)",
+                limit / (1024 * 1024)
+            ));
         }
     }
     Ok(out)
@@ -356,12 +418,19 @@ async fn fetch_limited(raw: &str, limit: usize) -> Result<Vec<u8>, String> {
 /// `http://host:port` without a trailing slash; adds `http://` when missing.
 pub fn xtream_base(server: &str) -> Result<String, String> {
     let s = server.trim().trim_end_matches('/');
-    let with_scheme = if s.contains("://") { s.to_string() } else { format!("http://{s}") };
+    let with_scheme = if s.contains("://") {
+        s.to_string()
+    } else {
+        format!("http://{s}")
+    };
     let url = check_http_url(&with_scheme)?;
     if url.host_str().is_none() {
         return Err("sunucu adresi eksik".into());
     }
-    Ok(with_scheme.trim_end_matches('/').trim_end_matches("/player_api.php").to_string())
+    Ok(with_scheme
+        .trim_end_matches('/')
+        .trim_end_matches("/player_api.php")
+        .to_string())
 }
 
 fn value_str(v: &Value) -> String {
@@ -378,15 +447,30 @@ fn value_u32(v: &Value) -> Option<u32> {
 
 pub fn xtream_stream_url(base: &str, username: &str, password: &str, stream_id: &str) -> String {
     let enc = |s: &str| urlencoding::encode(s).into_owned();
-    format!("{base}/live/{}/{}/{}.m3u8", enc(username), enc(password), enc(stream_id))
+    format!(
+        "{base}/live/{}/{}/{}.m3u8",
+        enc(username),
+        enc(password),
+        enc(stream_id)
+    )
 }
 
 /// Channels from `get_live_categories` + `get_live_streams` (JSON values may be
 /// numbers or strings depending on the panel).
-pub fn xtream_channels(base: &str, username: &str, password: &str, categories: &Value, streams: &Value) -> Vec<LiveChannel> {
+pub fn xtream_channels(
+    base: &str,
+    username: &str,
+    password: &str,
+    categories: &Value,
+    streams: &Value,
+) -> Vec<LiveChannel> {
     let names: HashMap<String, String> = categories
         .as_array()
-        .map(|a| a.iter().map(|c| (value_str(&c["category_id"]), value_str(&c["category_name"]))).collect())
+        .map(|a| {
+            a.iter()
+                .map(|c| (value_str(&c["category_id"]), value_str(&c["category_name"])))
+                .collect()
+        })
         .unwrap_or_default();
     let mut out = Vec::new();
     for s in streams.as_array().map(Vec::as_slice).unwrap_or(&[]) {
@@ -395,11 +479,19 @@ pub fn xtream_channels(base: &str, username: &str, password: &str, categories: &
             continue;
         }
         let name = value_str(&s["name"]);
-        let group = names.get(&value_str(&s["category_id"])).cloned().filter(|g| !g.is_empty()).unwrap_or_else(|| "Diğer".into());
+        let group = names
+            .get(&value_str(&s["category_id"]))
+            .cloned()
+            .filter(|g| !g.is_empty())
+            .unwrap_or_else(|| "Diğer".into());
         let tvg_id = value_str(&s["epg_channel_id"]);
         out.push(LiveChannel {
             id: format!("xt{stream_id}"),
-            name: if name.is_empty() { format!("Kanal {stream_id}") } else { name.clone() },
+            name: if name.is_empty() {
+                format!("Kanal {stream_id}")
+            } else {
+                name.clone()
+            },
             logo: value_str(&s["stream_icon"]),
             group,
             quality: String::new(),
@@ -424,7 +516,10 @@ pub fn xtream_account(info: &Value) -> Result<XtreamAccount, String> {
     }
     let status = value_str(&user["status"]);
     Ok(XtreamAccount {
-        expires_at: value_str(&user["exp_date"]).parse::<i64>().ok().filter(|t| *t > 0),
+        expires_at: value_str(&user["exp_date"])
+            .parse::<i64>()
+            .ok()
+            .filter(|t| *t > 0),
         max_connections: value_u32(&user["max_connections"]),
         active_connections: value_u32(&user["active_cons"]),
         status,
@@ -433,7 +528,8 @@ pub fn xtream_account(info: &Value) -> Result<XtreamAccount, String> {
 
 async fn get_json(url: &str) -> Result<Value, String> {
     let bytes = fetch_limited(url, MAX_M3U_BYTES).await?;
-    serde_json::from_slice(&bytes).map_err(|_| "sunucu beklenen yanıtı vermedi (Xtream Codes değil mi?)".to_string())
+    serde_json::from_slice(&bytes)
+        .map_err(|_| "sunucu beklenen yanıtı vermedi (Xtream Codes değil mi?)".to_string())
 }
 
 async fn xtream_load(server: &str, username: &str, password: &str) -> Result<IptvList, String> {
@@ -445,7 +541,10 @@ async fn xtream_load(server: &str, username: &str, password: &str) -> Result<Ipt
     let pass = urlencoding::encode(password).into_owned();
     let api = format!("{base}/player_api.php?username={user}&password={pass}");
     let account = xtream_account(&get_json(&api).await?)?;
-    let (cat_url, stream_url) = (format!("{api}&action=get_live_categories"), format!("{api}&action=get_live_streams"));
+    let (cat_url, stream_url) = (
+        format!("{api}&action=get_live_categories"),
+        format!("{api}&action=get_live_streams"),
+    );
     let (categories, streams) = tokio::try_join!(get_json(&cat_url), get_json(&stream_url))?;
     let channels = xtream_channels(&base, username.trim(), password, &categories, &streams);
     if channels.is_empty() {
@@ -503,7 +602,11 @@ pub fn parse_xmltv_time(s: &str) -> Option<i64> {
     let mut t = days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + sec;
     let rest = s[digits.len()..].trim();
     if let Some(sign) = rest.chars().next().filter(|c| *c == '+' || *c == '-') {
-        let off: String = rest[1..].chars().filter(char::is_ascii_digit).take(4).collect();
+        let off: String = rest[1..]
+            .chars()
+            .filter(char::is_ascii_digit)
+            .take(4)
+            .collect();
         if off.len() == 4 {
             let oh: i64 = off[..2].parse().ok()?;
             let om: i64 = off[2..].parse().ok()?;
@@ -516,7 +619,10 @@ pub fn parse_xmltv_time(s: &str) -> Option<i64> {
 
 fn decode_text(raw: &str) -> String {
     let raw = raw.trim();
-    let raw = raw.strip_prefix("<![CDATA[").and_then(|r| r.strip_suffix("]]>")).unwrap_or(raw);
+    let raw = raw
+        .strip_prefix("<![CDATA[")
+        .and_then(|r| r.strip_suffix("]]>"))
+        .unwrap_or(raw);
     html_escape::decode_html_entities(raw).trim().to_string()
 }
 
@@ -535,12 +641,17 @@ fn element_text(body: &str, tag: &str) -> String {
                 continue;
             }
         }
-        let Some(gt) = body[at..].find('>') else { return String::new() };
+        let Some(gt) = body[at..].find('>') else {
+            return String::new();
+        };
         if body[..at + gt].ends_with('/') {
             return String::new();
         }
         let start = at + gt + 1;
-        let end = body[start..].find(&close).map(|e| start + e).unwrap_or(body.len());
+        let end = body[start..]
+            .find(&close)
+            .map(|e| start + e)
+            .unwrap_or(body.len());
         return decode_text(&body[start..end]);
     }
     String::new()
@@ -563,8 +674,12 @@ pub fn parse_xmltv(text: &str, from: i64, to: i64) -> Guide {
     while let Some(i) = text[pos..].find('<') {
         let at = pos + i;
         let rest = &text[at..];
-        let is_channel = rest.starts_with("<channel ") || rest.starts_with("<channel\t") || rest.starts_with("<channel\n");
-        let is_prog = rest.starts_with("<programme ") || rest.starts_with("<programme\t") || rest.starts_with("<programme\n");
+        let is_channel = rest.starts_with("<channel ")
+            || rest.starts_with("<channel\t")
+            || rest.starts_with("<channel\n");
+        let is_prog = rest.starts_with("<programme ")
+            || rest.starts_with("<programme\t")
+            || rest.starts_with("<programme\n");
         if !is_channel && !is_prog {
             pos = at + 1;
             continue;
@@ -573,7 +688,11 @@ pub fn parse_xmltv(text: &str, from: i64, to: i64) -> Guide {
         let head = &rest[..gt];
         let self_closing = head.ends_with('/');
         let attrs = attributes(head.trim_start_matches('<').trim_end_matches('/'));
-        let close = if is_channel { "</channel>" } else { "</programme>" };
+        let close = if is_channel {
+            "</channel>"
+        } else {
+            "</programme>"
+        };
         let (body, next) = if self_closing {
             ("", at + gt + 1)
         } else {
@@ -584,33 +703,55 @@ pub fn parse_xmltv(text: &str, from: i64, to: i64) -> Guide {
         };
         pos = next;
         if is_channel {
-            let Some(id) = attrs.get("id").map(|s| decode_text(s)).filter(|s| !s.is_empty()) else { continue };
+            let Some(id) = attrs
+                .get("id")
+                .map(|s| decode_text(s))
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
             guide.ids_lower.insert(id.to_lowercase(), id.clone());
             let mut from_dn = 0;
             while let Some(j) = body[from_dn..].find("<display-name") {
                 let seg = &body[from_dn + j..];
                 let name = element_text(seg, "display-name");
                 if !name.is_empty() {
-                    guide.names.entry(normalize_name(&name)).or_insert_with(|| id.clone());
+                    guide
+                        .names
+                        .entry(normalize_name(&name))
+                        .or_insert_with(|| id.clone());
                 }
                 from_dn += j + "<display-name".len();
             }
         } else {
-            let (Some(start), Some(channel)) = (attrs.get("start").and_then(|s| parse_xmltv_time(s)), attrs.get("channel")) else {
+            let (Some(start), Some(channel)) = (
+                attrs.get("start").and_then(|s| parse_xmltv_time(s)),
+                attrs.get("channel"),
+            ) else {
                 continue;
             };
-            let stop = attrs.get("stop").and_then(|s| parse_xmltv_time(s)).unwrap_or(start + 1800);
+            let stop = attrs
+                .get("stop")
+                .and_then(|s| parse_xmltv_time(s))
+                .unwrap_or(start + 1800);
             if stop < from || start > to {
                 continue;
             }
             let channel = decode_text(channel);
-            guide.ids_lower.entry(channel.to_lowercase()).or_insert_with(|| channel.clone());
-            guide.programmes.entry(channel).or_default().push(Programme {
-                start,
-                stop,
-                title: element_text(body, "title"),
-                desc: element_text(body, "desc"),
-            });
+            guide
+                .ids_lower
+                .entry(channel.to_lowercase())
+                .or_insert_with(|| channel.clone());
+            guide
+                .programmes
+                .entry(channel)
+                .or_default()
+                .push(Programme {
+                    start,
+                    stop,
+                    title: element_text(body, "title"),
+                    desc: element_text(body, "desc"),
+                });
         }
     }
     for list in guide.programmes.values_mut() {
@@ -628,7 +769,11 @@ impl Guide {
             if let Some(p) = self.programmes.get(tvg_id) {
                 return Some(p);
             }
-            if let Some(p) = self.ids_lower.get(&tvg_id.to_lowercase()).and_then(|id| self.programmes.get(id)) {
+            if let Some(p) = self
+                .ids_lower
+                .get(&tvg_id.to_lowercase())
+                .and_then(|id| self.programmes.get(id))
+            {
                 return Some(p);
             }
         }
@@ -641,7 +786,10 @@ impl Guide {
 }
 
 fn now_unix() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 fn hash_hex(bytes: &[u8]) -> String {
@@ -674,14 +822,23 @@ fn cache_file(dir: &Path, url: &str) -> PathBuf {
 }
 
 fn fresh_file(path: &Path) -> Option<Vec<u8>> {
-    let age = std::fs::metadata(path).ok()?.modified().ok()?.elapsed().ok()?;
+    let age = std::fs::metadata(path)
+        .ok()?
+        .modified()
+        .ok()?
+        .elapsed()
+        .ok()?;
     if age > EPG_TTL {
         return None;
     }
     std::fs::read(path).ok()
 }
 
-async fn guide_for(url: &str, cache_dir: Option<PathBuf>, force_refresh: bool) -> Result<Arc<Guide>, String> {
+async fn guide_for(
+    url: &str,
+    cache_dir: Option<PathBuf>,
+    force_refresh: bool,
+) -> Result<Arc<Guide>, String> {
     let mut guides = GUIDES.lock().await;
     if !force_refresh {
         if let Some(c) = guides.get(url) {
@@ -692,7 +849,11 @@ async fn guide_for(url: &str, cache_dir: Option<PathBuf>, force_refresh: bool) -
         }
     }
     let file = cache_dir.as_deref().map(|d| cache_file(d, url));
-    let cached = if force_refresh { None } else { file.as_deref().and_then(fresh_file) };
+    let cached = if force_refresh {
+        None
+    } else {
+        file.as_deref().and_then(fresh_file)
+    };
     let bytes = match cached {
         Some(b) => b,
         None => {
@@ -710,12 +871,22 @@ async fn guide_for(url: &str, cache_dir: Option<PathBuf>, force_refresh: bool) -
         if !text.contains("<tv") {
             return Err("bu bir XMLTV rehberi değil".into());
         }
-        Ok(parse_xmltv(&text, now - EPG_KEEP_BEFORE, now + EPG_KEEP_AFTER))
+        Ok(parse_xmltv(
+            &text,
+            now - EPG_KEEP_BEFORE,
+            now + EPG_KEEP_AFTER,
+        ))
     })
     .await
     .map_err(|e| e.to_string())??;
     let guide = Arc::new(guide);
-    guides.insert(url.to_string(), CachedGuide { loaded: Instant::now(), guide: Arc::clone(&guide) });
+    guides.insert(
+        url.to_string(),
+        CachedGuide {
+            loaded: Instant::now(),
+            guide: Arc::clone(&guide),
+        },
+    );
     Ok(guide)
 }
 
@@ -745,8 +916,12 @@ pub async fn epg(
         .filter_map(|q| {
             let names: Vec<&str> = q.names.iter().map(String::as_str).collect();
             let list = guide.find(&q.tvg_id, &names)?;
-            let upcoming: Vec<Programme> =
-                list.iter().filter(|p| p.stop > now).take(EPG_PER_CHANNEL).cloned().collect();
+            let upcoming: Vec<Programme> = list
+                .iter()
+                .filter(|p| p.stop > now)
+                .take(EPG_PER_CHANNEL)
+                .cloned()
+                .collect();
             (!upcoming.is_empty()).then_some((q.id, upcoming))
         })
         .collect())
@@ -790,7 +965,10 @@ rtmp://example.com/live
         let spor = &list.entries[1];
         assert_eq!(spor.user_agent, "Mozilla/5.0 Test");
         assert_eq!(spor.referer, "https://ref.example/");
-        assert!(list.entries[0].referer.is_empty(), "options do not leak to other entries");
+        assert!(
+            list.entries[0].referer.is_empty(),
+            "options do not leak to other entries"
+        );
         let haber = &list.entries[2];
         assert_eq!(haber.group, "Haber");
         assert_eq!(haber.url, "https://example.com/haber.m3u8");
@@ -802,7 +980,10 @@ rtmp://example.com/live
     fn channel_ids_are_stable_and_unique() {
         let channels = to_channels(parse_m3u(SAMPLE).entries);
         let ids: Vec<&str> = channels.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(ids, ["TRT1.tr", "Spor Kanalı|Spor", "Grupsuz|Haber", "TRT1.tr#2"]);
+        assert_eq!(
+            ids,
+            ["TRT1.tr", "Spor Kanalı|Spor", "Grupsuz|Haber", "TRT1.tr#2"]
+        );
         assert!(channels[0].has_catchup);
         assert_eq!(channels[0].chno, Some(1));
     }
@@ -817,7 +998,8 @@ rtmp://example.com/live
 
     #[test]
     fn xtream_json_to_channels() {
-        let cats: Value = serde_json::from_str(r#"[{"category_id":"3","category_name":"Haber"}]"#).unwrap();
+        let cats: Value =
+            serde_json::from_str(r#"[{"category_id":"3","category_name":"Haber"}]"#).unwrap();
         let streams: Value = serde_json::from_str(
             r#"[{"num":5,"name":"Kanal A","stream_id":101,"stream_icon":"http://i/a.png","epg_channel_id":"a.tr","category_id":"3","tv_archive":1},
                 {"num":"6","name":"Kanal B","stream_id":"102","category_id":9}]"#,
@@ -827,7 +1009,10 @@ rtmp://example.com/live
         assert_eq!(base, "http://example.com:8080");
         let list = xtream_channels(&base, "ali", "p@ss", &cats, &streams);
         assert_eq!(list.len(), 2);
-        assert_eq!(list[0].url, "http://example.com:8080/live/ali/p%40ss/101.m3u8");
+        assert_eq!(
+            list[0].url,
+            "http://example.com:8080/live/ali/p%40ss/101.m3u8"
+        );
         assert_eq!(list[0].group, "Haber");
         assert_eq!(list[0].tvg_id, "a.tr");
         assert_eq!(list[0].chno, Some(5));
@@ -846,7 +1031,10 @@ rtmp://example.com/live
     #[test]
     fn xmltv_time() {
         assert_eq!(parse_xmltv_time("19700101000000 +0000"), Some(0));
-        assert_eq!(parse_xmltv_time("20261130183000 +0300"), Some(1_796_052_600));
+        assert_eq!(
+            parse_xmltv_time("20261130183000 +0300"),
+            Some(1_796_052_600)
+        );
         assert_eq!(parse_xmltv_time("20261130153000"), Some(1_796_052_600));
         assert_eq!(parse_xmltv_time("2026"), None);
     }
@@ -875,7 +1063,11 @@ rtmp://example.com/live
         assert_eq!(trt[1].start - trt[0].start, 3600);
         assert!(guide.find("trt1.TR", &[]).is_some(), "case-insensitive id");
         assert_eq!(guide.find("", &["ATV"]).unwrap()[0].title, "Film");
-        assert_eq!(guide.find("yok", &["TRT1 HD"]).unwrap().len(), 2, "display name fallback");
+        assert_eq!(
+            guide.find("yok", &["TRT1 HD"]).unwrap().len(),
+            2,
+            "display name fallback"
+        );
         assert!(guide.find("yok", &["başka"]).is_none());
     }
 

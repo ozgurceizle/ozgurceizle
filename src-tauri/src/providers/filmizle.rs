@@ -13,7 +13,10 @@ const BASE_URL: &str = "https://filmizle.ink";
 const NAME: &str = "Filmizle";
 
 static SKIP_PATH: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)/(?:haber|tur|yapim|etiket|kategori|category|page|wp-[a-z]+|yil|uye-ol|iletisim)/").unwrap()
+    Regex::new(
+        r"(?i)/(?:haber|tur|yapim|etiket|kategori|category|page|wp-[a-z]+|yil|uye-ol|iletisim)/",
+    )
+    .unwrap()
 });
 static SERIES_HINT: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)(?:-dizi\b|-sezon\b|/dizi/|-s\d+/?$|\b\d+\s*\.?\s*sezon\b)").unwrap()
@@ -21,12 +24,12 @@ static SERIES_HINT: Lazy<Regex> = Lazy::new(|| {
 static DASH_SPLIT: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s+[–—-]\s+").unwrap());
 static RATING: Lazy<Regex> = Lazy::new(|| Regex::new(r"([0-9]+(?:\.[0-9])?)").unwrap());
 static YEAR: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b(19|20)\d{2}\b").unwrap());
-static SEASON: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)(\d+)\s*\.?\s*sezon|\bs(\d+)\b").unwrap());
+static SEASON: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)(\d+)\s*\.?\s*sezon|\bs(\d+)\b").unwrap());
 static TRAILING_NUM: Lazy<Regex> = Lazy::new(|| Regex::new(r"/(\d+)/?$").unwrap());
 static TRAILING_SEG: Lazy<Regex> = Lazy::new(|| Regex::new(r"/\d+$").unwrap());
-static KNOWN_EMBED: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)hotstream|vidmixi|rapidvid|vidrame|vidload|fireplayer").unwrap()
-});
+static KNOWN_EMBED: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)hotstream|vidmixi|rapidvid|vidrame|vidload|fireplayer").unwrap());
 static WS: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s+").unwrap());
 
 pub struct FilmizleProvider;
@@ -84,7 +87,9 @@ fn parse_cards(html: &str, force_series: bool) -> Vec<MediaItem> {
             .map(|n| text_of(&n))
             .unwrap_or_default();
         let rating = RATING.captures(&rating_text).map(|c| c[1].to_string());
-        let year_text = first(&card, ".v100-year").map(|n| text_of(&n)).unwrap_or_default();
+        let year_text = first(&card, ".v100-year")
+            .map(|n| text_of(&n))
+            .unwrap_or_default();
         let year = YEAR
             .find(&format!("{year_text} {raw_title} {href}"))
             .map(|m| m.as_str().to_string());
@@ -98,7 +103,11 @@ fn parse_cards(html: &str, force_series: bool) -> Vec<MediaItem> {
             rating,
             year,
             provider_name: NAME.into(),
-            media_type: if is_series { MediaType::Series } else { MediaType::Movie },
+            media_type: if is_series {
+                MediaType::Series
+            } else {
+                MediaType::Movie
+            },
             ..Default::default()
         });
     }
@@ -112,13 +121,20 @@ fn parse_episodes(html: &str, page_url: &str, raw_title: &str) -> Vec<EpisodeIte
     };
     let mut season = 1u32;
     if let Some(c) = SEASON.captures(&format!("{raw_title} {page_url}")) {
-        if let Some(v) = c.get(1).or_else(|| c.get(2)).and_then(|m| m.as_str().parse().ok()) {
+        if let Some(v) = c
+            .get(1)
+            .or_else(|| c.get(2))
+            .and_then(|m| m.as_str().parse().ok())
+        {
             if v > 0 {
                 season = v;
             }
         }
     }
-    let base_root = format!("{}/", TRAILING_SEG.replace(page_url.trim_end_matches('/'), ""));
+    let base_root = format!(
+        "{}/",
+        TRAILING_SEG.replace(page_url.trim_end_matches('/'), "")
+    );
     let mut seen = HashSet::new();
     seen.insert(base_root.to_lowercase());
     let mut eps = vec![EpisodeItem {
@@ -151,19 +167,25 @@ fn parse_episodes(html: &str, page_url: &str, raw_title: &str) -> Vec<EpisodeIte
 /// The site menu links to `/Kategori/dizi-izle/` on every page (relative);
 /// only a series page's breadcrumb links to it with the full address.
 fn in_series_category(lower_html: &str) -> bool {
-    static CRUMB: Lazy<Regex> = Lazy::new(|| Regex::new(r#"href="https?://[^"/]+/kategori/dizi-izle/""#).unwrap());
+    static CRUMB: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r#"href="https?://[^"/]+/kategori/dizi-izle/""#).unwrap());
     CRUMB.is_match(lower_html)
 }
-
 
 fn parse_details(html: &str, url: &str) -> MediaItem {
     let (h1, og_title, og_image, desc) = {
         let d = doc(html);
         (
             doc_first(&d, "h1").map(|h| text_of(&h)).unwrap_or_default(),
-            doc_first(&d, "meta[property='og:title']").map(|m| attr(&m, "content")).unwrap_or_default(),
-            doc_first(&d, "meta[property='og:image']").map(|m| attr(&m, "content")).unwrap_or_default(),
-            doc_first(&d, "meta[name='description']").map(|m| attr(&m, "content")).unwrap_or_default(),
+            doc_first(&d, "meta[property='og:title']")
+                .map(|m| attr(&m, "content"))
+                .unwrap_or_default(),
+            doc_first(&d, "meta[property='og:image']")
+                .map(|m| attr(&m, "content"))
+                .unwrap_or_default(),
+            doc_first(&d, "meta[name='description']")
+                .map(|m| attr(&m, "content"))
+                .unwrap_or_default(),
         )
     };
     let mut title = net::clean_title(if h1.trim().is_empty() { &og_title } else { &h1 });
@@ -185,9 +207,15 @@ fn parse_details(html: &str, url: &str) -> MediaItem {
         title,
         poster: net::absolute_url(&og_image, url),
         description: (!description.is_empty()).then_some(description),
-        year: YEAR.find(&format!("{h1} {url}")).map(|m| m.as_str().to_string()),
+        year: YEAR
+            .find(&format!("{h1} {url}"))
+            .map(|m| m.as_str().to_string()),
         provider_name: NAME.into(),
-        media_type: if is_series { MediaType::Series } else { MediaType::Movie },
+        media_type: if is_series {
+            MediaType::Series
+        } else {
+            MediaType::Movie
+        },
         episodes,
         ..Default::default()
     }
@@ -206,7 +234,10 @@ fn iframe_urls(html: &str, page_url: &str) -> Vec<String> {
             }
         }
         let abs = net::absolute_url(&raw, page_url);
-        if abs.is_empty() || net::is_youtube_url(&abs) || abs.to_lowercase().contains("facebook.com") {
+        if abs.is_empty()
+            || net::is_youtube_url(&abs)
+            || abs.to_lowercase().contains("facebook.com")
+        {
             continue;
         }
         out.push(abs);
@@ -243,7 +274,12 @@ impl MediaProvider for FilmizleProvider {
         if query.trim().is_empty() {
             return Vec::new();
         }
-        match net::get_html(&format!("{BASE_URL}/?s={}", enc(query)), Some(&base_slash())).await {
+        match net::get_html(
+            &format!("{BASE_URL}/?s={}", enc(query)),
+            Some(&base_slash()),
+        )
+        .await
+        {
             Some(h) => parse_cards(&h, false),
             None => Vec::new(),
         }
@@ -296,7 +332,11 @@ impl MediaProvider for FilmizleProvider {
                     continue;
                 }
                 let idx = out.len() + 1;
-                let label = if idx == 1 { prefix.to_string() } else { format!("{prefix} #{idx}") };
+                let label = if idx == 1 {
+                    prefix.to_string()
+                } else {
+                    format!("{prefix} #{idx}")
+                };
                 out.push((u, label));
             }
         };
@@ -318,17 +358,20 @@ impl MediaProvider for FilmizleProvider {
 
         candidates.sort_by_key(|(u, _)| if KNOWN_EMBED.is_match(u) { 0 } else { 1 });
         let base_ref = base.as_str();
-        let tasks = candidates.into_iter().take(4).map(|(embed, label)| async move {
-            let r = net::resolve_embed(&embed, base_ref).await?;
-            let mut v = variant_from(r, &label);
-            if v.referer.trim().is_empty() {
-                v.referer = embed.clone();
-            }
-            if v.quality.trim().is_empty() {
-                v.quality = "1080p HLS".into();
-            }
-            Some(v)
-        });
+        let tasks = candidates
+            .into_iter()
+            .take(4)
+            .map(|(embed, label)| async move {
+                let r = net::resolve_embed(&embed, base_ref).await?;
+                let mut v = variant_from(r, &label);
+                if v.referer.trim().is_empty() {
+                    v.referer = embed.clone();
+                }
+                if v.quality.trim().is_empty() {
+                    v.quality = "1080p HLS".into();
+                }
+                Some(v)
+            });
         let variants: Vec<StreamVariant> = join_all(tasks).await.into_iter().flatten().collect();
         build_result(variants)
     }

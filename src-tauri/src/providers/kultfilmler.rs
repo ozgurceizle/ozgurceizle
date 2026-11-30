@@ -251,28 +251,31 @@ impl MediaProvider for KultfilmlerProvider {
             return None;
         }
 
-        let tasks = candidates.into_iter().take(4).map(|(embed_url, label)| async move {
-            let resolved = net::resolve_embed(&embed_url, url).await?;
-            if resolved.stream_url.is_empty() {
-                return None;
-            }
-            Some(StreamVariant {
-                label,
-                stream_url: resolved.stream_url,
-                referer: if resolved.referer.trim().is_empty() {
-                    embed_url
-                } else {
-                    resolved.referer
-                },
-                quality: if resolved.quality.trim().is_empty() {
-                    "1080p HLS".to_string()
-                } else {
-                    resolved.quality
-                },
-                is_hls: resolved.is_hls,
-                subtitles: resolved.subtitles,
-            })
-        });
+        let tasks = candidates
+            .into_iter()
+            .take(4)
+            .map(|(embed_url, label)| async move {
+                let resolved = net::resolve_embed(&embed_url, url).await?;
+                if resolved.stream_url.is_empty() {
+                    return None;
+                }
+                Some(StreamVariant {
+                    label,
+                    stream_url: resolved.stream_url,
+                    referer: if resolved.referer.trim().is_empty() {
+                        embed_url
+                    } else {
+                        resolved.referer
+                    },
+                    quality: if resolved.quality.trim().is_empty() {
+                        "1080p HLS".to_string()
+                    } else {
+                        resolved.quality
+                    },
+                    is_hls: resolved.is_hls,
+                    subtitles: resolved.subtitles,
+                })
+            });
 
         let resolved_list = join_all(tasks).await;
         let mut variants = Vec::new();

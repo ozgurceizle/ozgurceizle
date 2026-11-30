@@ -16,7 +16,9 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use serde_json::Value;
 
-use crate::models::{EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack};
+use crate::models::{
+    EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack,
+};
 use crate::net;
 use crate::providers::common::{build_result, enc};
 use crate::providers::trait_def::MediaProvider;
@@ -29,14 +31,22 @@ const REFERER: &str = "https://archive.org/";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(12);
 const MOVIE_COLLECTION: &str = "feature_films";
 const TV_COLLECTION: &str = "classic_tv";
-const FIELDS: &[&str] = &["identifier", "title", "year", "date", "description", "collection"];
+const FIELDS: &[&str] = &[
+    "identifier",
+    "title",
+    "year",
+    "date",
+    "description",
+    "collection",
+];
 /// Video files shorter than this (seconds) are trailers, samples or idents.
 const MIN_LENGTH_SECS: f64 = 120.0;
 /// Without a length, files smaller than this are previews.
 const MIN_SIZE_BYTES: u64 = 3_000_000;
 
 static HTML_TAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?s)<[^>]*>").unwrap());
-static SXXEYY_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\bs(\d{1,2})\s*[._-]?\s*e(\d{1,3})").unwrap());
+static SXXEYY_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)\bs(\d{1,2})\s*[._-]?\s*e(\d{1,3})").unwrap());
 
 async fn get_json(url: &str) -> Option<Value> {
     let res = net::client()
@@ -90,14 +100,21 @@ fn first_str(v: &Value) -> Option<String> {
 fn str_list(v: &Value) -> Vec<String> {
     match v {
         Value::String(s) => vec![s.clone()],
-        Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+        Value::Array(a) => a
+            .iter()
+            .filter_map(|x| x.as_str().map(str::to_string))
+            .collect(),
         _ => Vec::new(),
     }
 }
 
 fn clean_description(v: &Value) -> Option<String> {
     let raw = match v {
-        Value::Array(a) => a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join("\n"),
+        Value::Array(a) => a
+            .iter()
+            .filter_map(|x| x.as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
         other => first_str(other)?,
     };
     let text = net::decode_entities(&HTML_TAG_RE.replace_all(&raw, " "));
@@ -121,10 +138,17 @@ fn item_from_doc(doc: &Value) -> Option<MediaItem> {
     let title = net::clean_title(&first_str(&doc["title"]).unwrap_or_else(|| id.clone()));
     // Adult / exploitation titles stay out of a family catalogue.
     let lower = title.to_lowercase();
-    if ["sex", "nude", "erotic", "xxx", "burlesque"].iter().any(|w| lower.contains(w)) {
+    if ["sex", "nude", "erotic", "xxx", "burlesque"]
+        .iter()
+        .any(|w| lower.contains(w))
+    {
         return None;
     }
-    let media_type = if is_tv(&str_list(&doc["collection"])) { MediaType::Series } else { MediaType::Movie };
+    let media_type = if is_tv(&str_list(&doc["collection"])) {
+        MediaType::Series
+    } else {
+        MediaType::Movie
+    };
     Some(MediaItem {
         title: if title.is_empty() { id.clone() } else { title },
         url: format!("{BASE}/details/{id}"),
@@ -158,7 +182,11 @@ fn parse_item_url(url: &str) -> Option<(String, Option<String>)> {
     }
     let id = segs.next()?.to_string();
     let rest: Vec<String> = segs
-        .map(|s| urlencoding::decode(s).map(|c| c.into_owned()).unwrap_or_else(|_| s.to_string()))
+        .map(|s| {
+            urlencoding::decode(s)
+                .map(|c| c.into_owned())
+                .unwrap_or_else(|_| s.to_string())
+        })
         .collect();
     let file = (!rest.is_empty()).then(|| rest.join("/"));
     Some((id, file))
@@ -170,7 +198,9 @@ fn download_url(id: &str, file: &str) -> String {
 }
 
 fn ext_of(name: &str) -> String {
-    name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
+    name.rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default()
 }
 
 /// File name without the video extension and IA's derivative suffixes, so an
@@ -246,7 +276,12 @@ fn video_files(meta: &Value) -> Vec<VideoFile> {
     let files = meta["files"].as_array().cloned().unwrap_or_default();
     let originals: HashMap<String, String> = files
         .iter()
-        .filter_map(|f| Some((f["name"].as_str()?.to_string(), f["original"].as_str()?.to_string())))
+        .filter_map(|f| {
+            Some((
+                f["name"].as_str()?.to_string(),
+                f["original"].as_str()?.to_string(),
+            ))
+        })
         .collect();
     files
         .iter()
@@ -262,14 +297,31 @@ fn video_files(meta: &Value) -> Vec<VideoFile> {
             }
             let length = num(&f["length"]).unwrap_or(0.0);
             let size = num(&f["size"]).unwrap_or(0.0) as u64;
-            if (length > 0.0 && length < MIN_LENGTH_SECS) || (length <= 0.0 && size > 0 && size < MIN_SIZE_BYTES) {
+            if (length > 0.0 && length < MIN_LENGTH_SECS)
+                || (length <= 0.0 && size > 0 && size < MIN_SIZE_BYTES)
+            {
                 return None;
             }
             // Follow derivative → original links back to the uploaded video.
             let mut root = name.clone();
             for _ in 0..4 {
                 match originals.get(&root) {
-                    Some(o) if matches!(ext_of(o).as_str(), "mp4" | "m4v" | "webm" | "ogv" | "mkv" | "avi" | "mpeg" | "mpg" | "mov" | "wmv" | "flv") => {
+                    Some(o)
+                        if matches!(
+                            ext_of(o).as_str(),
+                            "mp4"
+                                | "m4v"
+                                | "webm"
+                                | "ogv"
+                                | "mkv"
+                                | "avi"
+                                | "mpeg"
+                                | "mpg"
+                                | "mov"
+                                | "wmv"
+                                | "flv"
+                        ) =>
+                    {
                         root = o.clone();
                     }
                     _ => break,
@@ -306,7 +358,10 @@ fn group_videos(files: Vec<VideoFile>) -> Vec<(String, Vec<VideoFile>)> {
 /// tokens like `.tr.srt`, `_turkish.vtt`.
 fn subtitle_language(tail: &str) -> String {
     let tail = tail.to_lowercase();
-    let tokens: Vec<&str> = tail.split(|c: char| !c.is_alphanumeric()).filter(|t| !t.is_empty()).collect();
+    let tokens: Vec<&str> = tail
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .collect();
     let has = |opts: &[&str]| tokens.iter().any(|t| opts.contains(t));
     if has(&["tr", "tur", "turkish", "türkçe", "turkce"]) {
         "tr".into()
@@ -351,7 +406,8 @@ fn tail_after<'a>(name: &'a str, stem: &str) -> Option<&'a str> {
         return None;
     }
     let (head, rest) = name.split_at(stem.len());
-    (head.eq_ignore_ascii_case(stem) && !rest.starts_with(|c: char| c.is_alphanumeric())).then_some(rest)
+    (head.eq_ignore_ascii_case(stem) && !rest.starts_with(|c: char| c.is_alphanumeric()))
+        .then_some(rest)
 }
 
 /// `.srt` / `.vtt` files belonging to one of `stems`; with `take_all`, every
@@ -401,7 +457,12 @@ fn episode_numbers(stem: &str, index: usize) -> (u32, u32) {
 /// encodes or cuts of the same movie).
 fn is_series(groups: &[(String, Vec<VideoFile>)], collections: &[String]) -> bool {
     !groups.is_empty()
-        && (is_tv(collections) || groups.iter().filter(|(stem, _)| SXXEYY_RE.is_match(stem)).count() >= 2)
+        && (is_tv(collections)
+            || groups
+                .iter()
+                .filter(|(stem, _)| SXXEYY_RE.is_match(stem))
+                .count()
+                >= 2)
 }
 
 fn max_length(files: &[VideoFile]) -> f64 {
@@ -426,7 +487,15 @@ pub fn parse_details(id: &str, meta: &Value) -> Option<MediaItem> {
                 let title = stem.rsplit('/').next().unwrap_or(stem).replace('_', " ");
                 EpisodeItem {
                     title: net::clean_title(&title),
-                    url: format!("{BASE}/details/{id}/{}", files[0].name.split('/').map(enc).collect::<Vec<_>>().join("/")),
+                    url: format!(
+                        "{BASE}/details/{id}/{}",
+                        files[0]
+                            .name
+                            .split('/')
+                            .map(enc)
+                            .collect::<Vec<_>>()
+                            .join("/")
+                    ),
                     season,
                     episode,
                 }
@@ -437,12 +506,20 @@ pub fn parse_details(id: &str, meta: &Value) -> Option<MediaItem> {
     };
     let title = net::clean_title(&first_str(&md["title"]).unwrap_or_else(|| id.to_string()));
     Some(MediaItem {
-        title: if title.is_empty() { id.to_string() } else { title },
+        title: if title.is_empty() {
+            id.to_string()
+        } else {
+            title
+        },
         url: format!("{BASE}/details/{id}"),
         poster: format!("{BASE}/services/img/{id}"),
         year: year_of(md),
         description: clean_description(&md["description"]),
-        media_type: if series { MediaType::Series } else { MediaType::Movie },
+        media_type: if series {
+            MediaType::Series
+        } else {
+            MediaType::Movie
+        },
         provider_name: NAME.into(),
         episodes,
         ..Default::default()
@@ -455,14 +532,21 @@ pub fn parse_stream(id: &str, meta: &Value, file: Option<&str>) -> Option<Stream
     let groups = group_videos(video_files(meta));
     let (files, subtitles): (Vec<VideoFile>, Vec<SubtitleTrack>) = match file {
         Some(f) => {
-            let (stem, files) =
-                groups.iter().find(|(stem, files)| stem == f || files.iter().any(|v| v.name == f))?;
-            (files.clone(), subtitles_for(meta, id, &[stem.as_str()], groups.len() == 1))
+            let (stem, files) = groups
+                .iter()
+                .find(|(stem, files)| stem == f || files.iter().any(|v| v.name == f))?;
+            (
+                files.clone(),
+                subtitles_for(meta, id, &[stem.as_str()], groups.len() == 1),
+            )
         }
         None => {
             // Several uploads of the same film (DVD rip, HD, iPod …) run within a
             // few percent of the longest one; extras and shorts don't.
-            let longest = groups.iter().map(|(_, g)| max_length(g)).fold(0.0, f64::max);
+            let longest = groups
+                .iter()
+                .map(|(_, g)| max_length(g))
+                .fold(0.0, f64::max);
             let mut files: Vec<VideoFile> = groups
                 .iter()
                 .filter(|(_, g)| longest <= 0.0 || max_length(g) >= longest * 0.97)
@@ -514,12 +598,23 @@ impl MediaProvider for ArchiveProvider {
         let lucene = format!(
             "title:({q}) AND mediatype:movies AND collection:({MOVIE_COLLECTION} OR {TV_COLLECTION})"
         );
-        get_json(&search_url(&lucene, true, 40)).await.map(|j| parse_search(&j)).unwrap_or_default()
+        get_json(&search_url(&lucene, true, 40))
+            .await
+            .map(|j| parse_search(&j))
+            .unwrap_or_default()
     }
 
     async fn get_popular(&self) -> Vec<MediaItem> {
-        let films = search_url(&format!("collection:{MOVIE_COLLECTION} AND mediatype:movies"), true, 30);
-        let tv = search_url(&format!("collection:{TV_COLLECTION} AND mediatype:movies"), true, 12);
+        let films = search_url(
+            &format!("collection:{MOVIE_COLLECTION} AND mediatype:movies"),
+            true,
+            30,
+        );
+        let tv = search_url(
+            &format!("collection:{TV_COLLECTION} AND mediatype:movies"),
+            true,
+            12,
+        );
         let (films, tv) = tokio::join!(get_json(&films), get_json(&tv));
         let mut items = films.map(|j| parse_search(&j)).unwrap_or_default();
         items.extend(tv.map(|j| parse_search(&j)).unwrap_or_default());
@@ -557,8 +652,14 @@ mod tests {
         assert_eq!(items[0].title, "Night of the Living Dead");
         assert_eq!(items[0].year.as_deref(), Some("1968"));
         assert_eq!(items[0].description.as_deref(), Some("Classic & scary"));
-        assert_eq!(items[0].url, "https://archive.org/details/night_of_the_living_dead");
-        assert_eq!(items[0].poster, "https://archive.org/services/img/night_of_the_living_dead");
+        assert_eq!(
+            items[0].url,
+            "https://archive.org/details/night_of_the_living_dead"
+        );
+        assert_eq!(
+            items[0].poster,
+            "https://archive.org/services/img/night_of_the_living_dead"
+        );
         assert_eq!(items[0].media_type, MediaType::Movie);
         assert_eq!(items[1].media_type, MediaType::Series);
         assert_eq!(items[1].year.as_deref(), Some("1965"));
@@ -567,7 +668,10 @@ mod tests {
 
     #[test]
     fn sanitizes_query() {
-        assert_eq!(sanitize_query("  Nosferatu: (1922) AND* "), "Nosferatu 1922 AND");
+        assert_eq!(
+            sanitize_query("  Nosferatu: (1922) AND* "),
+            "Nosferatu 1922 AND"
+        );
         assert_eq!(sanitize_query("!!"), "");
     }
 
@@ -595,7 +699,10 @@ mod tests {
         assert_eq!(d.year.as_deref(), Some("1922"));
 
         let s = parse_stream("nosferatu", &meta, None).unwrap();
-        assert_eq!(s.stream_url, "https://archive.org/download/nosferatu/Nosferatu.ia.mp4");
+        assert_eq!(
+            s.stream_url,
+            "https://archive.org/download/nosferatu/Nosferatu.ia.mp4"
+        );
         assert_eq!(s.quality, "480p");
         assert!(!s.is_hls);
         let urls: Vec<&str> = s.sources.iter().map(|v| v.stream_url.as_str()).collect();
@@ -605,7 +712,10 @@ mod tests {
         assert_eq!(s.subtitles.len(), 2);
         assert_eq!(s.subtitles[0].language, "tr");
         assert!(s.subtitles[0].default);
-        assert_eq!(s.subtitles[0].file, "https://archive.org/download/nosferatu/Nosferatu%20T%C3%BCrk%C3%A7e.srt");
+        assert_eq!(
+            s.subtitles[0].file,
+            "https://archive.org/download/nosferatu/Nosferatu%20T%C3%BCrk%C3%A7e.srt"
+        );
         assert_eq!(s.subtitles[1].language, "en");
     }
 
@@ -641,12 +751,22 @@ mod tests {
         assert_eq!(id, "get-smart");
         assert_eq!(file.as_deref(), Some("Get Smart S01E01 (Mr. Big).ia.mp4"));
         let s = parse_stream(&id, &meta, file.as_deref()).unwrap();
-        assert!(s.stream_url.ends_with("Get%20Smart%20S01E01%20%28Mr.%20Big%29.ia.mp4"), "{}", s.stream_url);
+        assert!(
+            s.stream_url
+                .ends_with("Get%20Smart%20S01E01%20%28Mr.%20Big%29.ia.mp4"),
+            "{}",
+            s.stream_url
+        );
         assert_eq!(s.sources.len(), 2);
         assert_eq!(s.subtitles.len(), 1);
         assert_eq!(s.subtitles[0].language, "en");
 
-        let s2 = parse_stream("get-smart", &meta, Some("Get Smart S01E02 (Diplomat's Daughter).ia.mp4")).unwrap();
+        let s2 = parse_stream(
+            "get-smart",
+            &meta,
+            Some("Get Smart S01E02 (Diplomat's Daughter).ia.mp4"),
+        )
+        .unwrap();
         assert!(s2.stream_url.contains("S01E02"));
         assert!(s2.subtitles.is_empty());
     }
@@ -666,12 +786,19 @@ mod tests {
         assert_eq!(d.media_type, MediaType::Movie);
         assert!(d.episodes.is_empty());
         let s = parse_stream("notld", &meta, None).unwrap();
-        assert_eq!(s.stream_url, "https://archive.org/download/notld/Night_PS3.mp4");
+        assert_eq!(
+            s.stream_url,
+            "https://archive.org/download/notld/Night_PS3.mp4"
+        );
         assert_eq!(s.quality, "1080p");
         assert_eq!(s.sources.len(), 3);
         assert!(!s.sources.iter().any(|v| v.stream_url.contains("Extras")));
         assert_eq!(s.subtitles.len(), 2);
-        assert!(s.subtitles.iter().all(|t| t.language == "en"), "{:?}", s.subtitles);
+        assert!(
+            s.subtitles.iter().all(|t| t.language == "en"),
+            "{:?}",
+            s.subtitles
+        );
     }
 
     #[test]

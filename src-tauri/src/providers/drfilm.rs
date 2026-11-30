@@ -32,8 +32,7 @@ static SEL_TITLE_LINK_1: Lazy<Selector> =
 static SEL_TITLE_LINK_2: Lazy<Selector> =
     Lazy::new(|| Selector::parse("div.poster a[href]").unwrap());
 static SEL_ANY_LINK: Lazy<Selector> = Lazy::new(|| Selector::parse("a[href]").unwrap());
-static SEL_POSTER_IMG: Lazy<Selector> =
-    Lazy::new(|| Selector::parse("div.poster img").unwrap());
+static SEL_POSTER_IMG: Lazy<Selector> = Lazy::new(|| Selector::parse("div.poster img").unwrap());
 static SEL_IMG: Lazy<Selector> = Lazy::new(|| Selector::parse("img").unwrap());
 static SEL_FILM_YIL: Lazy<Selector> = Lazy::new(|| Selector::parse("div.film-yil").unwrap());
 static SEL_RATING: Lazy<Selector> = Lazy::new(|| Selector::parse(".imdb, .rating").unwrap());
@@ -76,7 +75,8 @@ impl DrfilmProvider {
                 continue;
             };
 
-            let href = net::absolute_url(title_link.value().attr("href").unwrap_or(""), &base_slash);
+            let href =
+                net::absolute_url(title_link.value().attr("href").unwrap_or(""), &base_slash);
             if href.is_empty()
                 || SKIP_PATH_RE.is_match(&href)
                 || !seen.insert(href.to_ascii_lowercase())
@@ -142,9 +142,7 @@ impl DrfilmProvider {
                 .next()
                 .map(|n| n.text().collect::<String>())
                 .unwrap_or_default();
-            let rating = RATING_RE
-                .captures(&rating_text)
-                .map(|c| c[1].to_string());
+            let rating = RATING_RE.captures(&rating_text).map(|c| c[1].to_string());
 
             items.push(MediaItem {
                 title: main_title,
@@ -361,7 +359,11 @@ impl MediaProvider for DrfilmProvider {
             .select(&SEL_META_DESC)
             .next()
             .and_then(|m| m.value().attr("content"))
-            .map(|c| net::decode_entities(WS_RE.replace_all(c, " ").trim()).trim().to_string())
+            .map(|c| {
+                net::decode_entities(WS_RE.replace_all(c, " ").trim())
+                    .trim()
+                    .to_string()
+            })
             .filter(|s| !s.is_empty());
 
         let year = net::extract_year(&format!("{raw_h1} {url}"));
@@ -403,8 +405,9 @@ impl MediaProvider for DrfilmProvider {
                     continue;
                 }
                 let raw_lbl = a.text().collect::<String>();
-                let label_text =
-                    net::decode_entities(WS_RE.replace_all(&raw_lbl, " ").trim()).trim().to_string();
+                let label_text = net::decode_entities(WS_RE.replace_all(&raw_lbl, " ").trim())
+                    .trim()
+                    .to_string();
                 if label_text.to_lowercase().contains("fragman") {
                     continue;
                 }
@@ -413,10 +416,13 @@ impl MediaProvider for DrfilmProvider {
         }
 
         if !part_targets.is_empty() {
-            let part_tasks = part_targets.into_iter().take(4).map(|(part_url, label)| async move {
-                let part_html = net::get_html(&part_url, Some(url)).await?;
-                Some((part_url, label, part_html))
-            });
+            let part_tasks = part_targets
+                .into_iter()
+                .take(4)
+                .map(|(part_url, label)| async move {
+                    let part_html = net::get_html(&part_url, Some(url)).await?;
+                    Some((part_url, label, part_html))
+                });
 
             for res in join_all(part_tasks).await.into_iter().flatten() {
                 Self::collect_embeds_from_page(

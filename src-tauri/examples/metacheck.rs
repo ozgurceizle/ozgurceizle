@@ -9,14 +9,19 @@ use ozgurceizle_lib::meta::{fetch_many, MetaRequest};
 
 #[tokio::main]
 async fn main() {
-    let n: usize = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(30);
+    let n: usize = std::env::args()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(30);
     let catalog = Aggregator::new().popular_all(false).await;
     let items: Vec<_> = catalog.iter().take(n).collect();
     let requests = items
         .iter()
         .map(|i| MetaRequest {
             key: i.url.clone(),
-            urls: std::iter::once(i.url.clone()).chain(i.alternate_matches.iter().map(|a| a.url.clone())).collect(),
+            urls: std::iter::once(i.url.clone())
+                .chain(i.alternate_matches.iter().map(|a| a.url.clone()))
+                .collect(),
         })
         .collect();
     let started = Instant::now();
@@ -32,7 +37,8 @@ async fn main() {
             i.provider_id,
             i.title,
             m.map(|m| m.genres.join(", ")).unwrap_or_default(),
-            m.map(|m| format!("{} oyuncu, {:?} dk", m.cast.len(), m.duration_min)).unwrap_or_else(|| "—".into())
+            m.map(|m| format!("{} oyuncu, {:?} dk", m.cast.len(), m.duration_min))
+                .unwrap_or_else(|| "—".into())
         );
     }
     for i in &items {
@@ -40,5 +46,9 @@ async fn main() {
             println!("türsüz: {} {}", i.provider_id, i.url);
         }
     }
-    println!("\ntür bulunan: {with_genre}/{} ({:.1} sn)", items.len(), started.elapsed().as_secs_f32());
+    println!(
+        "\ntür bulunan: {with_genre}/{} ({:.1} sn)",
+        items.len(),
+        started.elapsed().as_secs_f32()
+    );
 }

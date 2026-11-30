@@ -13,7 +13,9 @@ use ozgurceizle_lib::tvpage;
 async fn main() {
     let mut args = std::env::args().skip(1);
     let code = args.next().unwrap_or_else(|| "test42".into());
-    let source = args.next().unwrap_or_else(|| "https://tv-trt1.medya.trt.com.tr/master.m3u8".into());
+    let source = args
+        .next()
+        .unwrap_or_else(|| "https://tv-trt1.medya.trt.com.tr/master.m3u8".into());
 
     let proxy = StreamProxy::start().await.expect("proxy");
     tvpage::set_code(Some(&code)).await;
