@@ -9,6 +9,7 @@ import {api} from './api';
 import type {EpisodeItem, MediaItem} from './api';
 import {historyEntries, historyKey} from './history';
 import {readStorage, writeStorage} from './player/playerUtils';
+import {proxySession, toSession} from './proxyUrl';
 
 const STORAGE_KEY = 'ozgurceizle.follow.v1';
 /** A series is checked again at most this often. */
@@ -123,18 +124,16 @@ export function useFollowState(item: MediaItem | null): FollowState | undefined 
   return useSyncExternalStore(subscribe, () => (key ? store[key] : undefined));
 }
 
-const PROXY_ORIGIN = /^http:\/\/127\.0\.0\.1:\d+\//;
-
-/** Series with new episodes, newest check first, posters moved to this session's proxy port. */
+/** Series with new episodes, newest check first, posters moved to this session's proxy port and key. */
 export function useNewEpisodeSeries(catalog: MediaItem[]): {item: MediaItem; count: number; latest: EpisodeItem | null}[] {
   const snapshot = useSyncExternalStore(subscribe, () => store);
-  const origin = useMemo(() => catalog.map(i => PROXY_ORIGIN.exec(i.poster)?.[0]).find(Boolean), [catalog]);
+  const session = useMemo(() => proxySession(catalog), [catalog]);
   return useMemo(() => Object.values(snapshot)
     .filter(s => newEpisodeCount(s) > 0)
     .sort((a, b) => b.checkedAt - a.checkedAt)
     .map(s => ({
-      item: origin && PROXY_ORIGIN.test(s.item.poster) ? {...s.item, poster: s.item.poster.replace(PROXY_ORIGIN, origin)} : s.item,
+      item: {...s.item, poster: toSession(s.item.poster, session)},
       count: newEpisodeCount(s),
       latest: s.latest,
-    })), [snapshot, origin]);
+    })), [snapshot, session]);
 }
