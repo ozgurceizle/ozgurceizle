@@ -9,7 +9,7 @@ import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
 import {useToast} from '@astryxdesign/core/Toast';
 import {Button} from '@astryxdesign/core/Button';
-import {ArrowLeft, CaretDown, CaretUp, Moon, Screencast, Shuffle, Stack as StackIcon, Warning} from '@phosphor-icons/react';
+import {ArrowLeft, CaretDown, CaretUp, Moon, Screencast, Shuffle, Stack as StackIcon, Warning, FastForward} from '@phosphor-icons/react';
 import {CastBar, CastDialog} from './CastDialog';
 import {useCastStatus} from './cast';
 
@@ -24,6 +24,7 @@ import {recordProgress, resumePosition} from './history';
 import {usePanicPause, usePanicShortcut} from './panic';
 import {addWatchTime} from './stats';
 import {recordSourceResult} from './health';
+import {clearIntro, introFor, markIntro} from './intro';
 import {SLEEP_MINUTES, getSleepTimer, setSleepTimer, sleepLabel, useSleepTimer} from './sleep';
 import {formatTime} from './player/playerUtils';
 
@@ -115,6 +116,9 @@ export function Player({
   // channel surfing does not fill "Kaldığın yerden devam et".
   const lastPosition = useRef({time: 0, duration: 0, savedAt: 0, watched: 0});
   const reportedOk = useRef<string | null>(null);
+  const introKey = series?.url ?? null;
+  const [intro, setIntro] = useState(() => (introKey ? introFor(introKey) : null));
+  const [inIntro, setInIntro] = useState(false);
   const saveProgress = useCallback(() => {
     const {time, duration, watched} = lastPosition.current;
     if (historyItem && (!randomStart || watched >= RANDOM_RECORD_AFTER_S)) {
@@ -136,9 +140,10 @@ export function Player({
       }
       lastPosition.current.time = time;
       lastPosition.current.duration = duration;
+      setInIntro(Boolean(intro && time >= intro.start && time < intro.end - 1));
       if (Date.now() - lastPosition.current.savedAt >= SAVE_INTERVAL_MS) saveProgress();
     },
-    [saveProgress, historyItem, episode, title, variant],
+    [saveProgress, historyItem, episode, title, variant, intro],
   );
   const onStateChange = useCallback(
     (playing: boolean, time: number) => {
@@ -360,6 +365,31 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
           ]
         : []),
       sleepSection,
+      ...(introKey
+        ? [
+            {
+              id: 'intro',
+              label: 'Giriş (jenerik)',
+              icon: <Icon icon={FastForward} />,
+              value: '',
+              options: [
+                {value: 'start', label: 'Giriş şu an başlıyor', description: 'Bu dizinin bütün bölümleri için'},
+                {value: 'end', label: 'Giriş şu an bitti', description: 'Sonraki bölümlerde “Girişi atla” çıkar'},
+                ...(intro ? [{value: 'clear', label: 'İşareti sil'}] : []),
+              ],
+              onChange: (value: string) => {
+                if (!introKey) return;
+                if (value === 'clear') clearIntro(introKey);
+                else markIntro(introKey, value as 'start' | 'end', playerRef.current?.getCurrentTime() ?? 0);
+                setIntro(introFor(introKey));
+                showToast({
+                  body: value === 'clear' ? 'Giriş işareti silindi' : value === 'start' ? 'Giriş başlangıcı kaydedildi' : 'Giriş bitişi kaydedildi',
+                  uniqueID: 'player-intro',
+                });
+              },
+            },
+          ]
+        : []),
       ...(variant
         ? [
             {
@@ -379,7 +409,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
           ]
         : []),
     ],
-    [sources, variantIndex, activateVariant, sleepSection, variant, reportBroken],
+    [sources, variantIndex, activateVariant, sleepSection, variant, reportBroken, introKey, intro, showToast],
   );
 
   const toggleFullscreen = useCallback(async () => {
@@ -465,6 +495,19 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
         onStateChange={onStateChange}
         startAt={resumeAt}
         startAtFraction={randomStart}
+        overlay={
+          inIntro && intro ? (
+            <Button
+              label="Girişi atla"
+              variant="secondary"
+              icon={<Icon icon={FastForward} />}
+              onClick={() => {
+                playerRef.current?.seekTo(intro.end);
+                setInIntro(false);
+              }}
+            />
+          ) : undefined
+        }
       />
     </PlayerStage>
   );

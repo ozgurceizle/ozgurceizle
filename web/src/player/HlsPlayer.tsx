@@ -146,6 +146,7 @@ const Subtitles = memo(function Subtitles({
 const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   media,
   contentInfo,
+  overlay,
   currentSourceUrl,
   onEpisodeSelect,
   loadingEpisode,
@@ -937,6 +938,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         hidden
         onChange={(event) => { loadSubtitleFile(event.target.files?.[0]); event.target.value = ''; }}
       />
+
+      {overlay && <div className={styles.overlaySlot}>{overlay}</div>}
 
       {previewImage && (
         <div className={styles.artwork} style={{ backgroundImage: `url("${previewImage}")` }} data-hidden={started} aria-hidden="true" />
