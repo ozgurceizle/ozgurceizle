@@ -1,4 +1,4 @@
-import {memo, useMemo, useState} from 'react';
+import {Suspense, lazy, memo, useEffect, useMemo, useState} from 'react';
 import {Grid} from '@astryxdesign/core/Grid';
 import {ClickableCard} from '@astryxdesign/core/ClickableCard';
 import {AspectRatio} from '@astryxdesign/core/AspectRatio';
@@ -16,7 +16,7 @@ import {IconButton} from '@astryxdesign/core/IconButton';
 import {Selector} from '@astryxdesign/core/Selector';
 import {ProgressBar} from '@astryxdesign/core/ProgressBar';
 import {Banner} from '@astryxdesign/core/Banner';
-import {ArrowCounterClockwise, Bell, BellRinging, Broadcast, CaretLeft, CaretRight, Eye, EyeSlash, ListPlus, Star, WarningCircle} from '@phosphor-icons/react';
+import {ArrowCounterClockwise, Bell, BellRinging, Broadcast, CalendarBlank, SquaresFour, CaretLeft, CaretRight, Eye, EyeSlash, ListPlus, Star, WarningCircle} from '@phosphor-icons/react';
 import {useToast} from '@astryxdesign/core/Toast';
 import {moveFavorite} from './liveFavorites';
 import {hasReminder, toggleHiddenChannel, toggleReminder, useHiddenChannelIds, useRecentChannelIds, useReminders} from './liveExtras';
@@ -27,6 +27,10 @@ import {toggleFavorite, useFavoriteIds} from './liveFavorites';
 import {PUBLIC_SOURCE, clockLabel, useLastPlayed, useLiveChannels, useLiveState, useNowNext} from './liveChannels';
 import {setGroupHidden, useIptvConfig} from './iptvStore';
 import {IptvSettingsDialog} from './IptvSettingsDialog';
+import {useGuide} from './liveChannels';
+
+const GuideDialog = lazy(() => import('./LiveExtrasDialogs').then(m => ({default: m.GuideDialog})));
+const MultiViewDialog = lazy(() => import('./LiveExtrasDialogs').then(m => ({default: m.MultiViewDialog})));
 
 export {useLiveChannels} from './liveChannels';
 
@@ -189,8 +193,14 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
   const [filter, setFilter] = useState('');
   const [shown, setShown] = useState(PAGE);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isGuideOpen, setIsGuideOpen] = useState(false);
+  const [isMultiOpen, setIsMultiOpen] = useState(false);
+  const hasGuide = Object.keys(useGuide()).length > 0;
   const hiddenIds = useHiddenChannelIds();
   const [showHidden, setShowHidden] = useState(false);
+  useEffect(() => {
+    if (hiddenIds.length === 0) setShowHidden(false);
+  }, [hiddenIds.length]);
   const recentIds = useRecentChannelIds();
   const recent = useMemo(
     () =>
@@ -336,12 +346,39 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
             onClick={() => onPlay(last.channel, last.list)}
           />
         )}
+        {hasGuide && <Button label="Rehber" variant="ghost" icon={<Icon icon={CalendarBlank} />} onClick={() => setIsGuideOpen(true)} />}
+        {channels.length >= 2 && (
+          <Button label="Çoklu ekran" variant="ghost" icon={<Icon icon={SquaresFour} />} onClick={() => setIsMultiOpen(true)} />
+        )}
         <Button
           label="Listeler"
           variant="secondary"
           icon={<Icon icon={ListPlus} />}
           onClick={() => setIsSettingsOpen(true)}
         />
+        <Suspense fallback={null}>
+          {isGuideOpen && (
+            <GuideDialog
+              channels={visible}
+              onPlay={channel => {
+                setIsGuideOpen(false);
+                onPlay(channel, visible);
+              }}
+              onClose={() => setIsGuideOpen(false)}
+            />
+          )}
+          {isMultiOpen && (
+            <MultiViewDialog
+              channels={channels}
+              initial={(favorites.length >= 2 ? favorites : visible).slice(0, 4)}
+              onOpenChannel={channel => {
+                setIsMultiOpen(false);
+                onPlay(channel, channels);
+              }}
+              onClose={() => setIsMultiOpen(false)}
+            />
+          )}
+        </Suspense>
         <Button label="Yenile" variant="ghost" isLoading={isLoading} onClick={reload} />
       </HStack>
       <TabList value={tab} onChange={setTab} hasDivider>

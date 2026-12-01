@@ -76,6 +76,10 @@ interface PlayerProps {
 type LoadMode = 'hls' | 'file';
 
 const SAVE_INTERVAL_MS = 5000;
+/** Canlı yayın kopunca en çok bu kadar kez kendiliğinden yeniden bağlanılır. */
+const LIVE_RETRIES = 6;
+/** Yayın bu kadar saniye kesintisiz oynarsa "düzeldi" sayılır ve yeniden bağlanma hakkı yenilenir. */
+const LIVE_STABLE_S = 30;
 const RANDOM_RECORD_AFTER_S = 180;
 /** Jenerikte sıradaki bölüme geçmeden önceki geri sayım (saniye). */
 const NEXT_COUNTDOWN_S = 10;
@@ -303,6 +307,10 @@ export function Player({
       const delta = time - lastPosition.current.time;
       if (delta > 0 && delta < 5) {
         lastPosition.current.watched += delta;
+        if (isLive) {
+          liveRetry.current.stable += delta;
+          if (liveRetry.current.stable >= LIVE_STABLE_S) liveRetry.current.count = 0;
+        }
         // 20 sn sorunsuz oynayan kaynak "açıldı" sayılır (sağlık puanı).
         if (variant && reportedOk.current !== variant.label && lastPosition.current.watched >= 20) {
           reportedOk.current = variant.label;
@@ -317,11 +325,13 @@ export function Player({
       setInCredits(Boolean(nextEpisode) && duration > 120 && duration - time <= 30 && duration - time > 1);
       if (Date.now() - lastPosition.current.savedAt >= SAVE_INTERVAL_MS) saveProgress();
     },
-    [saveProgress, historyItem, episode, title, variant, intro, nextEpisode],
+    [saveProgress, historyItem, episode, title, variant, intro, nextEpisode, isLive],
   );
   const onStateChange = useCallback(
     (playing: boolean, time: number) => {
       if (playing) {
+        // Süre / yatma saati sınırı dolmuşken başlatılan oynatma hemen durdurulur.
+        if (watchLimit().kind !== 'ok') playerRef.current?.pause();
         if (!creatorNoticeShown.current) {
           creatorNoticeShown.current = true;
           setShowCreatorNotice(true);
@@ -404,6 +414,9 @@ export function Player({
     [tryRefreshStream, triedModes, mode, variantIndex, sources, variant, showToast, activateVariant],
   );
 
+  // `stable`: son denemeden beri kesintisiz oynayan süre (sn); yeterince oynayınca hak yenilenir.
+  const liveRetry = useRef<{count: number; stable: number; timer: number | undefined}>({count: 0, stable: 0, timer: undefined});
+  useEffect(() => () => window.clearTimeout(liveRetry.current.timer), []);
   const fallbackAfterError = useCallback(
     (message: string) => {
       // Günlük: hata metni, kaynağın adı ve sunucunun alan adı (içerik adı yazılmaz).
@@ -425,9 +438,26 @@ export function Player({
         activateVariant(variantIndex + 1, true);
         return;
       }
+      // Canlı yayın: bütün adresler denendiyse biraz bekleyip baştan bağlan (yayın kopmuş olabilir).
+      if (isLive) {
+        const retry = liveRetry.current;
+        if (retry.count < LIVE_RETRIES) {
+          retry.count += 1;
+          retry.stable = 0;
+          showToast({body: `Yayın koptu, yeniden bağlanılıyor… (${retry.count}/${LIVE_RETRIES})`, uniqueID: 'player-fallback'});
+          window.clearTimeout(retry.timer);
+          retry.timer = window.setTimeout(() => {
+            setTriedModes([]);
+            setMode('hls');
+            setVariantIndex(0);
+            setRefreshNonce(n => n + 1);
+          }, 2000 * retry.count);
+          return;
+        }
+      }
       showToast({body: `Video akışı oynatılamadı: ${message}`, type: 'error', uniqueID: 'player-fallback'});
     },
-    [triedModes, mode, variantIndex, sources, variant, showToast, activateVariant],
+    [triedModes, mode, variantIndex, sources, variant, showToast, activateVariant, isLive],
   );
 
   const media = useMemo<Media | null>(() => {

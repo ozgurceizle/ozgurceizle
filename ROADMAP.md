@@ -195,10 +195,11 @@ Yukarıdan aşağıya önem sırasıyla:
   `fallbackAfterError`, Android: yerel oynatıcı). Seçici, OK basılı tutulunca hâlâ açılır.
   - [ ] 🟢 Gerçek Android TV kumandasında denenmeli: DPAD_CENTER'ın WebView'de `Enter`
     olarak geldiği ve basılı tutunca `keydown` tekrarladığı varsayıldı (`TvApp.tsx`).
-- [ ] 🟡 **TV içerik sayfası.** Kartta OK'u basılı tutunca açılır. Üstte arka plan + logo ve
+- [x] 🟡 **TV içerik sayfası.** Kartta OK'u basılı tutunca açılır. Üstte arka plan + logo ve
   odak hazır bekleyen "▶ Devam et" düğmesi; altında yatay bölüm şeridi (TMDB bölüm görseli,
   adı, açıklaması) ve oyuncu şeridi. Masaüstündeki `DetailPage.tsx` verisini kullanır;
   `TvApp.tsx` şu an eski dizi penceresini (`SeriesDialog`) açıyor.
+  *Yapıldı:* kartta OK basılı tutulunca içerik sayfası açılır, odak "Devam et" düğmesinde bekler; bölümler kaynak seçici olmadan oynar. Masaüstündeki sayfanın aynısı; televizyona özel yatay bölüm şeridi yok.
 - [x] **Sıradaki bölüme otomatik geçiş** (bkz. 6. bölüm): bölüm bitince 10 saniyelik
   sayaç, OK ile hemen geç, Geri ile iptal. TV'de koltuktan kalkmadan dizi izlemenin şartı.
   *Yapıldı (#11): Android/TV oynatıcısında bölüm bitince 8 sn geri sayım, OK ile hemen geç, başka tuş iptal; kumandada ⏭.*
@@ -208,14 +209,16 @@ Yukarıdan aşağıya önem sırasıyla:
 - [ ] 🟡 **Sesli arama.** Android TV kumandasındaki mikrofonla arama (Android
   `SpeechRecognizer` / `RecognizerIntent` için küçük bir Tauri eklentisi). Ekran klavyesiyle
   harf harf yazmak TV'deki en yavaş iş.
-- [ ] 🟢 **TV kartlarında arka plan görseli ve logo.** TV hâlâ dikey afiş kullanıyor;
+- [x] 🟢 **TV kartlarında arka plan görseli ve logo.** TV hâlâ dikey afiş kullanıyor;
   masaüstündeki `BackdropCard` TV boyutuna uyarlanır, vitrin odaktaki kartı izlemeye devam eder.
+  *Yapıldı:* TV şeritleri ve ızgaraları yatay kart kullanıyor; vitrin odaktaki kartı izliyor.
 - [x] **Belirgin odak.** Odaktaki kart büyür ve kalın, açık renkli çerçeve alır; 3 metreden
   hangi kartın seçili olduğu hemen görünmeli.
 - [x] **Oynatıcıda kanal/medya tuşları.** Filmde ve dizide ⏭/⏮ ya da Kanal +/− sonraki/önceki
   bölüme geçer (canlı TV'de zaten kanal değiştiriyor).
-- [ ] 🟢 **Daha az sekme.** Robot ve Listelerim ana sayfada şerit olur; üst sekmeler
+- [x] 🟢 **Daha az sekme.** Robot ve Listelerim ana sayfada şerit olur; üst sekmeler
   Ana sayfa, Filmler, Diziler, Canlı TV, Ara olarak kalır.
+  *Yapıldı:* Listelerim ve Robot sekmeleri kalktı; listeler ve robotun seçkisi ana sayfada şerit.
 - [x] **Tek profilde "Kim izliyor?" ekranını atlamak** (ayarla kapatılabilir).
 
 ## 5. Canlı TV ve IPTV
@@ -252,8 +255,9 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
   *Yapıldı (#13); .gz dahil, 24 saat önbellek.*
 - [x] **Kanal kartında "şimdi / sonra":** program adı, kalan süre çubuğu.
   *Yapıldı (#13).*
-- [ ] 🟡 **Rehber ızgarası:** kanallar satırda, saatler sütunda; TV'de kumandayla gezilir,
+- [x] 🟡 **Rehber ızgarası:** kanallar satırda, saatler sütunda; TV'de kumandayla gezilir,
   programa basınca kanal açılır ya da hatırlatıcı kurulur.
+  *Yapıldı:* Canlı TV → "Rehber": yayındaki programa basınca kanal açılır, sonrakine basınca hatırlatıcı kurulur. Arka uç kanal başına yaklaşan altı programı verdiği için önümüzdeki saatleri gösterir; TV düzenine eklenmedi.
 - [x] 🟢 **Program hatırlatıcısı:** başlamadan 5 dk önce bildirim.
   *Yapıldı:* kanal kartında "sonra" satırındaki zil; uygulama açıkken 5 dk önce bildirim.
 - [ ] 🟡 **Geri izleme (catch-up / timeshift):** listesi destekleyen kanallarda geçmiş
@@ -277,8 +281,10 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
 - [ ] 🟡 **Akış ayarları:** kanal başına User-Agent / Referer (`#EXTVLCOPT` satırları),
   arabellek süresi, yayın donunca otomatik yeniden bağlanma.
   *Kısmen (#13): kanal başına Referer kullanılıyor; User-Agent okunuyor ama vekile gitmiyor, arabellek ve yeniden bağlanma yok.*
-- [ ] 🟡 **Çoklu ekran:** 2 ya da 4 kanalı aynı anda izleme (masaüstü), sesi seçili
+  *Kısmi:* Referer iletiliyor; canlı yayın kopunca oynatıcı kendiliğinden yeniden bağlanıyor (en çok 6 kez). Kanal başına User-Agent ve arabellek süresi ayarı yok.
+- [x] 🟡 **Çoklu ekran:** 2 ya da 4 kanalı aynı anda izleme (masaüstü), sesi seçili
   pencereden.
+  *Yapıldı:* Canlı TV → "Çoklu ekran": 2 ya da 4 kanal, ses tıklanan pencereden.
 - [ ] 🔴 **Kayıt:** izlenen programı ya da rehberden seçilen programı diske kaydetme
   (yalnızca kullanıcının kendi aboneliğinde; HLS segmentleri birleştirilir).
 

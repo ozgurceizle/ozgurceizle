@@ -223,6 +223,7 @@ export const BackdropCard = memo(function BackdropCard({
   width,
   caption,
   episode,
+  onFocusItem,
 }: {
   item: MediaItem;
   isBusy: boolean;
@@ -233,6 +234,8 @@ export const BackdropCard = memo(function BackdropCard({
   caption?: string;
   /** "Devam et": kalınan bölüm; varsa o bölümün TMDB görseli gösterilir. */
   episode?: {season: number; episode: number};
+  /** TV: vitrine kumandanın hangi kartta olduğunu söyler. */
+  onFocusItem?: (item: MediaItem) => void;
 }) {
   const [frameRef, isNear] = useNearViewport<HTMLDivElement>();
   const art = useArtwork(item, isNear);
@@ -256,7 +259,9 @@ export const BackdropCard = memo(function BackdropCard({
       padding={0}
       width={width}
       onClick={() => onOpen(item)}
-      {...dragItemProps(item)}>
+      {...dragItemProps(item)}
+      data-media-url={item.url}
+      onFocus={onFocusItem ? () => onFocusItem(item) : undefined}>
       <VStack gap={0}>
         <div ref={frameRef} className={styles.frame}>
           {backdrop ? (

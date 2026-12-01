@@ -24,11 +24,17 @@ const MORNING = '06:00';
 export function certAge(cert: string | null | undefined): number | null {
   const value = (cert ?? '').trim().toUpperCase();
   if (!value) return null;
-  if (['G', 'TV-G', 'TV-Y', 'U', 'AL', 'GENEL İZLEYİCİ', '0', '6', '6+', '6A'].includes(value)) return 0;
-  if (['PG', 'TV-PG', 'TV-Y7', '7', '7+', '7A', '10', '10+'].includes(value)) return 7;
-  if (['PG-13', 'TV-14', '12', '12+', '12A', '13', '13+', '13A', '14'].includes(value)) return 13;
-  if (['15', '15+', '15A', '16', '16+'].includes(value)) return 16;
-  if (['R', 'NC-17', 'TV-MA', '18', '18+', 'X'].includes(value)) return 18;
+  // Harfli işaretler; sayılı olanlar ("7+", "10", "13A", "16") olduğu gibi okunur.
+  const named: Record<string, number> = {
+    G: 0, 'TV-G': 0, 'TV-Y': 0, U: 0, AL: 0, 'GENEL İZLEYİCİ': 0,
+    'TV-Y7': 7,
+    PG: 8, 'TV-PG': 8,
+    'PG-13': 13,
+    'TV-14': 14,
+    R: 17, 'TV-MA': 17,
+    'NC-17': 18, X: 18,
+  };
+  if (value in named) return named[value]!;
   const number = parseInt(value, 10);
   return Number.isFinite(number) ? number : null;
 }
