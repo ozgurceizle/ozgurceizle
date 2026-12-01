@@ -705,3 +705,160 @@
   bottom: 104px;
   z-index: 6;
 }
+
+/* ------------------------------------------- Özgürce İzle: oynatıcı eklentileri */
+
+/* Ses yükseltme göstergesi (%150 gibi); tıklayınca kapanır. */
+.boostValue {
+  color: var(--color-accent);
+}
+
+/* Duraklatınca bilgi ekranı: video soluklaşır, sol altta başlık ve açıklama. */
+.pauseInfo {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: flex-end;
+  padding: var(--spacing-12) clamp(var(--spacing-6), 6vw, var(--spacing-12));
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--color-background-body) 82%, transparent),
+    color-mix(in srgb, var(--color-background-body) 45%, transparent) 60%,
+    color-mix(in srgb, var(--color-background-body) 30%, transparent));
+  pointer-events: none;
+  animation: pause-info-in var(--duration-slow) ease both;
+}
+
+.pauseInfoText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  max-width: min(46rem, 70%);
+}
+
+.pauseInfoEyebrow {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.pauseInfoTitle {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: clamp(var(--font-size-xl), 3.6vw, var(--font-size-4xl));
+  font-weight: var(--font-weight-bold);
+  line-height: 1.15;
+}
+
+.pauseInfoSubtitle {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-semibold);
+}
+
+.pauseInfoDescription {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: 1.55;
+}
+
+.surface[data-pause-info='true'] .chrome,
+.surface[data-pause-info='true'] .center,
+.surface[data-pause-info='true'] .subtitles {
+  opacity: 0;
+}
+
+.surface[data-pause-info='true'] .chrome *,
+.surface[data-pause-info='true'] .center * {
+  pointer-events: none !important;
+}
+
+@keyframes pause-info-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* A-B tekrar rozeti (sol üst). */
+.loopBadge {
+  position: absolute;
+  top: var(--spacing-3);
+  left: var(--spacing-3);
+  z-index: 6;
+  padding: var(--spacing-1-5) var(--spacing-3);
+  border: 1px solid var(--color-border-emphasized);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--color-background-body) 62%, transparent);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* İlk açılış ipucu (sağ üst). */
+.tip {
+  position: absolute;
+  top: var(--spacing-3);
+  right: var(--spacing-3);
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  max-width: calc(100% - var(--spacing-6));
+  padding: var(--spacing-1) var(--spacing-1) var(--spacing-1) var(--spacing-3);
+  border: 1px solid var(--color-border-emphasized);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--color-background-body) 78%, transparent);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  animation: pause-info-in var(--duration-medium) ease both;
+}
+
+.tip strong {
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-bold);
+}
+
+/* Sıradaki bölüm kartı: geri sayım ve iptal yan yana. */
+.nextCard {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+/* Ses ve altyazılar paneli: iki sütun, dar ekranda alt alta. */
+.avPanel {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-4);
+  max-height: min(60vh, 26rem);
+}
+
+.avColumn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.avGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+
+@media (max-width: 560px) {
+  .avPanel {
+    grid-template-columns: minmax(0, 1fr);
+    max-height: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pauseInfo,
+  .tip { animation: none; }
+}

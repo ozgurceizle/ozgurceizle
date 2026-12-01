@@ -1,6 +1,7 @@
 /**
  * Uygulama ayarları (cihaz başına, profil başına değil): tema, dublaj /
- * altyazı tercihi, gizlenen kaynaklar, bildirimler, ses dengeleme.
+ * altyazı tercihi, gizlenen kaynaklar, bildirimler, oynatıcının ses ve
+ * görüntü ayarları.
  * localStorage'da tek bir kayıt olarak durur.
  */
 import {useSyncExternalStore} from 'react';
@@ -20,7 +21,25 @@ export interface Settings {
   notifyNewEpisodes: boolean;
   /** Kaynaklar arasındaki ses seviyesi farkını yumuşatır (web oynatıcı). */
   normalizeVolume: boolean;
+  /** Gece modu: konuşmayı öne çıkarır, patlama seslerini bastırır (web oynatıcı). */
+  nightMode: boolean;
+  /** Sesi bu kadar geciktirir (ms, 0–500); ses görüntüden önce geliyorsa. */
+  audioDelayMs: number;
+  /** Stereo sesi tek kanala indirir (tek kulaklık). */
+  monoAudio: boolean;
+  /** Sol/sağ denge: -1 yalnız sol, 0 orta, 1 yalnız sağ. */
+  audioBalance: number;
+  /** Görüntü ayarları (yüzde; 100 = değişmemiş). */
+  picture: PictureSettings;
 }
+
+export interface PictureSettings {
+  brightness: number;
+  contrast: number;
+  saturation: number;
+}
+
+export const DEFAULT_PICTURE: PictureSettings = {brightness: 100, contrast: 100, saturation: 100};
 
 const KEY = 'ozgurceizle.settings.v1';
 
@@ -30,13 +49,34 @@ const DEFAULTS: Settings = {
   hiddenProviders: [],
   notifyNewEpisodes: true,
   normalizeVolume: false,
+  nightMode: false,
+  audioDelayMs: 0,
+  monoAudio: false,
+  audioBalance: 0,
+  picture: DEFAULT_PICTURE,
 };
+
+function numberIn(value: unknown, min: number, max: number, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+}
 
 function load(): Settings {
   try {
     const raw = window.localStorage.getItem(KEY);
     const saved = raw ? (JSON.parse(raw) as Partial<Settings>) : {};
-    return {...DEFAULTS, ...saved, hiddenProviders: Array.isArray(saved.hiddenProviders) ? saved.hiddenProviders : []};
+    const picture: Partial<PictureSettings> = saved.picture && typeof saved.picture === 'object' ? saved.picture : {};
+    return {
+      ...DEFAULTS,
+      ...saved,
+      hiddenProviders: Array.isArray(saved.hiddenProviders) ? saved.hiddenProviders : [],
+      audioDelayMs: numberIn(saved.audioDelayMs, 0, 500, 0),
+      audioBalance: numberIn(saved.audioBalance, -1, 1, 0),
+      picture: {
+        brightness: numberIn(picture.brightness, 50, 200, 100),
+        contrast: numberIn(picture.contrast, 50, 200, 100),
+        saturation: numberIn(picture.saturation, 0, 200, 100),
+      },
+    };
   } catch {
     return DEFAULTS;
   }

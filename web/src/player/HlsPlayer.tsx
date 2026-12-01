@@ -1,4 +1,5 @@
-import { useSettings } from '../settings';
+import { DEFAULT_PICTURE, updateSettings, useSettings } from '../settings';
+import type { PictureSettings } from '../settings';
 import {
   forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState,
 } from 'react';
@@ -6,14 +7,18 @@ import type { CSSProperties } from 'react';
 import type Hls from 'hls.js';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Slider } from '@astryxdesign/core/Slider';
+import { useToast } from '@astryxdesign/core/Toast';
 import {
-  ArrowsIn, ArrowsOut, Broadcast, ClosedCaptioning, FastForward, GearSix, Pause, PictureInPicture,
-  Play, Playlist, Rewind, SkipBack, SkipForward, SpeakerHigh, SpeakerLow, SpeakerSlash,
+  ArrowsIn, ArrowsOut, Broadcast, Camera, ClosedCaptioning, GearSix, Pause, PictureInPicture,
+  Play, Playlist, SkipBack, SkipForward, SlidersHorizontal, SpeakerHigh, SpeakerLow, SpeakerSlash, X,
 } from '@phosphor-icons/react';
 import type { AudioTrackInfo, Episode, HlsPlayerProps, PlayerHandle, SubtitleTrack } from './player.types.ts';
 import PlayerTimeline from './PlayerTimeline.tsx';
 import PlayerSettings from './PlayerSettings.tsx';
 import type { SettingsSection } from './PlayerSettings.tsx';
+import AudioSubtitlePanel from './AudioSubtitlePanel.tsx';
+import { AudioGraph, needsGraph } from './audioGraph.ts';
+import type { AudioEffects } from './audioGraph.ts';
 import { ErrorOverlay, GestureFeedbackView, LoadingOverlay } from './PlayerOverlays.tsx';
 import { useAutoHide } from './useAutoHide.ts';
 import { usePlayerGestures } from './usePlayerGestures.ts';
@@ -28,7 +33,21 @@ import styles from './player.module.css';
 
 /* ---------------------------------------------------------------- ayarlar */
 
-const RATE_KEY = 'ozgurceizle:playback-rate';
+/** Profil başına (profiles.ts `SCOPED_KEYS`), film / dizi / canlı için ayrı son hız. */
+const RATE_KEY = 'ozgurceizle.playbackRate.v1';
+const LEGACY_RATE_KEY = 'ozgurceizle:playback-rate';
+type RateScope = 'movie' | 'series' | 'other';
+const TIP_KEY = 'ozgurceizle.playerTip.v1';
+/** Kare kare ilerleme adımı: kare hızı bilinmediği için sinema standardı 24 fps. */
+const FRAME_STEP = 1 / 24;
+/** Art arda sarmalar bu süre içinde gelirse toplam gösterilir (ms). */
+const SEEK_CHAIN_MS = 1000;
+/** Duraklatıldıktan bu kadar sonra bilgi ekranı çıkar (ms). */
+const PAUSE_INFO_DELAY = 5000;
+const BOOST_STEP = 0.25;
+/** Ses yükseltici oturum boyunca (bölüm, kaynak değişse de) korunur; kaydedilmez. */
+let sessionBoost = 1;
+
 const SUBTITLE_STYLE_KEY = 'ozgurceizle:subtitle-style';
 
 interface SubtitleStyle { size: number; color: string; background: number; position: number; bold: boolean }
@@ -51,11 +70,51 @@ function savedSubtitleStyle(): SubtitleStyle {
   }, DEFAULT_SUBTITLE_STYLE);
 }
 
-function savedPlaybackRate(): number {
-  return readStorage(RATE_KEY, (raw) => {
-    const value = Number(raw);
-    return (PLAYBACK_RATES as readonly number[]).includes(value) ? value : undefined;
-  }, 1);
+function validRate(value: unknown): number | undefined {
+  const rate = Number(value);
+  return (PLAYBACK_RATES as readonly number[]).includes(rate) ? rate : undefined;
+}
+
+function savedRates(): Partial<Record<RateScope, number>> {
+  return readStorage<Partial<Record<RateScope, number>>>(RATE_KEY, (raw) => {
+    const value = JSON.parse(raw) as unknown;
+    return value && typeof value === 'object' ? value as Partial<Record<RateScope, number>> : undefined;
+  }, {});
+}
+
+function savedPlaybackRate(scope: RateScope): number {
+  return validRate(savedRates()[scope]) ?? readStorage(LEGACY_RATE_KEY, validRate, 1);
+}
+
+function savePlaybackRate(scope: RateScope, rate: number): void {
+  writeStorage(RATE_KEY, JSON.stringify({ ...savedRates(), [scope]: rate }));
+}
+
+const pictureFilter = (picture: PictureSettings): string | undefined => (
+  picture.brightness === 100 && picture.contrast === 100 && picture.saturation === 100
+    ? undefined
+    : `brightness(${picture.brightness}%) contrast(${picture.contrast}%) saturate(${picture.saturation}%)`
+);
+
+/** "Karanlık sahne": gölgeleri açar, kontrastı biraz korur. */
+const DARK_SCENE: PictureSettings = { brightness: 135, contrast: 110, saturation: 105 };
+
+const percentLabel = (value: number) => `%${Math.round(value)}`;
+
+/** Bilgi ekranı için kısa açıklama: ilk birkaç cümle. */
+function shortDescription(text: string | undefined): string {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (clean.length <= 260) return clean;
+  const cut = clean.slice(0, 260);
+  const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
+  return end > 80 ? cut.slice(0, end + 1) : `${cut.slice(0, cut.lastIndexOf(' '))}…`;
+}
+
+/** Tema değişkenini (`var(--x)`) tuvalde kullanılabilecek gerçek renge çevirir. */
+function resolveColor(element: Element | null, css: string | undefined, fallback: string): string {
+  const name = /var\((--[^),]+)/.exec(css || '')?.[1];
+  if (!element || !name) return fallback;
+  return getComputedStyle(element).getPropertyValue(name).trim() || fallback;
 }
 
 type Status = 'loading' | 'ready' | 'buffering' | 'error';
@@ -170,48 +229,46 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
   const attachVideo = useCallback((element: HTMLVideoElement | null) => { videoRef.current = element; setVideo(element); }, []);
 
-  /* Ses dengeleme (Ayarlar): kaynaklar arası seviye farkını sıkıştırıcıyla yumuşatır.
-     Bir video öğesi Web Audio'ya bir kez bağlanabildiği için zincir ilk açılışta
-     kurulur, kapatınca sıkıştırıcı atlanır. */
-  const {normalizeVolume} = useSettings();
-  const audioGraph = useRef<{ video: HTMLVideoElement; ctx: AudioContext; source: MediaElementAudioSourceNode; chain: AudioNode; makeup: GainNode; analyser: AnalyserNode } | null>(null);
+  /* Ses zinciri (audioGraph.ts): ses dengeleme, gece modu, gecikme, mono/denge,
+     yükseltici ve giriş jeneriği analizi. Bir video öğesi Web Audio'ya bir kez
+     bağlanabildiği için zincir ilk gerektiğinde kurulur, sonra yalnızca ayarlanır. */
+  const settings = useSettings();
+  const showToast = useToast();
+  const [boost, setBoostState] = useState(sessionBoost);
+  const audioEffects = useMemo<AudioEffects>(() => ({
+    normalize: settings.normalizeVolume,
+    night: settings.nightMode,
+    delay: settings.audioDelayMs / 1000,
+    mono: settings.monoAudio,
+    balance: settings.audioBalance,
+    boost,
+  }), [boost, settings.audioBalance, settings.audioDelayMs, settings.monoAudio, settings.nightMode, settings.normalizeVolume]);
+  const audioGraph = useRef<AudioGraph | null>(null);
   useEffect(() => {
-    // Ses dengeleme ya da giriş jeneriği analizi istendiğinde zincir kurulur.
-    if (!video || (!normalizeVolume && !analyseAudio && audioGraph.current?.video !== video)) return;
+    if (!video) return;
     try {
       if (audioGraph.current?.video !== video) {
-        const ctx = new AudioContext();
-        const source = ctx.createMediaElementSource(video);
-        const compressor = ctx.createDynamicsCompressor();
-        compressor.threshold.value = -28;
-        compressor.knee.value = 24;
-        compressor.ratio.value = 6;
-        compressor.attack.value = 0.005;
-        compressor.release.value = 0.25;
-        const makeup = ctx.createGain();
-        makeup.gain.value = 1.6;
-        compressor.connect(makeup);
-        // Analiz düğümü yolun üstünde: ses ondan geçerek çıkışa gider (çekilmesi garanti).
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 2048;
-        analyser.smoothingTimeConstant = 0;
-        source.connect(analyser);
-        audioGraph.current = { video, ctx, source: source, chain: compressor, makeup, analyser };
+        if (!analyseAudio && !needsGraph(audioEffects)) return;
+        audioGraph.current = new AudioGraph(video);
       }
-      const graph = audioGraph.current!;
-      graph.analyser.disconnect();
-      graph.makeup.disconnect();
-      if (normalizeVolume) {
-        graph.analyser.connect(graph.chain);
-        graph.makeup.connect(graph.ctx.destination);
-      } else {
-        graph.analyser.connect(graph.ctx.destination);
-      }
-      void graph.ctx.resume();
+      audioGraph.current.apply(audioEffects);
+      audioGraph.current.resume();
     } catch {
       /* Web Audio yok ya da öğe başka bir bağlamda */
     }
-  }, [video, normalizeVolume, analyseAudio]);
+  }, [video, audioEffects, analyseAudio]);
+  /* Öğe sayfadan kalkınca bağlamı kapat (tarayıcı açık bağlam sayısını sınırlar).
+     StrictMode'un deneme amaçlı söküp takmasında öğe yerinde kaldığı için kapanmaz. */
+  useEffect(() => () => {
+    const graph = audioGraph.current;
+    if (graph) window.setTimeout(() => { if (!graph.video.isConnected) graph.close(); }, 0);
+  }, []);
+  const setBoost = useCallback((value: number) => {
+    const next = clamp(Math.round(value / BOOST_STEP) * BOOST_STEP, 1, 3);
+    sessionBoost = next;
+    setBoostState(next);
+    return next;
+  }, []);
   const hlsRef = useRef<Hls | null>(null);
   const recoveryTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const recoveryRef = useRef({ network: 0, media: 0 });
@@ -248,12 +305,26 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   const [pipSupported, setPipSupported] = useState(false);
   const [remotePlaybackSupported, setRemotePlaybackSupported] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
+  /* Ortada kısa süre görünen bilgi: "+30 sn", "Ses %150", "A noktası: 12:03"… */
+  const [pill, setPill] = useState<{ text: string; key: number } | null>(null);
+  const pillTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const flashPill = useCallback((text: string, ms = 1100) => {
+    clearTimeout(pillTimer.current);
+    setPill({ text, key: Date.now() });
+    pillTimer.current = setTimeout(() => setPill(null), ms);
+  }, []);
+  useEffect(() => () => clearTimeout(pillTimer.current), []);
+  /* A-B tekrar: iki nokta da konunca B'ye gelince A'ya döner. */
+  const [loop, setLoop] = useState<{ a: number | null; b: number | null }>({ a: null, b: null });
+  const [pauseInfo, setPauseInfo] = useState(false);
+  const [tipVisible, setTipVisible] = useState(false);
 
+  const rateScope: RateScope = contentInfo?.type ?? 'other';
   /* localStorage yalnızca istemcide okunur (SSR uyumsuzluğu olmasın). */
   useEffect(() => {
     setSubtitleStyle(savedSubtitleStyle());
-    setPlaybackRateState(savedPlaybackRate());
-  }, []);
+    setPlaybackRateState(savedPlaybackRate(rateScope));
+  }, [rateScope]);
 
   const chrome = useAutoHide(playing && started && !menuOpen && !scrubbing);
   const showChrome = chrome.show;
@@ -298,8 +369,62 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       videoRef.current.preservesPitch = true;
     }
     setPlaybackRateState(rate);
-    writeStorage(RATE_KEY, String(rate));
-  }, []);
+    savePlaybackRate(rateScope, rate);
+  }, [rateScope]);
+
+  /* Art arda sarmalar birikir: "+30 sn". */
+  const seekChain = useRef({ total: 0, at: 0 });
+  const seekBy = useCallback((delta: number) => {
+    const now = performance.now();
+    const chain = seekChain.current;
+    chain.total = now - chain.at < SEEK_CHAIN_MS && Math.sign(chain.total) === Math.sign(delta) ? chain.total + delta : delta;
+    chain.at = now;
+    flashPill(`${chain.total > 0 ? '+' : '−'}${Math.abs(chain.total)} sn`, SEEK_CHAIN_MS);
+    commitSeek((videoRef.current?.currentTime || 0) + delta);
+  }, [commitSeek, flashPill]);
+
+  /* Kare kare: oynuyorsa önce durdurur. */
+  const stepFrame = useCallback((direction: 1 | -1) => {
+    const element = videoRef.current;
+    if (!element) return;
+    if (!element.paused) element.pause();
+    commitSeek((element.currentTime || 0) + direction * FRAME_STEP);
+    flashPill(direction > 0 ? '1 kare ileri' : '1 kare geri', 700);
+  }, [commitSeek, flashPill]);
+
+  const setLoopPoint = useCallback((point: 'a' | 'b' | 'clear') => {
+    const now = videoRef.current?.currentTime || 0;
+    if (point === 'clear') {
+      setLoop({ a: null, b: null });
+      flashPill('A-B tekrar kapalı');
+      return;
+    }
+    if (point === 'a') {
+      setLoop({ a: now, b: loop.b != null && loop.b > now + 0.5 ? loop.b : null });
+      flashPill(`A noktası: ${formatTime(now)}`);
+      return;
+    }
+    if (loop.a == null || now <= loop.a + 0.5) {
+      flashPill('B noktası A\'dan sonra olmalı', 1600);
+      return;
+    }
+    setLoop({ a: loop.a, b: now });
+    flashPill(`A-B tekrar: ${formatTime(loop.a)} – ${formatTime(now)}`, 1600);
+    if (videoRef.current) videoRef.current.currentTime = loop.a;
+  }, [flashPill, loop.a, loop.b]);
+  /* B tuşu: A koy → B koy (döngü başlar) → kapat. */
+  const cycleLoop = useCallback(() => {
+    if (loop.a == null) setLoopPoint('a');
+    else if (loop.b == null) setLoopPoint('b');
+    else setLoopPoint('clear');
+  }, [loop.a, loop.b, setLoopPoint]);
+  useEffect(() => {
+    const { a, b } = loop;
+    if (!video || a == null || b == null) return undefined;
+    const check = () => { if (video.currentTime >= b) video.currentTime = a; };
+    video.addEventListener('timeupdate', check);
+    return () => video.removeEventListener('timeupdate', check);
+  }, [loop, video]);
 
   const applyOutputVolume = useCallback((nextVolume: number, nextMuted: boolean) => {
     const element = videoRef.current;
@@ -390,6 +515,98 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     setSelectedQuality(index);
     if (hlsRef.current) hlsRef.current.currentLevel = index;
   }, []);
+
+  /* Ses: %100'ün üstü yükseltici (↑ tuşu %100'deyken, ya da Ses ve görüntü menüsü). */
+  const stepVolume = useCallback((direction: 1 | -1) => {
+    if (direction > 0 && volume >= 100 && !muted) {
+      flashPill(`Ses ${percentLabel(setBoost(boost + BOOST_STEP) * 100)}`);
+      return;
+    }
+    if (direction < 0 && boost > 1) {
+      flashPill(`Ses ${percentLabel(setBoost(boost - BOOST_STEP) * 100)}`);
+      return;
+    }
+    const next = clamp(volume + direction * 5, 0, 100);
+    changeVolume(next);
+    flashPill(next === 0 ? 'Ses kapalı' : `Ses ${percentLabel(next)}`, 700);
+  }, [boost, changeVolume, flashPill, muted, setBoost, volume]);
+
+  /* Ekran görüntüsü: o anki kare (görüntü ayarlarıyla), istenirse altyazı üstüne yazılır. */
+  const captureFrame = useCallback(async (withSubtitles: boolean, target: 'clipboard' | 'file') => {
+    const element = videoRef.current;
+    if (!element || !element.videoWidth) {
+      showToast({ body: 'Görüntü henüz hazır değil', uniqueID: 'player-shot' });
+      return;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = element.videoWidth;
+    canvas.height = element.videoHeight;
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    context.filter = pictureFilter(settings.picture) ?? 'none';
+    context.drawImage(element, 0, 0, canvas.width, canvas.height);
+    context.filter = 'none';
+    const text = withSubtitles && selectedSubtitle >= 0 ? cueAt(cues, (element.currentTime || 0) - subtitleDelay) : '';
+    if (text) {
+      const lines = text.split('\n');
+      const size = Math.round(canvas.height * 0.045 * (subtitleStyle.size / 100));
+      context.font = `${subtitleStyle.bold ? 800 : 500} ${size}px ${getComputedStyle(wrapperRef.current ?? document.body).fontFamily}`;
+      context.textAlign = 'center';
+      context.textBaseline = 'middle';
+      const lineHeight = size * 1.34;
+      const bottom = canvas.height * (1 - subtitleStyle.position / 100);
+      const padX = size * 0.42;
+      lines.forEach((line, index) => {
+        const y = bottom - (lines.length - index - 0.5) * lineHeight;
+        const width = context.measureText(line).width;
+        if (subtitleStyle.background > 0) {
+          context.fillStyle = `rgba(0, 0, 0, ${subtitleStyle.background / 100})`;
+          context.fillRect(canvas.width / 2 - width / 2 - padX, y - lineHeight / 2, width + padX * 2, lineHeight);
+        }
+        context.shadowColor = 'rgba(0, 0, 0, 0.8)';
+        context.shadowBlur = size / 4;
+        context.fillStyle = resolveColor(wrapperRef.current, SUBTITLE_COLORS[subtitleStyle.color]?.css, 'white');
+        context.fillText(line, canvas.width / 2, y);
+        context.shadowBlur = 0;
+      });
+    }
+    let blob: Blob | null = null;
+    try {
+      blob = await new Promise<Blob | null>((resolve, reject) => {
+        try { canvas.toBlob(resolve, 'image/png'); } catch (failure) { reject(failure); }
+      });
+    } catch {
+      /* Başka bir siteden CORS'suz gelen görüntü tuvali "kirletir"; okunamaz. */
+    }
+    if (!blob) {
+      showToast({ body: 'Bu kaynakta ekran görüntüsü alınamıyor', type: 'error', uniqueID: 'player-shot' });
+      return;
+    }
+    const save = () => {
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      const name = `${media.title || 'Özgürce İzle'} ${formatTime(element.currentTime).replace(/:/g, '.')}`.replace(/[\\/:*?"<>|]+/g, ' ');
+      link.href = url;
+      link.download = `${name}.png`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    };
+    if (target === 'clipboard') {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        showToast({ body: 'Ekran görüntüsü panoya kopyalandı', uniqueID: 'player-shot' });
+        return;
+      } catch {
+        save();
+        showToast({ body: 'Panoya kopyalanamadı; PNG dosyası olarak kaydedildi', uniqueID: 'player-shot' });
+        return;
+      }
+    }
+    save();
+    showToast({ body: 'Ekran görüntüsü kaydedildi', uniqueID: 'player-shot' });
+  }, [cues, media.title, selectedSubtitle, settings.picture, showToast, subtitleDelay, subtitleStyle]);
 
   const togglePlay = useCallback(() => {
     if (!started) { play(); return; }
@@ -693,7 +910,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     Array.from(element?.textTracks || []).forEach((track, index) => {
       track.mode = index === selectedSubtitle ? (inPip ? 'showing' : 'hidden') : 'disabled';
     });
-    const trackInfo = selectedSubtitle >= 0 ? media.tracks?.[selectedSubtitle] : undefined;
+    // Dosyadan yüklenen altyazılar da listede (subtitleTracks), yalnızca yayınınkiler değil.
+    const trackInfo = selectedSubtitle >= 0 ? subtitleTracks[selectedSubtitle] : undefined;
     if (!trackInfo?.file) { setCues([]); return undefined; }
 
     const controller = new AbortController();
@@ -702,7 +920,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       .then((vttText) => { if (vttText) setCues(parseWebVTT(vttText).sort((a, b) => a.start - b.start)); })
       .catch(() => { if (!controller.signal.aborted) setCues([]); });
     return () => { controller.abort(); setCues([]); };
-  }, [media.playbackUrl, media.tracks, selectedSubtitle]);
+  }, [media.playbackUrl, subtitleTracks, selectedSubtitle]);
 
   /* ----------------------------------------------------- klavye kısayolları */
 
@@ -715,27 +933,34 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       const key = event.key.toLocaleLowerCase('tr-TR');
       if (onControl && (key === ' ' || key === 'enter')) return;
       const element = videoRef.current;
-      const now = element?.currentTime || 0;
       let handled = true;
 
       if (key === ' ' || key === 'k') togglePlay();
-      else if (key === 'arrowleft' && !cinemaMode && !onControl) commitSeek(now - ARROW_SEEK_STEP);
-      else if (key === 'arrowright' && !cinemaMode && !onControl) commitSeek(now + ARROW_SEEK_STEP);
-      else if (key === 'j' && !cinemaMode) commitSeek(now - SEEK_STEP);
-      else if (key === 'l' && !cinemaMode) commitSeek(now + SEEK_STEP);
-      else if (key === 'arrowup' && !onControl) changeVolume(volume + 5);
-      else if (key === 'arrowdown' && !onControl) changeVolume(volume - 5);
+      else if (key === 'arrowleft' && !cinemaMode && !onControl) seekBy(-ARROW_SEEK_STEP);
+      else if (key === 'arrowright' && !cinemaMode && !onControl) seekBy(ARROW_SEEK_STEP);
+      else if (key === 'j' && !cinemaMode) seekBy(-SEEK_STEP);
+      else if (key === 'l' && !cinemaMode) seekBy(SEEK_STEP);
+      else if (key === 'arrowup' && !onControl) stepVolume(1);
+      else if (key === 'arrowdown' && !onControl) stepVolume(-1);
+      else if (event.key === ',' && !cinemaMode) stepFrame(-1);
+      else if (event.key === '.' && !cinemaMode) stepFrame(1);
+      else if (key === 'b' && !cinemaMode) cycleLoop();
+      else if (key === 's') void captureFrame(true, 'clipboard');
       else if (key === 'm') toggleMute();
       else if (key === 'f') callbacksRef.current.onFullscreenToggle?.();
       else if (key === 'p' && pipSupported) void togglePictureInPicture();
       else if (key === 'c' && subtitleTracks.length) toggleSubtitles();
       else if (/^[0-9]$/.test(key) && !cinemaMode && element && Number.isFinite(element.duration)) commitSeek(element.duration * (Number(key) / 10));
-      else if ((event.key === '>' || event.key === '.') && !cinemaMode) {
+      else if (event.key === '>' && !cinemaMode) {
         const index = Math.min(PLAYBACK_RATES.length - 1, PLAYBACK_RATES.findIndex((rate) => rate >= playbackRate) + 1);
-        changePlaybackRate(PLAYBACK_RATES[index] ?? 1);
-      } else if ((event.key === '<' || event.key === ',') && !cinemaMode) {
+        const rate = PLAYBACK_RATES[index] ?? 1;
+        changePlaybackRate(rate);
+        flashPill(`Hız: ${rateLabel(rate)}`, 800);
+      } else if (event.key === '<' && !cinemaMode) {
         const index = Math.max(0, PLAYBACK_RATES.findIndex((rate) => rate >= playbackRate) - 1);
-        changePlaybackRate(PLAYBACK_RATES[index] ?? 1);
+        const rate = PLAYBACK_RATES[index] ?? 1;
+        changePlaybackRate(rate);
+        flashPill(`Hız: ${rateLabel(rate)}`, 800);
       } else handled = false;
 
       if (handled) {
@@ -746,8 +971,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    changePlaybackRate, changeVolume, cinemaMode, commitSeek, pipSupported, playbackRate,
-    showChrome, subtitleTracks.length, toggleMute, togglePictureInPicture, togglePlay, toggleSubtitles, volume,
+    captureFrame, changePlaybackRate, cinemaMode, cycleLoop, flashPill, pipSupported, playbackRate, seekBy,
+    showChrome, stepFrame, stepVolume, subtitleTracks.length, toggleMute, togglePictureInPicture, togglePlay, toggleSubtitles,
   ]);
 
   /* ------------------------------------------------- işletim sistemi medya paneli */
@@ -777,6 +1002,43 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       }
     };
   }, [cinemaMode, commitSeek, contentInfo?.backdrop, contentInfo?.poster, contentInfo?.title, media.backdrop, media.poster, media.title, pause, play]);
+
+  /* ------------------------------------------- duraklatınca bilgi ekranı */
+
+  /* Birkaç saniye duraklatılmış ve dokunulmamışsa video soluklaşır, başlık ve
+     açıklama görünür; fare hareketi ya da bir tuş onu kaldırır. */
+  const pauseInfoEligible = started && !playing && status === 'ready' && !menuOpen && !scrubbing && !cinemaMode;
+  const pauseInfoEligibleRef = useRef(pauseInfoEligible);
+  pauseInfoEligibleRef.current = pauseInfoEligible;
+  const pauseInfoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const bumpPauseInfo = useCallback(() => {
+    clearTimeout(pauseInfoTimer.current);
+    setPauseInfo(false);
+    if (!pauseInfoEligibleRef.current) return;
+    pauseInfoTimer.current = setTimeout(() => { if (pauseInfoEligibleRef.current) setPauseInfo(true); }, PAUSE_INFO_DELAY);
+  }, []);
+  useEffect(() => {
+    bumpPauseInfo();
+    if (!pauseInfoEligible) return undefined;
+    window.addEventListener('keydown', bumpPauseInfo, true);
+    return () => window.removeEventListener('keydown', bumpPauseInfo, true);
+  }, [bumpPauseInfo, pauseInfoEligible]);
+  useEffect(() => () => clearTimeout(pauseInfoTimer.current), []);
+
+  /* İlk açılışta köşede kısayol ipucu (bir kez; fareli cihazlarda). */
+  useEffect(() => {
+    if (!started || cinemaMode) return;
+    try {
+      if (window.localStorage.getItem(TIP_KEY) || !window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+      window.localStorage.setItem(TIP_KEY, '1');
+    } catch { return; }
+    setTipVisible(true);
+  }, [cinemaMode, started]);
+  useEffect(() => {
+    if (!tipVisible) return undefined;
+    const timer = setTimeout(() => setTipVisible(false), 12_000);
+    return () => clearTimeout(timer);
+  }, [tipVisible]);
 
   /* ---------------------------------------------------------------- jestler */
 
@@ -811,6 +1073,26 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   /* ---------------------------------------------------------- ayar menüsü */
 
   const audioTracks = availableAudioTracks.length ? availableAudioTracks : [];
+  const subtitleSection = useMemo<SettingsSection>(() => ({
+    id: 'subtitle', label: 'Altyazı', value: String(selectedSubtitle),
+    options: [
+      { value: '-1', label: 'Kapalı' },
+      ...subtitleTracks.map((track, index) => ({ value: String(index), label: languageLabel(track.label) })),
+      { value: 'file', label: 'Dosyadan yükle…', description: '.srt ya da .vtt' },
+    ],
+    onChange: (value) => (value === 'file' ? subtitleFile.current?.click() : selectSubtitle(Number(value))),
+  }), [selectSubtitle, selectedSubtitle, subtitleTracks]);
+  const audioSection = useMemo<SettingsSection | null>(() => (audioTracks.length > 1 ? {
+    id: 'audio', label: 'Ses / dublaj', value: String(selectedAudio),
+    options: audioTracks.map((track, index) => ({ value: String(index), label: languageLabel(track.label || track.name || track.lang) })),
+    onChange: (value) => selectAudio(Number(value)),
+  } : null), [audioTracks, selectAudio, selectedAudio]);
+  /* "Ses ve altyazılar" paneli: solda kaynak/dublaj (Player'dan) ve yayının ses izleri. */
+  const panelAudioSections = useMemo<SettingsSection[]>(() => [
+    ...(extraSections ?? []).filter((section) => section.id === 'source'),
+    ...(audioSection ? [audioSection] : []),
+  ], [audioSection, extraSections]);
+
   const settingsSections = useMemo<SettingsSection[]>(() => {
     const sections: SettingsSection[] = [...(extraSections ?? [])];
     if (qualityLevels.length > 1) {
@@ -820,27 +1102,23 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         onChange: (value) => selectQuality(Number(value)),
       });
     }
-    sections.push({
-      id: 'subtitle', label: 'Altyazı', value: String(selectedSubtitle),
-      options: [
-        { value: '-1', label: 'Kapalı' },
-        ...subtitleTracks.map((track, index) => ({ value: String(index), label: languageLabel(track.label) })),
-        { value: 'file', label: 'Dosyadan yükle…', description: '.srt ya da .vtt' },
-      ],
-      onChange: (value) => (value === 'file' ? subtitleFile.current?.click() : selectSubtitle(Number(value))),
-    });
-    if (audioTracks.length > 1) {
-      sections.push({
-        id: 'audio', label: 'Ses / dublaj', value: String(selectedAudio),
-        options: audioTracks.map((track, index) => ({ value: String(index), label: languageLabel(track.label || track.name || track.lang) })),
-        onChange: (value) => selectAudio(Number(value)),
-      });
-    }
+    sections.push(subtitleSection);
+    if (audioSection) sections.push(audioSection);
     if (!cinemaMode) {
       sections.push({
         id: 'speed', label: 'Oynatma hızı', value: String(playbackRate),
         options: PLAYBACK_RATES.map((rate) => ({ value: String(rate), label: rateLabel(rate) })),
         onChange: (value) => changePlaybackRate(Number(value)),
+      });
+      sections.push({
+        id: 'ab', label: 'A-B tekrar (B)',
+        value: '',
+        options: [
+          { value: 'a', label: 'A noktası: şimdi', description: loop.a != null ? `Şu an ${formatTime(loop.a)}` : 'Döngünün başı' },
+          ...(loop.a != null ? [{ value: 'b', label: 'B noktası: şimdi', description: loop.b != null ? `Şu an ${formatTime(loop.b)}` : 'Döngünün sonu; tekrar başlar' }] : []),
+          ...(loop.a != null ? [{ value: 'clear', label: 'Tekrarı kapat' }] : []),
+        ],
+        onChange: (value) => setLoopPoint(value as 'a' | 'b' | 'clear'),
       });
     }
     if (selectedSubtitle >= 0) {
@@ -882,9 +1160,102 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     }
     return sections;
   }, [
-    audioTracks, changePlaybackRate, cinemaMode, extraSections, playbackRate, qualityLevels, selectAudio, selectQuality,
-    selectSubtitle, selectedAudio, selectedQuality, selectedSubtitle, subtitleStyle, subtitleTracks, subtitleDelay,
+    audioSection, changePlaybackRate, cinemaMode, extraSections, loop.a, loop.b, playbackRate, qualityLevels, selectQuality,
+    selectedQuality, selectedSubtitle, setLoopPoint, subtitleSection, subtitleStyle, subtitleDelay,
   ]);
+
+  /* "Ses ve görüntü" menüsü: ses yükseltici, gece modu, gecikme, mono/denge ve görüntü ayarları. */
+  const effectSections = useMemo<SettingsSection[]>(() => {
+    const picture = settings.picture;
+    const setPicture = (patch: Partial<PictureSettings>) => updateSettings({ picture: { ...picture, ...patch } });
+    const isNormal = !pictureFilter(picture);
+    const isDark = picture.brightness === DARK_SCENE.brightness && picture.contrast === DARK_SCENE.contrast
+      && picture.saturation === DARK_SCENE.saturation;
+    const pictureLevels = (values: number[]) => values.map((value) => ({ value: String(value), label: value === 100 ? 'Normal' : percentLabel(value) }));
+    return [
+      {
+        id: 'boost', label: 'Ses yükseltme', value: String(boost),
+        options: [1, 1.5, 2, 2.5, 3].map((value) => ({
+          value: String(value),
+          label: value === 1 ? 'Kapalı (%100)' : percentLabel(value * 100),
+          description: value === 3 ? 'Kısık kaynaklar için; ses bozulursa azaltın' : undefined,
+        })),
+        onChange: (value) => setBoost(Number(value)),
+      },
+      {
+        id: 'night', label: 'Gece modu', value: settings.nightMode ? 'on' : 'off',
+        options: [
+          { value: 'off', label: 'Kapalı' },
+          { value: 'on', label: 'Açık', description: 'Konuşmalar netleşir, patlama sesleri kısılır' },
+        ],
+        onChange: (value) => updateSettings({ nightMode: value === 'on' }),
+      },
+      {
+        id: 'audio-delay', label: 'Ses gecikmesi', value: String(settings.audioDelayMs),
+        options: [0, 50, 100, 150, 200, 300, 400, 500].map((ms) => ({
+          value: String(ms),
+          label: ms === 0 ? 'Yok' : `${ms} ms`,
+          description: ms === 0 ? 'Ses görüntüden önce geliyorsa geciktirin' : undefined,
+        })),
+        onChange: (value) => updateSettings({ audioDelayMs: Number(value) }),
+      },
+      {
+        id: 'mono', label: 'Mono ses', value: settings.monoAudio ? 'on' : 'off',
+        options: [
+          { value: 'off', label: 'Kapalı (stereo)' },
+          { value: 'on', label: 'Açık', description: 'İki kanal birleşir; tek kulaklık için' },
+        ],
+        onChange: (value) => updateSettings({ monoAudio: value === 'on' }),
+      },
+      {
+        id: 'balance', label: 'Sol / sağ denge', value: String(settings.audioBalance),
+        options: ([[-1, 'Yalnız sol'], [-0.5, 'Sola yakın'], [0, 'Orta'], [0.5, 'Sağa yakın'], [1, 'Yalnız sağ']] as const)
+          .map(([value, label]) => ({ value: String(value), label })),
+        onChange: (value) => updateSettings({ audioBalance: Number(value) }),
+      },
+      {
+        id: 'picture', label: 'Görüntü', value: isNormal ? 'normal' : isDark ? 'dark' : 'custom',
+        options: [
+          { value: 'normal', label: 'Normal', description: 'Görüntü ayarlarını sıfırlar' },
+          { value: 'dark', label: 'Karanlık sahne', description: 'Karanlık filmlerde gölgeleri açar' },
+          ...(!isNormal && !isDark ? [{ value: 'custom', label: 'Özel' }] : []),
+        ],
+        onChange: (value) => {
+          if (value === 'normal') updateSettings({ picture: DEFAULT_PICTURE });
+          else if (value === 'dark') updateSettings({ picture: DARK_SCENE });
+        },
+      },
+      {
+        id: 'brightness', label: 'Parlaklık', value: String(picture.brightness),
+        options: pictureLevels([70, 85, 100, 115, 135, 150]),
+        onChange: (value) => setPicture({ brightness: Number(value) }),
+      },
+      {
+        id: 'contrast', label: 'Kontrast', value: String(picture.contrast),
+        options: pictureLevels([70, 85, 100, 110, 125, 150]),
+        onChange: (value) => setPicture({ contrast: Number(value) }),
+      },
+      {
+        id: 'saturation', label: 'Renk doygunluğu', value: String(picture.saturation),
+        options: pictureLevels([0, 50, 75, 100, 105, 125, 150]).map((option) => (option.value === '0' ? { ...option, label: 'Siyah beyaz' } : option)),
+        onChange: (value) => setPicture({ saturation: Number(value) }),
+      },
+    ];
+  }, [boost, setBoost, settings.audioBalance, settings.audioDelayMs, settings.monoAudio, settings.nightMode, settings.picture]);
+
+  const screenshotSection = useMemo<SettingsSection>(() => {
+    const subs = selectedSubtitle >= 0;
+    return {
+      id: 'screenshot', label: 'Ekran görüntüsü', value: '',
+      options: [
+        { value: 'clip-sub', label: 'Panoya kopyala (S)', description: subs ? 'Altyazıyla' : undefined },
+        ...(subs ? [{ value: 'clip', label: 'Panoya kopyala, altyazısız' }] : []),
+        { value: 'file-sub', label: 'PNG olarak kaydet', description: subs ? 'Altyazıyla' : undefined },
+        ...(subs ? [{ value: 'file', label: 'PNG olarak kaydet, altyazısız' }] : []),
+      ],
+      onChange: (value) => { void captureFrame(value.endsWith('-sub'), value.startsWith('clip') ? 'clipboard' : 'file'); },
+    };
+  }, [captureFrame, selectedSubtitle]);
 
   const episodeSections = useMemo<SettingsSection[]>(() => {
     if (!seriesEpisodes.length || !onEpisodeSelect) return [];
@@ -911,6 +1282,10 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   const interactive = status === 'ready' || status === 'buffering';
   const chromeVisible = interactive && (chrome.visible || !started);
   const onMenuOpenChange = (open: boolean) => { setMenuOpen(open); if (!open) chrome.show(); };
+  const filter = pictureFilter(settings.picture);
+  const infoTitle = contentInfo?.title || media.title;
+  const infoDescription = shortDescription(contentInfo?.description);
+  const showPauseInfo = pauseInfo && pauseInfoEligible && Boolean(infoTitle);
 
   return (
     <div
@@ -921,7 +1296,9 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       data-fullscreen={fullscreenActive}
       data-controls={chromeVisible}
       data-idle={interactive && started && playing && !chrome.visible}
-      onPointerMove={(event) => { if (event.pointerType === 'mouse') chrome.show(); }}
+      data-pause-info={showPauseInfo}
+      onPointerMove={(event) => { if (event.pointerType === 'mouse') { chrome.show(); bumpPauseInfo(); } }}
+      onPointerDown={bumpPauseInfo}
       onMouseLeave={() => { if (playing && !menuOpen) chrome.hide(); }}
       onFocus={chrome.show}
     >
@@ -934,6 +1311,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         crossOrigin="anonymous"
         x-webkit-airplay="allow"
         tabIndex={-1}
+        style={filter ? { filter } : undefined}
       >
         {subtitleTracks.map((track, index) => (
           <track key={`${track.file}-${index}`} src={track.file} label={languageLabel(track.label) || 'Altyazı'} srcLang={track.language} kind="subtitles" default={Boolean(track.default)} />
@@ -957,12 +1335,41 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
 
       <div className={styles.gestures} aria-hidden="true" {...gestures.handlers} />
       <GestureFeedbackView feedback={gestures.feedback} />
+      {pill && !gestures.feedback && <div key={pill.key} className={styles.pill} role="status">{pill.text}</div>}
+
+      {showPauseInfo && (
+        <div className={styles.pauseInfo} aria-live="polite">
+          <div className={styles.pauseInfoText}>
+            <span className={styles.pauseInfoEyebrow}>Duraklatıldı</span>
+            <h2 className={styles.pauseInfoTitle}>{infoTitle}</h2>
+            {contentInfo?.subtitle && <p className={styles.pauseInfoSubtitle}>{contentInfo.subtitle}</p>}
+            {infoDescription && <p className={styles.pauseInfoDescription}>{infoDescription}</p>}
+          </div>
+        </div>
+      )}
+
+      {loop.a != null && (
+        <div className={styles.loopBadge} role="status">
+          {loop.b != null
+            ? `A-B tekrar · ${formatTime(loop.a)} – ${formatTime(loop.b)}`
+            : `A · ${formatTime(loop.a)} · B için B tuşu`}
+        </div>
+      )}
+
+      {tipVisible && (
+        <div className={styles.tip} role="note">
+          <span>
+            <strong>Boşluk</strong> oynat · <strong>← →</strong> 5 sn · <strong>F</strong> tam ekran · <strong>S</strong> ekran görüntüsü
+          </span>
+          <IconButton className={styles.control} variant="ghost" size="sm" label="İpucunu kapat" icon={<X weight="bold" />} onClick={() => setTipVisible(false)} />
+        </div>
+      )}
 
       {/* Ortadaki büyük düğmeler: başlamadan önce her zaman, sonra kontrollerle birlikte. */}
       {interactive && (
         <div className={styles.center} data-visible={!started || chromeVisible}>
           {started && !cinemaMode && (
-            <button type="button" className={`${styles.bigButton} ${styles.stepButton}`} onClick={() => commitSeek((videoRef.current?.currentTime || 0) - SEEK_STEP)} aria-label="10 saniye geri sar">
+            <button type="button" className={`${styles.bigButton} ${styles.stepButton}`} onClick={() => seekBy(-SEEK_STEP)} aria-label="10 saniye geri sar">
               <SeekBackward10Icon size={30} aria-hidden="true" />
             </button>
           )}
@@ -978,7 +1385,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
             </button>
           )}
           {started && !cinemaMode && (
-            <button type="button" className={`${styles.bigButton} ${styles.stepButton}`} onClick={() => commitSeek((videoRef.current?.currentTime || 0) + SEEK_STEP)} aria-label="10 saniye ileri sar">
+            <button type="button" className={`${styles.bigButton} ${styles.stepButton}`} onClick={() => seekBy(SEEK_STEP)} aria-label="10 saniye ileri sar">
               <SeekForward10Icon size={30} aria-hidden="true" />
             </button>
           )}
@@ -1001,8 +1408,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
               />
               {!cinemaMode && (
                 <>
-                  <IconButton className={`${styles.control} ${styles.hideTouch}`} variant="ghost" size="lg" label="10 saniye geri (J)" tooltip="10 saniye geri (J)" icon={<SeekBackward10Icon size={22} />} onClick={() => commitSeek((videoRef.current?.currentTime || 0) - SEEK_STEP)} />
-                  <IconButton className={`${styles.control} ${styles.hideTouch}`} variant="ghost" size="lg" label="10 saniye ileri (L)" tooltip="10 saniye ileri (L)" icon={<SeekForward10Icon size={22} />} onClick={() => commitSeek((videoRef.current?.currentTime || 0) + SEEK_STEP)} />
+                  <IconButton className={`${styles.control} ${styles.hideTouch}`} variant="ghost" size="lg" label="10 saniye geri (J)" tooltip="10 saniye geri (J)" icon={<SeekBackward10Icon size={22} />} onClick={() => seekBy(-SEEK_STEP)} />
+                  <IconButton className={`${styles.control} ${styles.hideTouch}`} variant="ghost" size="lg" label="10 saniye ileri (L)" tooltip="10 saniye ileri (L)" icon={<SeekForward10Icon size={22} />} onClick={() => seekBy(SEEK_STEP)} />
                 </>
               )}
               {!isAndroid && (
@@ -1019,6 +1426,17 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
                     formatValue={(value) => `Yüzde ${Math.round(value)}`}
                     onChange={(value: number) => changeVolume(value)}
                   />
+                  {boost > 1 && (
+                    <button
+                      type="button"
+                      className={`${styles.textButton} ${styles.rate} ${styles.boostValue}`}
+                      aria-label={`Ses yükseltme ${percentLabel(boost * 100)}; kapatmak için tıklayın`}
+                      title="Ses yükseltme (↑ / ↓) · kapatmak için tıklayın"
+                      onClick={() => { setBoost(1); flashPill('Ses yükseltme kapalı'); }}
+                    >
+                      {percentLabel(boost * 100)}
+                    </button>
+                  )}
                 </div>
               )}
               {cinemaMode ? <span className={styles.live}>CANLI</span> : <TimeText video={video} />}
@@ -1034,17 +1452,17 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
                   )}
                 </>
               )}
-              {subtitleTracks.length > 0 && (
-                <IconButton
-                  className={styles.control}
-                  variant="ghost" size="lg"
-                  label={selectedSubtitle >= 0 ? 'Altyazıyı kapat (C)' : 'Altyazıyı aç (C)'}
-                  tooltip={selectedSubtitle >= 0 ? 'Altyazıyı kapat (C)' : 'Altyazıyı aç (C)'}
-                  icon={<ClosedCaptioning weight={selectedSubtitle >= 0 ? 'fill' : 'bold'} />}
-                  aria-pressed={selectedSubtitle >= 0}
-                  onClick={toggleSubtitles}
-                />
+              <AudioSubtitlePanel
+                label="Ses ve altyazılar"
+                icon={<ClosedCaptioning weight={selectedSubtitle >= 0 ? 'fill' : 'bold'} />}
+                audio={panelAudioSections}
+                subtitles={subtitleSection}
+                onOpenChange={onMenuOpenChange}
+              />
+              {!cinemaMode && (
+                <PlayerSettings label="Ekran görüntüsü" icon={<Camera weight="bold" />} sections={[screenshotSection]} onOpenChange={onMenuOpenChange} className={styles.hideCompact} />
               )}
+              <PlayerSettings label="Ses ve görüntü" icon={<SlidersHorizontal weight="bold" />} sections={effectSections} onOpenChange={onMenuOpenChange} />
               <PlayerSettings label="Oynatıcı ayarları" icon={<GearSix weight="bold" />} sections={settingsSections} onOpenChange={onMenuOpenChange} />
               {pipSupported && (
                 <IconButton className={`${styles.control} ${styles.hideCompact}`} variant="ghost" size="lg" label={pipActive ? 'Resim içinde resimden çık (P)' : 'Resim içinde resim (P)'} tooltip="Resim içinde resim (P)" icon={<PictureInPicture weight="bold" />} aria-pressed={pipActive} onClick={() => { void togglePictureInPicture(); }} />

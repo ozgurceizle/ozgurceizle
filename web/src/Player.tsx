@@ -9,6 +9,7 @@ import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
 import {useToast} from '@astryxdesign/core/Toast';
 import {Button} from '@astryxdesign/core/Button';
+import {Card} from '@astryxdesign/core/Card';
 import {ArrowLeft, CaretDown, CaretUp, Moon, Screencast, Shuffle, Stack as StackIcon, Warning, FastForward, BookmarkSimple} from '@phosphor-icons/react';
 import {CastBar, CastDialog} from './CastDialog';
 import {AddToListButton} from './ListMenu';
@@ -61,6 +62,19 @@ type LoadMode = 'hls' | 'file';
 
 const SAVE_INTERVAL_MS = 5000;
 const RANDOM_RECORD_AFTER_S = 180;
+/** Jenerikte sıradaki bölüme geçmeden önceki geri sayım (saniye). */
+const NEXT_COUNTDOWN_S = 10;
+/** Bu kadar bölüm kullanıcı hiçbir şeye dokunmadan art arda geçince "Hâlâ izliyor musun?" sorulur. */
+const STILL_WATCHING_AFTER = 3;
+/** Art arda kendiliğinden geçilen bölüm sayısı; bir tuş ya da tıklama sıfırlar. Oturum boyunca. */
+let autoAdvanceStreak = 0;
+const stillWatchingDue = () => autoAdvanceStreak >= STILL_WATCHING_AFTER;
+
+/** "1. Sezon 3. Bölüm · Adı" (ad bölüm numarasının tekrarıysa yazılmaz). */
+function episodeLine(ep: EpisodeItem): string {
+  const numbered = `${ep.season}. Sezon ${ep.episode}. Bölüm`;
+  return ep.title && !/^\d+\. bölüm$/i.test(ep.title.trim()) ? `${numbered} · ${ep.title}` : numbered;
+}
 
 /**
  * Özgürce İzle' player shell: birlikteizle's HlsPlayer inside a fullscreen
@@ -368,11 +382,83 @@ export function Player({
             title: series.title,
             poster: series.poster,
             type: 'series',
+            subtitle: episode ? episodeLine(episode) : undefined,
+            description: series.description ?? undefined,
             episodes: series.episodes.map(e => ({title: e.title, url: e.url, season: e.season, episode: e.episode})),
           }
-        : null,
-    [series],
+        : historyItem
+          ? {
+              // Film: oynatma hızı film için ayrı hatırlanır, duraklatınca bilgi ekranı.
+              title: historyItem.title,
+              poster: historyItem.poster,
+              type: 'movie',
+              subtitle: historyItem.year ?? undefined,
+              description: historyItem.description ?? undefined,
+            }
+          : null,
+    [series, episode, historyItem],
   );
+
+  /* Otomatik sonraki bölüm: jenerikte 10 sn geri sayım ("İptal" ile durur); art arda
+     3 bölüm hiçbir şeye dokunulmadan geçildiyse önce "Hâlâ izliyor musun?" sorulur. */
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const [nextCancelled, setNextCancelled] = useState(false);
+  const [askStillWatching, setAskStillWatching] = useState(false);
+  // Sıradaki bölüm yüklenirken jenerik sürer; aynı bölüme ikinci kez geçilmesin.
+  const advancedRef = useRef(false);
+  useEffect(() => {
+    advancedRef.current = false;
+    setCountdown(null);
+    setNextCancelled(false);
+    setAskStillWatching(false);
+  }, [episode?.url]);
+  useEffect(() => {
+    const touched = () => {
+      autoAdvanceStreak = 0;
+    };
+    window.addEventListener('keydown', touched, true);
+    window.addEventListener('pointerdown', touched, true);
+    return () => {
+      window.removeEventListener('keydown', touched, true);
+      window.removeEventListener('pointerdown', touched, true);
+    };
+  }, []);
+  const goToNext = useCallback(
+    (auto: boolean) => {
+      if (!nextEpisode || advancedRef.current) return;
+      advancedRef.current = true;
+      setCountdown(null);
+      setInCredits(false);
+      setAskStillWatching(false);
+      if (auto) autoAdvanceStreak += 1;
+      onEpisodeSelect(nextEpisode);
+    },
+    [nextEpisode, onEpisodeSelect],
+  );
+  useEffect(() => {
+    if (!inCredits || !nextEpisode || nextCancelled || askStillWatching || advancedRef.current) {
+      if (!inCredits) setCountdown(null);
+      return;
+    }
+    if (stillWatchingDue()) {
+      playerRef.current?.pause();
+      setAskStillWatching(true);
+      return;
+    }
+    setCountdown(c => c ?? NEXT_COUNTDOWN_S);
+  }, [inCredits, nextEpisode, nextCancelled, askStillWatching]);
+  useEffect(() => {
+    if (countdown === null) return undefined;
+    if (countdown <= 0) {
+      goToNext(true);
+      return undefined;
+    }
+    // Duraklatılmışken geri sayım da bekler.
+    const t = window.setInterval(() => {
+      if (playerRef.current?.isPlaying?.() ?? true) setCountdown(c => (c === null ? null : c - 1));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [countdown, goToNext]);
 
   // Chromecast: the stream continues on the TV from where it is here; the app pauses.
   const [isCastOpen, setIsCastOpen] = useState(false);
@@ -642,14 +728,14 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
       showToast({body: 'Uyku zamanlayıcısı: bittiği için durduruldu', uniqueID: 'player-sleep'});
       return;
     }
-    if (!series || !episode) return;
-    const sorted = [...series.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode);
-    const idx = sorted.findIndex(e => e.url === episode.url);
-    const next = idx >= 0 ? sorted[idx + 1] : undefined;
-    if (!next) return;
-    showToast({body: `Sonraki bölüme geçiliyor: ${episodeTitle(next)}`, uniqueID: 'player-next-episode'});
-    onEpisodeSelect(next);
-  }, [historyItem, series, episode, showToast, onEpisodeSelect]);
+    if (!series || !episode || !nextEpisode || nextCancelled) return;
+    if (stillWatchingDue()) {
+      setAskStillWatching(true);
+      return;
+    }
+    showToast({body: `Sonraki bölüme geçiliyor: ${episodeTitle(nextEpisode)}`, uniqueID: 'player-next-episode'});
+    goToNext(true);
+  }, [historyItem, series, episode, nextEpisode, nextCancelled, showToast, goToNext]);
 
   if (!media || !variant) return null;
 
@@ -674,16 +760,34 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
         startAt={resumeAt}
         startAtFraction={randomStart}
         overlay={
-          inCredits && nextEpisode ? (
-            <Button
-              label={`Sıradaki: ${nextEpisode.season}x${String(nextEpisode.episode).padStart(2, '0')}`}
-              variant="primary"
-              icon={<Icon icon={FastForward} />}
-              onClick={() => {
-                setInCredits(false);
-                onEpisodeSelect(nextEpisode);
-              }}
-            />
+          askStillWatching && nextEpisode ? (
+            <Card padding={3}>
+              <VStack gap={2}>
+                <Text weight="semibold">Hâlâ izliyor musun?</Text>
+                <HStack gap={2}>
+                  <Button label="Vazgeç" variant="secondary" onClick={() => {
+                    setAskStillWatching(false);
+                    setNextCancelled(true);
+                  }} />
+                  <Button label="Devam et" variant="primary" icon={<Icon icon={FastForward} />} onClick={() => goToNext(false)} />
+                </HStack>
+              </VStack>
+            </Card>
+          ) : inCredits && nextEpisode ? (
+            <HStack gap={2}>
+              {countdown !== null && (
+                <Button label="İptal" variant="secondary" onClick={() => {
+                  setCountdown(null);
+                  setNextCancelled(true);
+                }} />
+              )}
+              <Button
+                label={`Sıradaki: ${nextEpisode.season}x${String(nextEpisode.episode).padStart(2, '0')}${countdown !== null ? ` · ${countdown} sn` : ''}`}
+                variant="primary"
+                icon={<Icon icon={FastForward} />}
+                onClick={() => goToNext(false)}
+              />
+            </HStack>
           ) : inIntro && activeIntro ? (
             <Button
               label="Girişi atla"

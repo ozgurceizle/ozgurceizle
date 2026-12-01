@@ -18,6 +18,10 @@ export interface ContentInfo {
   poster?: string;
   backdrop?: string;
   type?: 'movie' | 'series';
+  /** Özgürce İzle: duraklatınca bilgi ekranında başlığın altı (ör. "1. Sezon 3. Bölüm · Adı"). */
+  subtitle?: string;
+  /** Özgürce İzle: duraklatınca bilgi ekranındaki kısa açıklama. */
+  description?: string;
   episodes?: Array<{ title: string; url: string; season?: number; episode?: number }>;
 }
 
