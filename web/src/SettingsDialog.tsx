@@ -127,6 +127,12 @@ export function SettingsDialog({providers, onClose}: {providers: ProviderInfo[];
                 <Text type="supporting" color="secondary">
                   Geliştirici: <Link href="https://zers.dev" target="_blank">delphierohikmet</Link>
                 </Text>
+                <Text type="supporting" color="secondary">
+                  Birlikte İzlee’yi keşfet:
+                </Text>
+                <Link href="https://birlikteizlee.com" target="_blank">
+                  birlikteizlee.com
+                </Link>
                 <Link href="https://github.com/zersjs/ozgurceizle" target="_blank">
                   GitHub deposu
                 </Link>

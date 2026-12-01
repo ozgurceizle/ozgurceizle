@@ -10,6 +10,8 @@ import {Icon} from '@astryxdesign/core/Icon';
 import {useToast} from '@astryxdesign/core/Toast';
 import {Button} from '@astryxdesign/core/Button';
 import {Card} from '@astryxdesign/core/Card';
+import {Link} from '@astryxdesign/core/Link';
+import {AspectRatio} from '@astryxdesign/core/AspectRatio';
 import {ArrowLeft, CaretDown, CaretUp, Moon, Screencast, Shuffle, Stack as StackIcon, Warning, FastForward, BookmarkSimple} from '@phosphor-icons/react';
 import {CastBar, CastDialog} from './CastDialog';
 import {AddToListButton} from './ListMenu';
@@ -169,6 +171,13 @@ export function Player({
     sources[firstIndex] && !looksLikeHls(sources[firstIndex]) ? 'file' : 'hls',
   );
   const [triedModes, setTriedModes] = useState<LoadMode[]>([]);
+  const [showCreatorNotice, setShowCreatorNotice] = useState(false);
+  const creatorNoticeShown = useRef(false);
+  useEffect(() => {
+    if (!showCreatorNotice) return undefined;
+    const timer = window.setTimeout(() => setShowCreatorNotice(false), 12_000);
+    return () => window.clearTimeout(timer);
+  }, [showCreatorNotice]);
   // Opens where the user left off last time (0 when new or already finished).
   // Random mode starts at a random point instead.
   const [resumeAt, setResumeAt] = useState(() => (randomStart ? 0 : resumePosition(historyItem, episode)));
@@ -312,7 +321,13 @@ export function Player({
   );
   const onStateChange = useCallback(
     (playing: boolean, time: number) => {
-      if (playing) return;
+      if (playing) {
+        if (!creatorNoticeShown.current) {
+          creatorNoticeShown.current = true;
+          setShowCreatorNotice(true);
+        }
+        return;
+      }
       lastPosition.current.time = time;
       saveProgress();
     },
@@ -885,7 +900,32 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
           ) : undefined
         }
         overlay={
-          askStillWatching && nextEpisode ? (
+          showCreatorNotice ? (
+            <Card padding={0} width="min(360px, calc(100vw - 32px))">
+              <Link href="https://birlikteizlee.com" target="_blank">
+                <AspectRatio ratio={1200 / 630} fit="cover">
+                  <img
+                    src="https://birlikteizlee.com/opengraph-image"
+                    alt="Birlikte İzlee — birlikte çevrimiçi izleme sitesi"
+                    loading="lazy"
+                  />
+                </AspectRatio>
+              </Link>
+              <VStack gap={2} padding={3}>
+                <Heading level={4}>Geliştiriciden kısa bir not</Heading>
+                <Text type="supporting" color="secondary">
+                  Bu bir reklam değil, yalnızca kısa bir bilgilendirmedir. Özgürce İzle’nin altyapısını kullanarak
+                  Birlikte İzlee’yi ben geliştirdim. Ortak izleme deneyimini merak ederseniz siteye göz atabilirsiniz.
+                </Text>
+                <HStack gap={2} vAlign="center">
+                  <Link href="https://birlikteizlee.com" target="_blank">
+                    Birlikte İzlee’yi ziyaret et
+                  </Link>
+                  <Button label="Kapat" variant="ghost" size="sm" onClick={() => setShowCreatorNotice(false)} />
+                </HStack>
+              </VStack>
+            </Card>
+          ) : askStillWatching && nextEpisode ? (
             <Card padding={3}>
               <VStack gap={2}>
                 <Text weight="semibold">Hâlâ izliyor musun?</Text>

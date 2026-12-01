@@ -1,8 +1,8 @@
 //! Çizgimax (cizgimax.online) — cartoons and anime, as series. Episode pages
 //! hide their servers in `JSON.parse(atob("…"))`.
 //!
-//! - Older episodes: `iframe` entries; VidMoly ones (`/oynat/?t=…` redirecting
-//!   to vidmoly) play, Google Drive does not.
+//! - Older episodes: player entries with a `src`; VidMoly ones (`/oynat/?t=…`
+//!   redirecting to vidmoly) play, Google Drive does not.
 //! - Newer episodes (2026): entries with a `resolveUrl` (`/api/np-resolve/?t=…`,
 //!   a short-lived token) that answers `{"id": …}`; that id is a Tau video
 //!   (`tau-video.xyz/api/video/{id}`) with plain MP4 files in 480p/720p/1080p.
@@ -174,10 +174,11 @@ fn servers(html: &str) -> Vec<Server> {
                 }
                 return Some(out);
             }
-            if s["type"].as_str() != Some("iframe") {
+            let raw_src = s["src"].as_str()?;
+            if raw_src.is_empty() {
                 return None;
             }
-            let src = net::absolute_url(s["src"].as_str()?, BASE);
+            let src = net::absolute_url(raw_src, BASE);
             if src.is_empty()
                 || src.to_lowercase().contains("drive.google")
                 || !seen.insert(src.clone())
@@ -403,6 +404,7 @@ mod tests {
     #[test]
     fn reads_both_server_kinds() {
         let list = r#"[{"type":"dzen","resolveUrl":"/api/np-resolve/?t=abc","label":"Dzen","lang":null},
+                       {"type":"dzen","src":"/oynat/?t=old","label":"Dzen eski"},
                        {"type":"iframe","src":"/oynat/?t=xyz","label":"VidMoly"},
                        {"type":"iframe","src":"https://drive.google.com/file/1","label":"Drive"}]"#;
         let b64 = base64::engine::general_purpose::STANDARD.encode(list);
@@ -413,6 +415,10 @@ mod tests {
                 Server::Resolve {
                     url: format!("{BASE}/api/np-resolve/?t=abc"),
                     label: "Dzen".into()
+                },
+                Server::Iframe {
+                    src: format!("{BASE}/oynat/?t=old"),
+                    label: "Dzen eski".into()
                 },
                 Server::Iframe {
                     src: format!("{BASE}/oynat/?t=xyz"),
@@ -452,15 +458,10 @@ mod fixture_tests {
         assert_episodes(&item.episodes);
     }
 
-    /// Broken against the current site: the `servers` list now holds only
-    /// `{"type":"media","streamUrl":…,"fallbackSrc":"/oynat/?t=…"}` entries,
-    /// which `servers` skips (it knows `resolveUrl` and `type: "iframe"`), so
-    /// episodes get no sources.
     #[test]
     fn episode_servers() {
-        assert!(
-            !servers(EPISODE).is_empty(),
-            "no servers in the page script"
-        );
+        let parsed = servers(EPISODE);
+        assert!(matches!(parsed.first(), Some(Server::Stream { .. })));
+        assert!(parsed.iter().any(|s| matches!(s, Server::Iframe { .. })));
     }
 }
