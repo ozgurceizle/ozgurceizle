@@ -36,6 +36,8 @@
         <activity
             android:name=".PlayerActivity"
             android:exported="false"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
             android:theme="@style/Theme.ozgurceizle"
             android:screenOrientation="sensorLandscape"
             android:launchMode="singleTop"
