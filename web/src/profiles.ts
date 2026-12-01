@@ -29,6 +29,8 @@ const SCOPED_KEYS = new Set([
   'ozgurceizle.tastes.v1',
   'ozgurceizle.audioPref.v1',
   'ozgurceizle.recentSearches.v1',
+  // Son oynatma hızı (film / dizi / canlı ayrı).
+  'ozgurceizle.playbackRate.v1',
 ]);
 
 export type AvatarStyle = 'adventurer' | 'bottts' | 'funEmoji' | 'lorelei' | 'thumbs' | 'bigSmile';

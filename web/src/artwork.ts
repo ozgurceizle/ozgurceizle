@@ -87,7 +87,8 @@ export async function testTmdbKey(key: string): Promise<boolean> {
 // ── Önbellek ───────────────────────────────────────────────────────────
 
 /** Bulunan görsellerin TMDB yolları, ya da bulunamadığı zaman. */
-type CacheEntry = {i: number; b: string | null; l: string | null; r: string | null} | {miss: number};
+/** `o`: yapımın orijinal dili ("tr" = yerli); eski kayıtlarda yok. */
+type CacheEntry = {i: number; b: string | null; l: string | null; r: string | null; o?: string} | {miss: number};
 
 function readCache(): Record<string, CacheEntry> {
   try {
@@ -138,6 +139,7 @@ interface SearchResult {
   backdrop_path?: string | null;
   release_date?: string;
   first_air_date?: string;
+  original_language?: string;
 }
 
 interface ImageList {
@@ -201,6 +203,7 @@ async function lookup(item: MediaItem): Promise<CacheEntry> {
     b: bestBackdrop(images, hit.backdrop_path),
     l: bestLogo(images),
     r: item.mediaType === 'series' ? null : (hit.release_date ?? null),
+    o: hit.original_language ?? '',
   };
 }
 
@@ -263,6 +266,37 @@ export async function resolveTmdbRef(item: MediaItem): Promise<TmdbRef | null> {
   const entry = await resolve(item);
   if (!entry || 'miss' in entry) return null;
   return {id: entry.i, type: item.mediaType === 'series' ? 'tv' : 'movie'};
+}
+
+/**
+ * TMDB'ye göre yerli (Türkçe) yapım mı: true / false; bilinmiyorsa null
+ * (anahtar yok, henüz bakılmadı ya da kayıt dil bilgisinden önceki sürümden).
+ */
+export function tmdbIsTurkish(item: MediaItem): boolean | null {
+  const entry = cached(item);
+  if (!entry || 'miss' in entry || entry.o === undefined) return null;
+  return entry.o === 'tr';
+}
+
+/**
+ * Dil bilgisi olmayan içerikler için TMDB'ye bakar (sırayla, en çok `limit`
+ * tane). "Yerli" filtresi seçilince çağrılır; biten her içerikte `onProgress`.
+ */
+export function ensureTmdbLanguage(items: MediaItem[], onProgress: () => void, limit = 400): () => void {
+  if (!tmdbKey()) return () => {};
+  let stopped = false;
+  const todo = items.filter(i => tmdbIsTurkish(i) === null && !(cached(i) && 'miss' in cached(i)!)).slice(0, limit);
+  for (const item of todo) {
+    const entry = cache[keyOf(item)];
+    // Eski kayıt (dil yok): yeniden bakılsın.
+    if (entry && !('miss' in entry) && entry.o === undefined) delete cache[keyOf(item)];
+    void resolve(item).then(() => {
+      if (!stopped) onProgress();
+    });
+  }
+  return () => {
+    stopped = true;
+  };
 }
 
 /** TMDB görsel adresi; yol boşsa null. */

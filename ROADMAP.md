@@ -378,22 +378,30 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
 
 **Ses**
 
-- [ ] 🟢 **Ses yükseltici.** Kaynağın sesi kısıksa %100'ün üstüne çıkarma (%300'e kadar).
+- [x] **Ses yükseltici.** Kaynağın sesi kısıksa %100'ün üstüne çıkarma (%300'e kadar).
   Web oynatıcıda Web Audio `GainNode` + kırpılmayı önleyen sınırlayıcı (`DynamicsCompressor`);
   Android/TV'de ExoPlayer için `LoudnessEnhancer`. Seviye içerik başına hatırlanır.
-- [ ] 🟢 **Diyalog netleştirme / gece modu.** Konuşma frekanslarını öne çıkaran EQ ve
+  *Yapıldı: %100–300, ↑ ile ya da "Ses ve görüntü" menüsünden.*
+- [x] **Diyalog netleştirme / gece modu.** Konuşma frekanslarını öne çıkaran EQ ve
   patlama seslerini bastıran dinamik aralık daraltma; geceleri komşuyu uyandırmadan izlemek için.
+  *Yapıldı.*
 - [ ] 🟢 **Ses gecikmesi ayarı.** Bluetooth kulaklıkta ses görüntüden geride kalır; ±ms
   kaydırma ve cihaz başına hatırlama.
-- [ ] 🟢 **Stereo ↔ mono ve sol/sağ denge** (tek kulaklıkla izleyenler, işitme farkı olanlar).
+  *Kısmen: 0–500 ms, yalnız sesi geciktirir (ses görüntüden önce geliyorsa). Bluetooth'ta ses geride kalıyorsa görüntüyü geciktirmek gerekir, o yok.*
+- [x] **Stereo ↔ mono ve sol/sağ denge** (tek kulaklıkla izleyenler, işitme farkı olanlar).
+  *Yapıldı: mono ve 5 kademeli denge.*
 
 **Oynatıcı**
 
-- [ ] 🟢 **Ekran görüntüsü:** o anki kareyi panoya ya da dosyaya kaydetme (altyazılı/altyazısız).
-- [ ] 🟢 **Kare kare ilerleme** (`,` / `.`) ve **A-B tekrar** (bir sahneyi döngüye alma).
-- [ ] 🟢 **Görüntü ayarları:** parlaklık, kontrast, doygunluk; karanlık filmler için tek tuşla
+- [x] **Ekran görüntüsü:** o anki kareyi panoya ya da dosyaya kaydetme (altyazılı/altyazısız).
+  *Yapıldı: S tuşu; panoya ya da PNG, altyazılı/altyazısız.*
+- [x] **Kare kare ilerleme** (`,` / `.`) ve **A-B tekrar** (bir sahneyi döngüye alma).
+  *Yapıldı: , / . kare kare (24 fps varsayılır), B ile A-B tekrar; hız < / >.*
+- [x] **Görüntü ayarları:** parlaklık, kontrast, doygunluk; karanlık filmler için tek tuşla
   "aydınlat". Web'de CSS filtresi, Android'de shader.
-- [ ] 🟢 **Oynatma hızını hatırlama** (profil başına; belgeselde 1.25×, dizide 1× gibi).
+  *Yapıldı: parlaklık, kontrast, doygunluk, "Karanlık sahne".*
+- [x] **Oynatma hızını hatırlama** (profil başına; belgeselde 1.25×, dizide 1× gibi).
+  *Yapıldı: profil ve içerik türü (film/dizi/canlı) başına.*
 - [ ] 🟡 **Android / TV'de resim içinde resim (PiP).** `PlayerActivity` için PiP modu;
   telefonda başka uygulamaya geçince video küçük pencerede sürsün.
 - [x] 🟡 **Medya tuşları ve sistem kontrolleri.** Windows/macOS medya paneli ve klavyedeki
@@ -407,26 +415,31 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
   kalın (bold) ağırlıkta.
 - [ ] 🟢 **Zaman çizelgesinde önizleme.** Fareyle üstüne gelince o saniyenin küçük resmi (gizli
   ikinci `<video>` ile kare yakalama; birkaç yüz kare önbellekte). TV'de sararken de görünür.
-- [ ] 🟢 **Duraklatınca bilgi ekranı.** Birkaç saniye sonra video soluklaşır; başlık, sezon/bölüm adı
+- [x] **Duraklatınca bilgi ekranı.** Birkaç saniye sonra video soluklaşır; başlık, sezon/bölüm adı
   ve kısa açıklama görünür (TMDB). Herhangi bir tuşla kaybolur.
+  *Yapıldı (5 sn sonra).*
 - [ ] 🟢 **Yükleme ekranı:** boş siyah yerine içeriğin TMDB arka planı ve logosu, altında
   "Kaynak hazırlanıyor… (DiziBOX)" ve ilerleme.
 - [ ] 🟢 **Zaman çizelgesinde bölüm işaretleri:** giriş jeneriği, son jenerik ve kaldığın yer
   çizgi üstünde renkli işaret.
-- [ ] 🟢 **Otomatik sonraki bölüm geri sayımı:** jenerikte 10 sn geri sayım ve "İptal"; 3 bölüm üst
+- [x] **Otomatik sonraki bölüm geri sayımı:** jenerikte 10 sn geri sayım ve "İptal"; 3 bölüm üst
   üste izlenince "Hâlâ izliyor musun?" sorusu (boşa veri harcamasın).
-- [ ] 🟢 **Tek panelde "Ses ve altyazılar":** dublaj/altyazı seçenekleri yan yana iki sütun
+  *Yapıldı: 10 sn geri sayım ve İptal; 3 bölümden sonra "Hâlâ izliyor musun?".*
+- [x] **Tek panelde "Ses ve altyazılar":** dublaj/altyazı seçenekleri yan yana iki sütun
   (şu an ayrı menüler).
+  *Yapıldı.*
 - [ ] 🟡 **Oynatıcı içinde bölümler paneli:** sağdan açılan sezon seçici ve görselli bölüm listesi;
   oynatma durmadan bölüm seçme.
-- [ ] 🟢 **Biriken sarma göstergesi:** art arda basınca "+30 sn" gibi toplam gösterilir;
+- [x] **Biriken sarma göstergesi:** art arda basınca "+30 sn" gibi toplam gösterilir;
   çift dokunmada da aynı.
+  *Yapıldı.*
 - [ ] 🟢 **Altyazı konumu:** denetimler açıkken altyazı yukarı kayar, üst üste binmez; elle
   yukarı/aşağı taşıma.
 - [ ] 🟡 **Android / TV oynatıcısında aynı tasarım.** ExoPlayer'ın varsayılan denetimleri yerine
   özel düzen (`exo_player_control_view.xml`): aynı ikonlar, ortada büyük oynat ve ±10, kumandayla
   uzun basınca hızlanan sarma.
-- [ ] 🟢 **Kısayol ipuçları:** ilk açılışta köşede kısa ipucu ("Boşluk: oynat · ←/→: 10 sn · F: tam ekran").
+- [x] **Kısayol ipuçları:** ilk açılışta köşede kısa ipucu ("Boşluk: oynat · ←/→: 10 sn · F: tam ekran").
+  *Yapıldı: ilk açılışta bir kez.*
 
 **İndirme ve çevrimdışı**
 
@@ -441,7 +454,8 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
   (90 dk altı).
 - [ ] 🟢 **Oyuncu / yönetmen takibi:** takip edilen kişinin yeni filmi ya da dizisi kaynaklara
   düşünce bildirim.
-- [ ] 🟢 **Rastgele mod filtreleri:** tür, yıl aralığı, süre ve "izlemediklerim".
+- [x] **Rastgele mod filtreleri:** tür, yıl aralığı, süre ve "izlemediklerim".
+  *Yapıldı: tür, yerli/yabancı, yıl, Türkçe dublaj, izlemediklerim.*
 
 **Kullanım kolaylığı**
 

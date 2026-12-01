@@ -29,6 +29,9 @@ pub struct MediaMeta {
     pub duration_min: Option<u32>,
     pub description: Option<String>,
     pub rating: Option<f32>,
+    /// Yerli (Türk) yapım: sitenin "Yerli" kategorisi ya da ülke bilgisi Türkiye.
+    #[serde(default)]
+    pub local: bool,
 }
 
 impl MediaMeta {
@@ -52,6 +55,7 @@ impl MediaMeta {
             self.description = other.description;
         }
         self.rating = self.rating.or(other.rating);
+        self.local |= other.local;
     }
 }
 
@@ -241,6 +245,10 @@ fn from_jsonld(html: &str) -> MediaMeta {
                     })
                     .map(|r| r as f32)
                     .filter(|r| *r > 0.0 && *r <= 10.0),
+                local: strings(&n["countryOfOrigin"])
+                    .into_iter()
+                    .chain(strings(&n["countryOfOrigin"]["name"]))
+                    .any(|c| is_turkey(&c)),
             };
             m.genres.dedup();
             meta.merge(m);
@@ -291,6 +299,7 @@ fn from_itemprop(html: &str) -> MediaMeta {
             .and_then(minutes),
         description: None,
         rating: None,
+        local: false,
     }
 }
 
@@ -381,8 +390,68 @@ fn genres_from_label(html: &str) -> Vec<String> {
 }
 
 /// Everything a detail page tells about its title.
+fn is_turkey(raw: &str) -> bool {
+    matches!(
+        fold(raw.trim()).as_str(),
+        "turkiye" | "turkey" | "tr" | "tur"
+    )
+}
+
+/// Yerli yapım mı: sayfanın kendi kategori/tür bağlantılarında "yerli" geçiyor
+/// ya da "Ülke: Türkiye" yazıyor. Sitenin menüsündeki "Yerli Filmler"
+/// bağlantısı her sayfada olduğu için menüler sayılmaz.
+fn local_from_page(html: &str) -> bool {
+    static TAGGED: Lazy<Selector> =
+        Lazy::new(|| Selector::parse(r#"a[rel~="tag"], a[rel~="category"], a[href]"#).unwrap());
+    static CATEGORY_HREF: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"(?i)/(?:tur|turler|kategori|category|genre|film-turu|dizi-turu|ulke|country)/")
+            .unwrap()
+    });
+    static MENU: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"(?i)menu|nav|footer|sidebar|widget|cat-item|scrollbar|dropdown|header")
+            .unwrap()
+    });
+    static COUNTRY: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"(?i)(?:ülke|ulke|yapım|country)\s*:?\s*(?:</[^>]+>\s*|<[^>]+>\s*){0,4}(?:türkiye|turkiye|turkey)\b")
+            .unwrap()
+    });
+    if COUNTRY.is_match(html) {
+        return true;
+    }
+    let doc = Html::parse_document(html);
+    for a in doc.select(&TAGGED) {
+        let href = a.value().attr("href").unwrap_or("");
+        let rel = a.value().attr("rel").unwrap_or("");
+        if !(rel.contains("tag") || rel.contains("category") || CATEGORY_HREF.is_match(href)) {
+            continue;
+        }
+        let text = fold(&a.text().collect::<String>());
+        if !(text.contains("yerli") || fold(href).contains("yerli")) {
+            continue;
+        }
+        let in_menu = a
+            .ancestors()
+            .take(6)
+            .filter_map(scraper::ElementRef::wrap)
+            .any(|e| {
+                let v = e.value();
+                matches!(v.name(), "nav" | "header" | "footer")
+                    || MENU.is_match(&format!(
+                        "{} {}",
+                        v.attr("class").unwrap_or(""),
+                        v.attr("id").unwrap_or("")
+                    ))
+            });
+        if !in_menu {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn parse(html: &str) -> MediaMeta {
     let mut meta = from_jsonld(html);
+    meta.local = meta.local || local_from_page(html);
     if meta.genres.is_empty() || meta.cast.is_empty() {
         meta.merge(from_itemprop(html));
     }
@@ -473,6 +542,21 @@ mod tests {
         );
         assert_eq!(canonical_genres("Suç"), ["Suç"]);
         assert!(canonical_genres("Yerli").is_empty());
+    }
+
+    #[test]
+    fn local_productions() {
+        let menu_only = r#"<nav class="menu"><a href="/kategori/yerli-filmler/">Yerli Filmler</a></nav>
+            <div class="film-info"><a href="/tur/komedi/" rel="tag">Komedi</a></div>"#;
+        assert!(!parse(menu_only).local, "menu link is on every page");
+        let tagged = r#"<nav><a href="/kategori/yerli/">Yerli</a></nav>
+            <div class="film-info"><a href="/kategori/yerli-film/" rel="category tag">Yerli Film</a></div>"#;
+        assert!(parse(tagged).local);
+        let country =
+            r#"<div class="info"><span>Ülke:</span> <a href="/ulke/turkiye/">Türkiye</a></div>"#;
+        assert!(parse(country).local);
+        let ld = r#"<script type="application/ld+json">{"@type":"Movie","name":"X","countryOfOrigin":{"@type":"Country","name":"Turkey"}}</script>"#;
+        assert!(parse(ld).local);
     }
 
     #[test]

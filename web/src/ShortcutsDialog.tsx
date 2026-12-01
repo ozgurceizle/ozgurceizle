@@ -9,15 +9,18 @@ import {usePanicShortcut} from './panic';
 
 const PLAYER: [string, string][] = [
   ['Boşluk / K', 'Oynat / duraklat'],
-  ['← / →', '10 saniye geri / ileri'],
-  ['J / L', 'Daha uzun geri / ileri sar'],
-  ['↑ / ↓', 'Sesi aç / kıs'],
+  ['← / →', '5 saniye geri / ileri'],
+  ['J / L', '10 saniye geri / ileri'],
+  ['↑ / ↓', 'Sesi aç / kıs; %100 üstünde yükseltir'],
   ['M', 'Sesi kapat'],
   ['F', 'Tam ekran'],
   ['P', 'Mini pencere'],
   ['C', 'Altyazıyı aç / kapat'],
   ['0–9', 'Videonun o yüzdesine atla'],
   ['< / >', 'Oynatma hızını azalt / artır'],
+  [', / .', 'Bir kare geri / ileri (durdurur)'],
+  ['B', 'A-B tekrar: başı, sonu, kapat'],
+  ['S', 'Ekran görüntüsünü panoya kopyala'],
   ['Page Up / Down', 'Canlı TV: önceki / sonraki kanal'],
 ];
 

@@ -1,0 +1,88 @@
+import { useState } from 'react';
+import type { ReactNode } from 'react';
+import { Popover } from '@astryxdesign/core/Popover';
+import { IconButton } from '@astryxdesign/core/IconButton';
+import { List, ListItem } from '@astryxdesign/core/List';
+import { Heading, Text } from '@astryxdesign/core/Text';
+import { Check } from '@phosphor-icons/react';
+import type { SettingsSection } from './PlayerSettings.tsx';
+import styles from './player.module.css';
+
+export interface AudioSubtitlePanelProps {
+  /** Sol sütun: kaynak / dublaj ve yayının ses izleri. */
+  audio: SettingsSection[];
+  /** Sağ sütun: altyazı seçenekleri. */
+  subtitles: SettingsSection | null;
+  label: string;
+  icon: ReactNode;
+  onOpenChange?: (open: boolean) => void;
+}
+
+/**
+ * Netflix'teki gibi tek panel: solda ses (dublaj/kaynak), sağda altyazı.
+ * Fareyle düğmenin üstünde açılır; telefonda alttan sayfa olur.
+ */
+export default function AudioSubtitlePanel({ audio, subtitles, label, icon, onOpenChange }: AudioSubtitlePanelProps) {
+  const [open, setOpen] = useState(false);
+  const audioSections = audio.filter((section) => section.options.length > 0);
+  if (!audioSections.length && !subtitles?.options.length) return null;
+
+  const change = (next: boolean) => { setOpen(next); onOpenChange?.(next); };
+  const choose = (section: SettingsSection, value: string) => {
+    section.onChange(value);
+    change(false);
+  };
+  const options = (section: SettingsSection) => (
+    <List density="compact">
+      {section.options.map((option) => {
+        const selected = option.value === section.value;
+        return (
+          <ListItem
+            key={option.value}
+            label={option.label}
+            description={option.description}
+            isSelected={selected}
+            endContent={selected ? <Check size={16} weight="bold" aria-hidden="true" /> : undefined}
+            onClick={() => choose(section, option.value)}
+          />
+        );
+      })}
+    </List>
+  );
+
+  const content = (
+    <div className={styles.avPanel}>
+      <div className={styles.avColumn}>
+        <Heading level={4}>Ses</Heading>
+        {audioSections.length ? audioSections.map((section) => (
+          <div key={section.id} className={styles.avGroup}>
+            {audioSections.length > 1 && <Text type="supporting" color="secondary">{section.label}</Text>}
+            {options(section)}
+          </div>
+        )) : <Text type="supporting" color="secondary">Tek ses seçeneği var</Text>}
+      </div>
+      <div className={styles.avColumn}>
+        <Heading level={4}>Altyazı</Heading>
+        {subtitles?.options.length ? options(subtitles) : <Text type="supporting" color="secondary">Altyazı yok</Text>}
+      </div>
+    </div>
+  );
+
+  return (
+    <Popover
+      isOpen={open}
+      onOpenChange={change}
+      content={content}
+      label={label}
+      placement="above"
+      alignment="end"
+      width={520}
+      padding={3}
+      presentation="adaptive"
+    >
+      {(trigger) => (
+        <IconButton {...trigger} className={styles.control} variant="ghost" size="lg" label={label} tooltip={label} icon={icon} />
+      )}
+    </Popover>
+  );
+}
