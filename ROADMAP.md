@@ -10,7 +10,9 @@ Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor
 ## 1. Bilinen hatalar
 
 Bu hatalar 29.11.2026 tarihindeki testlerde bulundu (`massprobe` ve arama testleri).
-- [ ] 🔴 macteki bazı kullanıcılarda çalışmıyor paketlerden bağımsız derlenen bilgisayar haricinde çalışmama sorunu var.
+
+- [x] **macOS'ta indirilen uygulama açılmıyordu** (yalnızca derleyen bilgisayarda çalışıyordu).
+  *Çözüldü (#15): imzasız paket indirilince karantinaya alınıp "hasarlı" sayılıyordu; paket artık ad-hoc imzalı, README'de ilk açılış adımları ve `xattr -cr` var. Bir Mac'te yeni sürümle denenmeli.*
 - [ ] 🔴 **Yanlış içerik eşleşmesi (Dune, Clayface).** Kartlar yalnızca başlığa ve yıla göre
   birleştiriliyor (`aggregator.rs` → `merge_lists`, `years_compatible`).
   *Kısmi düzeltme:* bilinmeyen yılı bilinen sürüme eklenmiyor; ayrı yıl kayıtları bir kartta birleşmiyor.
@@ -153,15 +155,17 @@ penceresinden geliyor.
 - [ ] 🟢 "Devam et" şeridinde bölüm görseli (kaldığın bölümün TMDB görseli).
 - [ ] 🟢 Tür sayfaları: içerik sayfasındaki tür etiketine basınca o türdeki içerikler.
 - [ ] 🟢 Koleksiyon sayfası (ör. bütün "Yüzüklerin Efendisi" filmleri, sıralı).
-- [ ] 🟢 Kartlarda tür etiketleri ve Keşfet'te türe göre şeritler (Aksiyon, Komedi…).
+- [x] Kartlarda tür etiketleri ve Keşfet'te türe göre şeritler (Aksiyon, Komedi…).
+  *Keşfet'te türe göre şeritler ve tür filtresi yapıldı (#11; türler sitelerin sayfalarından). Kartlarda tür etiketi henüz yok.*
 - [ ] 🟢 Fragmanın Tauri WebView'de açılmadığı durumlar için (YouTube 153 hatası)
   "YouTube'da aç" seçeneği (`tauri-plugin-opener`).
 - [ ] 🟢 Oyuncu sayfasında sosyal hesaplar (Instagram, X) ve IMDb bağlantısı.
 - [ ] 🟢 İçerik sayfasında kullanıcı yorumları (TMDB reviews) ve "Nerede izlenir"
   (TMDB watch providers, TR).
 - [ ] 🟢 Logosu karanlık olan içerikler için okunurluk (açık gölge ya da beyaz logo tercihi).
-- [ ] 🟢 Listeye sürükle-bırak: yan menü kalkınca kayboldu; sürükleme başlayınca açılan
+- [x] Listeye sürükle-bırak: yan menü kalkınca kayboldu; sürükleme başlayınca açılan
   bir "Listeye bırak" çekmecesi.
+  *Yapıldı (#15): sürükleme başlayınca sağda "Listeye bırak" çekmecesi.*
 - [ ] 🟢 Arama sonuçlarında TMDB'den kişi araması ("Tom Hanks" yazınca oyuncu kartı).
 
 ## 4. TV (kumanda) deneyimi
@@ -183,8 +187,9 @@ Yukarıdan aşağıya önem sırasıyla:
   odak hazır bekleyen "▶ Devam et" düğmesi; altında yatay bölüm şeridi (TMDB bölüm görseli,
   adı, açıklaması) ve oyuncu şeridi. Masaüstündeki `DetailPage.tsx` verisini kullanır;
   `TvApp.tsx` şu an eski dizi penceresini (`SeriesDialog`) açıyor.
-- [ ] 🟡 **Sıradaki bölüme otomatik geçiş** (bkz. 6. bölüm): bölüm bitince 10 saniyelik
+- [x] **Sıradaki bölüme otomatik geçiş** (bkz. 6. bölüm): bölüm bitince 10 saniyelik
   sayaç, OK ile hemen geç, Geri ile iptal. TV'de koltuktan kalkmadan dizi izlemenin şartı.
+  *Yapıldı (#11): Android/TV oynatıcısında bölüm bitince 8 sn geri sayım, OK ile hemen geç, başka tuş iptal; kumandada ⏭.*
 - [ ] 🟡 **Telefonla eşleştirme (QR).** TV'de QR kod; telefonla okutunca TMDB anahtarı,
   listeler ve geçmiş TV'ye aktarılır. TV klavyesiyle uzun anahtar yazmak pratikte imkânsız.
   Mevcut "Cihazlar arası taşı" (`transfer.rs`, `TransferDialog.tsx`) altyapısı kullanılır.
@@ -211,25 +216,30 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
 
 **Liste ekleme**
 
-- [ ] 🟡 **Kendi M3U listen.** Ayarlarda "IPTV listesi ekle": adres (`http(s)://…m3u`) ya da
+- [x] **Kendi M3U listen.** Ayarlarda "IPTV listesi ekle": adres (`http(s)://…m3u`) ya da
   dosya. Birden çok liste, her birine ad; listeler profil başına saklanır. Ayrıştırıcı
   `live.rs` → `parse_m3u` genişletilerek kullanılır (`tvg-id`, `tvg-logo`, `group-title`,
   `tvg-chno`, `catchup` öznitelikleri).
-- [ ] 🟡 **Xtream Codes girişi.** Sunucu adresi + kullanıcı adı + şifre;
+  *Yapıldı (#13).*
+- [x] **Xtream Codes girişi.** Sunucu adresi + kullanıcı adı + şifre;
   `player_api.php` ile canlı kanallar, kategoriler, hesap bitiş tarihi ve aynı anda izleme
   sınırı gösterilir. Şifre işletim sisteminin anahtar zincirinde saklanır (`keyring`).
+  *Yapıldı (#13); hesap bitiş tarihi ve bağlantı sınırı görünür.*
 - [ ] 🟡 **Xtream VOD ve diziler.** Abonelikteki film/dizi kütüphanesi ayrı bir kaynak olarak
   Filmler ve Diziler sayfalarına katılır; TMDB eşleştirmesi ve içerik sayfası aynen çalışır.
-- [ ] 🟢 **Liste yenileme:** açılışta ve elle; değişen kanallar korunur, favoriler kaybolmaz
+- [x] **Liste yenileme:** açılışta ve elle; değişen kanallar korunur, favoriler kaybolmaz
   (`tvg-id`, yoksa ad + grup ile eşleştirme).
+  *Yapıldı (#13).*
 - [ ] 🟢 **TV'de QR ile liste ekleme:** uzun M3U adresi telefondan gönderilir (bkz. 4. bölüm,
   QR eşleştirme).
 
 **Yayın rehberi (EPG)**
 
-- [ ] 🟡 **XMLTV desteği.** M3U'daki `url-tvg` ya da elle girilen XMLTV adresi (`.xml`,
+- [x] **XMLTV desteği.** M3U'daki `url-tvg` ya da elle girilen XMLTV adresi (`.xml`,
   `.xml.gz`); Xtream'de `xmltv.php`. Diskte önbellek, günde bir yenileme.
-- [ ] 🟢 **Kanal kartında "şimdi / sonra":** program adı, kalan süre çubuğu.
+  *Yapıldı (#13); .gz dahil, 24 saat önbellek.*
+- [x] **Kanal kartında "şimdi / sonra":** program adı, kalan süre çubuğu.
+  *Yapıldı (#13).*
 - [ ] 🟡 **Rehber ızgarası:** kanallar satırda, saatler sütunda; TV'de kumandayla gezilir,
   programa basınca kanal açılır ya da hatırlatıcı kurulur.
 - [ ] 🟢 **Program hatırlatıcısı:** başlamadan 5 dk önce bildirim.
@@ -238,16 +248,21 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
 
 **İzleme**
 
-- [ ] 🟢 **Kanal numarasıyla geçiş:** kumandada rakam tuşları (`tvg-chno` ya da sıra numarası),
+- [x] **Kanal numarasıyla geçiş:** kumandada rakam tuşları (`tvg-chno` ya da sıra numarası),
   ekranda yazılan numara 2 sn sonra açılır.
-- [ ] 🟢 **Son kanala dön** (kumandada "Geri"ye uzun bas ya da ayrı tuş) ve kanal geçmişi.
+  *Yapıldı (#13).*
+- [x] **Son kanala dön** (kumandada "Geri"ye uzun bas ya da ayrı tuş) ve kanal geçmişi.
+  *Yapıldı (#13): Geri/Backspace ya da "Son kanal" düğmesi; kanal geçmişi listesi yok.*
 - [ ] 🟢 **Kanal listesi kaplaması:** oynatıcıdan çıkmadan sol tarafta grup + kanal listesi;
   OK ile geçiş.
-- [ ] 🟢 **Favori kanallar ve kendi sıralaman;** gizlenen gruplar/kanallar (ör. yabancı dil).
-- [ ] 🟢 **Kanal arama** ve gruba göre filtre (Haber, Spor, Çocuk…), çok listeli kullanımda
+- [x] **Favori kanallar ve kendi sıralaman;** gizlenen gruplar/kanallar (ör. yabancı dil).
+  *Favoriler ve grup gizleme yapıldı (#13); kendi sıralama yok.*
+- [x] **Kanal arama** ve gruba göre filtre (Haber, Spor, Çocuk…), çok listeli kullanımda
   liste seçici.
+  *Yapıldı (#13); arama ü/u, ç/c farkını yok sayar.*
 - [ ] 🟡 **Akış ayarları:** kanal başına User-Agent / Referer (`#EXTVLCOPT` satırları),
   arabellek süresi, yayın donunca otomatik yeniden bağlanma.
+  *Kısmen (#13): kanal başına Referer kullanılıyor; User-Agent okunuyor ama vekile gitmiyor, arabellek ve yeniden bağlanma yok.*
 - [ ] 🟡 **Çoklu ekran:** 2 ya da 4 kanalı aynı anda izleme (masaüstü), sesi seçili
   pencereden.
 - [ ] 🔴 **Kayıt:** izlenen programı ya da rehberden seçilen programı diske kaydetme
