@@ -1,7 +1,7 @@
 import {useEffect, useState} from 'react';
 
 import type {MediaItem} from './api';
-import {resolveTmdbRef, tmdb, useTmdbKey} from './artwork';
+import {resolveTmdbRef, tmdb, useMatchVersion, useTmdbKey} from './artwork';
 import type {TmdbRef, TmdbType} from './artwork';
 
 /**
@@ -144,6 +144,53 @@ export interface TmdbPerson {
   credits: PersonCredit[];
   imdbId: string | null;
   homepage: string | null;
+  instagramId: string | null;
+  twitterId: string | null;
+  facebookId: string | null;
+}
+
+/** Bir film serisi (TMDB "collection"), filmleri çıkış sırasıyla. */
+export interface TmdbCollection {
+  id: number;
+  name: string;
+  overview: string;
+  backdropPath: string | null;
+  parts: Recommendation[];
+}
+
+export interface Review {
+  id: string;
+  author: string;
+  /** 10 üzerinden; yazar puan vermediyse null. */
+  rating: number | null;
+  content: string;
+  createdAt: string | null;
+  url: string | null;
+}
+
+export type WatchKind = 'flatrate' | 'free' | 'ads' | 'rent' | 'buy';
+
+export interface WatchProvider {
+  id: number;
+  name: string;
+  logoPath: string | null;
+  kind: WatchKind;
+}
+
+/** Yorumlar ve Türkiye'de yasal olarak izlenebildiği yerler. */
+export interface TmdbExtras {
+  reviews: Review[];
+  providers: WatchProvider[];
+  providersLink: string | null;
+}
+
+export interface PersonHit {
+  id: number;
+  name: string;
+  profilePath: string | null;
+  knownFor: string;
+  /** Bilinen birkaç işinin adı. */
+  titles: string[];
 }
 
 // ── Ham TMDB yanıtları (yalnızca kullanılan alanlar) ───────────────────
@@ -439,7 +486,80 @@ export function fetchPerson(id: number): Promise<TmdbPerson> {
       credits,
       imdbId: raw.imdb_id ?? raw.external_ids?.imdb_id ?? null,
       homepage: raw.homepage || null,
+      instagramId: raw.external_ids?.instagram_id || null,
+      twitterId: raw.external_ids?.twitter_id || null,
+      facebookId: raw.external_ids?.facebook_id || null,
     };
+  });
+}
+
+export function fetchCollection(id: number): Promise<TmdbCollection> {
+  return once(`collection:${id}`, async () => {
+    const raw: Raw = await tmdb(`/collection/${id}`, {language: 'tr-TR'});
+    const parts: Raw[] = [...(raw.parts ?? [])].sort((a, b) =>
+      // Tarihi olmayan (duyurulmuş) filmler sona.
+      (a.release_date || '9999').localeCompare(b.release_date || '9999'),
+    );
+    return {
+      id: raw.id,
+      name: raw.name ?? '',
+      overview: raw.overview ?? '',
+      backdropPath: raw.backdrop_path ?? null,
+      parts: parts.map(p => toRecommendation(p, 'movie')),
+    };
+  });
+}
+
+const WATCH_KINDS: WatchKind[] = ['flatrate', 'free', 'ads', 'rent', 'buy'];
+
+export function fetchExtras(ref: TmdbRef): Promise<TmdbExtras> {
+  return once(`extras:${ref.type}:${ref.id}`, async () => {
+    // Dil verilmez: Türkçe yorum neredeyse hiç yok, TMDB varsayılanı (İngilizce) gelir.
+    const raw: Raw = await tmdb(`/${ref.type}/${ref.id}`, {append_to_response: 'reviews,watch/providers'});
+    const reviews: Review[] = ((raw.reviews?.results ?? []) as Raw[])
+      .filter(r => typeof r.content === 'string' && r.content.trim().length > 0)
+      .slice(0, 8)
+      .map(r => ({
+        id: String(r.id),
+        author: r.author_details?.name || r.author || 'Anonim',
+        rating: typeof r.author_details?.rating === 'number' ? r.author_details.rating : null,
+        content: r.content.replace(/\r/g, '').trim(),
+        createdAt: typeof r.created_at === 'string' ? r.created_at.slice(0, 10) : null,
+        url: r.url || null,
+      }));
+    const tr: Raw = raw['watch/providers']?.results?.TR ?? null;
+    const seen = new Set<number>();
+    const providers: WatchProvider[] = [];
+    for (const kind of WATCH_KINDS) {
+      for (const p of (tr?.[kind] ?? []) as Raw[]) {
+        if (seen.has(p.provider_id)) continue;
+        seen.add(p.provider_id);
+        providers.push({id: p.provider_id, name: p.provider_name, logoPath: p.logo_path ?? null, kind});
+      }
+    }
+    return {reviews, providers, providersLink: tr?.link || null};
+  });
+}
+
+/** Kişi araması: fotoğrafı olan, en bilinen birkaç sonuç. */
+export function searchPeople(query: string): Promise<PersonHit[]> {
+  const text = query.trim();
+  if (text.length < 3) return Promise.resolve([]);
+  return once(`people:${text.toLocaleLowerCase('tr-TR')}`, async () => {
+    const raw: Raw = await tmdb('/search/person', {query: text, language: 'tr-TR'});
+    return ((raw.results ?? []) as Raw[])
+      .filter(p => p.profile_path && (p.popularity ?? 0) >= 1)
+      .slice(0, 8)
+      .map(p => ({
+        id: p.id,
+        name: p.name ?? '',
+        profilePath: p.profile_path ?? null,
+        knownFor: departmentName(p.known_for_department ?? ''),
+        titles: ((p.known_for ?? []) as Raw[])
+          .map(k => k.title ?? k.name)
+          .filter(Boolean)
+          .slice(0, 2),
+      }));
   });
 }
 
@@ -471,7 +591,9 @@ function useLoad<T>(key: string | null, load: () => Promise<T | null>): Loadable
 /** Uygulamadaki içeriğin TMDB detayları. */
 export function useTmdbDetails(item: MediaItem | null): Loadable<TmdbDetails> {
   const key = useTmdbKey();
-  return useLoad(item && key ? `${item.mediaType}|${item.url}|${key.length}` : null, async () => {
+  // Elle eşleştirme değişince yeniden yüklenir.
+  const version = useMatchVersion();
+  return useLoad(item && key ? `${item.mediaType}|${item.url}|${key.length}|${version}` : null, async () => {
     const ref = item ? await resolveTmdbRef(item) : null;
     return ref ? fetchDetails(ref) : null;
   });
@@ -490,6 +612,35 @@ export function useTmdbSeason(tvId: number | null, season: number | null): Loada
 
 export function useTmdbPerson(id: number | null): Loadable<TmdbPerson> {
   return useLoad(id !== null ? String(id) : null, () => (id !== null ? fetchPerson(id) : Promise.resolve(null)));
+}
+
+export function useTmdbCollection(id: number | null): Loadable<TmdbCollection> {
+  return useLoad(id !== null ? `collection:${id}` : null, () => (id !== null ? fetchCollection(id) : Promise.resolve(null)));
+}
+
+export function useTmdbExtras(ref: TmdbRef | null): Loadable<TmdbExtras> {
+  return useLoad(ref ? `extras:${ref.type}:${ref.id}` : null, () => (ref ? fetchExtras(ref) : Promise.resolve(null)));
+}
+
+/** Arama metnine uyan kişiler; anahtar yoksa ya da metin kısaysa boş. */
+export function usePeopleSearch(query: string): PersonHit[] {
+  const key = useTmdbKey();
+  const text = query.trim();
+  const state = useLoad(key && text.length >= 3 ? `people:${text}` : null, () => searchPeople(text));
+  return state.status === 'ready' ? state.data : [];
+}
+
+/** Dizinin bir bölümünün TMDB görsel yolu ("Devam et" kartı); yoksa null. */
+export function useEpisodeStill(item: MediaItem | null, season: number | null, episode: number | null, isEnabled = true): string | null {
+  const key = useTmdbKey();
+  const wanted = item && key && isEnabled && item.mediaType === 'series' && season !== null && episode !== null;
+  const state = useLoad(wanted ? `still|${item.url}|${season}|${episode}` : null, async () => {
+    const ref = item ? await resolveTmdbRef(item) : null;
+    if (!ref || ref.type !== 'tv' || season === null) return null;
+    const data = await fetchSeason(ref.id, season);
+    return data.episodes.find(e => e.episode === episode)?.stillPath ?? null;
+  });
+  return state.status === 'ready' ? state.data : null;
 }
 
 // ── Biçimlendirme ──────────────────────────────────────────────────────

@@ -6,10 +6,13 @@
  */
 import {useSyncExternalStore} from 'react';
 
+import {scopedKey} from './profiles';
+
 import type {MediaItem} from './api';
 
 export type ThemeChoice = 'dark' | 'light' | 'system';
 export type AudioChoice = 'any' | 'dub' | 'sub';
+export type Density = 'compact' | 'normal' | 'roomy';
 
 export interface Settings {
   theme: ThemeChoice;
@@ -31,6 +34,8 @@ export interface Settings {
   audioBalance: number;
   /** Görüntü ayarları (yüzde; 100 = değişmemiş). */
   picture: PictureSettings;
+  /** Kart boyutu: sıkı (küçük ekran), normal, geniş (uzaktan bakılan ekran). */
+  density: Density;
 }
 
 export interface PictureSettings {
@@ -42,6 +47,14 @@ export interface PictureSettings {
 export const DEFAULT_PICTURE: PictureSettings = {brightness: 100, contrast: 100, saturation: 100};
 
 const KEY = 'ozgurceizle.settings.v1';
+/**
+ * Dublaj / altyazı tercihi, bildirim ve ses dengeleme profil başına tutulur
+ * (profile göre `@kimlik` ekli anahtarda); ek profiller kendi değerini
+ * seçene kadar cihazdaki değeri kullanır. Geri kalan ayarlar cihaz geneli.
+ */
+const PROFILE_KEY = 'ozgurceizle.profileSettings.v1';
+const PROFILE_FIELDS = ['audio', 'notifyNewEpisodes', 'normalizeVolume'] as const;
+type ProfileSettings = Pick<Settings, (typeof PROFILE_FIELDS)[number]>;
 
 const DEFAULTS: Settings = {
   theme: 'dark',
@@ -54,6 +67,13 @@ const DEFAULTS: Settings = {
   monoAudio: false,
   audioBalance: 0,
   picture: DEFAULT_PICTURE,
+  density: 'normal',
+};
+
+const CARD_SIZES: Record<Density, {gridMin: number; gridMax: number; rail: number}> = {
+  compact: {gridMin: 200, gridMax: 8, rail: 236},
+  normal: {gridMin: 260, gridMax: 6, rail: 300},
+  roomy: {gridMin: 340, gridMax: 4, rail: 380},
 };
 
 function numberIn(value: unknown, min: number, max: number, fallback: number): number {
@@ -63,7 +83,10 @@ function numberIn(value: unknown, min: number, max: number, fallback: number): n
 function load(): Settings {
   try {
     const raw = window.localStorage.getItem(KEY);
-    const saved = raw ? (JSON.parse(raw) as Partial<Settings>) : {};
+    const shared = raw ? (JSON.parse(raw) as Partial<Settings>) : {};
+    const ownRaw = window.localStorage.getItem(scopedKey(PROFILE_KEY));
+    const own = ownRaw ? (JSON.parse(ownRaw) as Partial<ProfileSettings>) : {};
+    const saved: Partial<Settings> = {...shared, ...own};
     const picture: Partial<PictureSettings> = saved.picture && typeof saved.picture === 'object' ? saved.picture : {};
     return {
       ...DEFAULTS,
@@ -103,10 +126,25 @@ export function useSettings(): Settings {
 export function updateSettings(patch: Partial<Settings>) {
   current = {...current, ...patch};
   try {
-    window.localStorage.setItem(KEY, JSON.stringify(current));
+    const profileKey = scopedKey(PROFILE_KEY);
+    const own = Object.fromEntries(PROFILE_FIELDS.map(field => [field, current[field]]));
+    window.localStorage.setItem(profileKey, JSON.stringify(own));
+    // Ek profilin kişisel alanları cihaz geneli kayda (ana profilin gördüğüne) yazılmaz.
+    const previous = JSON.parse(window.localStorage.getItem(KEY) ?? '{}') as Partial<Settings>;
+    const shared: Settings = {...current};
+    if (profileKey !== PROFILE_KEY) {
+      for (const field of PROFILE_FIELDS) Object.assign(shared, {[field]: previous[field] ?? DEFAULTS[field]});
+    }
+    window.localStorage.setItem(KEY, JSON.stringify(shared));
   } catch {
     /* gizli mod / kota */
   }
+  listeners.forEach(fn => fn());
+}
+
+/** Profil seçildikten sonra çağrılır: o profilin kişisel ayarları okunur. */
+export function reloadSettings() {
+  current = load();
   listeners.forEach(fn => fn());
 }
 
@@ -150,4 +188,9 @@ export function withoutHiddenProviders(items: MediaItem[], hidden: string[]): Me
     });
   }
   return out;
+}
+
+/** Yoğunluk ayarına göre ızgara sütun genişliği ve şerit kartı genişliği. */
+export function useCardSizes(): {gridMin: number; gridMax: number; rail: number} {
+  return CARD_SIZES[useSettings().density] ?? CARD_SIZES.normal;
 }

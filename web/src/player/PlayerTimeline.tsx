@@ -1,9 +1,25 @@
 import { memo, useCallback, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, PointerEvent } from 'react';
 import { ARROW_SEEK_STEP, SEEK_STEP, clamp, finiteOr, formatTime, spokenTime } from './playerUtils.ts';
+import { useThumbnail } from './thumbnails.ts';
+import type { ThumbnailSource } from './thumbnails.ts';
 import styles from './player.module.css';
 
+/** Çizgi üstünde renkli işaret: giriş / son jenerik aralığı, kalınan yer. */
+export interface TimelineMark {
+  kind: 'intro' | 'credits' | 'resume';
+  /** Saniye. `fromEnd` verilmişse yok sayılır. */
+  start?: number;
+  end?: number;
+  /** Bitişten geriye doğru saniye (son jenerik). */
+  fromEnd?: number;
+  label?: string;
+}
+
 export interface PlayerTimelineProps {
+  marks?: TimelineMark[];
+  /** Fareyle üstüne gelince o saniyenin küçük resmi için kaynak. */
+  thumbnailSource?: ThumbnailSource | null;
   currentTime: number;
   duration: number;
   /** Arabelleğe alınmış son saniye. */
@@ -22,7 +38,7 @@ export interface PlayerTimelineProps {
  * bırakınca sarar. Klavye: ←/→ 5 sn, Shift ile 10 sn, Home/End.
  */
 function PlayerTimeline({
-  currentTime, duration, buffered = 0, onSeek, onScrub, isDisabled = false, label = 'Oynatma konumu',
+  currentTime, duration, buffered = 0, onSeek, onScrub, isDisabled = false, label = 'Oynatma konumu', marks, thumbnailSource,
 }: PlayerTimelineProps) {
   const ref = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ id: number; time: number } | null>(null);
@@ -94,6 +110,17 @@ function PlayerTimeline({
   };
 
   const preview = dragTime != null ? { time: dragTime, ratio } : hover;
+  const thumbnail = useThumbnail(thumbnailSource ?? null, preview && !disabled ? preview.time : null);
+  const shownMarks = total > 0
+    ? (marks ?? []).flatMap((mark) => {
+      const start = mark.fromEnd != null ? total - mark.fromEnd : mark.start ?? 0;
+      const end = mark.fromEnd != null ? total : mark.end ?? start;
+      if (!(start >= 0) || start > total) return [];
+      const left = clamp(start / total, 0, 1) * 100;
+      const width = Math.max(0, clamp(end / total, 0, 1) * 100 - left);
+      return [{ kind: mark.kind, label: mark.label, left, width }];
+    })
+    : [];
   const style = {
     '--progress': `${(ratio * 100).toFixed(3)}%`,
     '--buffered': `${(bufferedRatio * 100).toFixed(3)}%`,
@@ -126,9 +153,23 @@ function PlayerTimeline({
         <div className={styles.buffered} />
         <div className={styles.played} />
       </div>
+      {shownMarks.map((mark, index) => (
+        <div
+          key={`${mark.kind}-${index}`}
+          className={styles.mark}
+          data-kind={mark.kind}
+          data-point={mark.width === 0}
+          style={{ left: `${mark.left.toFixed(3)}%`, width: mark.width > 0 ? `${mark.width.toFixed(3)}%` : undefined }}
+          title={mark.label}
+          aria-hidden="true"
+        />
+      ))}
       <div className={styles.thumb} aria-hidden="true" />
       {preview && !disabled && (
-        <div className={styles.timePreview} aria-hidden="true">{formatTime(preview.time)}</div>
+        <div className={styles.timePreview} aria-hidden="true">
+          {thumbnail && <img className={styles.thumbnail} src={thumbnail} alt="" />}
+          <span>{formatTime(preview.time)}</span>
+        </div>
       )}
     </div>
   );

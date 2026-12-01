@@ -20,8 +20,17 @@ import HlsPlayer from './player/HlsPlayer.tsx';
 import PlayerStage from './player/PlayerStage.tsx';
 import type {ContentInfo, Episode, Media, PlayerHandle} from './player/player.types.ts';
 import type {SettingsSection} from './player/PlayerSettings.tsx';
+import type {TimelineMark} from './player/PlayerTimeline.tsx';
+import {EpisodesPanel} from './player/EpisodesPanel.tsx';
+import endStyles from './player/episodes.module.css';
+import {useArtwork} from './artwork';
+import {useTmdbDetails, useTmdbSeason} from './tmdbData';
+import {limitMessage, watchLimit} from './parental';
+import type {WatchLimit} from './parental';
+import {errorLogCount, hostOf, logError, saveErrorLog} from './errorLog';
 
-import type {EpisodeItem, MediaItem, StreamResult} from './api';
+import type {EpisodeItem, LiveChannel, MediaItem, StreamResult} from './api';
+import {ChannelsPanel} from './player/ChannelsPanel.tsx';
 import {api, episodeTitle, looksLikeHls, playableSources, subtitlesFor} from './api';
 import {recordProgress, resumePosition} from './history';
 import {usePanicPause, usePanicShortcut} from './panic';
@@ -53,6 +62,10 @@ interface PlayerProps {
   onChannelStep?: (delta: number) => void;
   /** Live TV: tells the TV it is a live stream when casting. */
   isLive?: boolean;
+  /** Live TV: oynatıcıdan çıkmadan kanal değiştirmek için liste ve seçim. */
+  liveList?: LiveChannel[];
+  liveIndex?: number;
+  onLiveSelect?: (channel: LiveChannel) => void;
   loadingEpisodeUrl: string | null;
   onEpisodeSelect: (episode: EpisodeItem) => void;
   onClose: () => void;
@@ -66,6 +79,9 @@ const RANDOM_RECORD_AFTER_S = 180;
 const NEXT_COUNTDOWN_S = 10;
 /** Bu kadar bölüm kullanıcı hiçbir şeye dokunmadan art arda geçince "Hâlâ izliyor musun?" sorulur. */
 const STILL_WATCHING_AFTER = 3;
+/* Kanal değişince oynatıcı yeniden kurulur; kanal listesi açık kalsın diye durum burada. */
+let channelsPanelOpen = false;
+
 /** Art arda kendiliğinden geçilen bölüm sayısı; bir tuş ya da tıklama sıfırlar. Oturum boyunca. */
 let autoAdvanceStreak = 0;
 const stillWatchingDue = () => autoAdvanceStreak >= STILL_WATCHING_AFTER;
@@ -93,6 +109,9 @@ export function Player({
   isShuffling = false,
   onChannelStep,
   isLive = false,
+  liveList,
+  liveIndex = 0,
+  onLiveSelect,
   loadingEpisodeUrl,
   onEpisodeSelect,
   onClose,
@@ -232,6 +251,37 @@ export function Player({
     const idx = sorted.findIndex(e => e.url === episode.url);
     return idx >= 0 ? sorted[idx + 1] ?? null : null;
   }, [series, episode]);
+  // TMDB: arka plan / logo (yükleme ekranı), bölüm adı ve açıklaması (duraklatma ekranı, bölümler paneli).
+  const artItem = series ?? historyItem;
+  const art = useArtwork(isLive ? null : artItem, true, 'hero');
+  const details = useTmdbDetails(isLive ? null : artItem);
+  const tmdb = details.status === 'ready' ? details.data : null;
+  const tvId = tmdb && tmdb.ref.type === 'tv' ? tmdb.ref.id : null;
+  const seasonMeta = useTmdbSeason(tvId, episode?.season ?? null);
+  const episodeMeta =
+    episode && seasonMeta.status === 'ready' ? seasonMeta.data.episodes.find(e => e.episode === episode.episode) ?? null : null;
+  const [isEpisodesOpen, setIsEpisodesOpen] = useState(false);
+  const hasChannelList = Boolean(isLive && onLiveSelect && liveList && liveList.length > 1);
+  const [isChannelsOpen, setIsChannelsOpenState] = useState(() => channelsPanelOpen && hasChannelList);
+  const setIsChannelsOpen = (open: boolean) => {
+    channelsPanelOpen = open;
+    setIsChannelsOpenState(open);
+  };
+  // Zaman çizelgesi işaretleri: kalınan yer (açılıştaki), giriş ve son jenerik.
+  const openedAt = useRef(resumeAt);
+  // Çocuk profili: günlük süre dolunca ya da yatma saati gelince oynatma durur.
+  const [limitHit, setLimitHit] = useState<WatchLimit>(() => watchLimit());
+  useEffect(() => {
+    const check = () => {
+      const limit = watchLimit();
+      setLimitHit(current => (current.kind === limit.kind ? current : limit));
+      if (limit.kind !== 'ok') playerRef.current?.pause();
+    };
+    check();
+    const timer = window.setInterval(check, 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const limitText = limitMessage(limitHit);
   const saveProgress = useCallback(() => {
     const {time, duration, watched} = lastPosition.current;
     if (historyItem && (!randomStart || watched >= RANDOM_RECORD_AFTER_S)) {
@@ -341,6 +391,8 @@ export function Player({
 
   const fallbackAfterError = useCallback(
     (message: string) => {
+      // Günlük: hata metni, kaynağın adı ve sunucunun alan adı (içerik adı yazılmaz).
+      if (variant) logError('playback', message, `${variant.label} • ${mode} • ${hostOf(variant.streamUrl)}`);
       const tried = [...triedModes, mode];
       const other: LoadMode = mode === 'hls' ? 'file' : 'hls';
       if (!tried.includes(other)) {
@@ -370,10 +422,22 @@ export function Player({
       playbackUrl: variant.streamUrl,
       title,
       poster: series?.poster ?? '',
+      backdrop: art?.backdrop ?? undefined,
+      logo: art?.logo ?? undefined,
+      sourceLabel: variant.label,
       tracks: subtitlesFor(variant, currentStream),
       format: mode === 'file' ? 'file' : undefined,
     };
-  }, [variant, episode, title, series, currentStream, mode]);
+  }, [variant, episode, title, series, currentStream, mode, art?.backdrop, art?.logo]);
+
+  const marks = useMemo<TimelineMark[]>(
+    () => [
+      ...(openedAt.current > 30 ? [{kind: 'resume' as const, start: openedAt.current, label: 'Kaldığın yer'}] : []),
+      ...(activeIntro ? [{kind: 'intro' as const, start: activeIntro.start, end: activeIntro.end, label: 'Giriş jeneriği'}] : []),
+      ...(nextEpisode ? [{kind: 'credits' as const, fromEnd: 30, label: 'Son jenerik'}] : []),
+    ],
+    [activeIntro, nextEpisode],
+  );
 
   const contentInfo = useMemo<ContentInfo | null>(
     () =>
@@ -382,8 +446,12 @@ export function Player({
             title: series.title,
             poster: series.poster,
             type: 'series',
-            subtitle: episode ? episodeLine(episode) : undefined,
-            description: series.description ?? undefined,
+            subtitle: episode
+              ? episodeMeta?.name
+                ? `${episode.season}. Sezon ${episode.episode}. Bölüm · ${episodeMeta.name}`
+                : episodeLine(episode)
+              : undefined,
+            description: episodeMeta?.overview || tmdb?.overview || series.description || undefined,
             episodes: series.episodes.map(e => ({title: e.title, url: e.url, season: e.season, episode: e.episode})),
           }
         : historyItem
@@ -393,10 +461,10 @@ export function Player({
               poster: historyItem.poster,
               type: 'movie',
               subtitle: historyItem.year ?? undefined,
-              description: historyItem.description ?? undefined,
+              description: tmdb?.overview || historyItem.description || undefined,
             }
           : null,
-    [series, episode, historyItem],
+    [series, episode, historyItem, episodeMeta, tmdb],
   );
 
   /* Otomatik sonraki bölüm: jenerikte 10 sn geri sayım ("İptal" ile durur); art arda
@@ -666,8 +734,26 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
                   label: 'Bu kaynak çalışmıyor',
                   description: 'Site bir hafta boyunca listenin sonuna iner; bildirim metni panoya kopyalanır.',
                 },
+                {
+                  value: 'log',
+                  label: 'Hata günlüğünü kaydet',
+                  description: `${errorLogCount()} kayıt • tek dosya, kişisel veri içermez`,
+                },
               ],
-              onChange: () => reportBroken(),
+              onChange: (value: string) => {
+                if (value === 'broken') {
+                  reportBroken();
+                  return;
+                }
+                void saveErrorLog().then(
+                  ({path}) =>
+                    showToast({
+                      body: path ? `Hata günlüğü kaydedildi: ${path}` : 'Hata günlüğü panoya kopyalandı',
+                      uniqueID: 'player-log',
+                    }),
+                  () => showToast({body: 'Hata günlüğü kaydedilemedi', type: 'error', uniqueID: 'player-log'}),
+                );
+              },
             },
           ]
         : []),
@@ -759,6 +845,45 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
         onStateChange={onStateChange}
         startAt={resumeAt}
         startAtFraction={randomStart}
+        marks={isLive ? undefined : marks}
+        panelLabel={hasChannelList ? 'Kanallar' : 'Bölümler'}
+        onEpisodesOpen={
+          hasChannelList
+            ? () => setIsChannelsOpen(!isChannelsOpen)
+            : series && series.episodes.length > 0
+              ? () => setIsEpisodesOpen(open => !open)
+              : undefined
+        }
+        sidePanel={
+          isChannelsOpen && hasChannelList && liveList && onLiveSelect ? (
+            <ChannelsPanel
+              channels={liveList}
+              current={liveList[liveIndex] ?? null}
+              onSelect={onLiveSelect}
+              onClose={() => setIsChannelsOpen(false)}
+            />
+          ) : isEpisodesOpen && series ? (
+            <EpisodesPanel
+              series={series}
+              tvId={tvId}
+              currentUrl={episode?.url ?? null}
+              loadingUrl={loadingEpisodeUrl}
+              onSelect={onEpisodeSelect}
+              onClose={() => setIsEpisodesOpen(false)}
+            />
+          ) : undefined
+        }
+        centerOverlay={
+          limitText ? (
+            <div className={endStyles.endCard} role="alertdialog" aria-label={limitText.title}>
+              <strong>{limitText.title}</strong>
+              <small>{limitText.description}</small>
+              <div className={endStyles.endActions}>
+                <Button label="Kapat" variant="primary" onClick={() => void close()} />
+              </div>
+            </div>
+          ) : undefined
+        }
         overlay={
           askStillWatching && nextEpisode ? (
             <Card padding={3}>

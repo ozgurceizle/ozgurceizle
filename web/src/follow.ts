@@ -77,6 +77,13 @@ export function markSeen(item: MediaItem, episodes: EpisodeItem[]) {
   });
 }
 
+/** Takip edilen diziler (yayın takvimi için), en son denetlenen önce. */
+export function followedSeries(): MediaItem[] {
+  return Object.values(store)
+    .sort((a, b) => b.checkedAt - a.checkedAt)
+    .map(s => s.item);
+}
+
 let running = false;
 /**
  * Re-reads the episode lists of recently watched series (a few at a time,

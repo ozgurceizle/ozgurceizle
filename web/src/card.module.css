@@ -85,3 +85,8 @@
   right: 0;
   bottom: 0;
 }
+
+/* Koyu logo: koyu zeminde okunmadığı için beyaza çevrilir. */
+.logoLight {
+  filter: brightness(0) invert(1) drop-shadow(0 2px 10px rgb(0 0 0 / 0.6));
+}

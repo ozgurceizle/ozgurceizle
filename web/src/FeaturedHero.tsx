@@ -12,7 +12,7 @@ import type {MediaItem} from './api';
 import {providerSummary} from './api';
 import {continueEpisode, progressRatio, useHistoryEntry} from './history';
 import {FAVORITES_ID, WATCH_LATER_ID, toggleInList, useListIdsFor} from './lists';
-import {useArtwork} from './artwork';
+import {useArtwork, useIsDarkLogo} from './artwork';
 import styles from './hero.module.css';
 
 /**
@@ -41,6 +41,7 @@ export function FeaturedHero({
   const [failed, setFailed] = useState<{backdrop?: string | null; logo?: string | null}>({});
   const backdrop = art?.backdrop && failed.backdrop !== art.backdrop ? art.backdrop : null;
   const logo = art?.logo && failed.logo !== art.logo ? art.logo : null;
+  const isDarkLogo = useIsDarkLogo(logo);
   const listIds = useListIdsFor(item);
   const history = useHistoryEntry(item);
   const isSeries = item.mediaType === 'series';
@@ -88,7 +89,7 @@ export function FeaturedHero({
             {logo ? (
               <img
                 key={logo}
-                className={styles.logo}
+                className={`${styles.logo} ${isDarkLogo ? styles.logoLight : ''}`}
                 src={logo}
                 alt={item.title}
                 decoding="async"

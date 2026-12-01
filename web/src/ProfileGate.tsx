@@ -9,7 +9,8 @@ import {AspectRatio} from '@astryxdesign/core/AspectRatio';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Grid} from '@astryxdesign/core/Grid';
-import {ArrowsClockwise, PencilSimple, Plus, Trash} from '@phosphor-icons/react';
+import {ArrowsClockwise, Lock, PencilSimple, Plus, Trash} from '@phosphor-icons/react';
+import {Selector} from '@astryxdesign/core/Selector';
 
 import {avatarChoices, avatarUri} from './avatars';
 import {
@@ -17,6 +18,7 @@ import {
   MAX_PROFILES,
   createProfile,
   deleteProfile,
+  hashPin,
   selectProfile,
   updateProfile,
   useActiveProfile,
@@ -76,10 +78,24 @@ function ProfileEditor({profile, onDone}: {profile: Profile | null; onDone: () =
   );
   const [confirmDelete, setConfirmDelete] = useState(false);
   const choices = useMemo(() => avatarChoices(round), [round]);
+  // Ebeveyn denetimi ve PIN.
+  const [maxAge, setMaxAge] = useState(String(profile?.maxAge ?? 0));
+  const [dailyMinutes, setDailyMinutes] = useState(String(profile?.dailyMinutes ?? 0));
+  const [bedtime, setBedtime] = useState(profile?.bedtime ?? '');
+  const [pin, setPin] = useState('');
+  const [removePin, setRemovePin] = useState(false);
+  const pinError = pin.length > 0 && !/^\d{4,8}$/.test(pin) ? 'PIN 4–8 rakam olmalı' : null;
 
-  const save = () => {
-    if (profile) updateProfile(profile.id, {name, avatarStyle: pick.style, avatarSeed: pick.seed});
-    else createProfile(name, pick.style, pick.seed);
+  const save = async () => {
+    if (pinError) return;
+    const extras = {
+      maxAge: Number(maxAge) || undefined,
+      dailyMinutes: Number(dailyMinutes) || undefined,
+      bedtime: bedtime || undefined,
+      pin: pin ? await hashPin(pin) : removePin ? undefined : profile?.pin,
+    };
+    if (profile) updateProfile(profile.id, {name, avatarStyle: pick.style, avatarSeed: pick.seed, ...extras});
+    else createProfile(name, pick.style, pick.seed, extras);
     onDone();
   };
 
@@ -102,7 +118,7 @@ function ProfileEditor({profile, onDone}: {profile: Profile | null; onDone: () =
               value={name}
               placeholder="Örn. Ayşe, Çocuklar"
               onChange={value => setName(value.slice(0, 24))}
-              onEnter={save}
+              onEnter={() => void save()}
             />
           </VStack>
         </HStack>
@@ -137,8 +153,72 @@ function ProfileEditor({profile, onDone}: {profile: Profile | null; onDone: () =
             })}
           </Grid>
         </VStack>
+        <VStack gap={3}>
+          <Text type="large" weight="semibold">
+            Çocuk profili ve PIN
+          </Text>
+          <Grid columns={{minWidth: 220, max: 3}} gap={3}>
+            <Selector
+              label="Yaş sınırı"
+              description="Sınırı aşan içerik bu profilde gizlenir."
+              options={[
+                {value: '0', label: 'Yok'},
+                {value: '7', label: '7 yaş ve altı'},
+                {value: '13', label: '13 yaş ve altı'},
+                {value: '16', label: '16 yaş ve altı'},
+              ]}
+              value={maxAge}
+              onChange={v => setMaxAge(v ?? '0')}
+            />
+            <Selector
+              label="Günlük süre"
+              description="Dolunca oynatma durur."
+              options={[
+                {value: '0', label: 'Sınırsız'},
+                {value: '30', label: '30 dakika'},
+                {value: '60', label: '1 saat'},
+                {value: '90', label: '1,5 saat'},
+                {value: '120', label: '2 saat'},
+                {value: '180', label: '3 saat'},
+              ]}
+              value={dailyMinutes}
+              onChange={v => setDailyMinutes(v ?? '0')}
+            />
+            <Selector
+              label="Yatma saati"
+              description="Bu saatten sabah 06:00’ya kadar izlenemez."
+              options={[
+                {value: '', label: 'Yok'},
+                ...['19:30', '20:00', '20:30', '21:00', '21:30', '22:00', '22:30', '23:00'].map(t => ({value: t, label: t})),
+              ]}
+              value={bedtime}
+              onChange={v => setBedtime(v ?? '')}
+            />
+          </Grid>
+          <HStack gap={3} vAlign="end" wrap="wrap">
+            <VStack width={260} maxWidth="100%">
+              <TextInput
+                label={profile?.pin && !removePin ? 'PIN’i değiştir' : 'PIN (isteğe bağlı)'}
+                description="Bu profile girerken sorulur. Çocukların açmaması gereken profillere koy."
+                type="password"
+                inputMode="numeric"
+                placeholder="4–8 rakam"
+                value={pin}
+                onChange={value => setPin(value.replace(/\D/g, '').slice(0, 8))}
+                status={pinError ? {type: 'error', message: pinError} : undefined}
+              />
+            </VStack>
+            {profile?.pin && (
+              <Button
+                label={removePin ? 'PIN kaldırılacak (geri al)' : 'PIN’i kaldır'}
+                variant={removePin ? 'secondary' : 'ghost'}
+                onClick={() => setRemovePin(r => !r)}
+              />
+            )}
+          </HStack>
+        </VStack>
         <HStack gap={3} wrap="wrap">
-          <Button label="Kaydet" variant="primary" size="lg" onClick={save} />
+          <Button label="Kaydet" variant="primary" size="lg" onClick={() => void save()} />
           <Button label="Vazgeç" variant="secondary" size="lg" onClick={onDone} />
           {profile && profile.id !== MAIN_PROFILE_ID && (
             <Button
@@ -167,6 +247,48 @@ function ProfileEditor({profile, onDone}: {profile: Profile | null; onDone: () =
   );
 }
 
+/** PIN sorar; doğruysa `onOk`. */
+function PinPrompt({profile, reason, onOk, onCancel}: {profile: Profile; reason: string; onOk: () => void; onCancel: () => void}) {
+  const [pin, setPin] = useState('');
+  const [isWrong, setIsWrong] = useState(false);
+  const check = async () => {
+    if ((await hashPin(pin)) === profile.pin) onOk();
+    else {
+      setIsWrong(true);
+      setPin('');
+    }
+  };
+  return (
+    <Center minHeight="100dvh" padding={8}>
+      <VStack gap={5} width={360} maxWidth="100%" hAlign="center">
+        <Icon icon={Lock} size="lg" color="secondary" />
+        <Heading level={1} type="display-3">
+          PIN gir
+        </Heading>
+        <Text color="secondary">{reason}</Text>
+        <TextInput
+          label={`${profile.name} profilinin PIN’i`}
+          type="password"
+          inputMode="numeric"
+          size="lg"
+          hasAutoFocus
+          value={pin}
+          onChange={value => {
+            setPin(value.replace(/\D/g, '').slice(0, 8));
+            setIsWrong(false);
+          }}
+          onEnter={() => void check()}
+          status={isWrong ? {type: 'error', message: 'PIN yanlış'} : undefined}
+        />
+        <HStack gap={3}>
+          <Button label="Devam" variant="primary" size="lg" isDisabled={pin.length < 4} onClick={() => void check()} />
+          <Button label="Vazgeç" variant="secondary" size="lg" onClick={onCancel} />
+        </HStack>
+      </VStack>
+    </Center>
+  );
+}
+
 /**
  * Netflix'teki gibi "Kim izliyor?" ekranı. Profil seçilene kadar uygulama
  * yüklenmez; böylece geçmiş ve listeler doğrudan seçilen profilden okunur.
@@ -176,9 +298,33 @@ export function ProfileGate({children}: {children: () => ReactNode}) {
   const profiles = useProfiles();
   const [isManaging, setIsManaging] = useState(false);
   const [editing, setEditing] = useState<Profile | null | 'new'>(null);
-  useFocusFirstTile([isManaging, editing, profiles.length]);
+  const [asking, setAsking] = useState<{profile: Profile; reason: string; then: () => void} | null>(null);
+  useFocusFirstTile([isManaging, editing, profiles.length, asking]);
 
   if (active) return <>{children()}</>;
+
+  if (asking) {
+    return (
+      <PinPrompt
+        profile={asking.profile}
+        reason={asking.reason}
+        onOk={() => {
+          const next = asking.then;
+          setAsking(null);
+          next();
+        }}
+        onCancel={() => setAsking(null)}
+      />
+    );
+  }
+  // Profilleri yönetmek (sınırları değiştirmek, profil eklemek) PIN'li ilk profilin PIN'ini ister.
+  const guardian = profiles.find(p => p.pin) ?? null;
+  const guarded = (then: () => void) =>
+    guardian ? setAsking({profile: guardian, reason: 'Profilleri yönetmek için ebeveyn PIN’i gerekli.', then}) : then();
+  const enter = (profile: Profile) =>
+    profile.pin
+      ? setAsking({profile, reason: `${profile.name} profili PIN ile korunuyor.`, then: () => selectProfile(profile.id)})
+      : selectProfile(profile.id);
 
   if (editing) {
     return (
@@ -205,8 +351,14 @@ export function ProfileGate({children}: {children: () => ReactNode}) {
               label={isManaging ? `${profile.name} profilini düzenle` : `${profile.name} olarak izle`}
               name={profile.name}
               image={<img src={avatarUri(profile.avatarStyle, profile.avatarSeed)} alt="" />}
-              badge={isManaging ? <Icon icon={PencilSimple} color="secondary" /> : undefined}
-              onClick={() => (isManaging ? setEditing(profile) : selectProfile(profile.id))}
+              badge={
+                isManaging ? (
+                  <Icon icon={PencilSimple} color="secondary" />
+                ) : profile.pin ? (
+                  <Icon icon={Lock} color="secondary" />
+                ) : undefined
+              }
+              onClick={() => (isManaging ? setEditing(profile) : enter(profile))}
             />
           ))}
           {profiles.length < MAX_PROFILES && (
@@ -218,7 +370,7 @@ export function ProfileGate({children}: {children: () => ReactNode}) {
                   <Icon icon={Plus} size="lg" color="secondary" />
                 </Center>
               }
-              onClick={() => setEditing('new')}
+              onClick={() => guarded(() => setEditing('new'))}
             />
           )}
         </HStack>
@@ -226,7 +378,7 @@ export function ProfileGate({children}: {children: () => ReactNode}) {
           label={isManaging ? 'Bitti' : 'Profilleri yönet'}
           variant={isManaging ? 'primary' : 'secondary'}
           size="lg"
-          onClick={() => setIsManaging(m => !m)}
+          onClick={() => (isManaging ? setIsManaging(false) : guarded(() => setIsManaging(true)))}
         />
       </VStack>
     </Center>

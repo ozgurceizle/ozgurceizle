@@ -88,7 +88,7 @@ export async function testTmdbKey(key: string): Promise<boolean> {
 
 /** Bulunan görsellerin TMDB yolları, ya da bulunamadığı zaman. */
 /** `o`: yapımın orijinal dili ("tr" = yerli); eski kayıtlarda yok. */
-type CacheEntry = {i: number; b: string | null; l: string | null; r: string | null; o?: string} | {miss: number};
+type CacheEntry = {i: number; b: string | null; l: string | null; r: string | null; o?: string; m?: 1} | {miss: number};
 
 function readCache(): Record<string, CacheEntry> {
   try {
@@ -195,6 +195,10 @@ function bestBackdrop(images: ImageList, fallback: string | null | undefined): s
 async function lookup(item: MediaItem): Promise<CacheEntry> {
   const hit = await find(item);
   if (!hit) return {miss: Date.now()};
+  return entryFor(item, hit);
+}
+
+async function entryFor(item: MediaItem, hit: SearchResult): Promise<CacheEntry> {
   const images = await tmdb<ImageList>(`/${item.mediaType === 'series' ? 'tv' : 'movie'}/${hit.id}/images`, {
     include_image_language: 'tr,en,null',
   }).catch((): ImageList => ({}));
@@ -299,6 +303,88 @@ export function ensureTmdbLanguage(items: MediaItem[], onProgress: () => void, l
   };
 }
 
+// ── Elle eşleştirme ────────────────────────────────────────────────────
+
+const matchListeners = new Set<() => void>();
+let matchVersion = 0;
+
+/** Elle eşleştirme her değiştiğinde artar; görseller ve detaylar yeniden okunur. */
+export function useMatchVersion(): number {
+  return useSyncExternalStore(
+    l => {
+      matchListeners.add(l);
+      return () => matchListeners.delete(l);
+    },
+    () => matchVersion,
+  );
+}
+
+export interface TmdbCandidate {
+  id: number;
+  title: string;
+  originalTitle: string;
+  year: string | null;
+  posterPath: string | null;
+  overview: string;
+}
+
+/** "Yanlış eşleşme mi?" penceresi için TMDB adayları. */
+export async function searchTmdbCandidates(item: MediaItem, query: string): Promise<TmdbCandidate[]> {
+  const text = query.trim();
+  if (!text) return [];
+  const isSeries = item.mediaType === 'series';
+  const found = await tmdb<{results: Array<SearchResult & {poster_path?: string | null; overview?: string}>}>(
+    isSeries ? '/search/tv' : '/search/movie',
+    {query: text, language: 'tr-TR'},
+  );
+  return found.results.slice(0, 12).map(r => ({
+    id: r.id,
+    title: r.title ?? r.name ?? '',
+    originalTitle: r.original_title ?? r.original_name ?? '',
+    year: ((isSeries ? r.first_air_date : r.release_date) ?? '').slice(0, 4) || null,
+    posterPath: r.poster_path ?? null,
+    overview: r.overview ?? '',
+  }));
+}
+
+/** İçeriğin şu an eşleştiği TMDB kimliği (önbellekten); yoksa null. */
+export function currentTmdbId(item: MediaItem): number | null {
+  const entry = cached(item);
+  return entry && !('miss' in entry) ? entry.i : null;
+}
+
+/** İçerik elle mi eşleştirilmiş? */
+export function isManualMatch(item: MediaItem): boolean {
+  const entry = cached(item);
+  return Boolean(entry && !('miss' in entry) && entry.m);
+}
+
+/**
+ * İçeriği seçilen TMDB kaydına bağlar; `null` verilirse elle eşleştirme
+ * silinir ve bir sonraki bakışta otomatik arama yeniden yapılır. Aynı ad ve
+ * yılı taşıyan bütün kartlar aynı kaydı kullanır.
+ */
+export async function setTmdbMatch(item: MediaItem, candidate: TmdbCandidate | null): Promise<void> {
+  const key = keyOf(item);
+  if (candidate) {
+    const isSeries = item.mediaType === 'series';
+    const details = await tmdb<SearchResult>(`/${isSeries ? 'tv' : 'movie'}/${candidate.id}`, {language: 'tr-TR'});
+    const entry = await entryFor(item, {...details, id: candidate.id});
+    cache[key] = 'miss' in entry ? entry : {...entry, m: 1};
+  } else {
+    delete cache[key];
+  }
+  inflight.delete(key);
+  saveCache();
+  matchVersion++;
+  matchListeners.forEach(l => l());
+}
+
+/** Çıkış tarihi gelecekte mi? Yalnızca TMDB'de daha önce bakılmış filmler için bilinir. */
+export function isUpcomingItem(item: MediaItem): boolean {
+  return toArtwork(cached(item), 'card')?.isUpcoming ?? false;
+}
+
 /** TMDB görsel adresi; yol boşsa null. */
 export function tmdbImage(path: string | null | undefined, size: 'w92' | 'w185' | 'w300' | 'w500' | 'w780' | 'w1280' | 'h632' | 'original'): string | null {
   return path ? `${IMAGES}/${size}${path}` : null;
@@ -319,6 +405,7 @@ function toArtwork(entry: CacheEntry | null | undefined, size: 'card' | 'hero'):
  */
 export function useArtwork(item: MediaItem | null, isEnabled = true, size: 'card' | 'hero' = 'card'): Artwork | null {
   const key = useTmdbKey();
+  const version = useMatchVersion();
   const [entry, setEntry] = useState<CacheEntry | null | undefined>(() => (item ? cached(item) : undefined));
   useEffect(() => {
     if (!item) {
@@ -335,7 +422,7 @@ export function useArtwork(item: MediaItem | null, isEnabled = true, size: 'card
     return () => {
       isCurrent = false;
     };
-  }, [item, isEnabled, key]);
+  }, [item, isEnabled, key, version]);
   return toArtwork(entry, size);
 }
 
@@ -363,4 +450,63 @@ export function useNearViewport<T extends Element>(): [RefObject<T | null>, bool
     return () => observer.disconnect();
   }, [isNear]);
   return [ref, isNear];
+}
+
+// ── Logo okunurluğu ────────────────────────────────────────────────────
+
+const logoTone = new Map<string, boolean>();
+
+/**
+ * Logo koyu renkli mi? Koyu arka planda kaybolan (siyah) logolar beyaza
+ * çevrilerek gösterilir. Küçük boyutu bir tuvale çizilip ortalama
+ * parlaklığına bakılır; sonuç oturum boyunca hatırlanır.
+ */
+export function useIsDarkLogo(url: string | null): boolean {
+  const [isDark, setIsDark] = useState(() => (url ? logoTone.get(url) ?? false : false));
+  useEffect(() => {
+    if (!url) {
+      setIsDark(false);
+      return;
+    }
+    const known = logoTone.get(url);
+    if (known !== undefined) {
+      setIsDark(known);
+      return;
+    }
+    let isCurrent = true;
+    const image = new Image();
+    image.crossOrigin = 'anonymous';
+    image.onload = () => {
+      let dark = false;
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = 32;
+        canvas.height = 16;
+        const context = canvas.getContext('2d', {willReadFrequently: true});
+        if (context) {
+          context.drawImage(image, 0, 0, canvas.width, canvas.height);
+          const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
+          let sum = 0;
+          let weight = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            const alpha = data[i + 3] / 255;
+            if (alpha < 0.3) continue;
+            sum += ((0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255) * alpha;
+            weight += alpha;
+          }
+          dark = weight > 0 && sum / weight < 0.25;
+        }
+      } catch {
+        // Tuval okunamadı (CORS): olduğu gibi bırak.
+      }
+      logoTone.set(url, dark);
+      if (isCurrent) setIsDark(dark);
+    };
+    // Ölçüm için en küçük boyut yeter.
+    image.src = url.replace(/\/t\/p\/w\d+\//, '/t/p/w92/');
+    return () => {
+      isCurrent = false;
+    };
+  }, [url]);
+  return isDark;
 }

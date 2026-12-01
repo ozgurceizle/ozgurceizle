@@ -13,11 +13,19 @@ import {UpdateNotice} from './UpdateNotice';
 import {ProfileGate} from './ProfileGate';
 import {installTvNavigation, isTv} from './tv';
 import {useThemeMode} from './settings';
+import {installErrorLog} from './errorLog';
+
+installErrorLog();
 
 // Uygulama modülleri (geçmiş, listeler…) yüklenirken localStorage'dan okur.
 // Bu yüzden profil seçilmeden içe aktarılmazlar: önce "Kim izliyor?".
 const App = lazy(() => import('./App').then(m => ({default: m.App})));
 const TvApp = lazy(() => import('./TvApp').then(m => ({default: m.TvApp})));
+
+// Düz tarayıcıda geliştirme (`npm run dev`): sahte arka uç. Sürüm paketine girmez.
+if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
+  (await import('./devMock')).installDevMock();
+}
 
 installTvNavigation();
 

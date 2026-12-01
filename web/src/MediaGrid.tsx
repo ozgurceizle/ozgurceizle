@@ -20,11 +20,13 @@ import {continueEpisode, progressRatio, useHistoryEntry} from './history';
 import {dragItemProps} from './dnd';
 import {newEpisodeCount, useFollowState} from './follow';
 import type {HistoryEntry, Progress} from './history';
-import {useArtwork, useNearViewport} from './artwork';
+import {isUpcomingItem, tmdbImage, useArtwork, useIsDarkLogo, useNearViewport} from './artwork';
+import {useEpisodeStill} from './tmdbData';
+import {metaOf, useMetaVersion} from './meta';
+import {useCardSizes} from './settings';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
 import styles from './card.module.css';
 
-const GRID_COLUMNS = {minWidth: 260, max: 6} as const;
 const SKELETON_COUNT = 18;
 
 interface MediaGridProps {
@@ -41,6 +43,8 @@ interface MediaGridProps {
 
 export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry, onRemove, removeLabel}: MediaGridProps) {
   const isPhone = useMediaQuery('(max-width: 560px)', false);
+  const sizes = useCardSizes();
+  const GRID_COLUMNS = {minWidth: sizes.gridMin, max: sizes.gridMax};
   const [visibleLimit, setVisibleLimit] = useState(isPhone ? 60 : 180);
   useEffect(() => setVisibleLimit(isPhone ? 60 : 180), [isPhone, items]);
 
@@ -192,6 +196,10 @@ export const MediaCard = memo(function MediaCard({
                 İzlendi
               </Text>
             </HStack>
+          ) : isUpcomingItem(item) ? (
+            <Text type="supporting" color="accent" weight="semibold" maxLines={1}>
+              Yakında
+            </Text>
           ) : (
             <Text type="supporting" color="accent" maxLines={1}>
               {providerSummary(item)}
@@ -214,6 +222,7 @@ export const BackdropCard = memo(function BackdropCard({
   onOpen,
   width,
   caption,
+  episode,
 }: {
   item: MediaItem;
   isBusy: boolean;
@@ -222,15 +231,23 @@ export const BackdropCard = memo(function BackdropCard({
   width?: number;
   /** Replaces the year/type line ("Devam et" rail: episode and time left). */
   caption?: string;
+  /** "Devam et": kalınan bölüm; varsa o bölümün TMDB görseli gösterilir. */
+  episode?: {season: number; episode: number};
 }) {
   const [frameRef, isNear] = useNearViewport<HTMLDivElement>();
   const art = useArtwork(item, isNear);
+  const still = tmdbImage(useEpisodeStill(episode ? item : null, episode?.season ?? null, episode?.episode ?? null, isNear), 'w780');
   const [failed, setFailed] = useState<{backdrop?: string; logo?: string}>({});
-  const backdrop = art && failed.backdrop !== art.backdrop ? art.backdrop : null;
+  const wantedBackdrop = still ?? art?.backdrop ?? null;
+  const backdrop = wantedBackdrop && failed.backdrop !== wantedBackdrop ? wantedBackdrop : null;
   const logo = art && failed.logo !== art.logo ? art.logo : null;
+  const isDarkLogo = useIsDarkLogo(logo);
+  // Tür etiketi: sitelerin sayfalarından okunan türlerin ilk ikisi (okundukça gelir).
+  useMetaVersion();
+  const genres = metaOf(item)?.genres.slice(0, 2).join(', ');
   const watch = watchState(useHistoryEntry(item));
   const newEpisodes = newEpisodeCount(useFollowState(item.mediaType === 'series' ? item : null));
-  const meta = caption ?? [item.year, item.mediaType === 'series' ? 'Dizi' : 'Film'].filter(Boolean).join(' • ');
+  const meta = caption ?? [item.year, item.mediaType === 'series' ? 'Dizi' : 'Film', genres].filter(Boolean).join(' • ');
 
   return (
     <ClickableCard
@@ -262,7 +279,7 @@ export const BackdropCard = memo(function BackdropCard({
           <div className={styles.brand}>
             {logo ? (
               <img
-                className={styles.logo}
+                className={`${styles.logo} ${isDarkLogo ? styles.logoLight : ''}`}
                 src={logo}
                 alt={item.title}
                 loading="lazy"

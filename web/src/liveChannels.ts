@@ -107,6 +107,11 @@ export function dropSource(id: string) {
   set({parts, errors, loading: state.loading.filter(x => x !== id)});
 }
 
+/** O an yüklü bütün kanallar (hook dışında; yedek adres aramak için). */
+export function getLiveChannels(): LiveChannel[] {
+  return state.channels;
+}
+
 export function useLiveState(): State {
   return useSyncExternalStore(subscribe, () => state);
 }
@@ -128,6 +133,8 @@ export function useLiveChannels() {
 }
 
 /* ------------------------------------------------------------------ EPG */
+
+import {recordRecentChannel, useRecentChannelIds} from './liveExtras';
 
 let epg: Record<string, Programme[]> = {};
 const epgListeners = new Set<() => void>();
@@ -212,6 +219,7 @@ export function recordLivePlay(channel: LiveChannel, list: LiveChannel[]) {
   const last = played[played.length - 1];
   if (last && last.channel.id === channel.id && last.channel.url === channel.url) return;
   played = [...played.filter(p => p.channel.id !== channel.id), {channel, list}].slice(-10);
+  recordRecentChannel(channel.id);
   playedListeners.forEach(fn => fn());
 }
 
@@ -231,7 +239,13 @@ export function useLastPlayed(): Played | null {
     },
     () => played,
   );
-  return list[list.length - 1] ?? null;
+  // Bu oturumda henüz kanal açılmadıysa önceki oturumun son kanalı (kimliğinden bulunur).
+  const channels = useSyncExternalStore(subscribe, () => state.channels);
+  const recentIds = useRecentChannelIds();
+  if (list.length > 0) return list[list.length - 1]!;
+  const lastId = recentIds[recentIds.length - 1];
+  const channel = lastId ? channels.find(c => c.id === lastId) : undefined;
+  return channel ? {channel, list: channels} : null;
 }
 
 /** `tvg-chno` first, else the position in the list (1-based). */

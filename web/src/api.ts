@@ -176,17 +176,21 @@ export function episodeTitle(ep: EpisodeItem): string {
   return ep.title || `${ep.season}. Sezon ${ep.episode}. Bölüm`;
 }
 
-/** A live channel as a single-source stream for the player. */
-export function liveStream(channel: LiveChannel): StreamResult {
-  const variant: StreamVariant = {
-    label: channel.name,
-    streamUrl: channel.url,
+/**
+ * A live channel as a stream for the player. `backups` are the same channel
+ * in other lists: when the address does not open the player moves on to them.
+ */
+export function liveStream(channel: LiveChannel, backups: LiveChannel[] = []): StreamResult {
+  const toVariant = (c: LiveChannel, label: string): StreamVariant => ({
+    label,
+    streamUrl: c.url,
     referer: '',
-    quality: channel.quality,
+    quality: c.quality,
     isHls: true,
     subtitles: [],
-  };
-  return {...variant, sources: [variant]};
+  });
+  const variant = toVariant(channel, channel.name);
+  return {...variant, sources: [variant, ...backups.map((c, i) => toVariant(c, `${channel.name} (yedek ${i + 1})`))]};
 }
 
 export function looksLikeHls(variant: StreamVariant): boolean {

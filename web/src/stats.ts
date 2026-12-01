@@ -145,3 +145,10 @@ export function durationLabel(seconds: number): string {
   const m = minutes % 60;
   return m ? `${h} sa ${m} dk` : `${h} sa`;
 }
+
+/** Bugün izlenen toplam süre (saniye); henüz yazılmamış son birkaç saniye dahil. */
+export function todaySeconds(): number {
+  const day = store.days[dayKey()];
+  const saved = day ? day.movie + day.series + day.live : 0;
+  return saved + pending.reduce((sum, p) => sum + p.seconds, 0);
+}

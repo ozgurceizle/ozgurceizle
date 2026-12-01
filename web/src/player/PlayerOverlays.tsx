@@ -35,10 +35,14 @@ export function GestureFeedbackView({ feedback }: { feedback: GestureFeedback | 
 }
 
 /** Yükleniyor / arabelleğe alınıyor göstergesi (arka planı karartmaz). */
-export function LoadingOverlay({ label = 'Yükleniyor' }: { label?: string }) {
+export function LoadingOverlay({
+  label = 'Yükleniyor', title, logo, detail,
+}: { label?: string; title?: string; logo?: string; detail?: string }) {
   return (
     <div className={styles.status} role="status" aria-live="polite">
+      {logo ? <img className={styles.loadingLogo} src={logo} alt={title ?? ''} /> : title ? <p className={styles.loadingTitle}>{title}</p> : null}
       <Spinner size="xl" shade="onMedia" aria-label={label} />
+      {detail && <p className={styles.statusHint}>{detail}</p>}
     </div>
   );
 }
