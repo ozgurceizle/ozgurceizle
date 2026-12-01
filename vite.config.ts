@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react';
 // Tauri expects a fixed dev port and serves the built `dist/` in release.
 export default defineConfig({
   root: 'web',
+  base: process.env.VITE_BASE || '/',
   plugins: [react()],
   clearScreen: false,
   server: {port: 1420, strictPort: true, host: '127.0.0.1'},

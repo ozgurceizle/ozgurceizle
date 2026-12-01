@@ -1,6 +1,7 @@
 import {invoke} from '@tauri-apps/api/core';
 import {preferAudio} from './audioPref';
 import {sortByHealth} from './health';
+import {isWebApiEnabled, webApiCall} from './webApi';
 
 export type MediaType = 'movie' | 'series';
 
@@ -123,25 +124,48 @@ export interface EpgQuery {
 }
 
 export const api = {
-  providers: () => invoke<ProviderInfo[]>('get_providers'),
-  popular: (forceRefresh = false) => invoke<MediaItem[]>('get_popular', {forceRefresh}),
-  search: (query: string) => invoke<MediaItem[]>('search_media', {query}),
-  details: (item: MediaItem) => invoke<MediaItem | null>('get_media_details', {item}),
+  providers: () =>
+    isWebApiEnabled() ? webApiCall<ProviderInfo[]>('GET', '/v1/providers') : invoke<ProviderInfo[]>('get_providers'),
+  popular: (forceRefresh = false) =>
+    isWebApiEnabled()
+      ? webApiCall<MediaItem[]>('GET', `/v1/popular${forceRefresh ? '?refresh=1' : ''}`)
+      : invoke<MediaItem[]>('get_popular', {forceRefresh}),
+  search: (query: string) =>
+    isWebApiEnabled()
+      ? webApiCall<MediaItem[]>('GET', `/v1/search?q=${encodeURIComponent(query)}`)
+      : invoke<MediaItem[]>('search_media', {query}),
+  details: (item: MediaItem) =>
+    isWebApiEnabled()
+      ? webApiCall<MediaItem | null>('POST', '/v1/details', item)
+      : invoke<MediaItem | null>('get_media_details', {item}),
   movieStream: (item: MediaItem, forceRefresh = false) =>
-    invoke<StreamResult | null>('extract_movie_stream', {item, forceRefresh}).then(s => preferAudio(sortByHealth(s), null)),
+    (isWebApiEnabled()
+      ? webApiCall<StreamResult | null>('POST', '/v1/stream/movie', {item, forceRefresh})
+      : invoke<StreamResult | null>('extract_movie_stream', {item, forceRefresh})
+    ).then((s: StreamResult | null) => preferAudio(sortByHealth(s), null)),
   episodeStream: (series: MediaItem, episode: EpisodeItem, forceRefresh = false) =>
-    invoke<StreamResult | null>('extract_episode_stream', {series, episode, forceRefresh}).then(s =>
-      preferAudio(sortByHealth(s), series.url),
-    ),
+    (isWebApiEnabled()
+      ? webApiCall<StreamResult | null>('POST', '/v1/stream/episode', {series, episode, forceRefresh})
+      : invoke<StreamResult | null>('extract_episode_stream', {series, episode, forceRefresh})
+    ).then((s: StreamResult | null) => preferAudio(sortByHealth(s), series.url)),
   /** Panic key that hides the app ("F9"); null on Android or if none could be registered. */
-  panicShortcut: () => invoke<string | null>('panic_shortcut'),
+  panicShortcut: () => (isWebApiEnabled() ? Promise.resolve(null) : invoke<string | null>('panic_shortcut')),
   /** "Ctrl+Shift+H" / "F9"; "" turns it off. Returns the shortcut now in use. */
-  setPanicShortcut: (shortcut: string) => invoke<string | null>('set_panic_shortcut', {shortcut}),
-  liveChannels: (forceRefresh = false) => invoke<LiveChannel[]>('live_channels', {forceRefresh}),
-  iptvLoad: (source: IptvSourceInput, forceRefresh = false) => invoke<IptvList>('iptv_load', {source, forceRefresh}),
+  setPanicShortcut: (shortcut: string) =>
+    isWebApiEnabled() ? Promise.resolve(null) : invoke<string | null>('set_panic_shortcut', {shortcut}),
+  liveChannels: (forceRefresh = false) =>
+    isWebApiEnabled()
+      ? webApiCall<LiveChannel[]>('GET', `/v1/live${forceRefresh ? '?refresh=1' : ''}`)
+      : invoke<LiveChannel[]>('live_channels', {forceRefresh}),
+  iptvLoad: (source: IptvSourceInput, forceRefresh = false) =>
+    isWebApiEnabled()
+      ? webApiCall<IptvList>('POST', '/v1/iptv/load', {source, forceRefresh})
+      : invoke<IptvList>('iptv_load', {source, forceRefresh}),
   /** Now / next per channel id from an XMLTV guide. */
   iptvEpg: (url: string, channels: EpgQuery[], forceRefresh = false) =>
-    invoke<Record<string, Programme[]>>('iptv_epg', {url, channels, forceRefresh}),
+    isWebApiEnabled()
+      ? Promise.resolve<Record<string, Programme[]>>({})
+      : invoke<Record<string, Programme[]>>('iptv_epg', {url, channels, forceRefresh}),
 };
 
 /** Sources with at least one playable URL, falling back to the top-level stream. */

@@ -1,14 +1,16 @@
 name: Site
 
-# Builds the landing page in site/ and publishes it to GitHub Pages
-# (https://zersjs.github.io/ozgurceizle/) on every change to it.
+# Builds the landing page in site/ (https://zersjs.github.io/ozgurceizle/)
+# AND the hosted Web App in web/ (https://zersjs.github.io/ozgurceizle/site/)
+# connected exclusively to our Origin-locked encrypted Rust API.
 
 on:
   push:
     branches: [main]
     paths:
       - 'site/**'
-      - 'web/src/astryx-themes.js'
+      - 'web/**'
+      - 'vite.config.ts'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/pages.yml'
@@ -34,6 +36,18 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run site:build
+      - name: Build hosted web app (/ozgurceizle/site/)
+        env:
+          VITE_BASE: /ozgurceizle/site/
+          VITE_API_BASE: ${{ secrets.WEB_API_BASE }}
+          VITE_API_KEY: ${{ secrets.WEB_API_KEY }}
+          VITE_HMAC_SECRET: ${{ secrets.WEB_HMAC_SECRET }}
+          VITE_ENC_KEY: ${{ secrets.WEB_ENC_KEY }}
+        run: |
+          npm run build
+          rm -rf site/dist/site
+          mkdir -p site/dist/site
+          cp -r dist/. site/dist/site/
       - uses: actions/upload-pages-artifact@v4
         with:
           path: site/dist

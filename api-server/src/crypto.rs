@@ -38,6 +38,10 @@ pub struct SecurityConfig {
     pub hmac_secret: Vec<u8>,
     pub enc_key: [u8; 32],
     pub secret_prefix: String,
+    pub public_base_url: String,
+    pub allowed_origin: String,
+    pub allowed_referer_prefix: String,
+    pub require_origin: bool,
     pub require_encryption: bool,
     pub rate_limit_per_min: u32,
 }
@@ -77,6 +81,27 @@ impl SecurityConfig {
             return Err("API_SECRET_PREFIX must be >= 16 URL-safe chars".into());
         }
 
+        let public_base_url = std::env::var("PUBLIC_BASE_URL")
+            .unwrap_or_else(|_| "https://birlikteizlee.com".to_string())
+            .trim()
+            .trim_end_matches('/')
+            .to_string();
+
+        let allowed_origin = std::env::var("ALLOWED_ORIGIN")
+            .unwrap_or_else(|_| "https://zersjs.github.io".to_string())
+            .trim()
+            .trim_end_matches('/')
+            .to_string();
+
+        let allowed_referer_prefix = std::env::var("ALLOWED_REFERER_PREFIX")
+            .unwrap_or_else(|_| format!("{allowed_origin}/"))
+            .trim()
+            .to_string();
+
+        let require_origin = std::env::var("REQUIRE_ORIGIN")
+            .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no"))
+            .unwrap_or(true);
+
         let require_encryption = std::env::var("REQUIRE_ENCRYPTION")
             .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no"))
             .unwrap_or(true);
@@ -85,13 +110,17 @@ impl SecurityConfig {
             .ok()
             .and_then(|v| v.trim().parse::<u32>().ok())
             .filter(|&v| v > 0)
-            .unwrap_or(90);
+            .unwrap_or(180);
 
         Ok(Self {
             api_key,
             hmac_secret,
             enc_key,
             secret_prefix: format!("/{trimmed}"),
+            public_base_url,
+            allowed_origin,
+            allowed_referer_prefix,
+            require_origin,
             require_encryption,
             rate_limit_per_min,
         })
