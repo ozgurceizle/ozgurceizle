@@ -21,7 +21,7 @@ export interface Artwork {
 
 const IMAGES = 'https://image.tmdb.org/t/p';
 const KEY_STORAGE = 'ozgurceizle:tmdb-key';
-const CACHE_KEY = 'ozgurceizle:tmdb-artwork:v2';
+const CACHE_KEY = 'ozgurceizle:tmdb-artwork:v3';
 const MAX_CACHE_ENTRIES = 4000;
 /** Bulunamayan içerik bu kadar süre sonra yeniden denenir. */
 const MISS_RETRY_MS = 7 * 24 * 60 * 60 * 1000;
@@ -160,30 +160,75 @@ interface ImageList {
   backdrops?: Array<{file_path: string; iso_639_1: string | null; vote_average: number}>;
 }
 
+function stripTrailingYear(title: string): string {
+  return title.replace(/\s*[\(\[]\s*(19|20)\d{2}\s*[\)\]]\s*$/, '').trim();
+}
+
+function extractYearFromItem(item: MediaItem): number {
+  const direct = parseInt(item.year ?? '', 10);
+  if (direct >= 1920 && direct <= 2030) return direct;
+  const fromTitle = item.title.match(/\b(19\d{2}|20[0-3]\d)\b/);
+  if (fromTitle) return parseInt(fromTitle[1], 10);
+  const fromUrl = item.url.match(/(?:^|[^0-9])(19\d{2}|20[0-3]\d)(?:[^0-9]|$)/);
+  if (fromUrl) return parseInt(fromUrl[1], 10);
+  return 0;
+}
+
+function candidateNames(item: MediaItem): string[] {
+  const raw = [item.originalTitle, item.title].filter((n): n is string => !!n?.trim());
+  const out: string[] = [];
+  for (const r of raw) {
+    const clean = stripTrailingYear(r);
+    if (clean && !out.includes(clean)) out.push(clean);
+    const parts = clean.split(/\s*[–—|]\s*|\s+-\s+/).map(p => stripTrailingYear(p));
+    if (parts.length > 1) {
+      for (const p of parts) {
+        if (p.length >= 3 && !out.includes(p)) out.push(p);
+      }
+    }
+  }
+  return out;
+}
+
+function strongOverlap(queryNorm: string, candidateNorm: string): boolean {
+  const qWords = queryNorm.split(/\s+/).filter(w => w.length >= 2);
+  const cWords = new Set(candidateNorm.split(/\s+/).filter(w => w.length >= 2));
+  if (qWords.length === 0 || cWords.size === 0) return false;
+  const matched = qWords.filter(w => cWords.has(w)).length;
+  return matched / qWords.length >= 0.7 && matched / cWords.size >= 0.5;
+}
+
 /**
  * TMDB'de içeriği bulur. Yıl biliniyorsa yıl filtresiyle, bulunamazsa
- * yılsız ama sonuç yılı ±1 tutmak şartıyla arar. Yıl bilinmiyorsa adı
- * birebir tutan sonuç, o da yoksa ilk sonuç alınır.
+ * yılsız ama sonuç yılı ±1 tutmak şartıyla arar. İsim eşleşmeyen alakasız
+ * ilk sonucu asla rastgele bağlamaz.
  */
 async function find(item: MediaItem): Promise<SearchResult | null> {
   const isSeries = item.mediaType === 'series';
-  const year = parseInt(item.year ?? '', 10) || 0;
-  const names = [...new Set([item.originalTitle, item.title].filter((n): n is string => !!n?.trim()).map(n => n.trim()))];
+  const year = extractYearFromItem(item);
+  const names = candidateNames(item);
   const wanted = new Set(names.map(normalize));
   const path = isSeries ? '/search/tv' : '/search/movie';
   const yearParam = isSeries ? 'first_air_date_year' : 'year';
   const yearOfResult = (r: SearchResult) => parseInt((isSeries ? r.first_air_date : r.release_date) ?? '', 10) || 0;
-  const nameMatches = (r: SearchResult) =>
-    [r.title, r.name, r.original_title, r.original_name].some(n => n && wanted.has(normalize(n)));
+  const resultNames = (r: SearchResult) =>
+    [r.title, r.name, r.original_title, r.original_name].filter((n): n is string => !!n).map(normalize);
+  const exactNameMatches = (r: SearchResult) => resultNames(r).some(n => wanted.has(n));
+  const closeNameMatches = (r: SearchResult) =>
+    resultNames(r).some(rn => [...wanted].some(w => strongOverlap(w, rn)));
+
+  const pickBest = (list: SearchResult[]): SearchResult | null =>
+    list.find(exactNameMatches) ?? list.find(closeNameMatches) ?? null;
 
   for (const query of names) {
     if (year) {
       const exact = await tmdb<{results: SearchResult[]}>(path, {query, [yearParam]: String(year), language: 'tr-TR'});
-      if (exact.results.length) return exact.results.find(nameMatches) ?? exact.results[0];
+      const hit = pickBest(exact.results);
+      if (hit) return hit;
     }
     const loose = await tmdb<{results: SearchResult[]}>(path, {query, language: 'tr-TR'});
     const results = year ? loose.results.filter(r => Math.abs(yearOfResult(r) - year) <= 1) : loose.results;
-    const hit = results.find(nameMatches) ?? (year ? results[0] : null);
+    const hit = year ? pickBest(results) : results.find(exactNameMatches) ?? null;
     if (hit) return hit;
   }
   return null;

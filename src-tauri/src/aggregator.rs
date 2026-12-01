@@ -370,8 +370,8 @@ impl Aggregator {
         )
         .filter(|s| !s.is_empty())
         .collect();
-        let wanted = net::normalize_title(&item.title);
-        if wanted.is_empty() {
+        let wanted_variants = title_variants(item);
+        if wanted_variants.is_empty() {
             return None;
         }
         let candidates = self
@@ -384,21 +384,25 @@ impl Aggregator {
             .cloned()
             .collect::<Vec<_>>();
         let searches = candidates.into_iter().map(|p| {
-            let wanted = wanted.clone();
-            let title = item.title.clone();
+            let wanted_variants = wanted_variants.clone();
+            let item_ref = item.clone();
+            let title = strip_trailing_year(&item.title);
             let media_type = item.media_type;
             async move {
                 let list = tokio::time::timeout(SEARCH_TIMEOUT, p.search(&title))
                     .await
                     .unwrap_or_default();
+                // Strict match: same media type, compatible release year, and matching title variant.
+                // Never fall back across movie <-> series or incompatible years (prevents e.g.
+                // "The Odyssey (2026)" playing "The Odyssey (1997)" series).
                 let hit = list
                     .iter()
                     .find(|x| {
-                        x.media_type == media_type && net::normalize_title(&x.title) == wanted
-                    })
-                    .or_else(|| {
-                        list.iter()
-                            .find(|x| net::normalize_title(&x.title) == wanted)
+                        x.media_type == media_type
+                            && years_compatible(&item_ref, x)
+                            && title_variants(x)
+                                .iter()
+                                .any(|v| wanted_variants.contains(v))
                     })
                     .map(|x| x.url.clone());
                 hit.map(|u| (p, u))
@@ -598,15 +602,35 @@ fn alternate_of(item: &MediaItem) -> AlternateMatch {
     }
 }
 
+/// Removes trailing "(2026)" / "[2026]" year suffixes so "Odyssey (2026)"
+/// normalizes cleanly to "odyssey".
+fn strip_trailing_year(raw: &str) -> String {
+    let s = raw.trim();
+    for (open, close) in [('(', ')'), ('[', ']')] {
+        if let Some(rest) = s.strip_suffix(close) {
+            if let Some(pos) = rest.rfind(open) {
+                let inside = rest[pos + 1..].trim();
+                if inside.len() == 4 && inside.bytes().all(|b| b.is_ascii_digit()) {
+                    let trimmed = rest[..pos].trim();
+                    if !trimmed.is_empty() {
+                        return trimmed.to_string();
+                    }
+                }
+            }
+        }
+    }
+    s.to_string()
+}
+
 /// Normalized title variants of an item: the full title, its original title and
 /// each half of bilingual titles such as "Inception – Başlangıç".
 fn title_variants(item: &MediaItem) -> Vec<String> {
-    let mut raw: Vec<&str> = vec![item.title.as_str()];
+    let mut raw: Vec<String> = vec![strip_trailing_year(&item.title)];
     if let Some(o) = item.original_title.as_deref() {
-        raw.push(o);
+        raw.push(strip_trailing_year(o));
     }
     let mut out: Vec<String> = Vec::new();
-    for r in raw {
+    for r in &raw {
         let full = net::normalize_title(r);
         if !full.is_empty() && !out.contains(&full) {
             out.push(full);
@@ -619,7 +643,7 @@ fn title_variants(item: &MediaItem) -> Vec<String> {
             .collect();
         if parts.len() > 1 {
             for p in parts {
-                let n = net::normalize_title(p);
+                let n = net::normalize_title(&strip_trailing_year(p));
                 if n.chars().count() >= 4 && !out.contains(&n) {
                     out.push(n);
                 }
@@ -629,11 +653,32 @@ fn title_variants(item: &MediaItem) -> Vec<String> {
     out
 }
 
+fn extract_plausible_year(text: &str) -> Option<i32> {
+    let bytes = text.as_bytes();
+    for i in 0..bytes.len().saturating_sub(3) {
+        if bytes[i..i + 4].iter().all(|b| b.is_ascii_digit()) {
+            let before_ok = i == 0 || !bytes[i - 1].is_ascii_digit();
+            let after_ok = i + 4 == bytes.len() || !bytes[i + 4].is_ascii_digit();
+            if before_ok && after_ok {
+                if let Ok(y) = text[i..i + 4].parse::<i32>() {
+                    if (1920..=2030).contains(&y) {
+                        return Some(y);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 fn year_of(item: &MediaItem) -> Option<i32> {
     item.year
         .as_deref()
         .and_then(|y| y.trim().get(..4))
-        .and_then(|y| y.parse().ok())
+        .and_then(|y| y.parse::<i32>().ok())
+        .filter(|y| (1920..=2030).contains(y))
+        .or_else(|| extract_plausible_year(&item.title))
+        .or_else(|| extract_plausible_year(&item.url))
 }
 
 /// Different releases share titles (remakes, "Dune" 1984/2021). An unknown
@@ -723,7 +768,7 @@ fn rank_by_query(items: &mut [MediaItem], query: &str) {
 /// first card's `alternate_matches`.
 fn merge_lists(lists: Vec<Vec<MediaItem>>) -> Vec<MediaItem> {
     let mut out: Vec<MediaItem> = Vec::new();
-    let mut index: HashMap<String, usize> = HashMap::new();
+    let mut index: HashMap<String, Vec<usize>> = HashMap::new();
     let mut seen_urls: HashSet<String> = HashSet::new();
     let mut iters: Vec<std::vec::IntoIter<MediaItem>> =
         lists.into_iter().map(|l| l.into_iter()).collect();
@@ -743,10 +788,20 @@ fn merge_lists(lists: Vec<Vec<MediaItem>>) -> Vec<MediaItem> {
             if keys.is_empty() {
                 continue;
             }
-            let matched = keys.iter().find_map(|k| index.get(k).copied());
+            let mut candidate_positions: Vec<usize> = Vec::new();
+            for k in &keys {
+                if let Some(positions) = index.get(k) {
+                    for &pos in positions {
+                        if !candidate_positions.contains(&pos) {
+                            candidate_positions.push(pos);
+                        }
+                    }
+                }
+            }
+
             // Same work = compatible years and a provider the card does not have yet.
             // A provider listing two titles under one key (sequels, remakes) keeps both.
-            let merge_into = matched.filter(|&pos| {
+            let merge_into = candidate_positions.iter().copied().find(|&pos| {
                 let existing = &out[pos];
                 let dup_provider = existing.provider_id == item.provider_id
                     || existing
@@ -756,15 +811,15 @@ fn merge_lists(lists: Vec<Vec<MediaItem>>) -> Vec<MediaItem> {
                 years_compatible(existing, &item) && !dup_provider
             });
             if merge_into.is_none() {
-                if let Some(pos) = matched {
+                let is_exact_dup = candidate_positions.iter().copied().any(|pos| {
                     let existing = &out[pos];
-                    let exact_dup = existing.provider_id == item.provider_id
-                        && net::normalize_title(&existing.title)
-                            == net::normalize_title(&item.title)
-                        && years_compatible(existing, &item);
-                    if exact_dup {
-                        continue;
-                    }
+                    existing.provider_id == item.provider_id
+                        && net::normalize_title(&strip_trailing_year(&existing.title))
+                            == net::normalize_title(&strip_trailing_year(&item.title))
+                        && years_compatible(existing, &item)
+                });
+                if is_exact_dup {
+                    continue;
                 }
             }
             match merge_into {
@@ -781,13 +836,16 @@ fn merge_lists(lists: Vec<Vec<MediaItem>>) -> Vec<MediaItem> {
                     }
                     existing.alternate_matches.push(alternate_of(&item));
                     for k in keys {
-                        index.entry(k).or_insert(pos);
+                        let entry = index.entry(k).or_default();
+                        if !entry.contains(&pos) {
+                            entry.push(pos);
+                        }
                     }
                 }
                 None => {
                     let pos = out.len();
                     for k in keys {
-                        index.entry(k).or_insert(pos);
+                        index.entry(k).or_default().push(pos);
                     }
                     out.push(item);
                 }
