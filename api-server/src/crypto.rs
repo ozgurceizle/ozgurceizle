@@ -44,6 +44,7 @@ pub struct SecurityConfig {
     pub require_origin: bool,
     pub require_encryption: bool,
     pub rate_limit_per_min: u32,
+    pub tmdb_api_key: Option<String>,
 }
 
 impl SecurityConfig {
@@ -112,6 +113,11 @@ impl SecurityConfig {
             .filter(|&v| v > 0)
             .unwrap_or(180);
 
+        let tmdb_api_key = std::env::var("TMDB_API_KEY")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+
         Ok(Self {
             api_key,
             hmac_secret,
@@ -123,6 +129,7 @@ impl SecurityConfig {
             require_origin,
             require_encryption,
             rate_limit_per_min,
+            tmdb_api_key,
         })
     }
 
@@ -274,6 +281,57 @@ impl RateLimiter {
             true
         } else {
             false
+        }
+    }
+}
+
+/// Automatic stealth IP penalty box: after `MAX_STRIKES` auth/origin/SSRF
+/// violations within 5 minutes, the IP is silently banned for 15 minutes.
+pub struct BanGuard {
+    strikes: Mutex<HashMap<String, (Instant, u32, Option<Instant>)>>,
+}
+
+impl BanGuard {
+    const WINDOW_SECS: u64 = 300;
+    const BAN_SECS: u64 = 900;
+    const MAX_STRIKES: u32 = 8;
+
+    pub fn new() -> Self {
+        Self {
+            strikes: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn is_banned(&self, ip: &str) -> bool {
+        let Ok(map) = self.strikes.lock() else {
+            return false;
+        };
+        if let Some((_, _, Some(until))) = map.get(ip) {
+            return Instant::now() < *until;
+        }
+        false
+    }
+
+    pub fn record_strike(&self, ip: &str, weight: u32) {
+        let now = Instant::now();
+        let Ok(mut map) = self.strikes.lock() else {
+            return;
+        };
+        if map.len() > 4096 {
+            map.retain(|_, (start, _, until)| {
+                until.map(|u| now < u).unwrap_or(false)
+                    || now.duration_since(*start).as_secs() < Self::WINDOW_SECS
+            });
+        }
+        let entry = map.entry(ip.to_string()).or_insert((now, 0, None));
+        if now.duration_since(entry.0).as_secs() >= Self::WINDOW_SECS {
+            entry.0 = now;
+            entry.1 = weight;
+        } else {
+            entry.1 = entry.1.saturating_add(weight);
+        }
+        if entry.1 >= Self::MAX_STRIKES {
+            entry.2 = Some(now + std::time::Duration::from_secs(Self::BAN_SECS));
         }
     }
 }

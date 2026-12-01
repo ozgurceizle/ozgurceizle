@@ -2,6 +2,7 @@ import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import type {RefObject} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import type {MediaItem} from './api';
+import {isWebApiEnabled, webApiCall} from './webApi';
 
 /**
  * Yatay arka plan görseli ve logo, TMDB'den. Sağlayıcı siteleri yalnızca
@@ -40,11 +41,11 @@ function storedKey(): string {
 }
 
 export function tmdbKey(): string {
-  return storedKey() || BUILT_IN_KEY;
+  return storedKey() || BUILT_IN_KEY || (isWebApiEnabled() ? 'server-managed' : '');
 }
 
 export function hasBuiltInTmdbKey(): boolean {
-  return BUILT_IN_KEY.length > 0;
+  return BUILT_IN_KEY.length > 0 || isWebApiEnabled();
 }
 
 /** Ayardan girilen anahtar; boş bırakılırsa derlemedeki anahtara dönülür. */
@@ -73,12 +74,24 @@ export async function tmdb<T>(path: string, params: Record<string, string | unde
   const key = tmdbKey();
   const cleanParams: Record<string, string> = {};
   for (const [name, value] of Object.entries(params)) if (value) cleanParams[name] = value;
+  if (isWebApiEnabled()) {
+    return webApiCall<T>('POST', '/v1/tmdb', {
+      path,
+      params: cleanParams,
+      key: key && key !== 'server-managed' ? key : undefined,
+    });
+  }
   return invoke<T>('tmdb_request', {key, path, params: cleanParams});
 }
 
 /** Anahtarı dener; geçerliyse true. */
 export async function testTmdbKey(key: string): Promise<boolean> {
   if (!key.trim()) return false;
+  if (isWebApiEnabled()) {
+    return webApiCall<unknown>('POST', '/v1/tmdb', {path: '/configuration', params: {}, key: key.trim()})
+      .then(() => true)
+      .catch(() => false);
+  }
   return invoke<unknown>('tmdb_request', {key: key.trim(), path: '/configuration', params: {}})
     .then(() => true)
     .catch(() => false);

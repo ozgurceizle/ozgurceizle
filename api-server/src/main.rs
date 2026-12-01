@@ -50,7 +50,7 @@ pub mod tvpage {
 mod crypto;
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use axum::body::{to_bytes, Body};
@@ -63,7 +63,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use aggregator::Aggregator;
-use crypto::{is_fresh_timestamp, EncryptedEnvelope, RateLimiter, ReplayGuard, SecurityConfig};
+use crypto::{is_fresh_timestamp, BanGuard, EncryptedEnvelope, RateLimiter, ReplayGuard, SecurityConfig};
 use models::{EpisodeItem, MediaItem, StreamResult, SubtitleTrack};
 use proxy::StreamProxy;
 
@@ -78,6 +78,7 @@ struct ApiState {
     sec: SecurityConfig,
     replay: ReplayGuard,
     rate: RateLimiter,
+    ban: BanGuard,
 }
 
 impl ApiState {
@@ -170,6 +171,111 @@ struct IptvLoadReq {
     source: iptv::IptvSource,
     #[serde(default)]
     force_refresh: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TmdbReq {
+    path: String,
+    #[serde(default)]
+    params: HashMap<String, String>,
+    #[serde(default)]
+    key: Option<String>,
+}
+
+fn is_non_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_documentation()
+                // CGNAT 100.64.0.0/10
+                || (o[0] == 100 && (o[1] & 0b1100_0000) == 64)
+                // Benchmarking 198.18.0.0/15
+                || (o[0] == 198 && (o[1] == 18 || o[1] == 19))
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_non_public_ip(IpAddr::V4(v4));
+            }
+            let s = v6.segments();
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                // Unique local fc00::/7
+                || (s[0] & 0xfe00) == 0xfc00
+                // Link-local fe80::/10
+                || (s[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// Strict SSRF guard: only public `http(s)` URLs whose DNS resolves exclusively
+/// to globally routable public IP addresses are permitted.
+async fn is_safe_public_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 {
+        return false;
+    }
+    let Ok(parsed) = url::Url::parse(trimmed) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let lower = host.trim_end_matches('.').to_ascii_lowercase();
+    if lower.is_empty()
+        || lower == "localhost"
+        || lower.ends_with(".localhost")
+        || lower.ends_with(".local")
+        || lower.ends_with(".internal")
+        || lower.ends_with(".arpa")
+    {
+        return false;
+    }
+    if let Ok(ip) = lower.parse::<IpAddr>() {
+        return !is_non_public_ip(ip);
+    }
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    let Ok(addrs) = tokio::net::lookup_host((lower.as_str(), port)).await else {
+        return false;
+    };
+    let mut found = false;
+    for addr in addrs {
+        found = true;
+        if is_non_public_ip(addr.ip()) {
+            return false;
+        }
+    }
+    found
+}
+
+async fn validate_media_item_urls(item: &MediaItem) -> bool {
+    if !is_safe_public_url(&item.url).await {
+        return false;
+    }
+    for alt in &item.alternate_matches {
+        if !alt.url.is_empty() && !is_safe_public_url(&alt.url).await {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_valid_tmdb_path(path: &str) -> bool {
+    if !path.starts_with('/') || path.len() > 128 || path.contains("..") || path.contains("//") {
+        return false;
+    }
+    path.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_'))
 }
 
 fn stealth_404() -> Response {
@@ -376,9 +482,15 @@ async fn handle_media_proxy(state: &ApiState, req: Request, sub_path: &str) -> R
 }
 
 async fn handle_request(State(state): State<Arc<ApiState>>, req: Request) -> Response {
+    let ip = client_ip(req.headers());
+    if state.ban.is_banned(&ip) {
+        return stealth_404();
+    }
+
     // 1. Stealth prefix check — anything outside the secret prefix is a bare 404.
     let path = req.uri().path().to_string();
     let Some(sub_path) = path.strip_prefix(&state.sec.secret_prefix).map(str::to_string) else {
+        state.ban.record_strike(&ip, 1);
         return stealth_404();
     };
 
@@ -390,6 +502,7 @@ async fn handle_request(State(state): State<Arc<ApiState>>, req: Request) -> Res
     // 2. CORS preflight — ONLY respond for the exact allowed origin; bare 404 for everyone else.
     if req.method() == Method::OPTIONS {
         if !origin_matches(req.headers(), &state.sec, false) {
+            state.ban.record_strike(&ip, 1);
             return stealth_404();
         }
         let mut resp = Response::new(Body::empty());
@@ -410,6 +523,7 @@ async fn handle_request(State(state): State<Arc<ApiState>>, req: Request) -> Res
 
     // 3. Strict Origin check for API calls.
     if !origin_matches(req.headers(), &state.sec, false) {
+        state.ban.record_strike(&ip, 2);
         return stealth_404();
     }
 
@@ -421,32 +535,38 @@ async fn handle_request(State(state): State<Arc<ApiState>>, req: Request) -> Res
     let query_map = parse_query(req.uri().query());
 
     // 4. Per-IP rate limit (stealth 404).
-    let ip = client_ip(req.headers());
     if !state.rate.allow(&ip) {
+        state.ban.record_strike(&ip, 1);
         return stealth_404();
     }
 
-    // 5. Extract & verify auth headers (all failures return bare 404).
+    // 5. Extract & verify auth headers (all failures return bare 404 + strike).
     let method = req.method().clone();
     let headers = req.headers();
     let Some(api_key) = headers.get("x-api-key").and_then(|v| v.to_str().ok()) else {
+        state.ban.record_strike(&ip, 2);
         return stealth_404();
     };
     if !state.sec.verify_api_key(api_key) {
+        state.ban.record_strike(&ip, 2);
         return stealth_404();
     }
 
     let Some(ts) = headers.get("x-ts").and_then(|v| v.to_str().ok()).map(str::to_string) else {
+        state.ban.record_strike(&ip, 2);
         return stealth_404();
     };
     if !is_fresh_timestamp(&ts) {
+        state.ban.record_strike(&ip, 1);
         return stealth_404();
     }
 
     let Some(nonce) = headers.get("x-nonce").and_then(|v| v.to_str().ok()).map(str::to_string) else {
+        state.ban.record_strike(&ip, 2);
         return stealth_404();
     };
     let Some(sig) = headers.get("x-sig").and_then(|v| v.to_str().ok()).map(str::to_string) else {
+        state.ban.record_strike(&ip, 2);
         return stealth_404();
     };
 
@@ -460,17 +580,20 @@ async fn handle_request(State(state): State<Arc<ApiState>>, req: Request) -> Res
 
     // 6. Read bounded body and verify HMAC-SHA256 over canonical request.
     let Ok(raw_body) = to_bytes(req.into_body(), MAX_BODY_BYTES).await else {
+        state.ban.record_strike(&ip, 1);
         return stealth_404();
     };
     if !state
         .sec
         .verify_hmac(method.as_str(), &path_and_query, &ts, &nonce, &raw_body, &sig)
     {
+        state.ban.record_strike(&ip, 2);
         return stealth_404();
     }
 
     // 7. Anti-replay nonce check (only record after signature verified).
     if !state.replay.check_and_record(&nonce) {
+        state.ban.record_strike(&ip, 2);
         return stealth_404();
     }
 
@@ -479,9 +602,11 @@ async fn handle_request(State(state): State<Arc<ApiState>>, req: Request) -> Res
     let plain_body: Vec<u8> = if method == Method::POST && !raw_body.is_empty() {
         if encrypt {
             let Ok(env) = serde_json::from_slice::<EncryptedEnvelope>(&raw_body) else {
+                state.ban.record_strike(&ip, 2);
                 return stealth_404();
             };
             let Ok(dec) = state.sec.decrypt_json(&env, aad.as_bytes()) else {
+                state.ban.record_strike(&ip, 2);
                 return stealth_404();
             };
             dec
@@ -532,6 +657,10 @@ async fn handle_request(State(state): State<Arc<ApiState>>, req: Request) -> Res
             let Ok(item) = serde_json::from_slice::<MediaItem>(&plain_body) else {
                 return stealth_404();
             };
+            if !validate_media_item_urls(&item).await {
+                state.ban.record_strike(&ip, 4);
+                return stealth_404();
+            }
             let details = state
                 .aggregator
                 .details(&item)
@@ -543,6 +672,10 @@ async fn handle_request(State(state): State<Arc<ApiState>>, req: Request) -> Res
             let Ok(payload) = serde_json::from_slice::<MovieStreamReq>(&plain_body) else {
                 return stealth_404();
             };
+            if !validate_media_item_urls(&payload.item).await {
+                state.ban.record_strike(&ip, 4);
+                return stealth_404();
+            }
             let res = match state
                 .aggregator
                 .movie_stream(&payload.item, payload.force_refresh)
@@ -557,6 +690,12 @@ async fn handle_request(State(state): State<Arc<ApiState>>, req: Request) -> Res
             let Ok(payload) = serde_json::from_slice::<EpisodeStreamReq>(&plain_body) else {
                 return stealth_404();
             };
+            if !validate_media_item_urls(&payload.series).await
+                || !is_safe_public_url(&payload.episode.url).await
+            {
+                state.ban.record_strike(&ip, 4);
+                return stealth_404();
+            }
             let res = match state
                 .aggregator
                 .episode_stream(&payload.series, &payload.episode, payload.force_refresh)
@@ -589,6 +728,17 @@ async fn handle_request(State(state): State<Arc<ApiState>>, req: Request) -> Res
             let Ok(payload) = serde_json::from_slice::<IptvLoadReq>(&plain_body) else {
                 return stealth_404();
             };
+            let url_ok = match &payload.source {
+                iptv::IptvSource::M3u { url: Some(u), .. } if !u.trim().is_empty() => {
+                    is_safe_public_url(u).await
+                }
+                iptv::IptvSource::M3u { .. } => true,
+                iptv::IptvSource::Xtream { server, .. } => is_safe_public_url(server).await,
+            };
+            if !url_ok {
+                state.ban.record_strike(&ip, 4);
+                return stealth_404();
+            }
             match iptv::load(payload.source, payload.force_refresh).await {
                 Ok(mut list) => {
                     list.channels = state.proxify_channels(std::mem::take(&mut list.channels));
@@ -601,6 +751,53 @@ async fn handle_request(State(state): State<Arc<ApiState>>, req: Request) -> Res
                     &json!({"ok": false, "error": e}),
                 ),
             }
+        }
+        (Method::POST, "/v1/tmdb") => {
+            let Ok(payload) = serde_json::from_slice::<TmdbReq>(&plain_body) else {
+                return stealth_404();
+            };
+            if !is_valid_tmdb_path(&payload.path) {
+                state.ban.record_strike(&ip, 4);
+                return stealth_404();
+            }
+            let effective_key = payload
+                .key
+                .as_deref()
+                .map(str::trim)
+                .filter(|k| !k.is_empty() && *k != "server-managed")
+                .map(str::to_string)
+                .or_else(|| state.sec.tmdb_api_key.clone());
+            let Some(tmdb_key) = effective_key else {
+                return stealth_404();
+            };
+            let mut target = format!("https://api.themoviedb.org/3{}", payload.path);
+            let mut qs: Vec<(String, String)> = payload.params.into_iter().collect();
+            let is_v4_token = tmdb_key.len() > 60 || tmdb_key.contains('.');
+            if !is_v4_token {
+                qs.push(("api_key".into(), tmdb_key.clone()));
+            }
+            if !qs.is_empty() {
+                let encoded: Vec<String> = qs
+                    .into_iter()
+                    .map(|(k, v)| format!("{}={}", urlencoding::encode(&k), urlencoding::encode(&v)))
+                    .collect();
+                target.push('?');
+                target.push_str(&encoded.join("&"));
+            }
+            let mut req_b = state.http.get(&target).header(header::ACCEPT, "application/json");
+            if is_v4_token {
+                req_b = req_b.bearer_auth(&tmdb_key);
+            }
+            let Ok(resp) = req_b.send().await else {
+                return StatusCode::BAD_GATEWAY.into_response();
+            };
+            if !resp.status().is_success() {
+                return StatusCode::BAD_GATEWAY.into_response();
+            }
+            let Ok(val) = resp.json::<serde_json::Value>().await else {
+                return StatusCode::BAD_GATEWAY.into_response();
+            };
+            encode_response(&state.sec, aad.as_bytes(), encrypt, &val)
         }
         _ => stealth_404(),
     }
@@ -638,6 +835,7 @@ async fn main() {
         sec,
         replay: ReplayGuard::new(),
         rate,
+        ban: BanGuard::new(),
     });
 
     let app = Router::new()
