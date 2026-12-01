@@ -103,6 +103,8 @@ class PlayerActivity : Activity() {
   private var inPip = false
   /** The PiP window went away; if the activity stops next, the user closed it (rather than expanded it). */
   private var leftPip = false
+  /** Between onStop and onStart: nothing of the activity is on screen. */
+  private var stopped = false
   /** Shape of the PiP window: the video's own, within the limits Android accepts. */
   private var videoAspect: Rational? = null
   private var pipReceiverRegistered = false
@@ -111,8 +113,17 @@ class PlayerActivity : Activity() {
     override fun onReceive(context: Context?, intent: Intent?) {
       if (intent?.action != ACTION_PIP_TOGGLE) return
       val exo = player ?: return
-      if (exo.isPlaying) exo.pause() else exo.play()
+      if (wantsToPlay()) exo.pause() else exo.play()
     }
+  }
+
+  /**
+   * Playing, or about to (buffering with play requested). `isPlaying` alone is
+   * false while buffering, which would turn the PiP button into a second "play".
+   */
+  private fun wantsToPlay(): Boolean {
+    val exo = player ?: return false
+    return exo.playWhenReady && exo.playbackState != Player.STATE_ENDED && exo.playbackState != Player.STATE_IDLE
   }
   /** Phones and tablets only: a TV has no other app to put the window over. */
   private val supportsPip: Boolean by lazy {
@@ -193,7 +204,7 @@ class PlayerActivity : Activity() {
   /** Window shape, the play / pause button and (Android 12+) entering by itself on Home. */
   @RequiresApi(Build.VERSION_CODES.O)
   private fun pipParams(): PictureInPictureParams {
-    val playing = player?.isPlaying == true
+    val playing = wantsToPlay()
     val toggle = PendingIntent.getBroadcast(
       this,
       0,
@@ -221,7 +232,7 @@ class PlayerActivity : Activity() {
   override fun onUserLeaveHint() {
     super.onUserLeaveHint()
     if (!supportsPip || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && player?.isPlaying == true && !counting) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && wantsToPlay() && !counting) {
       runCatching { enterPictureInPictureMode(pipParams()) }
     }
   }
@@ -229,6 +240,11 @@ class PlayerActivity : Activity() {
   override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
     super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
     inPip = isInPictureInPictureMode
+    // Closed with its X. Android may report this after onStop (handled here) or before it (handled there).
+    if (!isInPictureInPictureMode && stopped) {
+      finish()
+      return
+    }
     leftPip = !isInPictureInPictureMode
     // The small window shows the video only; its own buttons come from the system.
     playerView.useController = !isInPictureInPictureMode
@@ -382,7 +398,7 @@ class PlayerActivity : Activity() {
     exo.trackSelectionParameters = params.build()
     exo.addListener(object : Player.Listener {
       override fun onPlayerError(error: PlaybackException) = recover(error)
-      override fun onIsPlayingChanged(isPlaying: Boolean) = updatePip()
+      override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = updatePip()
       override fun onVideoSizeChanged(videoSize: VideoSize) {
         if (videoSize.width <= 0 || videoSize.height <= 0) return
         // Android refuses windows wider than 2.39:1 or taller than 1:2.39.
@@ -395,6 +411,7 @@ class PlayerActivity : Activity() {
         updatePip()
       }
       override fun onPlaybackStateChanged(playbackState: Int) {
+        updatePip()
         if (playbackState == Player.STATE_ENDED) {
           reportProgress()
           startAutoNext()
@@ -504,11 +521,13 @@ class PlayerActivity : Activity() {
 
   override fun onStart() {
     super.onStart()
+    stopped = false
     handler.postDelayed(reporter, REPORT_INTERVAL_MS)
   }
 
   override fun onStop() {
     super.onStop()
+    stopped = true
     cancelAutoNext()
     player?.pause()
     handler.removeCallbacks(reporter)
