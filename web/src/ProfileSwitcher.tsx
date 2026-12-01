@@ -1,12 +1,13 @@
 import {Avatar} from '@astryxdesign/core/Avatar';
 import {Button} from '@astryxdesign/core/Button';
 
-import {avatarUri} from './avatars';
+import {useAvatarUri} from './avatars';
 import {switchProfile, useActiveProfile} from './profiles';
 
 /** Seçili profilin resmi ve adı; basınca "Kim izliyor?" ekranına döner. */
 export function ProfileSwitcher({size = 'md'}: {size?: 'md' | 'lg'}) {
   const profile = useActiveProfile();
+  const avatar = useAvatarUri(profile?.avatarStyle ?? 'adventurer', profile?.avatarSeed ?? '');
   if (!profile) return null;
   return (
     <Button
@@ -16,7 +17,7 @@ export function ProfileSwitcher({size = 'md'}: {size?: 'md' | 'lg'}) {
       size={size}
       icon={
         <Avatar
-          src={avatarUri(profile.avatarStyle, profile.avatarSeed)}
+          src={avatar || undefined}
           name={profile.name}
           size={size === 'lg' ? 32 : 24}
           shape="rounded"

@@ -12,7 +12,13 @@ import {Grid} from '@astryxdesign/core/Grid';
 import {ArrowsClockwise, Lock, PencilSimple, Plus, Trash} from '@phosphor-icons/react';
 import {Selector} from '@astryxdesign/core/Selector';
 
-import {avatarChoices, avatarUri} from './avatars';
+import {avatarChoices, useAvatarUri} from './avatars';
+
+/** Profil resmi; üretilene kadar boş kutu görünür. */
+function AvatarImage({style, seed, alt}: {style: AvatarStyle; seed: string; alt: string}) {
+  const uri = useAvatarUri(style, seed);
+  return uri ? <img src={uri} alt={alt} /> : null;
+}
 import {
   MAIN_PROFILE_ID,
   MAX_PROFILES,
@@ -108,7 +114,7 @@ function ProfileEditor({profile, onDone}: {profile: Profile | null; onDone: () =
         <HStack gap={6} vAlign="center" wrap="wrap">
           <VStack width={128}>
             <AspectRatio ratio={1} fit="cover">
-              <img src={avatarUri(pick.style, pick.seed)} alt="Seçili profil resmi" />
+              <AvatarImage style={pick.style} seed={pick.seed} alt="Seçili profil resmi" />
             </AspectRatio>
           </VStack>
           <VStack gap={2} width={360} maxWidth="100%">
@@ -146,7 +152,7 @@ function ProfileEditor({profile, onDone}: {profile: Profile | null; onDone: () =
                   elevation={isSelected ? 'med' : 'none'}
                   onClick={() => setPick(choice)}>
                   <AspectRatio ratio={1} fit="cover">
-                    <img src={avatarUri(choice.style, choice.seed)} alt="" />
+                    <AvatarImage style={choice.style} seed={choice.seed} alt="" />
                   </AspectRatio>
                 </ClickableCard>
               );
@@ -350,7 +356,7 @@ export function ProfileGate({children}: {children: () => ReactNode}) {
               key={profile.id}
               label={isManaging ? `${profile.name} profilini düzenle` : `${profile.name} olarak izle`}
               name={profile.name}
-              image={<img src={avatarUri(profile.avatarStyle, profile.avatarSeed)} alt="" />}
+              image={<AvatarImage style={profile.avatarStyle} seed={profile.avatarSeed} alt="" />}
               badge={
                 isManaging ? (
                   <Icon icon={PencilSimple} color="secondary" />

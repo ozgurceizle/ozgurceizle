@@ -92,14 +92,39 @@ function savePlaybackRate(scope: RateScope, rate: number): void {
   writeStorage(RATE_KEY, JSON.stringify({ ...savedRates(), [scope]: rate }));
 }
 
-const pictureFilter = (picture: PictureSettings): string | undefined => (
-  picture.brightness === 100 && picture.contrast === 100 && picture.saturation === 100
-    ? undefined
-    : `brightness(${picture.brightness}%) contrast(${picture.contrast}%) saturate(${picture.saturation}%)`
-);
+const pictureFilter = (picture: PictureSettings): string | undefined => {
+  const tone = picture.brightness === 100 && picture.contrast === 100 && picture.saturation === 100
+    ? ''
+    : `brightness(${picture.brightness}%) contrast(${picture.contrast}%) saturate(${picture.saturation}%)`;
+  /* Keskinleştirme: sayfadaki SVG süzgeci (bkz. SharpenFilters). */
+  const sharpen = picture.sharpness ? `url(#${SHARPEN_ID}-${picture.sharpness})` : '';
+  return [sharpen, tone].filter(Boolean).join(' ') || undefined;
+};
+
+const SHARPEN_ID = 'oz-sharpen';
+/** Keskinleştirme çekirdeğinin kenar ağırlığı (hafif, güçlü); merkez 1 + 4a. */
+const SHARPEN_AMOUNTS = [0.3, 0.7];
+
+/**
+ * Düşük çözünürlüklü kaynaklar için keskinleştirme süzgeçleri (3×3 evrişim).
+ * Bir kez çizilir, `<video>` üstünde CSS `filter: url(#…)` ile kullanılır.
+ */
+const SharpenFilters = memo(function SharpenFilters() {
+  return (
+    <svg width="0" height="0" aria-hidden="true" focusable="false" style={{ position: 'absolute' }}>
+      <defs>
+        {SHARPEN_AMOUNTS.map((a, index) => (
+          <filter key={a} id={`${SHARPEN_ID}-${index + 1}`} colorInterpolationFilters="sRGB">
+            <feConvolveMatrix order="3" preserveAlpha="true" kernelMatrix={`0 ${-a} 0 ${-a} ${1 + 4 * a} ${-a} 0 ${-a} 0`} />
+          </filter>
+        ))}
+      </defs>
+    </svg>
+  );
+});
 
 /** "Karanlık sahne": gölgeleri açar, kontrastı biraz korur. */
-const DARK_SCENE: PictureSettings = { brightness: 135, contrast: 110, saturation: 105 };
+const DARK_SCENE: PictureSettings = { brightness: 135, contrast: 110, saturation: 105, sharpness: 0 };
 
 const percentLabel = (value: number) => `%${Math.round(value)}`;
 
@@ -1257,6 +1282,15 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         onChange: (value) => setPicture({ contrast: Number(value) }),
       },
       {
+        id: 'sharpness', label: 'Keskinleştirme', value: String(picture.sharpness ?? 0),
+        options: [
+          { value: '0', label: 'Kapalı' },
+          { value: '1', label: 'Hafif', description: 'Düşük çözünürlüklü kaynaklarda ayrıntıyı belirginleştirir' },
+          { value: '2', label: 'Güçlü', description: 'Güçsüz cihazda takılma yaparsa kapat' },
+        ],
+        onChange: (value) => setPicture({ sharpness: Number(value) }),
+      },
+      {
         id: 'saturation', label: 'Renk doygunluğu', value: String(picture.saturation),
         options: pictureLevels([0, 50, 75, 100, 105, 125, 150]).map((option) => (option.value === '0' ? { ...option, label: 'Siyah beyaz' } : option)),
         onChange: (value) => setPicture({ saturation: Number(value) }),
@@ -1345,6 +1379,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         hidden
         onChange={(event) => { loadSubtitleFile(event.target.files?.[0]); event.target.value = ''; }}
       />
+
+      {settings.picture.sharpness > 0 && <SharpenFilters />}
 
       {overlay && <div className={styles.overlaySlot}>{overlay}</div>}
 
