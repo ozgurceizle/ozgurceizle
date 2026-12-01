@@ -7,7 +7,10 @@ Rust (Tauri v2) ile yazıldı, arayüzü React ve [Astryx](https://astryx.atmeta
 [![Site](https://img.shields.io/badge/site-zersjs.github.io%2Fozgurceizle-black)](https://zersjs.github.io/ozgurceizle/)
 [![Lisans: MIT](https://img.shields.io/badge/lisans-MIT-lightgrey.svg)](LICENSE)
 
-![Özgürce İzle — Keşfet ekranı (1920×1080)](docs/screenshot.png)
+![Özgürce İzle — Keşfet ekranı (1920×1080)](![Uploading image.png…]()
+![Uploading Ekran Resmi 2026-12-01 11.50.02.png…]()
+
+)
 
 ## İndir
 
