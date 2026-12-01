@@ -438,7 +438,7 @@ export function App() {
           label="Ana menü"
           heading={
             <TopNavHeading
-              logo={<img src="/logo.svg" alt="" width={28} height={28} />}
+              logo={<img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" width={28} height={28} />}
               heading={isNarrow ? undefined : 'Özgürce İzle'}
             />
           }

@@ -455,7 +455,7 @@ export function TvApp() {
             <VStack gap={5}>
               <HStack gap={8} vAlign="center">
                 <HStack gap={3} vAlign="center">
-                  <img src="/logo.svg" alt="" width={40} height={40} />
+                  <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" width={40} height={40} />
                   <Heading level={2}>Özgürce İzle</Heading>
                 </HStack>
                 <StackItem size="fill">
