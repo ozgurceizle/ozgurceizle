@@ -278,6 +278,7 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
 - [x] **Kanal arama** ve gruba göre filtre (Haber, Spor, Çocuk…), çok listeli kullanımda
   liste seçici.
   *Yapıldı (#13); arama ü/u, ç/c farkını yok sayar.*
+  *Yapıldı:* masaüstü sayfasında arama, grup ve liste filtresi; TV düzeninde arama. TV düzeninde grup filtresi yok (gruplar satır olarak görünür).
 - [ ] 🟡 **Akış ayarları:** kanal başına User-Agent / Referer (`#EXTVLCOPT` satırları),
   arabellek süresi, yayın donunca otomatik yeniden bağlanma.
   *Kısmen (#13): kanal başına Referer kullanılıyor; User-Agent okunuyor ama vekile gitmiyor, arabellek ve yeniden bağlanma yok.*
@@ -452,6 +453,7 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
   oynat/durdur tuşları (`navigator.mediaSession`): kapak, başlık, ileri/geri.
 - [ ] 🔴 **Görüntü keskinleştirme / büyütme.** Düşük çözünürlüklü kaynaklar için WebGL ile
   hafif upscale (FSR benzeri); güçsüz cihazlarda kapalı.
+  *Kısmi:* oynatıcı ayarları → Keskinleştirme (hafif / güçlü): 3×3 evrişim süzgeci. Çözünürlük büyütme (FSR benzeri, WebGL) yok.
 
 **Oynatıcı arayüzü (Netflix tarzı)**
 
@@ -502,7 +504,7 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
   *Yapıldı:* içerik sayfasındaki seri şeridi (bkz. 3. bölüm).
 - [ ] 🟢 **Hazır listeler:** IMDb Top 250, Türk sineması klasikleri, ödüllü filmler, kısa filmler
   (90 dk altı).
-  *Kısmi:* Başyapıtlar (IMDb 8+), Klasikler ve Kısa filmler şeritleri. Ödüllü filmler ve Türk sineması için kaynak verisi yok.
+  *Kısmi:* Başyapıtlar (IMDb 8+), Klasikler, Türk sineması ve dizileri, Kısa filmler şeritleri. Ödüllü filmler için kaynak verisi yok.
 - [x] 🟢 **Oyuncu / yönetmen takibi:** takip edilen kişinin yeni filmi ya da dizisi kaynaklara
   düşünce bildirim.
   *Yapıldı:* oyuncu sayfasında "Takip et"; yeni yapımı kataloğa düşünce bildirim.
@@ -525,6 +527,6 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
   ile tek dosya halinde paylaşma (kişisel veri olmadan).
   *Yapıldı:* yakalanmamış hatalar ve oynatma hataları; "Sorun bildir → Hata günlüğünü kaydet" ile İndirilenler'e tek dosya.
 - [ ] 🟡 **Paket yöneticileri:** Windows için `winget`, Linux için Flatpak, macOS için Homebrew cask.
-- [ ] 🟢 **Uygulama boyutu:** büyük JS paketlerini bölme (`TransferDialog` ~700 KB, ana paket ~1,3 MB),
+- [x] 🟢 **Uygulama boyutu:** büyük JS paketlerini bölme (`TransferDialog` ~700 KB, ana paket ~1,3 MB),
   kullanılmayan avatar stillerini ayıklama.
-  *Kısmi:* kütüphaneler ayrı parçalarda, oynatıcı ve canlı TV gerektiğinde yükleniyor. Avatar kütüphanesi (~590 KB) hâlâ açılışta yükleniyor.
+  *Yapıldı:* kütüphaneler ayrı parçalarda; oynatıcı ve canlı TV gerektiğinde yükleniyor; avatar kütüphanesi (~590 KB) artık açılışta yüklenmiyor, üretilen profil resimleri cihazda saklanıyor.

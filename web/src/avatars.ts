@@ -1,30 +1,82 @@
 /**
  * DiceBear profil resimleri. Uygulamanın içine gömülü üretilir (internet ya
  * da dış servis gerekmez); aynı tohum her cihazda aynı resmi verir.
+ *
+ * Üretici kütüphane büyük olduğu için açılışta yüklenmez: üretilen resimler
+ * cihazda saklanır, kütüphane yalnızca saklanmamış bir resim istendiğinde
+ * (ilk açılış, profil düzenleme ekranı) indirilir.
  */
-import {createAvatar} from '@dicebear/core';
-import {adventurer, bigSmile, bottts, funEmoji, lorelei, thumbs} from '@dicebear/collection';
+import {useEffect, useState} from 'react';
 
 import type {AvatarStyle} from './profiles';
 
-const STYLES = {adventurer, bigSmile, bottts, funEmoji, lorelei, thumbs} as const;
+const CACHE_KEY = 'ozgurceizle.avatarCache.v1';
+/** Saklanan resim sayısı; profil düzenleme ekranındaki öneriler de buraya düşer. */
+const MAX_STORED = 30;
 
-/** Netflix profil kutuları gibi canlı, birbirinden ayrışan zeminler. */
-const BACKGROUNDS = ['e50914', '0071eb', 'f5a623', '2bb673', '8e44ad', 'ff6b81', '00b4d8', 'ff8c42'];
+function readStored(): Map<string, string> {
+  try {
+    const raw = window.localStorage.getItem(CACHE_KEY);
+    const value: unknown = raw ? JSON.parse(raw) : [];
+    return new Map(Array.isArray(value) ? (value as Array<[string, string]>) : []);
+  } catch {
+    return new Map();
+  }
+}
 
-const cache = new Map<string, string>();
+const cache: Map<string, string> = typeof window === 'undefined' ? new Map() : readStored();
+let saveTimer: number | undefined;
 
-export function avatarUri(style: AvatarStyle, seed: string): string {
-  const key = `${style}|${seed}`;
-  const hit = cache.get(key);
-  if (hit) return hit;
-  const uri = createAvatar(STYLES[style] as Parameters<typeof createAvatar>[0], {
-    seed,
-    backgroundColor: BACKGROUNDS,
-    backgroundType: ['solid'],
-    radius: 12,
-  }).toDataUri();
+function remember(key: string, uri: string) {
+  // En son kullanılan sonda: sınır aşılınca en eskiler düşer.
+  cache.delete(key);
   cache.set(key, uri);
+  window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => {
+    try {
+      window.localStorage.setItem(CACHE_KEY, JSON.stringify([...cache].slice(-MAX_STORED)));
+    } catch {
+      /* depolama dolu ya da kapalı: resimler yalnızca bu oturumda kalır */
+    }
+  }, 500);
+}
+
+const pending = new Map<string, Promise<string>>();
+
+function load(style: AvatarStyle, seed: string): Promise<string> {
+  const key = `${style}|${seed}`;
+  let job = pending.get(key);
+  if (!job) {
+    job = import('./avatarRender').then(({renderAvatar}) => {
+      const uri = renderAvatar(style, seed);
+      remember(key, uri);
+      pending.delete(key);
+      return uri;
+    });
+    pending.set(key, job);
+  }
+  return job;
+}
+
+/** Profil resminin adresi; saklı değilse üretilene kadar boş döner. */
+export function useAvatarUri(style: AvatarStyle, seed: string): string {
+  const key = `${style}|${seed}`;
+  const [uri, setUri] = useState(() => cache.get(key) ?? '');
+  useEffect(() => {
+    const known = cache.get(key);
+    if (known) {
+      setUri(known);
+      return undefined;
+    }
+    let isCurrent = true;
+    setUri('');
+    void load(style, seed).then(next => {
+      if (isCurrent) setUri(next);
+    });
+    return () => {
+      isCurrent = false;
+    };
+  }, [key, style, seed]);
   return uri;
 }
 

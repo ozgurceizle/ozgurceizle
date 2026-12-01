@@ -438,19 +438,30 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
 }
 
 /** TV layout: one row per group. */
+/** TV'de bir grup satırında çizilen kanal sayısı; arama sonuçlarında sınır daha yüksek. */
+const ROW_LIMIT = 60;
+const SEARCH_LIMIT = 400;
+
 export function LiveTvRows({onPlay, cardWidth}: {onPlay: PlayChannel; cardWidth: number}) {
   const {channels, isLoading, error, reload} = useLiveChannels();
   const config = useIptvConfig();
   const favoriteIds = useFavoriteIds();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [filter, setFilter] = useState('');
   const settings = isSettingsOpen && <IptvSettingsDialog onClose={() => setIsSettingsOpen(false)} />;
   const rows = useMemo(() => {
     const visible = channels.filter(c => !config.hiddenGroups.includes(c.group));
+    // Arama: ad ya da kanal numarası; sonuçlar tek satırda.
+    const needle = fold(filter.trim());
+    if (needle) {
+      const found = visible.filter(c => fold(c.name).includes(needle) || (c.chno != null && String(c.chno) === needle));
+      return found.length > 0 ? [{group: `“${filter.trim()}” için ${found.length} kanal`, items: found, limit: SEARCH_LIMIT}] : [];
+    }
     return [
       {group: 'Favoriler', items: channels.filter(c => favoriteIds.includes(c.id))},
       ...sortedGroups(visible, config.hiddenGroups).map(g => ({group: g, items: visible.filter(c => c.group === g)})),
     ].filter(r => r.items.length > 0);
-  }, [channels, favoriteIds, config.hiddenGroups]);
+  }, [channels, favoriteIds, config.hiddenGroups, filter]);
 
   if (isLoading && channels.length === 0) {
     return (
@@ -479,17 +490,31 @@ export function LiveTvRows({onPlay, cardWidth}: {onPlay: PlayChannel; cardWidth:
   }
   return (
     <VStack gap={6}>
-      <HStack gap={3}>
+      <HStack gap={3} vAlign="center" wrap="wrap">
+        <StackItem size="fill">
+          <TextInput
+            label="Kanal ara"
+            isLabelHidden
+            type="search"
+            size="lg"
+            placeholder="Kanal adı ya da numarası…"
+            value={filter}
+            onChange={setFilter}
+            startIcon="search"
+            hasClear
+          />
+        </StackItem>
         <Button label="IPTV listeleri" variant="secondary" icon={<Icon icon={ListPlus} />} onClick={() => setIsSettingsOpen(true)} />
         <Button label="Yenile" variant="ghost" isLoading={isLoading} onClick={reload} />
       </HStack>
       <ListErrors />
       {settings}
+      {rows.length === 0 && <EmptyState isCompact title="Kanal yok" description="Bu aramaya uyan kanal bulunamadı." />}
       {rows.map(row => (
         <VStack key={row.group} gap={3}>
           <Heading level={2}>{row.group}</Heading>
           <Grid columns={{minWidth: cardWidth, max: 10}} gap={3}>
-            {row.items.slice(0, 60).map(c => (
+            {row.items.slice(0, 'limit' in row ? row.limit : ROW_LIMIT).map(c => (
               <ChannelCard
                 key={c.id + c.url}
                 channel={c}

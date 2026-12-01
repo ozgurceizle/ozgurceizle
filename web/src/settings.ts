@@ -42,9 +42,11 @@ export interface PictureSettings {
   brightness: number;
   contrast: number;
   saturation: number;
+  /** 0 kapalı, 1 hafif, 2 güçlü. */
+  sharpness: number;
 }
 
-export const DEFAULT_PICTURE: PictureSettings = {brightness: 100, contrast: 100, saturation: 100};
+export const DEFAULT_PICTURE: PictureSettings = {brightness: 100, contrast: 100, saturation: 100, sharpness: 0};
 
 const KEY = 'ozgurceizle.settings.v1';
 /**
@@ -98,6 +100,7 @@ function load(): Settings {
         brightness: numberIn(picture.brightness, 50, 200, 100),
         contrast: numberIn(picture.contrast, 50, 200, 100),
         saturation: numberIn(picture.saturation, 0, 200, 100),
+        sharpness: numberIn(picture.sharpness, 0, 2, 0),
       },
     };
   } catch {

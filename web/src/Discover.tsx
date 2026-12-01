@@ -13,6 +13,8 @@ import {ratingOf, seededShuffle, todaySeed, yearOf} from './robot';
 import {continueEpisode, forgetEntry, historyKey, remainingLabel, useContinueWatching, useFinishedEntries} from './history';
 import {listItems, removeFromList, useLists} from './lists';
 import {metaOf, useGenreGroups, useMetaVersion} from './meta';
+import {isLocal} from './local';
+import {useTmdbLookupVersion} from './artwork';
 import {useCardSizes} from './settings';
 import {useNewEpisodeSeries} from './follow';
 import {useForYou} from './tastes';
@@ -169,6 +171,15 @@ export function buildRails(items: MediaItem[]): Rail[] {
           .slice(0, RAIL_SIZE),
       },
       {
+        id: 'local',
+        title: 'Türk sineması ve dizileri',
+        subtitle: 'Yerli yapımlar, puanı en yüksekten',
+        items: items
+          .filter(i => isLocal(i) && ratingOf(i) >= 6)
+          .sort((a, b) => ratingOf(b) - ratingOf(a))
+          .slice(0, RAIL_SIZE),
+      },
+      {
         id: 'short',
         title: 'Kısa filmler',
         subtitle: '90 dakikanın altında',
@@ -182,7 +193,7 @@ export function buildRails(items: MediaItem[]): Rail[] {
       },
     ];
     // Hazır listeler en az birkaç içerik bulunca gösterilir.
-    const curated = new Set(['masterpieces', 'classics', 'short']);
+    const curated = new Set(['masterpieces', 'classics', 'local', 'short']);
     return list.filter(r => r.items.length >= (curated.has(r.id) ? 4 : 1));
   }
 }
@@ -195,7 +206,9 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
   // Süreler okundukça "Kısa filmler" dolar.
   const metaVersion = useMetaVersion();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const catalogRails = useMemo(() => buildRails(items), [items, metaVersion]);
+  // Yerli bilgisi TMDB'den de gelir; eşleşmeler tamamlandıkça şerit dolar.
+  const lookupVersion = useTmdbLookupVersion();
+  const catalogRails = useMemo(() => buildRails(items), [items, metaVersion, lookupVersion]);
   // The user's own lists right under "Devam et": on a phone the sidebar with
   // "Listelerim" sits behind the menu button, so they would be easy to miss.
   const lists = useLists();
