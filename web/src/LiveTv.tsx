@@ -16,7 +16,10 @@ import {IconButton} from '@astryxdesign/core/IconButton';
 import {Selector} from '@astryxdesign/core/Selector';
 import {ProgressBar} from '@astryxdesign/core/ProgressBar';
 import {Banner} from '@astryxdesign/core/Banner';
-import {ArrowCounterClockwise, Broadcast, ListPlus, Star, WarningCircle} from '@phosphor-icons/react';
+import {ArrowCounterClockwise, Bell, BellRinging, Broadcast, CaretLeft, CaretRight, Eye, EyeSlash, ListPlus, Star, WarningCircle} from '@phosphor-icons/react';
+import {useToast} from '@astryxdesign/core/Toast';
+import {moveFavorite} from './liveFavorites';
+import {hasReminder, toggleHiddenChannel, toggleReminder, useHiddenChannelIds, useRecentChannelIds, useReminders} from './liveExtras';
 
 import {fold} from './robot';
 import type {LiveChannel} from './api';
@@ -44,9 +47,13 @@ function sortedGroups(channels: LiveChannel[], hidden: string[]): string[] {
 }
 
 /** "Şimdi / sonra" from the guide, when the channel has one. */
-function NowNextInfo({channelId}: {channelId: string}) {
+function NowNextInfo({channelId, channelName}: {channelId: string; channelName: string}) {
   const info = useNowNext(channelId);
+  const reminders = useReminders();
+  const showToast = useToast();
   if (!info) return null;
+  const next = info.next;
+  const isSet = next ? hasReminder(reminders, channelId, next.start) : false;
   return (
     <VStack gap={1}>
       {info.now && (
@@ -57,10 +64,26 @@ function NowNextInfo({channelId}: {channelId: string}) {
           <ProgressBar label={`${info.now.title} ne kadar ilerledi`} isLabelHidden value={info.progress} max={100} />
         </>
       )}
-      {info.next && (
-        <Text type="supporting" color="secondary" maxLines={1}>
-          {`Sonra ${clockLabel(info.next.start)} · ${info.next.title}`}
-        </Text>
+      {next && (
+        <HStack gap={1} vAlign="center" justify="between">
+          <Text type="supporting" color="secondary" maxLines={1}>
+            {`Sonra ${clockLabel(next.start)} · ${next.title}`}
+          </Text>
+          <IconButton
+            label={isSet ? 'Hatırlatıcıyı kaldır' : 'Başlamadan 5 dakika önce hatırlat'}
+            tooltip={isSet ? 'Hatırlatıcıyı kaldır' : 'Başlamadan 5 dk önce hatırlat'}
+            variant="ghost"
+            size="sm"
+            icon={isSet ? <BellRinging weight="fill" /> : <Bell />}
+            onClick={() => {
+              const on = toggleReminder({channelId, channelName, title: next.title || 'Program', start: next.start});
+              showToast({
+                body: on ? `${clockLabel(next.start)} · ${next.title}: 5 dakika önce hatırlatılacak` : 'Hatırlatıcı kaldırıldı',
+                uniqueID: 'live-reminder',
+              });
+            }}
+          />
+        </HStack>
       )}
     </VStack>
   );
@@ -70,11 +93,17 @@ export const ChannelCard = memo(function ChannelCard({
   channel,
   width,
   isFavorite,
+  isHidden = false,
+  onMove,
   onPlay,
 }: {
   channel: LiveChannel;
   width?: number;
   isFavorite: boolean;
+  /** Gizlenmiş kanal ("Gizlenenler" açıkken görünür). */
+  isHidden?: boolean;
+  /** Favoriler sekmesi: kanalı sola / sağa taşı. */
+  onMove?: (delta: -1 | 1) => void;
   onPlay: (channel: LiveChannel) => void;
 }) {
   const [logoFailed, setLogoFailed] = useState(false);
@@ -94,13 +123,29 @@ export const ChannelCard = memo(function ChannelCard({
           <Text weight="semibold" maxLines={1}>
             {channel.name}
           </Text>
-          <NowNextInfo channelId={channel.id} />
+          <NowNextInfo channelId={channel.id} channelName={channel.name} />
           <HStack gap={2} vAlign="center" justify="between">
             <Text type="supporting" color="secondary" maxLines={1}>
               {[channel.chno != null ? String(channel.chno) : null, channel.group, channel.quality].filter(Boolean).join(' • ')}
             </Text>
             <HStack gap={1} vAlign="center">
               {channel.isPartTime && <Token label="Saatli" size="sm" />}
+              {onMove && (
+                <>
+                  <IconButton label="Sola taşı" variant="ghost" size="sm" icon={<CaretLeft />} onClick={() => onMove(-1)} />
+                  <IconButton label="Sağa taşı" variant="ghost" size="sm" icon={<CaretRight />} onClick={() => onMove(1)} />
+                </>
+              )}
+              {!onMove && (
+                <IconButton
+                  label={isHidden ? 'Kanalı yeniden göster' : 'Kanalı gizle'}
+                  tooltip={isHidden ? 'Yeniden göster' : 'Gizle'}
+                  variant="ghost"
+                  size="sm"
+                  icon={isHidden ? <Eye /> : <EyeSlash />}
+                  onClick={() => toggleHiddenChannel(channel.id)}
+                />
+              )}
               <IconButton
                 label={isFavorite ? 'Favorilerden çıkar' : 'Favorilere ekle'}
                 variant="ghost"
@@ -144,6 +189,18 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
   const [filter, setFilter] = useState('');
   const [shown, setShown] = useState(PAGE);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const hiddenIds = useHiddenChannelIds();
+  const [showHidden, setShowHidden] = useState(false);
+  const recentIds = useRecentChannelIds();
+  const recent = useMemo(
+    () =>
+      [...recentIds]
+        .reverse()
+        .map(id => channels.find(c => c.id === id))
+        .filter((c): c is LiveChannel => Boolean(c))
+        .slice(0, 8),
+    [recentIds, channels],
+  );
 
   const hidden = config.hiddenGroups;
   const inSource = useMemo(
@@ -151,17 +208,22 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
     [channels, source],
   );
   const groups = useMemo(() => sortedGroups(inSource, hidden), [inSource, hidden]);
-  const favorites = useMemo(() => channels.filter(c => favoriteIds.includes(c.id)), [channels, favoriteIds]);
+  // Favoriler kullanıcının sırasıyla (yıldızlanma sırası; oklarla değiştirilir).
+  const favorites = useMemo(
+    () => favoriteIds.map(id => channels.find(c => c.id === id)).filter((c): c is LiveChannel => Boolean(c)),
+    [channels, favoriteIds],
+  );
 
   const visible = useMemo(() => {
     const needle = fold(filter.trim());
-    return inSource.filter(
+    const pool = tab === 'fav' ? favorites.filter(c => source === 'all' || (c.source || PUBLIC_SOURCE) === source) : inSource;
+    return pool.filter(
       c =>
-        (tab === 'fav' ? favoriteIds.includes(c.id) : !hidden.includes(c.group)) &&
+        (tab === 'fav' || (!hidden.includes(c.group) && (showHidden ? hiddenIds.includes(c.id) : !hiddenIds.includes(c.id)))) &&
         (group === 'all' || c.group === group) &&
         (!needle || fold(c.name).includes(needle) || (c.chno != null && String(c.chno) === needle)),
     );
-  }, [inSource, tab, group, filter, favoriteIds, hidden]);
+  }, [inSource, favorites, source, tab, group, filter, hidden, hiddenIds, showHidden]);
 
   const sourceOptions = [
     {value: 'all', label: 'Tüm listeler'},
@@ -258,6 +320,14 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
             }}
           />
         )}
+        {hiddenIds.length > 0 && tab !== 'fav' && (
+          <Button
+            label={showHidden ? 'Gizlenenleri kapat' : `Gizlenenler (${hiddenIds.length})`}
+            variant={showHidden ? 'secondary' : 'ghost'}
+            icon={<Icon icon={showHidden ? Eye : EyeSlash} />}
+            onClick={() => setShowHidden(v => !v)}
+          />
+        )}
         {last && (
           <Button
             label={`Son kanal: ${last.channel.name}`}
@@ -279,6 +349,16 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
         <Tab value="all" label={`Tümü (${channels.length})`} />
       </TabList>
       <ListErrors />
+      {recent.length > 1 && (
+        <HStack gap={2} vAlign="center" wrap="wrap">
+          <Text type="supporting" color="secondary">
+            Son izlenenler:
+          </Text>
+          {recent.map(c => (
+            <Button key={c.id} label={c.name} variant="secondary" size="sm" onClick={() => onPlay(c, channels)} />
+          ))}
+        </HStack>
+      )}
       {visible.length === 0 ? (
         <EmptyState
           isCompact
@@ -293,6 +373,8 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
                 key={c.id + c.url}
                 channel={c}
                 isFavorite={favoriteIds.includes(c.id)}
+                isHidden={hiddenIds.includes(c.id)}
+                onMove={tab === 'fav' && !filter ? delta => moveFavorite(c.id, delta) : undefined}
                 onPlay={ch => onPlay(ch, visible)}
               />
             ))}

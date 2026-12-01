@@ -3,7 +3,11 @@ import {useToast} from '@astryxdesign/core/Toast';
 
 import {api, errorText, episodeTitle, liveStream, playableSources} from './api';
 import type {EpisodeItem, LiveChannel, MediaItem, ProviderInfo, StreamResult} from './api';
-import {continueEpisode, episodeKey, historyEntryFor, isWatched, resumePosition} from './history';
+import {continueEpisode, episodeKey, historyEntryFor, resumePosition} from './history';
+import {isUpcomingItem} from './artwork';
+import {crawlCertifications, isAgeBlocked, useAgeVersion} from './parental';
+import {useMetaVersion} from './meta';
+import {getLiveChannels} from './liveChannels';
 import {playNatively} from './nativePlayer';
 import {checkFollowedSeries} from './follow';
 import {crawlCatalog} from './meta';
@@ -201,8 +205,22 @@ export function useOzgurceizle() {
     [showToast],
   );
 
+  /**
+   * Çıkış tarihi gelecekte olan film oynatılmaz: bazı siteler vizyona
+   * girmemiş filmi fragmanla ya da başka bir videoyla yüklüyor.
+   */
+  const blockUpcoming = useCallback(
+    (item: MediaItem) => {
+      if (item.mediaType !== 'movie' || !isUpcomingItem(item)) return false;
+      showToast({body: `${item.title} henüz vizyona girmedi; çıkış tarihinden sonra açılır.`, uniqueID: 'upcoming'});
+      return true;
+    },
+    [showToast],
+  );
+
   const openMovie = useCallback(
     async (item: MediaItem) => {
+      if (blockUpcoming(item)) return;
       const id = ++extractId.current;
       setBusyUrl(item.url);
       setStatus(`${item.title} için kaynaklar çözümleniyor…`);
@@ -220,7 +238,7 @@ export function useOzgurceizle() {
         if (id === extractId.current) setBusyUrl(null);
       }
     },
-    [showToast],
+    [showToast, blockUpcoming],
   );
 
   const openItem = useCallback(
@@ -268,6 +286,7 @@ export function useOzgurceizle() {
    */
   const playDirect = useCallback(
     async (item: MediaItem) => {
+      if (blockUpcoming(item)) return;
       const id = ++extractId.current;
       setBusyUrl(item.url);
       try {
@@ -415,10 +434,19 @@ export function useOzgurceizle() {
   const playLive = useCallback((channel: LiveChannel, list: LiveChannel[] = [channel]) => {
     setSeries(null);
     setPicker(null);
+    // Yedek adres: aynı kanal (rehber kimliği ya da adı aynı) başka bir listede de varsa.
+    const name = channel.name.trim().toLocaleLowerCase('tr-TR');
+    const backups = getLiveChannels()
+      .filter(
+        c =>
+          c.url !== channel.url &&
+          ((channel.tvgId && c.tvgId === channel.tvgId) || c.name.trim().toLocaleLowerCase('tr-TR') === name),
+      )
+      .slice(0, 4);
     setPlayer({
       title: channel.name,
       mediaUrl: channel.url,
-      stream: liveStream(channel),
+      stream: liveStream(channel, backups),
       item: null,
       series: null,
       episode: null,
@@ -441,8 +469,22 @@ export function useOzgurceizle() {
 
   // Ayarlarda gizlenen siteler hiçbir listede görünmez.
   const {hiddenProviders} = useSettings();
-  const visibleCatalog = useMemo(() => withoutHiddenProviders(catalog, hiddenProviders), [catalog, hiddenProviders]);
-  const visibleResults = useMemo(() => withoutHiddenProviders(results, hiddenProviders), [results, hiddenProviders]);
+  // Çocuk profili: yaş sınırını aşan içerik de (yaş işaretleri ve türler okundukça) düşer.
+  const ageVersion = useAgeVersion();
+  const metaVersionForAge = useMetaVersion();
+  const visibleCatalog = useMemo(
+    () => withoutHiddenProviders(catalog, hiddenProviders).filter(item => !isAgeBlocked(item)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [catalog, hiddenProviders, ageVersion, metaVersionForAge],
+  );
+  const visibleResults = useMemo(
+    () => withoutHiddenProviders(results, hiddenProviders).filter(item => !isAgeBlocked(item)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [results, hiddenProviders, ageVersion, metaVersionForAge],
+  );
+  useEffect(() => {
+    if (catalog.length > 0) void crawlCertifications(catalog);
+  }, [catalog]);
 
   return {
     providers,

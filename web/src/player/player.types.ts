@@ -31,6 +31,10 @@ export interface Media {
   title: string;
   poster: string;
   backdrop?: string;
+  /** Yükleme ekranında başlık yerine gösterilen logo. */
+  logo?: string;
+  /** Yükleme ekranında "Kaynak hazırlanıyor… (ad)" için. */
+  sourceLabel?: string;
   tracks: SubtitleTrack[];
   audioTracks?: AudioTrackInfo[];
   /** Doğrudan dosya (MP4/WebM) ise 'file'; yoksa HLS. */
@@ -114,6 +118,16 @@ export interface HlsPlayerProps extends PlayerEventProps {
   overlay?: ReactNode;
   /** Özgürce İzle: sesi analiz için dinle (giriş jeneriği otomatik bulucu). */
   analyseAudio?: boolean;
+  /** Özgürce İzle: zaman çizelgesindeki işaretler (giriş, son jenerik, kalınan yer). */
+  marks?: import('./PlayerTimeline.tsx').TimelineMark[];
+  /** Özgürce İzle: verilirse "Bölümler" menüsü yerine bu çağrılır (yan panel). */
+  onEpisodesOpen?: () => void;
+  /** Özgürce İzle: o düğmenin adı ("Bölümler", canlı yayında "Kanallar"). */
+  panelLabel?: string;
+  /** Özgürce İzle: videonun sağında açılan panel (bölümler, kanallar). */
+  sidePanel?: ReactNode;
+  /** Özgürce İzle: videonun ortasında, her şeyin üstünde (izleme süresi doldu uyarısı). */
+  centerOverlay?: ReactNode;
 }
 
 export interface PlayerStageProps {

@@ -32,3 +32,15 @@ export function useFavoriteIds(): string[] {
     () => ids,
   );
 }
+
+/** Favoriyi listede bir sola (−1) ya da sağa (+1) taşır: kendi sıralaman. */
+export function moveFavorite(id: string, delta: -1 | 1) {
+  const index = ids.indexOf(id);
+  const target = index + delta;
+  if (index < 0 || target < 0 || target >= ids.length) return;
+  const next = [...ids];
+  [next[index], next[target]] = [next[target]!, next[index]!];
+  ids = next;
+  writeStorage(STORAGE_KEY, JSON.stringify(ids));
+  listeners.forEach(fn => fn());
+}

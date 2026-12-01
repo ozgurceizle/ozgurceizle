@@ -12,8 +12,11 @@ import {List, ListItem} from '@astryxdesign/core/List';
 import {Spinner} from '@astryxdesign/core/Spinner';
 import {Center} from '@astryxdesign/core/Center';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
+import {Link} from '@astryxdesign/core/Link';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
-import {ArrowLeft, User, X} from '@phosphor-icons/react';
+import {ArrowLeft, Bell, BellRinging, User, X} from '@phosphor-icons/react';
+import {useToast} from '@astryxdesign/core/Toast';
+import {toggleFollowPerson, useIsFollowingPerson} from './personFollow';
 
 import type {MediaItem} from './api';
 import {tmdbImage} from './artwork';
@@ -79,6 +82,8 @@ function PersonBody({person, catalog, onOpenTitle}: {person: TmdbPerson; catalog
   const isNarrow = useMediaQuery('(max-width: 760px)', false);
   const [isBioOpen, setIsBioOpen] = useState(false);
   const [tab, setTab] = useState<CreditTab>('all');
+  const showToast = useToast();
+  const isFollowing = useIsFollowingPerson(person.id);
   const age = ageOf(person.birthday, person.deathday);
   const photo = tmdbImage(person.profilePath, 'h632');
 
@@ -106,6 +111,17 @@ function PersonBody({person, catalog, onOpenTitle}: {person: TmdbPerson; catalog
     crew: credits.filter(c => c.department !== 'Acting').length,
     inApp: credits.filter(c => c.match).length,
   };
+
+  const links = (
+    [
+      ['IMDb', person.imdbId ? `https://www.imdb.com/name/${person.imdbId}/` : null],
+      ['Instagram', person.instagramId ? `https://www.instagram.com/${person.instagramId}/` : null],
+      ['X', person.twitterId ? `https://x.com/${person.twitterId}` : null],
+      ['Facebook', person.facebookId ? `https://www.facebook.com/${person.facebookId}` : null],
+      ['Web sitesi', person.homepage],
+      ['TMDB', `https://www.themoviedb.org/person/${person.id}`],
+    ] as Array<[string, string | null]>
+  ).filter((link): link is [string, string] => !!link[1]);
 
   const facts: Array<[string, string | null]> = [
     ['Bilinen alanı', person.knownFor || null],
@@ -139,6 +155,31 @@ function PersonBody({person, catalog, onOpenTitle}: {person: TmdbPerson; catalog
                 {person.knownFor && <Token label={person.knownFor} color="purple" />}
                 <Token label={`${credits.length} yapım`} />
                 {counts.inApp > 0 && <Token label={`${counts.inApp} tanesi uygulamada`} color="green" />}
+              </HStack>
+              <HStack>
+                <Button
+                  label={isFollowing ? 'Takip ediliyor' : 'Takip et'}
+                  variant={isFollowing ? 'primary' : 'secondary'}
+                  icon={<Icon icon={isFollowing ? BellRinging : Bell} />}
+                  onClick={() => {
+                    const now = toggleFollowPerson(person, catalog);
+                    showToast({
+                      body: now
+                        ? `${person.name} takip ediliyor: yeni bir yapımı kaynaklara düşünce haber verilir.`
+                        : `${person.name} takipten çıkarıldı`,
+                      uniqueID: 'person-follow',
+                    });
+                  }}
+                />
+              </HStack>
+              <HStack gap={3} wrap="wrap">
+                {links.map(([label, href]) => (
+                  <Text key={label} type="supporting">
+                    <Link href={href} isExternalLink target="_blank">
+                      {label}
+                    </Link>
+                  </Text>
+                ))}
               </HStack>
             </VStack>
             <VStack gap={3}>

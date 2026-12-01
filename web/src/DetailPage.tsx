@@ -1,6 +1,8 @@
 import {useEffect, useMemo, useState} from 'react';
 import type {ReactNode} from 'react';
 import {Dialog, DialogHeader} from '@astryxdesign/core/Dialog';
+import {Layout, LayoutContent, LayoutFooter} from '@astryxdesign/core/Layout';
+import {TextInput} from '@astryxdesign/core/TextInput';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
 import {Grid} from '@astryxdesign/core/Grid';
 import {Carousel} from '@astryxdesign/core/Carousel';
@@ -36,8 +38,8 @@ import {
 
 import {api, episodeTitle, errorText, providerSummary} from './api';
 import type {EpisodeItem, MediaItem} from './api';
-import {tmdbImage, useArtwork} from './artwork';
-import type {TmdbRef} from './artwork';
+import {currentTmdbId, isManualMatch, searchTmdbCandidates, setTmdbMatch, tmdbImage, useArtwork, useIsDarkLogo} from './artwork';
+import type {TmdbCandidate, TmdbRef} from './artwork';
 import {continueEpisode, episodeKey, markWatched, progressRatio, remainingLabel, useHistoryEntry} from './history';
 import {TasteButtons, WatchedMenu} from './WatchedMenu';
 import {AddToListButton} from './ListMenu';
@@ -47,11 +49,15 @@ import {
   formatDate,
   formatRuntime,
   isFuture,
+  useTmdbCollection,
   useTmdbDetails,
   useTmdbDetailsByRef,
+  useTmdbExtras,
   useTmdbSeason,
 } from './tmdbData';
-import type {TmdbDetails, TmdbEpisode, Video} from './tmdbData';
+import type {Review, TmdbDetails, TmdbEpisode, TmdbExtras, Video, WatchKind} from './tmdbData';
+import {GENRES} from './meta';
+import {rememberCertification} from './parental';
 import {PersonCard, TmdbTitleCard, matchCatalog} from './TmdbCards';
 import type {TmdbTitle} from './TmdbCards';
 import styles from './detail.module.css';
@@ -74,6 +80,24 @@ export interface DetailPageProps {
   onOpenPerson: (id: number) => void;
   onOpenTitle: (title: TmdbTitle) => void;
   onSearch: (query: string) => void;
+  /** Tür etiketine basılınca o türdeki içerikler (uygulamanın tür adıyla). */
+  onOpenGenre?: (genre: string) => void;
+}
+
+/** TMDB'nin Türkçe tür adı → uygulamadaki tür filtresi (sitelerden gelen adlar). */
+const GENRE_ALIASES: Record<string, string> = {
+  'Bilim-Kurgu': 'Bilim Kurgu',
+  'Bilim Kurgu & Fantazi': 'Bilim Kurgu',
+  'Aksiyon & Macera': 'Aksiyon',
+  'Savaş & Politik': 'Savaş',
+  'Vahşi Batı': 'Western',
+  Çocuklar: 'Aile',
+  Suç: 'Suç',
+};
+
+function catalogGenre(tmdbName: string): string | null {
+  const name = GENRE_ALIASES[tmdbName] ?? tmdbName;
+  return GENRES.includes(name) ? name : null;
 }
 
 /**
@@ -114,6 +138,7 @@ function DetailBody({
   onOpenPerson,
   onOpenTitle,
   onSearch,
+  onOpenGenre,
 }: DetailPageProps & {tmdb: TmdbDetails | null; isTmdbLoading: boolean; title: string}) {
   const showToast = useToast();
   const isSeries = item ? item.mediaType === 'series' : tmdb?.ref.type === 'tv';
@@ -123,7 +148,17 @@ function DetailBody({
   const backdrop = backdropCandidate && !failedImages.includes(backdropCandidate) ? backdropCandidate : null;
   const logo = art?.logo && !failedImages.includes(art.logo) ? art.logo : null;
   const fail = (url: string | null) => url && setFailedImages(list => [...list, url]);
+  const isDarkLogo = useIsDarkLogo(logo);
   const [trailer, setTrailer] = useState<Video | null>(null);
+  const [isMatchOpen, setIsMatchOpen] = useState(false);
+  // Yaş işareti bir kez öğrenilince çocuk profillerinde süzmek için saklanır.
+  useEffect(() => {
+    if (item && tmdb) rememberCertification(item, tmdb.certification);
+  }, [item, tmdb]);
+  const collectionState = useTmdbCollection(tmdb?.collection?.id ?? null);
+  const collection = collectionState.status === 'ready' ? collectionState.data : null;
+  const extrasState = useTmdbExtras(tmdb?.ref ?? null);
+  const extras = extrasState.status === 'ready' ? extrasState.data : null;
 
   // Dizinin bölüm listesi sağlayıcıdan (bir kez).
   const [isLoadingEpisodes, setIsLoadingEpisodes] = useState(!!item && isSeries && item.episodes.length === 0);
@@ -239,7 +274,7 @@ function DetailBody({
         </div>
         <VStack gap={4} paddingInline={8} paddingBlockEnd={8} paddingBlockStart={10}>
           {logo ? (
-            <img key={logo} className={styles.logo} src={logo} alt={title} onError={() => fail(logo)} />
+            <img key={logo} className={`${styles.logo} ${isDarkLogo ? styles.logoLight : ''}`} src={logo} alt={title} onError={() => fail(logo)} />
           ) : (
             <Heading level={1} type="display-1" maxLines={2}>
               {title}
@@ -251,7 +286,17 @@ function DetailBody({
             {lengthLabel && <Token label={lengthLabel} icon={<Icon icon={isSeries ? ListBullets : Clock} />} />}
             {tmdb?.certification && <Token label={tmdb.certification} />}
             {rating && <Token label={rating} color="yellow" icon={<Icon icon={Star} />} />}
-            {tmdb?.genres.slice(0, 4).map(g => <Token key={g.id} label={g.name} />)}
+            {tmdb?.genres.slice(0, 4).map(g => {
+              const target = onOpenGenre ? catalogGenre(g.name) : null;
+              return (
+                <Token
+                  key={g.id}
+                  label={g.name}
+                  description={target ? `${target} türündeki içerikleri göster` : undefined}
+                  onClick={target ? () => onOpenGenre?.(target) : undefined}
+                />
+              );
+            })}
           </HStack>
           <VStack gap={2} className={styles.heroText}>
             {tmdb?.tagline && (
@@ -287,7 +332,7 @@ function DetailBody({
                     label="Yanlış eşleşme mi?"
                     variant="ghost"
                     size="sm"
-                    onClick={() => onSearch(title)}
+                    onClick={() => setIsMatchOpen(true)}
                   />
                 )}
               </HStack>
@@ -373,6 +418,22 @@ function DetailBody({
           />
         )}
 
+        {/* ── Seri (koleksiyon), izleme sırasıyla ── */}
+        {collection && collection.parts.length > 1 && (
+          <Rail title={collection.name} subtitle={`${collection.parts.length} film • çıkış sırasıyla`}>
+            {collection.parts.map((part, index) => (
+              <TmdbTitleCard
+                key={part.id}
+                title={part}
+                caption={[`${index + 1}. film`, part.year, part.id === tmdb?.ref.id ? 'bu film' : null].filter(Boolean).join(' • ')}
+                isAvailable={!!matchCatalog(catalog, part)}
+                width={280}
+                onOpen={onOpenTitle}
+              />
+            ))}
+          </Rail>
+        )}
+
         {/* ── Oyuncu kadrosu ── */}
         {tmdb && tmdb.cast.length > 0 && (
           <Rail title="Oyuncu kadrosu" subtitle={`${tmdb.cast.length} kişi`}>
@@ -406,6 +467,10 @@ function DetailBody({
           </Rail>
         )}
 
+        {/* ── Nerede izlenir, yorumlar ── */}
+        {extras && extras.providers.length > 0 && <WhereToWatch extras={extras} />}
+        {extras && extras.reviews.length > 0 && <Reviews reviews={extras.reviews} />}
+
         {/* ── Hakkında ── */}
         {tmdb && <About tmdb={tmdb} isSeries={isSeries} />}
         {!tmdb && !isTmdbLoading && item && (
@@ -417,6 +482,9 @@ function DetailBody({
       </VStack>
 
       {trailer && <TrailerDialog video={trailer} onClose={() => setTrailer(null)} />}
+      {isMatchOpen && item && (
+        <MatchDialog item={item} onSearch={onSearch} onClose={() => setIsMatchOpen(false)} />
+      )}
     </VStack>
   );
 }
@@ -708,7 +776,247 @@ function TrailerDialog({video, onClose}: {video: Video; onClose: () => void}) {
         referrerPolicy="strict-origin-when-cross-origin"
         allowFullScreen
       />
+      <HStack gap={2} padding={2} hAlign="end">
+        <Text type="supporting" color="secondary">
+          Video açılmıyorsa:{' '}
+          <Link href={`https://www.youtube.com/watch?v=${video.key}`} isExternalLink target="_blank">
+            YouTube’da aç
+          </Link>
+        </Text>
+      </HStack>
     </Dialog>
   );
 }
 
+
+const WATCH_GROUPS: Array<[string, WatchKind[]]> = [
+  ['Abonelikle', ['flatrate']],
+  ['Ücretsiz', ['free', 'ads']],
+  ['Kirala ya da satın al', ['rent', 'buy']],
+];
+
+/** Türkiye'de yasal olarak izlenebildiği platformlar (TMDB / JustWatch). */
+function WhereToWatch({extras}: {extras: TmdbExtras}) {
+  return (
+    <VStack gap={3}>
+      <HStack gap={3} vAlign="end" wrap="wrap">
+        <Heading level={2}>Nerede izlenir</Heading>
+        <Text type="supporting" color="secondary">
+          Türkiye • veri: JustWatch
+        </Text>
+      </HStack>
+      <Grid columns={{minWidth: 260, max: 3}} gap={4}>
+        {WATCH_GROUPS.map(([label, kinds]) => {
+          const list = extras.providers.filter(p => kinds.includes(p.kind));
+          if (list.length === 0) return null;
+          return (
+            <Facts key={label} title={label}>
+              <HStack gap={2} wrap="wrap">
+                {list.map(p => {
+                  const logo = tmdbImage(p.logoPath, 'w92');
+                  return (
+                    <Token
+                      key={p.id}
+                      label={p.name}
+                      icon={logo ? <img className={styles.providerLogo} src={logo} alt="" loading="lazy" /> : undefined}
+                    />
+                  );
+                })}
+              </HStack>
+            </Facts>
+          );
+        })}
+      </Grid>
+      {extras.providersLink && (
+        <Text type="supporting" color="secondary">
+          <Link href={extras.providersLink} isExternalLink target="_blank">
+            Platform bağlantıları (TMDB)
+          </Link>
+        </Text>
+      )}
+    </VStack>
+  );
+}
+
+/** TMDB kullanıcı yorumları (çoğu İngilizce). */
+function Reviews({reviews}: {reviews: Review[]}) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  return (
+    <VStack gap={3}>
+      <HStack gap={3} vAlign="end" wrap="wrap">
+        <Heading level={2}>Yorumlar</Heading>
+        <Text type="supporting" color="secondary">
+          TMDB kullanıcıları • {reviews.length} yorum
+        </Text>
+      </HStack>
+      <List hasDividers>
+        {reviews.slice(0, 5).map(review => {
+          const isOpen = openId === review.id;
+          return (
+            <ListItem
+              key={review.id}
+              align="start"
+              label={
+                <HStack gap={2} vAlign="center" wrap="wrap">
+                  <Text weight="semibold">{review.author}</Text>
+                  {review.rating !== null && (
+                    <Token label={`${review.rating}/10`} size="sm" color="yellow" icon={<Icon icon={Star} />} />
+                  )}
+                  {review.createdAt && (
+                    <Text type="supporting" color="secondary">
+                      {formatDate(review.createdAt)}
+                    </Text>
+                  )}
+                </HStack>
+              }
+              description={
+                <VStack gap={1}>
+                  <Text color="secondary" maxLines={isOpen ? undefined : 5} className={styles.review}>
+                    {review.content}
+                  </Text>
+                  {review.content.length > 420 && (
+                    <HStack>
+                      <Button
+                        label={isOpen ? 'Daha az göster' : 'Devamını oku'}
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setOpenId(isOpen ? null : review.id)}
+                      />
+                    </HStack>
+                  )}
+                </VStack>
+              }
+            />
+          );
+        })}
+      </List>
+    </VStack>
+  );
+}
+
+/** "Yanlış eşleşme mi?": TMDB'deki doğru yapımı elle seçme. */
+function MatchDialog({item, onSearch, onClose}: {item: MediaItem; onSearch: (query: string) => void; onClose: () => void}) {
+  const showToast = useToast();
+  const [query, setQuery] = useState(item.originalTitle || item.title);
+  const [results, setResults] = useState<TmdbCandidate[] | null>(null);
+  const [savingId, setSavingId] = useState<number | null>(null);
+  const currentId = currentTmdbId(item);
+
+  useEffect(() => {
+    const text = query.trim();
+    if (!text) {
+      setResults([]);
+      return;
+    }
+    let cancelled = false;
+    setResults(null);
+    const timer = window.setTimeout(() => {
+      searchTmdbCandidates(item, text)
+        .then(list => !cancelled && setResults(list))
+        .catch(() => !cancelled && setResults([]));
+    }, 350);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [item, query]);
+
+  const choose = async (candidate: TmdbCandidate | null) => {
+    setSavingId(candidate?.id ?? -1);
+    try {
+      await setTmdbMatch(item, candidate);
+      showToast({
+        body: candidate ? `Eşleşme değişti: ${candidate.title}${candidate.year ? ` (${candidate.year})` : ''}` : 'Otomatik eşleşmeye dönüldü',
+        uniqueID: 'tmdb-match',
+      });
+      onClose();
+    } catch (err) {
+      showToast({body: `Eşleşme kaydedilemedi: ${errorText(err)}`, type: 'error'});
+      setSavingId(null);
+    }
+  };
+
+  return (
+    <Dialog isOpen width={640} maxHeight="88dvh" onOpenChange={open => !open && onClose()}>
+      <Layout
+        header={<DialogHeader title="Doğru yapımı seç" onOpenChange={open => !open && onClose()} />}
+        content={
+          <LayoutContent>
+            <VStack gap={4}>
+              <Text color="secondary">
+                Açıklama, oyuncular ve görseller TMDB’de adı ve yılı tutan kayıttan gelir. Yanlış yapım gösteriliyorsa
+                doğrusunu seç; aynı adı ve yılı taşıyan kartlar da bu kaydı kullanır.
+              </Text>
+              <TextInput label="TMDB’de ara" value={query} onChange={setQuery} hasClear />
+              {results === null ? (
+                <Center padding={6}>
+                  <Spinner size="md" label="Aranıyor" />
+                </Center>
+              ) : results.length === 0 ? (
+                <EmptyState isCompact title="Sonuç yok" description="Özgün (İngilizce) adıyla aramayı dene." />
+              ) : (
+                <List hasDividers>
+                  {results.map(candidate => {
+                    const poster = tmdbImage(candidate.posterPath, 'w92');
+                    return (
+                      <ListItem
+                        key={candidate.id}
+                        align="start"
+                        isDisabled={savingId !== null}
+                        onClick={() => void choose(candidate)}
+                        startContent={
+                          <div className={styles.matchPoster}>{poster && <img src={poster} alt="" loading="lazy" />}</div>
+                        }
+                        label={`${candidate.title}${candidate.year ? ` (${candidate.year})` : ''}`}
+                        description={
+                          <VStack gap={1}>
+                            {candidate.originalTitle && candidate.originalTitle !== candidate.title && (
+                              <Text type="supporting" color="secondary">
+                                {candidate.originalTitle}
+                              </Text>
+                            )}
+                            <Text type="supporting" color="secondary" maxLines={2}>
+                              {candidate.overview || 'Açıklama yok.'}
+                            </Text>
+                          </VStack>
+                        }
+                        endContent={
+                          savingId === candidate.id ? (
+                            <Spinner size="sm" />
+                          ) : candidate.id === currentId ? (
+                            <Token label="Şu anki" size="sm" color="green" />
+                          ) : undefined
+                        }
+                      />
+                    );
+                  })}
+                </List>
+              )}
+            </VStack>
+          </LayoutContent>
+        }
+        footer={
+          <LayoutFooter>
+            <HStack gap={2} hAlign="end" wrap="wrap">
+              <Button
+                label="Uygulamada ara"
+                variant="ghost"
+                icon={<Icon icon={MagnifyingGlass} />}
+                onClick={() => onSearch(item.title)}
+              />
+              {isManualMatch(item) && (
+                <Button
+                  label="Otomatik eşleşmeye dön"
+                  variant="ghost"
+                  isLoading={savingId === -1}
+                  onClick={() => void choose(null)}
+                />
+              )}
+              <Button label="Kapat" variant="secondary" onClick={onClose} />
+            </HStack>
+          </LayoutFooter>
+        }
+      />
+    </Dialog>
+  );
+}

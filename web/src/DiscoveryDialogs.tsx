@@ -1,0 +1,378 @@
+import {useEffect, useMemo, useState} from 'react';
+import {invoke} from '@tauri-apps/api/core';
+import {getVersion} from '@tauri-apps/api/app';
+import {Dialog, DialogHeader} from '@astryxdesign/core/Dialog';
+import {Layout, LayoutContent, LayoutFooter} from '@astryxdesign/core/Layout';
+import {HStack, VStack} from '@astryxdesign/core/Stack';
+import {Grid} from '@astryxdesign/core/Grid';
+import {Heading, Text} from '@astryxdesign/core/Text';
+import {Button} from '@astryxdesign/core/Button';
+import {List, ListItem} from '@astryxdesign/core/List';
+import {Spinner} from '@astryxdesign/core/Spinner';
+import {Center} from '@astryxdesign/core/Center';
+import {EmptyState} from '@astryxdesign/core/EmptyState';
+import {Link} from '@astryxdesign/core/Link';
+
+import type {MediaItem} from './api';
+import {resolveTmdbRef, useTmdbKey} from './artwork';
+import {followedSeries} from './follow';
+import {isWatched} from './history';
+import {BackdropCard} from './MediaGrid';
+import {metaOf, useMetaVersion} from './meta';
+import {ratingOf} from './robot';
+import {fetchDetails, formatDate} from './tmdbData';
+
+/* ───────────────────────── Bugün ne izlesem? ───────────────────────── */
+
+type Mood = 'laugh' | 'tense' | 'thrill' | 'feel' | 'think' | 'any';
+type Length = 'short' | 'normal' | 'long' | 'episode';
+type Company = 'solo' | 'partner' | 'family' | 'friends';
+
+const MOODS: Array<{value: Mood; label: string; genres: string[]}> = [
+  {value: 'laugh', label: 'Güldürsün', genres: ['Komedi', 'Animasyon', 'Aile']},
+  {value: 'tense', label: 'Gersin', genres: ['Gerilim', 'Korku', 'Suç', 'Gizem']},
+  {value: 'thrill', label: 'Heyecanlandırsın', genres: ['Aksiyon', 'Macera', 'Bilim Kurgu', 'Fantastik']},
+  {value: 'feel', label: 'Duygulandırsın', genres: ['Dram', 'Romantik', 'Biyografi', 'Müzik']},
+  {value: 'think', label: 'Düşündürsün', genres: ['Belgesel', 'Tarih', 'Gizem', 'Dram']},
+  {value: 'any', label: 'Fark etmez', genres: []},
+];
+const LENGTHS: Array<{value: Length; label: string}> = [
+  {value: 'episode', label: 'Bir dizi bölümü kadar'},
+  {value: 'short', label: 'Bir buçuk saat'},
+  {value: 'normal', label: 'İki saat'},
+  {value: 'long', label: 'Vaktim bol'},
+];
+const COMPANIES: Array<{value: Company; label: string}> = [
+  {value: 'solo', label: 'Tek başıma'},
+  {value: 'partner', label: 'Sevdiğimle'},
+  {value: 'family', label: 'Çocuklarla'},
+  {value: 'friends', label: 'Arkadaşlarla'},
+];
+const FAMILY_SAFE = ['Aile', 'Animasyon', 'Komedi', 'Macera', 'Fantastik', 'Müzik', 'Belgesel'];
+const FAMILY_BLOCKED = ['Korku', 'Gerilim', 'Suç', 'Savaş'];
+const COMPANY_BONUS: Record<Company, string[]> = {
+  solo: [],
+  partner: ['Romantik', 'Dram', 'Komedi'],
+  family: FAMILY_SAFE,
+  friends: ['Komedi', 'Aksiyon', 'Korku'],
+};
+
+function pickFor(catalog: MediaItem[], mood: Mood, length: Length, company: Company, seed: number): MediaItem[] {
+  const wanted = MOODS.find(m => m.value === mood)?.genres ?? [];
+  const scored: Array<{item: MediaItem; score: number}> = [];
+  let state = seed || 1;
+  const random = () => {
+    state = (state * 1103515245 + 12345) & 0x7fffffff;
+    return state / 0x7fffffff;
+  };
+  for (const item of catalog) {
+    if (length === 'episode' ? item.mediaType !== 'series' : item.mediaType !== 'movie') continue;
+    if (isWatched(item)) continue;
+    const meta = metaOf(item);
+    const genres = meta?.genres ?? [];
+    if (company === 'family') {
+      if (genres.some(g => FAMILY_BLOCKED.includes(g))) continue;
+      if (genres.length > 0 && !genres.some(g => FAMILY_SAFE.includes(g))) continue;
+    }
+    const minutes = meta?.durationMin ?? 0;
+    if (length === 'short' && minutes > 100) continue;
+    if (length === 'normal' && minutes > 135) continue;
+    const overlap = genres.filter(g => wanted.includes(g)).length;
+    // Ruh hali seçildiyse ve türü biliniyorsa, hiç uymayan içerik önerilmez.
+    if (wanted.length > 0 && genres.length > 0 && overlap === 0) continue;
+    const bonus = genres.filter(g => COMPANY_BONUS[company].includes(g)).length;
+    scored.push({item, score: overlap * 3 + bonus + ratingOf(item) / 2 + random() * 2.5});
+  }
+  return scored
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map(s => s.item);
+}
+
+function Choices<T extends string>({
+  title,
+  options,
+  value,
+  onChange,
+}: {
+  title: string;
+  options: Array<{value: T; label: string}>;
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <VStack gap={2}>
+      <Heading level={3}>{title}</Heading>
+      <HStack gap={2} wrap="wrap">
+        {options.map(option => (
+          <Button
+            key={option.value}
+            label={option.label}
+            variant={option.value === value ? 'primary' : 'secondary'}
+            aria-pressed={option.value === value}
+            onClick={() => onChange(option.value)}
+          />
+        ))}
+      </HStack>
+    </VStack>
+  );
+}
+
+/** "Bugün ne izlesem?": üç soru, üç öneri. */
+export function WizardDialog({
+  catalog,
+  busyUrl,
+  onOpen,
+  onClose,
+}: {
+  catalog: MediaItem[];
+  busyUrl: string | null;
+  onOpen: (item: MediaItem) => void;
+  onClose: () => void;
+}) {
+  const [mood, setMood] = useState<Mood>('any');
+  const [length, setLength] = useState<Length>('normal');
+  const [company, setCompany] = useState<Company>('solo');
+  const [seed, setSeed] = useState(() => Date.now() % 2147483647);
+  // Türler ve süreler okundukça öneriler iyileşir.
+  const metaVersion = useMetaVersion();
+  const picks = useMemo(
+    () => pickFor(catalog, mood, length, company, seed),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [catalog, mood, length, company, seed, metaVersion],
+  );
+
+  return (
+    <Dialog isOpen width={860} maxHeight="92dvh" onOpenChange={open => !open && onClose()}>
+      <Layout
+        header={<DialogHeader title="Bugün ne izlesem?" onOpenChange={open => !open && onClose()} />}
+        content={
+          <LayoutContent>
+            <VStack gap={5}>
+              <Choices title="Nasıl bir şey olsun?" options={MOODS} value={mood} onChange={setMood} />
+              <Choices title="Ne kadar vaktin var?" options={LENGTHS} value={length} onChange={setLength} />
+              <Choices title="Kiminle izliyorsun?" options={COMPANIES} value={company} onChange={setCompany} />
+              <VStack gap={3}>
+                <Heading level={3}>Robotun önerisi</Heading>
+                {picks.length === 0 ? (
+                  <EmptyState
+                    isCompact
+                    title="Bu seçimlere uyan içerik bulunamadı"
+                    description="Ruh halini “Fark etmez” yapmayı ya da süreyi uzatmayı dene."
+                  />
+                ) : (
+                  <Grid columns={{minWidth: 220, max: 3}} gap={3}>
+                    {picks.map(item => (
+                      <BackdropCard key={item.url} item={item} isBusy={busyUrl === item.url} onOpen={onOpen} />
+                    ))}
+                  </Grid>
+                )}
+              </VStack>
+            </VStack>
+          </LayoutContent>
+        }
+        footer={
+          <LayoutFooter>
+            <HStack gap={2} hAlign="end">
+              <Button label="Başka öneriler" variant="secondary" onClick={() => setSeed(s => (s * 7 + 13) % 2147483647)} />
+              <Button label="Kapat" variant="ghost" onClick={onClose} />
+            </HStack>
+          </LayoutFooter>
+        }
+      />
+    </Dialog>
+  );
+}
+
+/* ───────────────────────── Yayın takvimi ───────────────────────── */
+
+interface Airing {
+  item: MediaItem;
+  season: number;
+  episode: number;
+  name: string;
+  airDate: string;
+}
+
+const MAX_SERIES = 40;
+
+/** Takip edilen dizilerin önümüzdeki bölümleri, günlere göre. */
+export function CalendarDialog({onOpen, onClose}: {onOpen: (item: MediaItem) => void; onClose: () => void}) {
+  const key = useTmdbKey();
+  const [airings, setAirings] = useState<Airing[] | null>(null);
+  const [total, setTotal] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    const series = followedSeries().slice(0, MAX_SERIES);
+    setTotal(series.length);
+    if (!key || series.length === 0) {
+      setAirings([]);
+      return;
+    }
+    void Promise.all(
+      series.map(async item => {
+        try {
+          const ref = await resolveTmdbRef(item);
+          if (!ref || ref.type !== 'tv') return null;
+          const next = (await fetchDetails(ref)).nextEpisode;
+          return next?.airDate ? {item, season: next.season, episode: next.episode, name: next.name, airDate: next.airDate} : null;
+        } catch {
+          return null;
+        }
+      }),
+    ).then(list => {
+      if (cancelled) return;
+      setAirings(list.filter((a): a is Airing => a !== null).sort((a, b) => a.airDate.localeCompare(b.airDate)));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [key]);
+
+  const days = useMemo(() => {
+    const groups = new Map<string, Airing[]>();
+    for (const airing of airings ?? []) groups.set(airing.airDate, [...(groups.get(airing.airDate) ?? []), airing]);
+    return [...groups.entries()];
+  }, [airings]);
+  const today = new Date().toISOString().slice(0, 10);
+  const dayLabel = (date: string) => {
+    const diff = Math.round((new Date(`${date}T00:00:00`).getTime() - new Date(`${today}T00:00:00`).getTime()) / 86_400_000);
+    const weekday = new Date(`${date}T00:00:00`).toLocaleDateString('tr-TR', {weekday: 'long'});
+    const prefix = diff === 0 ? 'Bugün' : diff === 1 ? 'Yarın' : diff > 1 && diff < 7 ? weekday : null;
+    return [prefix, formatDate(date)].filter(Boolean).join(' • ');
+  };
+
+  return (
+    <Dialog isOpen width={620} maxHeight="88dvh" onOpenChange={open => !open && onClose()}>
+      <Layout
+        header={<DialogHeader title="Yayın takvimi" onOpenChange={open => !open && onClose()} />}
+        content={
+          <LayoutContent>
+            {airings === null ? (
+              <Center padding={8}>
+                <Spinner size="lg" label="Takip ettiğin dizilerin yayın tarihleri getiriliyor" />
+              </Center>
+            ) : !key ? (
+              <EmptyState
+                isCompact
+                title="TMDB anahtarı gerekli"
+                description="Yayın tarihleri TMDB’den gelir: Ayarlar → Görseller (TMDB)."
+              />
+            ) : total === 0 ? (
+              <EmptyState
+                isCompact
+                title="Takip edilen dizi yok"
+                description="Bir diziyi izlemeye başladığında kendiliğinden takibe alınır."
+              />
+            ) : days.length === 0 ? (
+              <EmptyState
+                isCompact
+                title="Yakında yayınlanacak bölüm yok"
+                description={`Takip ettiğin ${total} dizinin hiçbiri için duyurulmuş yeni bölüm bulunamadı.`}
+              />
+            ) : (
+              <VStack gap={5}>
+                {days.map(([date, list]) => (
+                  <VStack key={date} gap={2}>
+                    <Heading level={3}>{dayLabel(date)}</Heading>
+                    <List hasDividers density="compact">
+                      {list.map(airing => (
+                        <ListItem
+                          key={airing.item.url}
+                          label={airing.item.title}
+                          description={[`${airing.season}. Sezon ${airing.episode}. Bölüm`, airing.name].filter(Boolean).join(' • ')}
+                          onClick={() => onOpen(airing.item)}
+                        />
+                      ))}
+                    </List>
+                  </VStack>
+                ))}
+              </VStack>
+            )}
+          </LayoutContent>
+        }
+      />
+    </Dialog>
+  );
+}
+
+/* ───────────────────────── Yenilikler ───────────────────────── */
+
+const LAST_VERSION_KEY = 'ozgurceizle.lastVersion';
+
+interface LatestRelease {
+  version: string;
+  notes: string;
+  pageUrl: string;
+}
+
+/** Güncellemeden sonraki ilk açılışta o sürümün notlarını gösterir. */
+export function WhatsNew() {
+  const [release, setRelease] = useState<LatestRelease | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      let current: string;
+      try {
+        current = await getVersion();
+      } catch {
+        return;
+      }
+      let previous: string | null = null;
+      try {
+        previous = window.localStorage.getItem(LAST_VERSION_KEY);
+        window.localStorage.setItem(LAST_VERSION_KEY, current);
+      } catch {
+        return;
+      }
+      // İlk kurulumda gösterilecek "yenilik" yok.
+      if (!previous || previous === current) return;
+      try {
+        const latest = await invoke<LatestRelease>('latest_release');
+        if (cancelled || latest.version.replace(/^v/, '') !== current || !latest.notes.trim()) return;
+        setRelease(latest);
+      } catch {
+        /* çevrimdışı: notlar bir dahaki güncellemede */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  if (!release) return null;
+  const close = () => setRelease(null);
+  return (
+    <Dialog isOpen width={600} maxHeight="88dvh" onOpenChange={open => !open && close()}>
+      <Layout
+        header={<DialogHeader title={`Yenilikler • ${release.version}`} onOpenChange={open => !open && close()} />}
+        content={
+          <LayoutContent>
+            <VStack gap={3}>
+              <Text color="secondary">Uygulama güncellendi. Bu sürümde değişenler:</Text>
+              <Text>
+                <span style={{whiteSpace: 'pre-line'}}>{release.notes.replace(/\r/g, '').trim()}</span>
+              </Text>
+              {release.pageUrl && (
+                <Text type="supporting">
+                  <Link href={release.pageUrl} isExternalLink target="_blank">
+                    Sürüm sayfası
+                  </Link>
+                </Text>
+              )}
+            </VStack>
+          </LayoutContent>
+        }
+        footer={
+          <LayoutFooter>
+            <HStack gap={2} hAlign="end">
+              <Button label="Tamam" variant="primary" onClick={close} />
+            </HStack>
+          </LayoutFooter>
+        }
+      />
+    </Dialog>
+  );
+}

@@ -12,7 +12,8 @@ import {Link} from '@astryxdesign/core/Link';
 import type {ProviderInfo} from './api';
 import {alwaysAskProfile, setAlwaysAskProfile} from './profiles';
 import {updateSettings, useSettings} from './settings';
-import type {AudioChoice, ThemeChoice} from './settings';
+import {clearErrorLog, errorLogCount, saveErrorLog} from './errorLog';
+import type {AudioChoice, Density, ThemeChoice} from './settings';
 
 const THEMES: {value: ThemeChoice; label: string}[] = [
   {value: 'dark', label: 'Koyu'},
@@ -30,6 +31,7 @@ const AUDIO: {value: AudioChoice; label: string}[] = [
 export function SettingsDialog({providers, onClose}: {providers: ProviderInfo[]; onClose: () => void}) {
   const settings = useSettings();
   const [askProfile, setAskProfile] = useState(alwaysAskProfile);
+  const [logNote, setLogNote] = useState<string | null>(null);
 
   const toggleProvider = (id: string, visible: boolean) => {
     const hidden = new Set(settings.hiddenProviders);
@@ -52,6 +54,17 @@ export function SettingsDialog({providers, onClose}: {providers: ProviderInfo[];
                   options={THEMES}
                   value={settings.theme}
                   onChange={v => updateSettings({theme: (v as ThemeChoice | null) ?? 'dark'})}
+                />
+                <Selector
+                  label="Kart boyutu"
+                  description="Sıkı: küçük ekranda daha çok içerik. Geniş: uzaktan bakılan ekranlar için."
+                  options={[
+                    {value: 'compact', label: 'Sıkı'},
+                    {value: 'normal', label: 'Normal'},
+                    {value: 'roomy', label: 'Geniş'},
+                  ]}
+                  value={settings.density}
+                  onChange={v => updateSettings({density: (v as Density | null) ?? 'normal'})}
                 />
               </VStack>
               <Divider />
@@ -117,6 +130,31 @@ export function SettingsDialog({providers, onClose}: {providers: ProviderInfo[];
                 <Link href="https://github.com/zersjs/ozgurceizle" target="_blank">
                   GitHub deposu
                 </Link>
+                <HStack gap={2} vAlign="center" wrap="wrap">
+                  <Button
+                    label="Hata günlüğünü kaydet"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() =>
+                      void saveErrorLog().then(
+                        ({path}) => setLogNote(path ? `Kaydedildi: ${path}` : 'Panoya kopyalandı'),
+                        () => setLogNote('Kaydedilemedi'),
+                      )
+                    }
+                  />
+                  <Button
+                    label="Günlüğü temizle"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      clearErrorLog();
+                      setLogNote('Günlük temizlendi');
+                    }}
+                  />
+                  <Text type="supporting" color="secondary">
+                    {logNote ?? `${errorLogCount()} kayıt • sorun bildirirken ekleyebilirsin; kişisel veri içermez`}
+                  </Text>
+                </HStack>
               </VStack>
             </VStack>
           </LayoutContent>

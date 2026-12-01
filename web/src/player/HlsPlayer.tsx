@@ -14,6 +14,8 @@ import {
 } from '@phosphor-icons/react';
 import type { AudioTrackInfo, Episode, HlsPlayerProps, PlayerHandle, SubtitleTrack } from './player.types.ts';
 import PlayerTimeline from './PlayerTimeline.tsx';
+import type { TimelineMark } from './PlayerTimeline.tsx';
+import type { ThumbnailSource } from './thumbnails.ts';
 import PlayerSettings from './PlayerSettings.tsx';
 import type { SettingsSection } from './PlayerSettings.tsx';
 import AudioSubtitlePanel from './AudioSubtitlePanel.tsx';
@@ -155,11 +157,19 @@ function useVideoClock(video: HTMLVideoElement | null): ClockState {
 }
 
 const Transport = memo(function Transport({
-  video, cinemaMode, onSeek, onScrub,
-}: { video: HTMLVideoElement | null; cinemaMode: boolean; onSeek: (time: number) => void; onScrub: (time: number | null) => void }) {
+  video, cinemaMode, onSeek, onScrub, marks, thumbnailSource,
+}: {
+  video: HTMLVideoElement | null; cinemaMode: boolean; onSeek: (time: number) => void; onScrub: (time: number | null) => void;
+  marks?: TimelineMark[]; thumbnailSource?: ThumbnailSource | null;
+}) {
   const clock = useVideoClock(video);
   if (cinemaMode) return null;
-  return <PlayerTimeline currentTime={clock.time} duration={clock.duration} buffered={clock.buffered} onSeek={onSeek} onScrub={onScrub} />;
+  return (
+    <PlayerTimeline
+      currentTime={clock.time} duration={clock.duration} buffered={clock.buffered}
+      onSeek={onSeek} onScrub={onScrub} marks={marks} thumbnailSource={thumbnailSource}
+    />
+  );
 });
 
 const TimeText = memo(function TimeText({ video }: { video: HTMLVideoElement | null }) {
@@ -223,7 +233,18 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   onPlaybackError,
   startAt = 0,
   startAtFraction = 0,
+  marks,
+  onEpisodesOpen,
+  panelLabel = 'Bölümler',
+  sidePanel,
+  centerOverlay,
 }, ref) => {
+  /* Önizleme karesi: canlı yayında, dokunmatikte ve az bellekli cihazda kapalı. */
+  const thumbnailSource = useMemo<ThumbnailSource | null>(() => {
+    const lowMemory = ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 2;
+    if (cinemaMode || isAndroid || lowMemory || !media.playbackUrl) return null;
+    return { url: media.playbackUrl, isFile: media.format === 'file' };
+  }, [cinemaMode, media.format, media.playbackUrl]);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
@@ -1145,7 +1166,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         },
         {
           id: 'sub-position', label: 'Altyazı konumu', value: String(subtitleStyle.position),
-          options: [[10, 'Alt'], [18, 'Orta'], [28, 'Üst']].map(([value, label]) => ({ value: String(value), label: String(label) })),
+          options: [[4, 'En alt'], [10, 'Alt'], [18, 'Orta'], [28, 'Üst'], [42, 'Daha üst'], [60, 'Ekranın üstü']].map(([value, label]) => ({ value: String(value), label: String(label) })),
           onChange: (value) => set({ position: Number(value) }),
         },
         {
@@ -1396,7 +1417,10 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         <div className={styles.chrome} data-visible={chromeVisible}>
           {/* Üst bar yok: içerik adı ve marka rozeti videonun üstünü kapatıyordu. */}
           <div className={styles.bottom}>
-            <Transport video={video} cinemaMode={cinemaMode} onSeek={commitSeek} onScrub={(time) => setScrubbing(time != null)} />
+            <Transport
+              video={video} cinemaMode={cinemaMode} onSeek={commitSeek} onScrub={(time) => setScrubbing(time != null)}
+              marks={marks} thumbnailSource={thumbnailSource}
+            />
             <div className={styles.row}>
               <IconButton
                 className={`${styles.control} ${styles.hideTouch}`}
@@ -1441,12 +1465,16 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
               )}
               {cinemaMode ? <span className={styles.live}>CANLI</span> : <TimeText video={video} />}
               <span className={styles.spacer} />
-              {episodeSections.length > 0 && (
+              {(episodeSections.length > 0 || onEpisodesOpen) && (
                 <>
                   {previousEpisode && (
                     <IconButton className={`${styles.control} ${styles.hideCompact}`} variant="ghost" size="lg" label="Önceki bölüm" tooltip="Önceki bölüm" icon={<SkipBack weight="fill" />} isDisabled={Boolean(loadingEpisode)} onClick={() => chooseEpisode(previousEpisode)} />
                   )}
-                  <PlayerSettings label="Bölümler" icon={<Playlist weight="bold" />} sections={episodeSections} onOpenChange={onMenuOpenChange} />
+                  {onEpisodesOpen ? (
+                    <IconButton className={styles.control} variant="ghost" size="lg" label={panelLabel} tooltip={panelLabel} icon={<Playlist weight="bold" />} onClick={onEpisodesOpen} />
+                  ) : (
+                    <PlayerSettings label="Bölümler" icon={<Playlist weight="bold" />} sections={episodeSections} onOpenChange={onMenuOpenChange} />
+                  )}
                   {nextEpisode && (
                     <IconButton className={styles.control} variant="ghost" size="lg" label="Sonraki bölüm" tooltip="Sonraki bölüm" icon={<SkipForward weight="fill" />} isDisabled={Boolean(loadingEpisode)} isLoading={loadingEpisode === nextEpisode.url} onClick={() => chooseEpisode(nextEpisode)} />
                   )}
@@ -1483,8 +1511,16 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         </div>
       )}
 
+      {sidePanel && <div className={styles.sidePanel}>{sidePanel}</div>}
+      {centerOverlay && <div className={styles.centerOverlay}>{centerOverlay}</div>}
+
       {(status === 'loading' || status === 'buffering') && (
-        <LoadingOverlay label={status === 'loading' ? `${media.title || 'Yayın'} yükleniyor` : 'Arabelleğe alınıyor'} />
+        <LoadingOverlay
+          label={status === 'loading' ? `${media.title || 'Yayın'} yükleniyor` : 'Arabelleğe alınıyor'}
+          title={status === 'loading' && !started ? (contentInfo?.title || media.title) : undefined}
+          logo={status === 'loading' && !started ? media.logo : undefined}
+          detail={status === 'loading' && !started ? `Kaynak hazırlanıyor…${media.sourceLabel ? ` (${media.sourceLabel})` : ''}` : undefined}
+        />
       )}
       {status === 'error' && (
         <ErrorOverlay

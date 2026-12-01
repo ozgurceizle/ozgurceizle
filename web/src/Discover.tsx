@@ -12,12 +12,12 @@ import {FeaturedHero} from './FeaturedHero';
 import {ratingOf, seededShuffle, todaySeed, yearOf} from './robot';
 import {continueEpisode, forgetEntry, historyKey, remainingLabel, useContinueWatching, useFinishedEntries} from './history';
 import {listItems, removeFromList, useLists} from './lists';
-import {useGenreGroups} from './meta';
+import {metaOf, useGenreGroups, useMetaVersion} from './meta';
+import {useCardSizes} from './settings';
 import {useNewEpisodeSeries} from './follow';
 import {useForYou} from './tastes';
 
 const RAIL_SIZE = 16;
-const CARD_WIDTH = 300;
 
 export interface Rail {
   id: string;
@@ -28,6 +28,8 @@ export interface Rail {
   target?: 'movie' | 'series';
   /** Per-card caption by item URL (replaces the year/type line). */
   captions?: Record<string, string>;
+  /** "Devam et": kalınan bölüm (kartta o bölümün görseli gösterilir). */
+  episodes?: Record<string, {season: number; episode: number}>;
   /** Kişisel şeritlerde "Düzenle" ile kartın altında "Kaldır" çıkar. */
   onRemove?: (item: MediaItem) => void;
   removeLabel?: string;
@@ -78,8 +80,10 @@ export function useContinueRail(catalog: MediaItem[]): Rail | null {
   return useMemo(() => {
     if (entries.length === 0) return null;
     const captions: Record<string, string> = {};
+    const episodes: Record<string, {season: number; episode: number}> = {};
     for (const entry of entries) {
       const next = continueEpisode(entry);
+      if (next) episodes[entry.item.url] = {season: next.episode.season, episode: next.episode.episode};
       const progress = next ? next.progress : entry;
       const left = progress && !progress.finished ? remainingLabel(progress) : null;
       const episode = next ? `${next.episode.season}x${String(next.episode.episode).padStart(2, '0')}` : null;
@@ -92,6 +96,7 @@ export function useContinueRail(catalog: MediaItem[]): Rail | null {
       subtitle: `${entries.length} yarım kalan içerik`,
       items: entries.slice(0, RAIL_SIZE).map(e => e.item),
       captions,
+      episodes,
       onRemove: (item: MediaItem) => forgetEntry(historyKey(item)),
       removeLabel: 'Listeden kaldır',
     };
@@ -147,15 +152,50 @@ export function buildRails(items: MediaItem[]): Rail[] {
       },
       {id: 'series', title: 'Popüler diziler', subtitle: `${series.length} dizi`, items: series.slice(0, RAIL_SIZE), target: 'series'},
       {id: 'movies', title: 'Popüler filmler', subtitle: `${movies.length} film`, items: movies.slice(0, RAIL_SIZE), target: 'movie'},
+      // Hazır listeler: puan, yıl ve (sitelerin sayfalarından okunan) süreye göre.
+      {
+        id: 'masterpieces',
+        title: 'Başyapıtlar',
+        subtitle: 'IMDb puanı 8 ve üzeri, en yüksekten',
+        items: items.filter(i => ratingOf(i) >= 8).sort((a, b) => ratingOf(b) - ratingOf(a)).slice(0, RAIL_SIZE),
+      },
+      {
+        id: 'classics',
+        title: 'Klasikler',
+        subtitle: '1990 öncesinin sevilen yapımları',
+        items: items
+          .filter(i => yearOf(i) > 0 && yearOf(i) < 1990 && ratingOf(i) >= 7)
+          .sort((a, b) => ratingOf(b) - ratingOf(a))
+          .slice(0, RAIL_SIZE),
+      },
+      {
+        id: 'short',
+        title: 'Kısa filmler',
+        subtitle: '90 dakikanın altında',
+        items: movies
+          .filter(i => {
+            const minutes = metaOf(i)?.durationMin ?? null;
+            return minutes !== null && minutes > 0 && minutes <= 90;
+          })
+          .sort((a, b) => ratingOf(b) - ratingOf(a))
+          .slice(0, RAIL_SIZE),
+      },
     ];
-    return list.filter(r => r.items.length > 0);
+    // Hazır listeler en az birkaç içerik bulunca gösterilir.
+    const curated = new Set(['masterpieces', 'classics', 'short']);
+    return list.filter(r => r.items.length >= (curated.has(r.id) ? 4 : 1));
   }
 }
 
 export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRetry, onShowAll}: DiscoverProps) {
   const continueRail = useContinueRail(items);
   const newEpisodesRail = useNewEpisodesRail(items);
-  const catalogRails = useMemo(() => buildRails(items), [items]);
+  const sizes = useCardSizes();
+  const CARD_WIDTH = sizes.rail;
+  // Süreler okundukça "Kısa filmler" dolar.
+  const metaVersion = useMetaVersion();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const catalogRails = useMemo(() => buildRails(items), [items, metaVersion]);
   // The user's own lists right under "Devam et": on a phone the sidebar with
   // "Listelerim" sits behind the menu button, so they would be easy to miss.
   const lists = useLists();
@@ -262,6 +302,7 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
                     isBusy={busyUrl === item.url}
                     onOpen={onOpen}
                     caption={rail.captions?.[item.url]}
+                    episode={rail.episodes?.[item.url]}
                   />
                   <Button
                     label={rail.removeLabel ?? 'Kaldır'}
@@ -278,6 +319,7 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
                   isBusy={busyUrl === item.url}
                   onOpen={onOpen}
                   caption={rail.captions?.[item.url]}
+                  episode={rail.episodes?.[item.url]}
                 />
               ),
             )}

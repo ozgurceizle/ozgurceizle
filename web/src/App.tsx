@@ -18,6 +18,9 @@ import {useMediaQuery} from '@astryxdesign/core/hooks';
 import {
   ArrowsClockwise,
   ArrowsLeftRight,
+  CalendarBlank,
+  UploadSimple,
+  MagicWand,
   Screencast,
   BookmarkSimple,
   Heart,
@@ -43,6 +46,7 @@ import {isLocal} from './local';
 import {RandomDialog} from './RandomDialog';
 import {ensureTmdbLanguage} from './artwork';
 import {useOzgurceizle} from './useOzgurceizle';
+import {reloadSettings} from './settings';
 import {fold, ratingOf, yearOf} from './robot';
 import {GENRES, metaOf, useMetaVersion} from './meta';
 import {MediaGrid} from './MediaGrid';
@@ -50,12 +54,13 @@ import {Discover} from './Discover';
 import {ProfileSwitcher} from './ProfileSwitcher';
 import {ContentRobot} from './ContentRobot';
 import {SeriesDialog} from './SeriesDialog';
-import {Player} from './Player';
 import {SourcePicker} from './SourcePicker';
 import {CastBar} from './CastDialog';
 import {resumePosition} from './history';
 import {ListNameDialog} from './ListMenu';
-import {LiveTv} from './LiveTv';
+// Oynatıcı ve canlı TV ilk açılışta gerekmez; kullanılınca yüklenir.
+const Player = lazy(() => import('./Player').then(m => ({default: m.Player})));
+const LiveTv = lazy(() => import('./LiveTv').then(m => ({default: m.LiveTv})));
 const PanicSettings = lazy(() => import('./PanicSettings').then(m => ({default: m.PanicSettings})));
 const QualitySettings = lazy(() => import('./QualitySettings').then(m => ({default: m.QualitySettings})));
 const StatsDialog = lazy(() => import('./StatsDialog').then(m => ({default: m.StatsDialog})));
@@ -63,12 +68,22 @@ const TransferDialog = lazy(() => import('./TransferDialog').then(m => ({default
 const TmdbSettings = lazy(() => import('./TmdbSettings').then(m => ({default: m.TmdbSettings})));
 const DetailPage = lazy(() => import('./DetailPage').then(m => ({default: m.DetailPage})));
 const PersonPage = lazy(() => import('./PersonPage').then(m => ({default: m.PersonPage})));
-import {matchCatalog} from './TmdbCards';
+import {PersonCard, matchCatalog} from './TmdbCards';
+import {usePeopleSearch} from './tmdbData';
+import {Carousel} from '@astryxdesign/core/Carousel';
 import type {TmdbTitle} from './TmdbCards';
 import type {TmdbRef} from './artwork';
 const TvPageDialog = lazy(() => import('./TvPageDialog').then(m => ({default: m.TvPageDialog})));
 const SettingsDialog = lazy(() => import('./SettingsDialog').then(m => ({default: m.SettingsDialog})));
 const ShortcutsDialog = lazy(() => import('./ShortcutsDialog').then(m => ({default: m.ShortcutsDialog})));
+const WizardDialog = lazy(() => import('./DiscoveryDialogs').then(m => ({default: m.WizardDialog})));
+const CalendarDialog = lazy(() => import('./DiscoveryDialogs').then(m => ({default: m.CalendarDialog})));
+const WhatsNew = lazy(() => import('./DiscoveryDialogs').then(m => ({default: m.WhatsNew})));
+const CsvImportDialog = lazy(() => import('./CsvImport').then(m => ({default: m.CsvImportDialog})));
+import {checkFollowedPeople} from './personFollow';
+import {notifyNewEpisodes, notifyNow} from './notify';
+import {takeDueReminders} from './liveExtras';
+import {useToast} from '@astryxdesign/core/Toast';
 import {ListDropDrawer} from './ListDropDrawer';
 import {clearRecentSearches, useRecentSearches} from './recentSearches';
 import {initTvPage} from './cast';
@@ -88,6 +103,9 @@ const SECTION_TITLES: Record<BrowseSection, string> = {
   series: 'Diziler',
   live: 'Canlı TV',
 };
+
+// Bu modül profil seçildikten sonra yüklenir: o profilin kişisel ayarlarını oku.
+reloadSettings();
 
 const SEARCH_DEBOUNCE_MS = 450;
 
@@ -110,7 +128,15 @@ const SORT_OPTIONS = [
   {value: 'default', label: 'Önerilen sıralama'},
   {value: 'newest', label: 'Yeni çıkanlar'},
   {value: 'rating', label: 'En yüksek puan'},
+  {value: 'oldest', label: 'En eskiler'},
   {value: 'title', label: 'Ada göre'},
+];
+/** Süre sitelerin sayfalarından okunur; henüz okunmamış içerik süre filtresinde görünmez. */
+const DURATION_FILTERS = [
+  {value: 'all', label: 'Her süre'},
+  {value: 'short', label: '90 dk altı'},
+  {value: 'mid', label: '90–120 dk'},
+  {value: 'long', label: '2 saatten uzun'},
 ];
 /** Üst üste açılan sayfalar: içerik, kataloğda olmayan yapım, kişi. */
 type Page =
@@ -142,6 +168,7 @@ export function App() {
   const [sortOrder, setSortOrder] = useState('default');
   const [multiOnly, setMultiOnly] = useState(false);
   const [genreFilter, setGenreFilter] = useState('all');
+  const [durationFilter, setDurationFilter] = useState('all');
   const [originFilter, setOriginFilter] = useState<'all' | 'local' | 'foreign'>('all');
   const metaVersion = useMetaVersion();
   // "Yerli" seçilince TMDB'de dil bilgisi olmayan içeriklere bakılır; geldikçe liste yenilenir.
@@ -159,7 +186,7 @@ export function App() {
     };
   }, [originFilter, catalog]);
   const hasFilters =
-    yearFilter !== 'all' || ratingFilter !== '0' || multiOnly || genreFilter !== 'all' || originFilter !== 'all';
+    yearFilter !== 'all' || ratingFilter !== '0' || multiOnly || genreFilter !== 'all' || originFilter !== 'all' || durationFilter !== 'all';
   const byFilters = useCallback(
     (item: MediaItem) => {
       const year = yearOf(item);
@@ -168,12 +195,19 @@ export function App() {
       if (ratingOf(item) < Number(ratingFilter)) return false;
       if (multiOnly && item.alternateMatches.length === 0) return false;
       if (genreFilter !== 'all' && !metaOf(item)?.genres.includes(genreFilter)) return false;
+      if (durationFilter !== 'all') {
+        const minutes = metaOf(item)?.durationMin ?? 0;
+        if (!minutes) return false;
+        if (durationFilter === 'short' && minutes > 90) return false;
+        if (durationFilter === 'mid' && (minutes <= 90 || minutes > 120)) return false;
+        if (durationFilter === 'long' && minutes <= 120) return false;
+      }
       if (originFilter !== 'all' && isLocal(item) !== (originFilter === 'local')) return false;
       return true;
     },
     // metaVersion / langVersion: re-filter as genres and TMDB languages arrive.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [yearFilter, ratingFilter, multiOnly, genreFilter, originFilter, metaVersion, langVersion],
+    [yearFilter, ratingFilter, multiOnly, genreFilter, originFilter, durationFilter, metaVersion, langVersion],
   );
   const [query, setQuery] = useState('');
   const lists = useLists();
@@ -186,6 +220,40 @@ export function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
   const [isRandomOpen, setIsRandomOpen] = useState(false);
+  const [isWizardOpen, setIsWizardOpen] = useState(false);
+  const [isCalendarOpen, setIsCalendarOpen] = useState(false);
+  const [isImportOpen, setIsImportOpen] = useState(false);
+  const showToast = useToast();
+  // Takip edilen oyuncu / yönetmenlerin kataloğa yeni düşen yapımları (açılıştan biraz sonra).
+  const hasCatalog = catalog.length > 0;
+  useEffect(() => {
+    if (!hasCatalog) return undefined;
+    const timer = window.setTimeout(() => {
+      void checkFollowedPeople(catalog).then(found => {
+        for (const hit of found.slice(0, 3)) {
+          const body = `${hit.person}: “${hit.item.title}” artık kaynaklarda`;
+          showToast({body, uniqueID: `person-${hit.item.url}`});
+          void notifyNewEpisodes(body);
+        }
+      });
+    }, 12_000);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasCatalog]);
+  // Program hatırlatıcıları: başlamadan 5 dakika önce (uygulama açıkken).
+  useEffect(() => {
+    const check = () => {
+      for (const reminder of takeDueReminders()) {
+        const minutes = Math.max(0, Math.round((reminder.start - Date.now() / 1000) / 60));
+        const body = `${reminder.channelName}: “${reminder.title}” ${minutes > 0 ? `${minutes} dakika sonra başlıyor` : 'başlıyor'}`;
+        showToast({body, uniqueID: `reminder-${reminder.channelId}-${reminder.start}`});
+        void notifyNow(body);
+      }
+    };
+    check();
+    const timer = window.setInterval(check, 30_000);
+    return () => window.clearInterval(timer);
+  }, [showToast]);
   useEffect(() => initTvPage(), []);
   const maxHeight = useMaxVideoHeight();
   // The quality cap applies to Android's native player.
@@ -228,6 +296,7 @@ export function App() {
     if (sortOrder === 'default') return filtered;
     return [...filtered].sort((a, b) => {
       if (sortOrder === 'newest') return (yearOf(b) || 0) - (yearOf(a) || 0);
+      if (sortOrder === 'oldest') return (yearOf(a) || 9999) - (yearOf(b) || 9999);
       if (sortOrder === 'rating') return ratingOf(b) - ratingOf(a);
       return fold(a.title).localeCompare(fold(b.title), 'tr');
     });
@@ -294,6 +363,15 @@ export function App() {
   /** Vitrindeki Oynat: film doğrudan kaynak seçimine, dizi kendi sayfasına. */
   const playOrOpen = (item: MediaItem) => (item.mediaType === 'series' ? openDetail(item) : void openMovie(item));
   const topPage = pages[pages.length - 1] ?? null;
+  /** İçerik sayfasındaki tür etiketi: o türün bütün içerikleri. */
+  const openGenre = (genre: string) => {
+    setPages([]);
+    setQuery('');
+    clearSearch();
+    setSection('all');
+    setGenreFilter(genre);
+  };
+  const people = usePeopleSearch(activeQuery);
 
   const showDiscover = section === 'discover' && !isSearchView;
   const showList = activeList !== null && !isSearchView;
@@ -335,8 +413,11 @@ export function App() {
   const settingsItems: DropdownMenuOption[] = [
     {id: 'settings', label: 'Ayarlar', icon: <Icon icon={GearSix} />, onClick: () => setIsSettingsOpen(true)},
     {id: 'shortcuts', label: 'Klavye kısayolları', icon: <Icon icon={Keyboard} />, endContent: '?', onClick: () => setIsShortcutsOpen(true)},
+    {id: 'wizard', label: 'Bugün ne izlesem?', icon: <Icon icon={MagicWand} />, onClick: () => setIsWizardOpen(true)},
+    {id: 'calendar', label: 'Yayın takvimi', icon: <Icon icon={CalendarBlank} />, onClick: () => setIsCalendarOpen(true)},
     {id: 'stats', label: 'İzleme istatistikleri', icon: <Icon icon={ChartBar} />, onClick: () => setIsStatsOpen(true)},
     {id: 'transfer', label: 'Cihazlar arası taşı', icon: <Icon icon={ArrowsLeftRight} />, onClick: () => setIsTransferOpen(true)},
+    {id: 'import', label: 'Letterboxd / IMDb içe aktar', icon: <Icon icon={UploadSimple} />, onClick: () => setIsImportOpen(true)},
     {id: 'tvpage', label: 'Televizyona gönderme', icon: <Icon icon={Screencast} />, onClick: () => setIsTvPageOpen(true)},
     {id: 'tmdb', label: 'Görseller (TMDB)', icon: <Icon icon={ImageSquare} />, onClick: () => setIsTmdbOpen(true)},
     ...(hasQualitySetting
@@ -411,6 +492,16 @@ export function App() {
           }
           endContent={
             <HStack gap={1} vAlign="center">
+              {!isPhone && (
+                <IconButton
+                  label="Bugün ne izlesem?"
+                  tooltip="Bugün ne izlesem? Üç soruda üç öneri"
+                  variant="ghost"
+                  icon={<Icon icon={MagicWand} />}
+                  isDisabled={catalog.length === 0}
+                  onClick={() => setIsWizardOpen(true)}
+                />
+              )}
               {!isPhone && (
                 <IconButton
                   label="Rastgele film"
@@ -552,6 +643,14 @@ export function App() {
                   onChange={v => setOriginFilter((v as 'all' | 'local' | 'foreign' | null) ?? 'all')}
                 />
                 <Selector
+                  label="Süre"
+                  isLabelHidden
+                  width={160}
+                  options={DURATION_FILTERS}
+                  value={durationFilter}
+                  onChange={v => setDurationFilter(v ?? 'all')}
+                />
+                <Selector
                   label="IMDb puanı"
                   isLabelHidden
                   width={150}
@@ -582,6 +681,7 @@ export function App() {
                       setRatingFilter('0');
                       setMultiOnly(false);
                       setGenreFilter('all');
+                      setDurationFilter('all');
                       setOriginFilter('all');
                     }}
                   />
@@ -591,7 +691,9 @@ export function App() {
           </VStack>
         )}
         {showLive ? (
-          <LiveTv onPlay={zs.playLive} />
+          <Suspense fallback={null}>
+            <LiveTv onPlay={zs.playLive} />
+          </Suspense>
         ) : showList && activeListItems.length === 0 ? (
           <EmptyState
             icon={<Icon icon={BookmarkSimple} size="lg" />}
@@ -621,14 +723,33 @@ export function App() {
             onShowAll={target => goTo(target)}
           />
         ) : (
-          <MediaGrid
-            items={gridItems}
-            isLoading={isSearchView ? isSearching : isLoading}
-            busyUrl={busyUrl}
-            query={activeQuery}
-            onOpen={openDetail}
-            onRetry={refresh}
-          />
+          <>
+            {isSearchView && people.length > 0 && (
+              <VStack gap={3}>
+                <Heading level={3}>Kişiler</Heading>
+                <Carousel gap={3} aria-label="Kişiler">
+                  {people.map(person => (
+                    <PersonCard
+                      key={person.id}
+                      id={person.id}
+                      name={person.name}
+                      role={[person.knownFor, ...person.titles].filter(Boolean).join(' • ')}
+                      profilePath={person.profilePath}
+                      onOpen={id => pushPage({kind: 'person', id})}
+                    />
+                  ))}
+                </Carousel>
+              </VStack>
+            )}
+            <MediaGrid
+              items={gridItems}
+              isLoading={isSearchView ? isSearching : isLoading}
+              busyUrl={busyUrl}
+              query={activeQuery}
+              onOpen={openDetail}
+              onRetry={refresh}
+            />
+          </>
         )}
       </VStack>
 
@@ -664,6 +785,7 @@ export function App() {
           onOpenPerson={id => pushPage({kind: 'person', id})}
           onOpenTitle={openTitle}
           onSearch={searchFor}
+          onOpenGenre={openGenre}
           />
         </Suspense>
       )}
@@ -698,6 +820,20 @@ export function App() {
       )}
       {isShortcutsOpen && <ShortcutsDialog onClose={() => setIsShortcutsOpen(false)} />}
         {isSettingsOpen && <SettingsDialog providers={zs.providers} onClose={() => setIsSettingsOpen(false)} />}
+        {isWizardOpen && !player && !topPage && (
+          <WizardDialog catalog={catalog} busyUrl={busyUrl} onOpen={openDetail} onClose={() => setIsWizardOpen(false)} />
+        )}
+        {isCalendarOpen && !topPage && (
+          <CalendarDialog
+            onOpen={item => {
+              setIsCalendarOpen(false);
+              openDetail(catalog.find(c => c.url === item.url) ?? item);
+            }}
+            onClose={() => setIsCalendarOpen(false)}
+          />
+        )}
+        {isImportOpen && <CsvImportDialog catalog={catalog} onClose={() => setIsImportOpen(false)} />}
+        <WhatsNew />
       </Suspense>
 
       {naming && (
@@ -742,6 +878,7 @@ export function App() {
       )}
 
       {player && (
+        <Suspense fallback={null}>
         <Player
           key={`${player.episode?.url ?? player.title}|${player.stream.streamUrl}`}
           title={player.title}
@@ -756,10 +893,14 @@ export function App() {
           isShuffling={zs.isRandomLoading}
           onChannelStep={player.isLive ? zs.stepChannel : undefined}
           isLive={player.isLive}
+          liveList={player.liveList}
+          liveIndex={player.liveIndex}
+          onLiveSelect={player.isLive ? channel => zs.playLive(channel, player.liveList ?? [channel]) : undefined}
           loadingEpisodeUrl={loadingEpisodeUrl}
           onEpisodeSelect={ep => player.series && void playEpisode(player.series, ep, true)}
           onClose={() => setPlayer(null)}
         />
+        </Suspense>
       )}
     </AppShell>
   );

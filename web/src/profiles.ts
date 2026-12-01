@@ -31,6 +31,14 @@ const SCOPED_KEYS = new Set([
   'ozgurceizle.recentSearches.v1',
   // Son oynatma hızı (film / dizi / canlı ayrı).
   'ozgurceizle.playbackRate.v1',
+  // Altyazı görünümü, kalite sınırı ve dil / bildirim tercihleri de profil başına.
+  'ozgurceizle:subtitle-style',
+  'ozgurceizle.maxVideoHeight',
+  'ozgurceizle.profileSettings.v1',
+  'ozgurceizle.people.v1',
+  'ozgurceizle.liveHidden.v1',
+  'ozgurceizle.liveRecent.v1',
+  'ozgurceizle.liveReminders.v1',
 ]);
 
 export type AvatarStyle = 'adventurer' | 'bottts' | 'funEmoji' | 'lorelei' | 'thumbs' | 'bigSmile';
@@ -41,6 +49,23 @@ export interface Profile {
   avatarStyle: AvatarStyle;
   avatarSeed: string;
   createdAt: number;
+  /** Profile girerken sorulan PIN'in özeti (SHA-256). */
+  pin?: string;
+  /** Çocuk profili: bu yaşın üstündeki içerik gizlenir (7, 13, 16). */
+  maxAge?: number;
+  /** Günlük izleme sınırı (dakika). */
+  dailyMinutes?: number;
+  /** Yatma saati ("21:30"): bu saatten sabaha kadar izlenemez. */
+  bedtime?: string;
+}
+
+export type ProfileExtras = Pick<Profile, 'pin' | 'maxAge' | 'dailyMinutes' | 'bedtime'>;
+
+/** PIN düz metin olarak saklanmaz; cihazdaki kayıtta yalnızca özeti durur. */
+export async function hashPin(pin: string): Promise<string> {
+  const data = new TextEncoder().encode(`ozgurceizle:${pin}`);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
 function read<T>(storage: Storage | undefined, key: string): T | null {
@@ -123,6 +148,11 @@ export function getProfiles(): Profile[] {
   return profiles;
 }
 
+/** Seçili profil (hook dışında okumak için). */
+export function activeProfile(): Profile | null {
+  return profiles.find(p => p.id === activeId) ?? null;
+}
+
 export function useProfiles(): Profile[] {
   return useSyncExternalStore(subscribe, () => profiles);
 }
@@ -153,7 +183,7 @@ export function switchProfile() {
   window.location.reload();
 }
 
-export function createProfile(name: string, avatarStyle: AvatarStyle, avatarSeed: string): Profile | null {
+export function createProfile(name: string, avatarStyle: AvatarStyle, avatarSeed: string, extras: ProfileExtras = {}): Profile | null {
   if (profiles.length >= MAX_PROFILES) return null;
   const profile: Profile = {
     id: `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
@@ -161,12 +191,13 @@ export function createProfile(name: string, avatarStyle: AvatarStyle, avatarSeed
     avatarStyle,
     avatarSeed,
     createdAt: Date.now(),
+    ...extras,
   };
   commit([...profiles, profile]);
   return profile;
 }
 
-export function updateProfile(id: string, patch: Partial<Pick<Profile, 'name' | 'avatarStyle' | 'avatarSeed'>>) {
+export function updateProfile(id: string, patch: Partial<Pick<Profile, 'name' | 'avatarStyle' | 'avatarSeed'> & ProfileExtras>) {
   commit(
     profiles.map(p =>
       p.id === id ? {...p, ...patch, name: (patch.name ?? p.name).trim().slice(0, 24) || p.name} : p,
