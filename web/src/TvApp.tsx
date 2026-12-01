@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {AppShell} from '@astryxdesign/core/AppShell';
 import {Layout, LayoutContent, LayoutHeader} from '@astryxdesign/core/Layout';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
@@ -19,7 +19,6 @@ import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
 import {
   ArrowsLeftRight,
-  BookmarkSimple,
   Broadcast,
   FilmSlate,
   House,
@@ -27,16 +26,27 @@ import {
   ListBullets,
   MagnifyingGlass,
   Play,
-  Robot,
   Star,
   Television,
 } from '@phosphor-icons/react';
 
 import type {MediaItem} from './api';
 import {providerSummary} from './api';
-import {MediaCard} from './MediaGrid';
+import {BackdropCard} from './MediaGrid';
+import {matchCatalog} from './TmdbCards';
+import type {TmdbTitle} from './TmdbCards';
+import type {TmdbRef} from './artwork';
+import {reloadSettings} from './settings';
+
+const DetailPage = lazy(() => import('./DetailPage').then(m => ({default: m.DetailPage})));
+const PersonPage = lazy(() => import('./PersonPage').then(m => ({default: m.PersonPage})));
+
+// Bu modül profil seçildikten sonra yüklenir: o profilin kişisel ayarlarını oku.
+reloadSettings();
+
+/** OK basılı tutulunca açılan sayfalar: içerik, kataloğda olmayan yapım, kişi. */
+type TvPage = {kind: 'item'; item: MediaItem} | {kind: 'title'; ref: TmdbRef; title: string} | {kind: 'person'; id: number};
 import {buildRails, useContinueRail, useGenreRails, useNewEpisodesRail} from './Discover';
-import {ContentRobot} from './ContentRobot';
 import {SeriesDialog} from './SeriesDialog';
 import {Player} from './Player';
 import {SourcePicker} from './SourcePicker';
@@ -50,9 +60,11 @@ import {TransferDialog} from './TransferDialog';
 import {FeaturedHero} from './FeaturedHero';
 import {ProfileSwitcher} from './ProfileSwitcher';
 
-type View = 'home' | 'movie' | 'series' | 'live' | 'lists' | 'search' | 'robot';
+/** Listeler ve robotun seçkisi ana sayfada şerit; ayrı sekmeleri yok. */
+type View = 'home' | 'movie' | 'series' | 'live' | 'search';
 
-const CARD_WIDTH = 140;
+/** Yatay (arka plan görselli) kart genişliği. */
+const CARD_WIDTH = 280;
 const HERO_POSTER_WIDTH = 92;
 const SEARCH_DEBOUNCE_MS = 600;
 /** Bu süreden uzun basılan OK, oynatmak yerine seçenekleri açar. */
@@ -174,7 +186,7 @@ function TvRow({
       </VStack>
       <Carousel gap={3} hasButtons={false} aria-label={title}>
         {items.map(item => (
-          <MediaCard
+          <BackdropCard
             key={item.url}
             item={item}
             width={CARD_WIDTH}
@@ -201,9 +213,9 @@ function TvGrid({
   onFocusItem: (item: MediaItem) => void;
 }) {
   return (
-    <Grid columns={{minWidth: CARD_WIDTH, max: 10}} gap={4}>
+    <Grid columns={{minWidth: CARD_WIDTH, max: 6}} gap={4}>
       {items.map(item => (
-        <MediaCard key={item.url} item={item} isBusy={busyUrl === item.url} onOpen={onOpen} onFocusItem={onFocusItem} />
+        <BackdropCard key={item.url} item={item} isBusy={busyUrl === item.url} onOpen={onOpen} onFocusItem={onFocusItem} />
       ))}
     </Grid>
   );
@@ -215,7 +227,16 @@ function TvGrid({
  */
 export function TvApp() {
   const zs = useOzgurceizle();
-  const {catalog, results, isLoading, isSearching, error, activeQuery, busyUrl, openItem, playDirect} = zs;
+  const {catalog, results, isLoading, isSearching, error, activeQuery, busyUrl, playDirect} = zs;
+  // OK basılı tutulunca: içerik sayfası (arka plan, "Devam et", bölümler, oyuncular).
+  const [pages, setPages] = useState<TvPage[]>([]);
+  const topPage = pages[pages.length - 1] ?? null;
+  const pushPage = (page: TvPage) => setPages(stack => [...stack, page].slice(-8));
+  const openItem = useCallback((item: MediaItem) => setPages([{kind: 'item', item}]), []);
+  const openTitle = (title: TmdbTitle) => {
+    const match = matchCatalog(catalog, title);
+    pushPage(match ? {kind: 'item', item: match} : {kind: 'title', ref: {id: title.id, type: title.type}, title: title.title});
+  };
   /** Kartta OK: kaynak seçici olmadan doğrudan oynat (kaldığı yerden / sıradaki bölüm). */
   const play = useCallback((item: MediaItem) => void playDirect(item), [playDirect]);
   const clock = useClock();
@@ -350,9 +371,7 @@ export function TvApp() {
         ? series[0]
         : view === 'search'
           ? results[0]
-          : view === 'lists'
-            ? filledLists[0]?.items[0]
-            : rails[0]?.items[0]) ??
+          : rails[0]?.items[0]) ??
     null;
 
   const changeView = (next: string) => {
@@ -360,8 +379,7 @@ export function TvApp() {
     setFocused(null);
   };
 
-  const showHero =
-    view !== 'robot' && view !== 'live' && !(view === 'search' && results.length === 0) && !(view === 'lists' && filledLists.length === 0);
+  const showHero = view !== 'live' && !(view === 'search' && results.length === 0);
 
   let body;
   if (isLoading && catalog.length === 0) {
@@ -393,30 +411,7 @@ export function TvApp() {
     );
   } else if (view === 'live') {
     body = <LiveTvRows onPlay={zs.playLive} cardWidth={CARD_WIDTH + 60} />;
-  } else if (view === 'lists') {
-    body =
-      filledLists.length === 0 ? (
-        <EmptyState
-          icon={<Icon icon={BookmarkSimple} size="lg" />}
-          title="Listelerin boş"
-          description="Bir filmi açınca çıkan pencerede ya da dizi sayfasında “Listeye ekle” ile ekleyebilirsin."
-        />
-      ) : (
-        <VStack gap={6}>
-          {filledLists.map(({list, items}) => (
-            <TvRow
-              key={list.id}
-              title={list.name}
-              subtitle={`${items.length} içerik`}
-              items={items}
-              busyUrl={busyUrl}
-              onOpen={play}
-              onFocusItem={setFocused}
-            />
-          ))}
-        </VStack>
-      );
-  } else if (view === 'search') {
+  } else {
     body = (
       <VStack gap={6}>
         <TextInput
@@ -443,12 +438,6 @@ export function TvApp() {
         )}
       </VStack>
     );
-  } else {
-    body = (
-      <Card padding={0} height="70dvh">
-        <ContentRobot catalog={catalog} busyUrl={busyUrl} onOpen={play} />
-      </Card>
-    );
   }
 
   // AppShell fills the screen, so only the rows scroll and the header + hero stay put.
@@ -469,9 +458,7 @@ export function TvApp() {
                     <Tab value="movie" label="Filmler" icon={<Icon icon={FilmSlate} />} />
                     <Tab value="series" label="Diziler" icon={<Icon icon={Television} />} />
                     <Tab value="live" label="Canlı TV" icon={<Icon icon={Broadcast} />} />
-                    <Tab value="lists" label="Listelerim" icon={<Icon icon={BookmarkSimple} />} />
                     <Tab value="search" label="Ara" icon={<Icon icon={MagnifyingGlass} />} />
-                    <Tab value="robot" label="Robot" icon={<Icon icon={Robot} />} />
                   </TabList>
                 </StackItem>
                 <Button
@@ -516,6 +503,53 @@ export function TvApp() {
       />
 
       {isTransferOpen && <TransferDialog onClose={() => setIsTransferOpen(false)} />}
+
+      {/* Oynatıcı açıkken sayfa gizlenir, kapanınca kaldığı yerden döner. */}
+      {topPage && !zs.player && (
+        <Suspense fallback={null}>
+          {topPage.kind === 'person' ? (
+            <PersonPage
+              key={`${pages.length}:${topPage.id}`}
+              id={topPage.id}
+              catalog={catalog}
+              canGoBack={pages.length > 1}
+              onBack={() => setPages(stack => stack.slice(0, -1))}
+              onClose={() => setPages([])}
+              onOpenTitle={openTitle}
+            />
+          ) : (
+            <DetailPage
+              key={pages.length + (topPage.kind === 'item' ? topPage.item.url : `${topPage.ref.type}:${topPage.ref.id}`)}
+              item={topPage.kind === 'item' ? topPage.item : null}
+              tmdbRef={topPage.kind === 'title' ? topPage.ref : null}
+              fallbackTitle={topPage.kind === 'title' ? topPage.title : undefined}
+              catalog={catalog}
+              busyUrl={busyUrl}
+              loadingEpisodeUrl={zs.loadingEpisodeUrl}
+              canGoBack={pages.length > 1}
+              hasPlayFocus
+              onBack={() => setPages(stack => stack.slice(0, -1))}
+              onClose={() => setPages([])}
+              onResolved={resolved =>
+                setPages(stack =>
+                  stack.map(p => (p.kind === 'item' && p.item.url === resolved.url ? {kind: 'item', item: resolved} : p)),
+                )
+              }
+              // TV'de kaynak seçici atlanır: ilk kaynak başlar, açılmazsa oynatıcı sıradakine geçer.
+              onPlayMovie={playDirect}
+              onPlayEpisode={(show, ep) => zs.playEpisode(show, ep, true)}
+              onOpenPerson={id => pushPage({kind: 'person', id})}
+              onOpenTitle={openTitle}
+              onSearch={text => {
+                setPages([]);
+                setView('search');
+                setQuery(text);
+                void zs.runSearch(text);
+              }}
+            />
+          )}
+        </Suspense>
+      )}
 
       {zs.series && (
         <SeriesDialog

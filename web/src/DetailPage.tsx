@@ -82,6 +82,8 @@ export interface DetailPageProps {
   onSearch: (query: string) => void;
   /** Tür etiketine basılınca o türdeki içerikler (uygulamanın tür adıyla). */
   onOpenGenre?: (genre: string) => void;
+  /** TV: sayfa açılınca odak "Oynat / Devam et" düğmesine gelir. */
+  hasPlayFocus?: boolean;
 }
 
 /** TMDB'nin Türkçe tür adı → uygulamadaki tür filtresi (sitelerden gelen adlar). */
@@ -139,6 +141,7 @@ function DetailBody({
   onOpenTitle,
   onSearch,
   onOpenGenre,
+  hasPlayFocus = false,
 }: DetailPageProps & {tmdb: TmdbDetails | null; isTmdbLoading: boolean; title: string}) {
   const showToast = useToast();
   const isSeries = item ? item.mediaType === 'series' : tmdb?.ref.type === 'tv';
@@ -238,6 +241,17 @@ function DetailBody({
       : movieProgress > 0
         ? `İzlemeye devam et (%${Math.round(movieProgress * 100)})`
         : 'Oynat';
+  // Kumandayla açıldığında tek OK ile oynatılabilsin diye odak oynat düğmesinde bekler.
+  useEffect(() => {
+    if (!hasPlayFocus || !item) return undefined;
+    const timer = window.setTimeout(() => {
+      const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>(`.${styles.hero} button`));
+      const target = buttons.find(b => !b.disabled && /oynat|devam et/i.test(b.textContent ?? ''));
+      target?.focus({preventScroll: true, focusVisible: true} as FocusOptions);
+    }, 150);
+    return () => window.clearTimeout(timer);
+    // Bölüm listesi gelince etiket "Devam et …" olur; düğme aynı düğme.
+  }, [hasPlayFocus, item?.url, isLoadingEpisodes]); // eslint-disable-line react-hooks/exhaustive-deps
   const isPlayBusy = pendingUrl !== null && (pendingUrl === item?.url || pendingUrl === (resume?.episode ?? episodes[0])?.url);
   const isUpcoming = !isSeries && isFuture(tmdb?.releaseDate);
 
