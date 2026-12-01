@@ -324,6 +324,8 @@ export function Player({
   const onStateChange = useCallback(
     (playing: boolean, time: number) => {
       if (playing) {
+        // Süre / yatma saati sınırı dolmuşken başlatılan oynatma hemen durdurulur.
+        if (watchLimit().kind !== 'ok') playerRef.current?.pause();
         if (!creatorNoticeShown.current) {
           creatorNoticeShown.current = true;
           setShowCreatorNotice(true);

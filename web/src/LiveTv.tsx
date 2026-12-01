@@ -1,4 +1,4 @@
-import {Suspense, lazy, memo, useMemo, useState} from 'react';
+import {Suspense, lazy, memo, useEffect, useMemo, useState} from 'react';
 import {Grid} from '@astryxdesign/core/Grid';
 import {ClickableCard} from '@astryxdesign/core/ClickableCard';
 import {AspectRatio} from '@astryxdesign/core/AspectRatio';
@@ -198,6 +198,9 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
   const hasGuide = Object.keys(useGuide()).length > 0;
   const hiddenIds = useHiddenChannelIds();
   const [showHidden, setShowHidden] = useState(false);
+  useEffect(() => {
+    if (hiddenIds.length === 0) setShowHidden(false);
+  }, [hiddenIds.length]);
   const recentIds = useRecentChannelIds();
   const recent = useMemo(
     () =>

@@ -5,7 +5,7 @@ import {api, errorText, episodeTitle, liveStream, playableSources} from './api';
 import type {EpisodeItem, LiveChannel, MediaItem, ProviderInfo, StreamResult} from './api';
 import {continueEpisode, episodeKey, historyEntryFor, resumePosition} from './history';
 import {isUpcomingItem} from './artwork';
-import {crawlCertifications, isAgeBlocked, useAgeVersion} from './parental';
+import {crawlCertifications, isAgeBlocked, limitMessage, useAgeVersion, watchLimit} from './parental';
 import {useMetaVersion} from './meta';
 import {getLiveChannels} from './liveChannels';
 import {playNatively} from './nativePlayer';
@@ -195,6 +195,7 @@ export function useOzgurceizle() {
       }
       // Geçmişe yazılan içerik: dizi ya da (tek tuşla açılan) film.
       const item = ctx.series ?? ctx.movie ?? null;
+      if (isLimitReached(showToast)) return false;
       if (playNatively(title, stream, 0, resumePosition(item, ctx.episode), {item, episode: ctx.episode})) {
         return true;
       }
@@ -347,6 +348,7 @@ export function useOzgurceizle() {
     if (current.series) rememberAudio(current.series.url, playableSources(current.stream)[index]);
     // Android phones and TVs play in the native player; elsewhere the web player opens.
     const history = {item: current.item, episode: current.episode};
+    if (isLimitReached(showToast)) return;
     if (playNatively(current.title, current.stream, index, resumePosition(current.item, current.episode), history)) return;
     setPlayer({
       title: current.title,
@@ -370,10 +372,12 @@ export function useOzgurceizle() {
   const playRandom = useCallback(
     async (excludeUrl?: string) => {
       const filters = getRandomFilters();
-      const pool = randomPool(catalog, filters, excludeUrl);
+      // Çocuk profili: yaş sınırını aşan filmler rastgele modda da seçilmez.
+      const allowed = catalog.filter(i => !isAgeBlocked(i));
+      const pool = randomPool(allowed, filters, excludeUrl);
       // Filtre yoksa ve hepsi izlendiyse izlenenlerden de seç.
       const candidates =
-        pool.length > 0 || hasRandomFilters(filters) ? pool : catalog.filter(i => i.mediaType === 'movie');
+        pool.length > 0 || hasRandomFilters(filters) ? pool : allowed.filter(i => i.mediaType === 'movie');
       if (candidates.length === 0) {
         showToast({
           body: hasRandomFilters(filters)
@@ -523,6 +527,18 @@ export function useOzgurceizle() {
       playLive(next, list);
     },
   };
+}
+
+/**
+ * Çocuk profilinde günlük süre dolduysa ya da yatma saati geldiyse oynatma
+ * hiç başlamaz. Android'in yerel oynatıcısı web oynatıcıdaki denetimi
+ * görmediği için sınır burada, ortak başlangıç noktasında uygulanır.
+ */
+function isLimitReached(showToast: (options: {body: string; type?: 'error'; uniqueID?: string}) => void): boolean {
+  const text = limitMessage(watchLimit());
+  if (!text) return false;
+  showToast({body: `${text.title}. ${text.description}`, type: 'error', uniqueID: 'watch-limit'});
+  return true;
 }
 
 export type Ozgurceizle = ReturnType<typeof useOzgurceizle>;

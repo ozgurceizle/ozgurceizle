@@ -113,7 +113,8 @@ let activeId: string | null = (() => {
   if (id && profiles.some(p => p.id === id)) return id;
   const switching = read<boolean>(session, `${PICKER_KEY}.now`) === true;
   write(session, `${PICKER_KEY}.now`, null);
-  if (profiles.length === 1 && !switching && !alwaysAskProfile()) return profiles[0]!.id;
+  // PIN'li profil kendiliğinden açılmaz: önce "Kim izliyor?" ekranında PIN sorulur.
+  if (profiles.length === 1 && !switching && !alwaysAskProfile() && !profiles[0]!.pin) return profiles[0]!.id;
   return null;
 })();
 
