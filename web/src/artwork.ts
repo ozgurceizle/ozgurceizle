@@ -249,6 +249,7 @@ function resolve(item: MediaItem): Promise<CacheEntry | null> {
       .then(entry => {
         cache[key] = entry;
         saveCache();
+        announceLookup();
         return entry;
       })
       .catch(() => null) // Ağ ya da anahtar hatası: önbelleğe yazmadan afişe düş.
@@ -383,6 +384,36 @@ export async function setTmdbMatch(item: MediaItem, candidate: TmdbCandidate | n
 /** Çıkış tarihi gelecekte mi? Yalnızca TMDB'de daha önce bakılmış filmler için bilinir. */
 export function isUpcomingItem(item: MediaItem): boolean {
   return toArtwork(cached(item), 'card')?.isUpcoming ?? false;
+}
+
+// ── Yeni eşleşmeleri duyurma ───────────────────────────────────────────
+
+const lookupListeners = new Set<() => void>();
+let lookupVersion = 0;
+let lookupTimer: number | undefined;
+
+/** Art arda gelen eşleşmeler tek duyuruda toplanır (şeritler her kartta yeniden kurulmasın). */
+function announceLookup() {
+  if (lookupTimer !== undefined) return;
+  lookupTimer = window.setTimeout(() => {
+    lookupTimer = undefined;
+    lookupVersion++;
+    lookupListeners.forEach(l => l());
+  }, 1500);
+}
+
+/**
+ * TMDB eşleşmeleri (orijinal dil, çıkış tarihi) geldikçe artar. Bu bilgiye
+ * dayanan listeler (yerli yapımlar) bununla yeniden hesaplanır.
+ */
+export function useTmdbLookupVersion(): number {
+  return useSyncExternalStore(
+    l => {
+      lookupListeners.add(l);
+      return () => lookupListeners.delete(l);
+    },
+    () => lookupVersion,
+  );
 }
 
 /** TMDB görsel adresi; yol boşsa null. */

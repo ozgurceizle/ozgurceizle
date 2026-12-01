@@ -37,6 +37,8 @@ import {matchCatalog} from './TmdbCards';
 import type {TmdbTitle} from './TmdbCards';
 import type {TmdbRef} from './artwork';
 import {reloadSettings} from './settings';
+import {useMetaVersion} from './meta';
+import {useTmdbLookupVersion} from './artwork';
 
 const DetailPage = lazy(() => import('./DetailPage').then(m => ({default: m.DetailPage})));
 const PersonPage = lazy(() => import('./PersonPage').then(m => ({default: m.PersonPage})));
@@ -253,7 +255,11 @@ export function TvApp() {
 
   const continueRail = useContinueRail(catalog);
   const newEpisodesRail = useNewEpisodesRail(catalog);
-  const catalogRails = useMemo(() => buildRails(catalog), [catalog]);
+  // Süre ve yerli bilgisi sonradan gelir; geldikçe hazır listeler dolar.
+  const railMetaVersion = useMetaVersion();
+  const railLookupVersion = useTmdbLookupVersion();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const catalogRails = useMemo(() => buildRails(catalog), [catalog, railMetaVersion, railLookupVersion]);
   const genreRails = useGenreRails(catalog);
   const listRails = useMemo(
     () =>

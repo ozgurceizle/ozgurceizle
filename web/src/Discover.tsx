@@ -14,6 +14,7 @@ import {continueEpisode, forgetEntry, historyKey, remainingLabel, useContinueWat
 import {listItems, removeFromList, useLists} from './lists';
 import {metaOf, useGenreGroups, useMetaVersion} from './meta';
 import {isLocal} from './local';
+import {useTmdbLookupVersion} from './artwork';
 import {useCardSizes} from './settings';
 import {useNewEpisodeSeries} from './follow';
 import {useForYou} from './tastes';
@@ -205,7 +206,9 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
   // Süreler okundukça "Kısa filmler" dolar.
   const metaVersion = useMetaVersion();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const catalogRails = useMemo(() => buildRails(items), [items, metaVersion]);
+  // Yerli bilgisi TMDB'den de gelir; eşleşmeler tamamlandıkça şerit dolar.
+  const lookupVersion = useTmdbLookupVersion();
+  const catalogRails = useMemo(() => buildRails(items), [items, metaVersion, lookupVersion]);
   // The user's own lists right under "Devam et": on a phone the sidebar with
   // "Listelerim" sits behind the menu button, so they would be easy to miss.
   const lists = useLists();

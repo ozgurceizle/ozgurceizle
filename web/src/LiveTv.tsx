@@ -438,6 +438,10 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
 }
 
 /** TV layout: one row per group. */
+/** TV'de bir grup satırında çizilen kanal sayısı; arama sonuçlarında sınır daha yüksek. */
+const ROW_LIMIT = 60;
+const SEARCH_LIMIT = 400;
+
 export function LiveTvRows({onPlay, cardWidth}: {onPlay: PlayChannel; cardWidth: number}) {
   const {channels, isLoading, error, reload} = useLiveChannels();
   const config = useIptvConfig();
@@ -451,7 +455,7 @@ export function LiveTvRows({onPlay, cardWidth}: {onPlay: PlayChannel; cardWidth:
     const needle = fold(filter.trim());
     if (needle) {
       const found = visible.filter(c => fold(c.name).includes(needle) || (c.chno != null && String(c.chno) === needle));
-      return found.length > 0 ? [{group: `“${filter.trim()}” için ${found.length} kanal`, items: found}] : [];
+      return found.length > 0 ? [{group: `“${filter.trim()}” için ${found.length} kanal`, items: found, limit: SEARCH_LIMIT}] : [];
     }
     return [
       {group: 'Favoriler', items: channels.filter(c => favoriteIds.includes(c.id))},
@@ -510,7 +514,7 @@ export function LiveTvRows({onPlay, cardWidth}: {onPlay: PlayChannel; cardWidth:
         <VStack key={row.group} gap={3}>
           <Heading level={2}>{row.group}</Heading>
           <Grid columns={{minWidth: cardWidth, max: 10}} gap={3}>
-            {row.items.slice(0, 60).map(c => (
+            {row.items.slice(0, 'limit' in row ? row.limit : ROW_LIMIT).map(c => (
               <ChannelCard
                 key={c.id + c.url}
                 channel={c}
