@@ -21,9 +21,11 @@ Bu hatalar 29.11.2026 tarihindeki testlerde bulundu (`massprobe` ve arama testle
   - Yılı olmayan kaynaklar (ör. DiziPal'in "Dune" kartı) her yıla uyumlu sayılıyor.
   - **Çözüm önerisi:** TMDB eşleştirmesi (aşağıdaki 3. bölüm). TMDB ID'si tutan kartlar
     birleştirilmez; ID yoksa yılı bilinmeyen kaynak yalnızca tek aday varsa eklenir.
-- [ ] 🟡 **Vizyona girmemiş filmler.** Clayface (2026) gibi henüz çıkmamış filmler bazı sitelerde 
+  *Kısmi:* yanlış eşleşen içerik artık içerik sayfasından elle düzeltilebiliyor ("Yanlış eşleşme mi?" → TMDB adayları). Kart birleştirme hâlâ ad + yıl; ayrıca `merge_lists` dizini her ad için tek kart tuttuğundan, aynı adlı ikinci yapımın farklı sitelerdeki kopyaları kendi aralarında birleşmiyor.
+- [x] 🟡 **Vizyona girmemiş filmler.** Clayface (2026) gibi henüz çıkmamış filmler bazı sitelerde 
   sahte ya da başka bir video ile yükleniyor. HDFilm VIP'teki fragman-only sayfalar da kaynak gibi
   görünüyor. TMDB çıkış tarihi gelecekteyse kart "Yakında" olarak işaretlenmeli ve oynatılmamalı.
+  *Yapıldı:* çıkış tarihi gelecekte olan film vitrin, TV'de OK ve rastgele mod dahil hiçbir yoldan oynatılmıyor; TV kartlarında da "Yakında" (TMDB anahtarı gerekir).
 - [x] 🟢 **Açıklama, oyuncular, tür eksik.** İçerik sayfasında TMDB'den dolduruluyor (bkz. 3. bölüm). Arama ve keşfet kartlarında `description` hep boş;
   detay sayfası da çoğu sağlayıcıda yalnızca kısa açıklama veriyor, oyuncu/yönetmen/tür/süre yok.
   TMDB'den doldurulabilir (bkz. 3. bölüm), ya da sağlayıcıların detay sayfalarındaki
@@ -142,31 +144,41 @@ penceresinden geliyor.
   *Çözüldü:* TMDB isteği `tmdb_request` Tauri komutuyla Rust'tan yapılıyor; disk önbelleği
   ve istek aralığı ekleniyor.
 - [ ] 🟡 Kart birleştirmede TMDB ID'si kullanmak (`merge_lists`); 1. bölümdeki Dune hatası.
-- [ ] 🟡 Eşleşmeyi doğrulama: başlık + yılla yapılan TMDB aramasının yanlış içeriği
+- [x] 🟡 Eşleşmeyi doğrulama: başlık + yılla yapılan TMDB aramasının yanlış içeriği
   seçtiği durumlar için içerik sayfasında "Yanlış eşleşme mi?" düğmesi ve elle seçim.
+  *Yapıldı:* "Yanlış eşleşme mi?" TMDB adaylarını listeler, seçilen kayıt önbelleğe elle eşleşme olarak yazılır; "Otomatik eşleşmeye dön" ile geri alınır.
 - [x] 🟢 Çıkış tarihi gelecekte olan filmleri kartlarda da "Yakında" olarak göstermek
   (içerik sayfasında Oynat düğmesi "Yakında" yazıyor ama yine de açılıyor).
   *Çözüldü:* kartlarda "Yakında" etiketi; ayrıntı ve seri eşleşmesinde oynatma düğmesi devre dışı.
 - [x] 🟡 Telefonda içerik sayfası: bölüm satırları dar ekranda sıkışıyor; dikey yerleşim
   ve kaydırılabilir sezon sekmeleri.
   *Çözüldü:* mobil vitrin yüksekliği, oyuncu görselleri ve üst bar dar ekran için ayarlandı.
-- [ ] 🟢 Oynatıcıda TMDB bölüm adı ve görseli (bölüm seçme menüsünde, "Sıradaki bölüm"
+- [x] 🟢 Oynatıcıda TMDB bölüm adı ve görseli (bölüm seçme menüsünde, "Sıradaki bölüm"
   kartında), oynatıcı açılırken arka plan görseli.
-- [ ] 🟢 "Devam et" şeridinde bölüm görseli (kaldığın bölümün TMDB görseli).
-- [ ] 🟢 Tür sayfaları: içerik sayfasındaki tür etiketine basınca o türdeki içerikler.
-- [ ] 🟢 Koleksiyon sayfası (ör. bütün "Yüzüklerin Efendisi" filmleri, sıralı).
+  *Yapıldı:* görselli bölümler paneli, duraklatma ekranında TMDB bölüm adı ve açıklaması, yükleme ekranında arka plan ve logo. "Sıradaki" kartında bölüm görseli yok.
+- [x] 🟢 "Devam et" şeridinde bölüm görseli (kaldığın bölümün TMDB görseli).
+  *Yapıldı:* kalınan bölümün TMDB görseli (`useEpisodeStill`).
+- [x] 🟢 Tür sayfaları: içerik sayfasındaki tür etiketine basınca o türdeki içerikler.
+  *Yapıldı:* etikete basınca "Tümü" sayfası o tür filtresiyle açılır (TMDB tür adı uygulamadaki türe eşlenir).
+- [x] 🟢 Koleksiyon sayfası (ör. bütün "Yüzüklerin Efendisi" filmleri, sıralı).
+  *Yapıldı:* içerik sayfasında serinin filmleri çıkış sırasıyla ayrı şeritte.
 - [x] Kartlarda tür etiketleri ve Keşfet'te türe göre şeritler (Aksiyon, Komedi…).
   *Keşfet'te türe göre şeritler ve tür filtresi yapıldı (#11; türler sitelerin sayfalarından). Kartlarda tür etiketi henüz yok.*
-- [ ] 🟢 Fragmanın Tauri WebView'de açılmadığı durumlar için (YouTube 153 hatası)
+- [x] 🟢 Fragmanın Tauri WebView'de açılmadığı durumlar için (YouTube 153 hatası)
   "YouTube'da aç" seçeneği (`tauri-plugin-opener`).
-- [ ] 🟢 Oyuncu sayfasında sosyal hesaplar (Instagram, X) ve IMDb bağlantısı.
-- [ ] 🟢 İçerik sayfasında kullanıcı yorumları (TMDB reviews) ve "Nerede izlenir"
+  *Yapıldı:* fragman penceresinde "YouTube'da aç" bağlantısı (tarayıcıda açılır; `tauri-plugin-opener` eklenmedi).
+- [x] 🟢 Oyuncu sayfasında sosyal hesaplar (Instagram, X) ve IMDb bağlantısı.
+  *Yapıldı:* IMDb, Instagram, X, Facebook, web sitesi ve TMDB bağlantıları.
+- [x] 🟢 İçerik sayfasında kullanıcı yorumları (TMDB reviews) ve "Nerede izlenir"
   (TMDB watch providers, TR).
-- [ ] 🟢 Logosu karanlık olan içerikler için okunurluk (açık gölge ya da beyaz logo tercihi).
+  *Yapıldı:* TMDB yorumları ve Türkiye için "Nerede izlenir" (JustWatch verisi).
+- [x] 🟢 Logosu karanlık olan içerikler için okunurluk (açık gölge ya da beyaz logo tercihi).
+  *Yapıldı:* koyu logo ölçülüp beyaza çevrilerek gösterilir (kart, vitrin, içerik sayfası).
 - [x] Listeye sürükle-bırak: yan menü kalkınca kayboldu; sürükleme başlayınca açılan
   bir "Listeye bırak" çekmecesi.
   *Yapıldı (#15): sürükleme başlayınca sağda "Listeye bırak" çekmecesi.*
-- [ ] 🟢 Arama sonuçlarında TMDB'den kişi araması ("Tom Hanks" yazınca oyuncu kartı).
+- [x] 🟢 Arama sonuçlarında TMDB'den kişi araması ("Tom Hanks" yazınca oyuncu kartı).
+  *Yapıldı:* sonuçların üstünde kişi kartları.
 
 ## 4. TV (kumanda) deneyimi
 
@@ -242,7 +254,8 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
   *Yapıldı (#13).*
 - [ ] 🟡 **Rehber ızgarası:** kanallar satırda, saatler sütunda; TV'de kumandayla gezilir,
   programa basınca kanal açılır ya da hatırlatıcı kurulur.
-- [ ] 🟢 **Program hatırlatıcısı:** başlamadan 5 dk önce bildirim.
+- [x] 🟢 **Program hatırlatıcısı:** başlamadan 5 dk önce bildirim.
+  *Yapıldı:* kanal kartında "sonra" satırındaki zil; uygulama açıkken 5 dk önce bildirim.
 - [ ] 🟡 **Geri izleme (catch-up / timeshift):** listesi destekleyen kanallarda geçmiş
   programları açma (`catchup="default|append|shift|flussonic"` ve Xtream `timeshift`).
 
@@ -253,8 +266,9 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
   *Yapıldı (#13).*
 - [x] **Son kanala dön** (kumandada "Geri"ye uzun bas ya da ayrı tuş) ve kanal geçmişi.
   *Yapıldı (#13): Geri/Backspace ya da "Son kanal" düğmesi; kanal geçmişi listesi yok.*
-- [ ] 🟢 **Kanal listesi kaplaması:** oynatıcıdan çıkmadan sol tarafta grup + kanal listesi;
+- [x] 🟢 **Kanal listesi kaplaması:** oynatıcıdan çıkmadan sol tarafta grup + kanal listesi;
   OK ile geçiş.
+  *Yapıldı:* oynatıcıdaki "Kanallar" düğmesi: gruplar, şimdi / sonra; kanal değişince açık kalır.
 - [x] **Favori kanallar ve kendi sıralaman;** gizlenen gruplar/kanallar (ör. yabancı dil).
   *Favoriler ve grup gizleme yapıldı (#13); kendi sıralama yok.*
 - [x] **Kanal arama** ve gruba göre filtre (Haber, Spor, Çocuk…), çok listeli kullanımda
@@ -273,8 +287,9 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
 - [ ] 🟢 **Kanal denetimini listeye uygulamak:** şu an yalnızca iptv-org listesi denetleniyor
   (`CHECK_TIMEOUT`, `CHECK_CONCURRENCY`); kullanıcı listesinde çalışmayan kanallar
   "Yayın yok" olarak işaretlenir ama gizlenmez.
-- [ ] 🟢 **Yedek adres:** aynı `tvg-id`'li kanal birden çok listede varsa açılmayan adreste
+- [x] 🟢 **Yedek adres:** aynı `tvg-id`'li kanal birden çok listede varsa açılmayan adreste
   sıradakine geçilir.
+  *Yapıldı:* aynı `tvg-id` ya da ada sahip kanal başka listede varsa oynatıcı açılmayan adresten ona geçer.
 
 ## 6. Uygulama özellikleri
 
@@ -320,8 +335,9 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
 - [x] **Beğendim / beğenmedim.** İçerik sayfasında iki düğme; öneri ve robot seçkisi bunu
   hesaba katar, beğenilmeyenler şeritlerden düşer.
 - [x] **"İzlendi olarak işaretle"** (içerik, sezon ya da bölüm) ve geçmişten tek tek silme.
-- [ ] 🟡 **Yayın takvimi.** Takip edilen dizilerin önümüzdeki bölümleri haftalık takvimde
+- [x] 🟡 **Yayın takvimi.** Takip edilen dizilerin önümüzdeki bölümleri haftalık takvimde
   (TMDB `next_episode_to_air` ve sezon yayın tarihleri).
+  *Yapıldı:* Ayarlar menüsü → "Yayın takvimi": takip edilen dizilerin sıradaki bölümleri günlere göre.
 - [x] **Masaüstü bildirimi:** takip edilen diziye yeni bölüm gelince sistem bildirimi
   (`tauri-plugin-notification`); şu an yalnızca uygulama içi bildirim var.
 - [x] **Arama iyileştirmeleri:** son aramalar, yazarken öneri (TMDB `search/multi`),
@@ -329,17 +345,22 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
   *Yapıldı:* Son aramalar yapıldı; yazarken TMDB önerisi yok.
 - [ ] 🟢 **Gelişmiş filtreler:** tür, ülke, dil, süre aralığı, "dublajlı" (kaynak dil bilgisi
   geldikçe), sıralama (puan, yıl, eklenme).
-- [ ] 🟢 **"Bugün ne izlesem?" sihirbazı:** ruh hali, süre ve kiminle izlendiği sorulur, robot
+  *Kısmi:* süre filtresi ve "En eskiler" sıralaması eklendi; ülke, dil ve "dublajlı" yok (kaynaklar bu bilgiyi vermiyor).
+- [x] 🟢 **"Bugün ne izlesem?" sihirbazı:** ruh hali, süre ve kiminle izlendiği sorulur, robot
   3 öneri çıkarır.
+  *Yapıldı:* ruh hali, süre ve kiminle izlendiğine göre üç öneri; "Başka öneriler".
 
 **Profil ve aile**
 
-- [ ] 🟡 **Çocuk profili / ebeveyn denetimi.** Profil başına yaş sınırı (TMDB `certification`),
+- [x] 🟡 **Çocuk profili / ebeveyn denetimi.** Profil başına yaş sınırı (TMDB `certification`),
   sınırı aşan içerik gizlenir; profiller arası geçişte isteğe bağlı PIN.
-- [ ] 🟢 **Profil başına ayarlar:** dil, altyazı görünümü, kalite sınırı, otomatik oynatma.
+  *Yapıldı:* profil başına yaş sınırı (TMDB yaş işareti, bilinmeyende tür), profile girişte PIN, profilleri yönetmek için ebeveyn PIN'i.
+- [x] 🟢 **Profil başına ayarlar:** dil, altyazı görünümü, kalite sınırı, otomatik oynatma.
+  *Yapıldı:* dublaj / altyazı tercihi, bildirim, ses dengeleme, altyazı görünümü, kalite sınırı ve oynatma hızı profil başına. Ses / görüntü ayarları (gece modu, denge, parlaklık…) cihaz geneli.
 - [ ] 🟡 **Trakt entegrasyonu:** izleme geçmişini ve listeleri içe aktarma, izlenenleri
   otomatik işaretleme (scrobble).
-- [ ] 🟢 **Letterboxd / IMDb CSV içe aktarma** (izleme listesi ve puanlar).
+- [x] 🟢 **Letterboxd / IMDb CSV içe aktarma** (izleme listesi ve puanlar).
+  *Yapıldı:* Ayarlar menüsü → "Letterboxd / IMDb içe aktar".
 
 **Birlikte izleme ve cihazlar**
 
@@ -355,7 +376,8 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
 - [x] **Klavye kısayolları ekranı** (`?` tuşu): oynatıcı ve gezinme kısayollarının listesi.
 - [ ] 🟢 **Ekran okuyucu kontrolü:** kartlar, oynatıcı denetimleri ve içerik sayfası için
   etiket ve odak sırası denetimi.
-- [ ] 🟢 **Yoğunluk ayarı:** küçük ekranlar için sıkı, TV için geniş kart ızgarası.
+- [x] 🟢 **Yoğunluk ayarı:** küçük ekranlar için sıkı, TV için geniş kart ızgarası.
+  *Yapıldı:* Ayarlar → Kart boyutu (sıkı / normal / geniş); TV düzenine uygulanmadı.
 
 **Güvenilirlik**
 
@@ -403,6 +425,7 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
 - [ ] 🟢 **Ses gecikmesi ayarı.** Bluetooth kulaklıkta ses görüntüden geride kalır; ±ms
   kaydırma ve cihaz başına hatırlama.
   *Kısmen: 0–500 ms, yalnız sesi geciktirir (ses görüntüden önce geliyorsa). Bluetooth'ta ses geride kalıyorsa görüntüyü geciktirmek gerekir, o yok.*
+  *Kısmi:* ses geciktirilebiliyor (ses görüntüden önce geliyorsa). Bluetooth'taki durum (sesin geride kalması) görüntüyü geciktirmeyi gerektirir; `<video>` ile yapılamıyor.
 - [x] **Stereo ↔ mono ve sol/sağ denge** (tek kulaklıkla izleyenler, işitme farkı olanlar).
   *Yapıldı: mono ve 5 kademeli denge.*
 
@@ -428,28 +451,33 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
 
 - [x] 🟢 **Yeni ikonlar.** ±10 sn sarma ikonları tek parça dairesel ok + "10"; diğer denetim ikonları
   kalın (bold) ağırlıkta.
-- [ ] 🟢 **Zaman çizelgesinde önizleme.** Fareyle üstüne gelince o saniyenin küçük resmi (gizli
+- [x] 🟢 **Zaman çizelgesinde önizleme.** Fareyle üstüne gelince o saniyenin küçük resmi (gizli
   ikinci `<video>` ile kare yakalama; birkaç yüz kare önbellekte). TV'de sararken de görünür.
+  *Yapıldı:* gizli ikinci video, en düşük kalite, kareler önbellekte. TV'de yok.
 - [x] **Duraklatınca bilgi ekranı.** Birkaç saniye sonra video soluklaşır; başlık, sezon/bölüm adı
   ve kısa açıklama görünür (TMDB). Herhangi bir tuşla kaybolur.
   *Yapıldı (5 sn sonra).*
-- [ ] 🟢 **Yükleme ekranı:** boş siyah yerine içeriğin TMDB arka planı ve logosu, altında
+- [x] 🟢 **Yükleme ekranı:** boş siyah yerine içeriğin TMDB arka planı ve logosu, altında
   "Kaynak hazırlanıyor… (DiziBOX)" ve ilerleme.
-- [ ] 🟢 **Zaman çizelgesinde bölüm işaretleri:** giriş jeneriği, son jenerik ve kaldığın yer
+  *Yapıldı:* oynatıcı açılırken arka plan, logo ve "Kaynak hazırlanıyor… (kaynak)". Oynatıcı açılmadan önceki kaynak arama aşaması eski haliyle.
+- [x] 🟢 **Zaman çizelgesinde bölüm işaretleri:** giriş jeneriği, son jenerik ve kaldığın yer
   çizgi üstünde renkli işaret.
+  *Yapıldı:* giriş, son jenerik (son 30 sn), kalınan yer ve A-B noktaları.
 - [x] **Otomatik sonraki bölüm geri sayımı:** jenerikte 10 sn geri sayım ve "İptal"; 3 bölüm üst
   üste izlenince "Hâlâ izliyor musun?" sorusu (boşa veri harcamasın).
   *Yapıldı: 10 sn geri sayım ve İptal; 3 bölümden sonra "Hâlâ izliyor musun?".*
 - [x] **Tek panelde "Ses ve altyazılar":** dublaj/altyazı seçenekleri yan yana iki sütun
   (şu an ayrı menüler).
   *Yapıldı.*
-- [ ] 🟡 **Oynatıcı içinde bölümler paneli:** sağdan açılan sezon seçici ve görselli bölüm listesi;
+- [x] 🟡 **Oynatıcı içinde bölümler paneli:** sağdan açılan sezon seçici ve görselli bölüm listesi;
   oynatma durmadan bölüm seçme.
+  *Yapıldı:* sezon sekmeleri ve TMDB görselli liste; seçince yeni bölüm yüklenir.
 - [x] **Biriken sarma göstergesi:** art arda basınca "+30 sn" gibi toplam gösterilir;
   çift dokunmada da aynı.
   *Yapıldı.*
-- [ ] 🟢 **Altyazı konumu:** denetimler açıkken altyazı yukarı kayar, üst üste binmez; elle
+- [x] 🟢 **Altyazı konumu:** denetimler açıkken altyazı yukarı kayar, üst üste binmez; elle
   yukarı/aşağı taşıma.
+  *Yapıldı:* altı hazır konum (En alt … Ekranın üstü). Sürükleyerek serbest taşıma yok.
 - [ ] 🟡 **Android / TV oynatıcısında aynı tasarım.** ExoPlayer'ın varsayılan denetimleri yerine
   özel düzen (`exo_player_control_view.xml`): aynı ikonlar, ortada büyük oynat ve ±10, kumandayla
   uzun basınca hızlanan sarma.
@@ -463,12 +491,15 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
 
 **Keşif**
 
-- [ ] 🟢 **Seriler / koleksiyonlar.** Marvel, Harry Potter, Yüzüklerin Efendisi gibi serileri
+- [x] 🟢 **Seriler / koleksiyonlar.** Marvel, Harry Potter, Yüzüklerin Efendisi gibi serileri
   doğru izleme sırasıyla gösteren sayfa (TMDB `collection`).
+  *Yapıldı:* içerik sayfasındaki seri şeridi (bkz. 3. bölüm).
 - [ ] 🟢 **Hazır listeler:** IMDb Top 250, Türk sineması klasikleri, ödüllü filmler, kısa filmler
   (90 dk altı).
-- [ ] 🟢 **Oyuncu / yönetmen takibi:** takip edilen kişinin yeni filmi ya da dizisi kaynaklara
+  *Kısmi:* Başyapıtlar (IMDb 8+), Klasikler ve Kısa filmler şeritleri. Ödüllü filmler ve Türk sineması için kaynak verisi yok.
+- [x] 🟢 **Oyuncu / yönetmen takibi:** takip edilen kişinin yeni filmi ya da dizisi kaynaklara
   düşünce bildirim.
+  *Yapıldı:* oyuncu sayfasında "Takip et"; yeni yapımı kataloğa düşünce bildirim.
 - [x] **Rastgele mod filtreleri:** tür, yıl aralığı, süre ve "izlemediklerim".
   *Yapıldı: tür, yerli/yabancı, yıl, Türkçe dublaj, izlemediklerim.*
 
@@ -476,14 +507,18 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
 
 - [ ] 🟡 **"Birlikte izle" düğmesi.** İçerik sayfasından tek tıkla
   [birlikteizlee.com](https://birlikteizlee.com/) odası açıp bağlantıyı paylaşma.
-- [ ] 🟢 **Çocuk profili için günlük süre sınırı** (dakika) ve yatma saati.
-- [ ] 🟢 **Uygulama içinde "Yenilikler" penceresi:** güncellemeden sonra ilk açılışta sürüm notları.
+- [x] 🟢 **Çocuk profili için günlük süre sınırı** (dakika) ve yatma saati.
+  *Yapıldı:* profil düzenleme ekranında; dolunca oynatma durur.
+- [x] 🟢 **Uygulama içinde "Yenilikler" penceresi:** güncellemeden sonra ilk açılışta sürüm notları.
+  *Yapıldı:* sürüm değişince ilk açılışta o sürümün notları.
 - [ ] 🟢 **Mini oynatıcı ayarları:** her zaman üstte, boyut ve köşe konumunu hatırlama.
 
 **Dağıtım ve altyapı**
 
-- [ ] 🟢 **Hata günlüğü:** çökme ve oynatma hatalarını cihazda dosyaya yazma; "Sorun bildir"
+- [x] 🟢 **Hata günlüğü:** çökme ve oynatma hatalarını cihazda dosyaya yazma; "Sorun bildir"
   ile tek dosya halinde paylaşma (kişisel veri olmadan).
+  *Yapıldı:* yakalanmamış hatalar ve oynatma hataları; "Sorun bildir → Hata günlüğünü kaydet" ile İndirilenler'e tek dosya.
 - [ ] 🟡 **Paket yöneticileri:** Windows için `winget`, Linux için Flatpak, macOS için Homebrew cask.
 - [ ] 🟢 **Uygulama boyutu:** büyük JS paketlerini bölme (`TransferDialog` ~700 KB, ana paket ~1,3 MB),
   kullanılmayan avatar stillerini ayıklama.
+  *Kısmi:* kütüphaneler ayrı parçalarda, oynatıcı ve canlı TV gerektiğinde yükleniyor. Avatar kütüphanesi (~590 KB) hâlâ açılışta yükleniyor.
