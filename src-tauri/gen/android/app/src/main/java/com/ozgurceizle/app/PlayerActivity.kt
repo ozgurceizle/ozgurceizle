@@ -2,12 +2,24 @@ package com.ozgurceizle.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.Icon
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Rational
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -18,6 +30,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.annotation.OptIn
+import androidx.annotation.RequiresApi
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -27,6 +41,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -45,6 +60,9 @@ import org.json.JSONObject
  * With the controls up, a "Kaynak" button lists the sources to switch by hand
  * and, for a series, "Sonraki bölüm" asks the page to open the next episode;
  * at the end of an episode that happens on its own after a short countdown.
+ *
+ * On phones and tablets (Android 8+) leaving the app while a video plays
+ * shrinks it into a picture-in-picture window with a play / pause button.
  */
 @OptIn(UnstableApi::class)
 class PlayerActivity : Activity() {
@@ -79,6 +97,39 @@ class PlayerActivity : Activity() {
       countdown--
       handler.postDelayed(this, 1_000)
     }
+  }
+
+  /** In the picture-in-picture window right now. */
+  private var inPip = false
+  /** The PiP window went away; if the activity stops next, the user closed it (rather than expanded it). */
+  private var leftPip = false
+  /** Between onStop and onStart: nothing of the activity is on screen. */
+  private var stopped = false
+  /** Shape of the PiP window: the video's own, within the limits Android accepts. */
+  private var videoAspect: Rational? = null
+  private var pipReceiverRegistered = false
+  /** The play / pause button inside the PiP window. */
+  private val pipReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+      if (intent?.action != ACTION_PIP_TOGGLE) return
+      val exo = player ?: return
+      if (wantsToPlay()) exo.pause() else exo.play()
+    }
+  }
+
+  /**
+   * Playing, or about to (buffering with play requested). `isPlaying` alone is
+   * false while buffering, which would turn the PiP button into a second "play".
+   */
+  private fun wantsToPlay(): Boolean {
+    val exo = player ?: return false
+    return exo.playWhenReady && exo.playbackState != Player.STATE_ENDED && exo.playbackState != Player.STATE_IDLE
+  }
+  /** Phones and tablets only: a TV has no other app to put the window over. */
+  private val supportsPip: Boolean by lazy {
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+      packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) &&
+      !packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
   }
 
   /** Every few seconds while on screen, the position goes back to the app's watch history. */
@@ -142,7 +193,73 @@ class PlayerActivity : Activity() {
       },
     )
     createPlayer()
+    if (supportsPip) {
+      ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(ACTION_PIP_TOGGLE), ContextCompat.RECEIVER_NOT_EXPORTED)
+      pipReceiverRegistered = true
+    }
     play(index, startMs = (payload.optDouble("startAt", 0.0) * 1000).toLong())
+    updatePip()
+  }
+
+  /** Window shape, the play / pause button and (Android 12+) entering by itself on Home. */
+  @RequiresApi(Build.VERSION_CODES.O)
+  private fun pipParams(): PictureInPictureParams {
+    val playing = wantsToPlay()
+    val toggle = PendingIntent.getBroadcast(
+      this,
+      0,
+      Intent(ACTION_PIP_TOGGLE).setPackage(packageName),
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+    val label = if (playing) "Duraklat" else "Oynat"
+    val icon = Icon.createWithResource(this, if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
+    val builder = PictureInPictureParams.Builder().setActions(listOf(RemoteAction(icon, label, label, toggle)))
+    videoAspect?.let { builder.setAspectRatio(it) }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      // Only a playing video follows the user out of the app; a paused one just stays behind.
+      builder.setAutoEnterEnabled(playing && !counting)
+      builder.setSeamlessResizeEnabled(true)
+    }
+    return builder.build()
+  }
+
+  private fun updatePip() {
+    if (!supportsPip || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    runCatching { setPictureInPictureParams(pipParams()) }
+  }
+
+  /** Home / recents while playing: Android 12+ enters PiP by itself (see pipParams), older versions here. */
+  override fun onUserLeaveHint() {
+    super.onUserLeaveHint()
+    if (!supportsPip || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && wantsToPlay() && !counting) {
+      runCatching { enterPictureInPictureMode(pipParams()) }
+    }
+  }
+
+  override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+    super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+    inPip = isInPictureInPictureMode
+    // Closed with its X. Android may report this after onStop (handled here) or before it (handled there).
+    if (!isInPictureInPictureMode && stopped) {
+      finish()
+      return
+    }
+    leftPip = !isInPictureInPictureMode
+    // The small window shows the video only; its own buttons come from the system.
+    playerView.useController = !isInPictureInPictureMode
+    if (isInPictureInPictureMode) {
+      playerView.hideController()
+      overlay.visibility = View.GONE
+    } else {
+      hideSystemBars()
+    }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    // Back to full screen: the PiP window was expanded, not closed.
+    leftPip = false
   }
 
   private fun dp(v: Int): Int =
@@ -222,7 +339,8 @@ class PlayerActivity : Activity() {
   /** Episode over: count down on the next button, then go on (Back or any other key cancels). */
   private fun startAutoNext() {
     val button = nextButton ?: return
-    if (counting) return
+    // In the PiP window the next episode would open full screen over another app.
+    if (counting || inPip) return
     countdown = AUTO_NEXT_SECONDS
     counting = true
     overlay.visibility = View.VISIBLE
@@ -280,7 +398,20 @@ class PlayerActivity : Activity() {
     exo.trackSelectionParameters = params.build()
     exo.addListener(object : Player.Listener {
       override fun onPlayerError(error: PlaybackException) = recover(error)
+      override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = updatePip()
+      override fun onVideoSizeChanged(videoSize: VideoSize) {
+        if (videoSize.width <= 0 || videoSize.height <= 0) return
+        // Android refuses windows wider than 2.39:1 or taller than 1:2.39.
+        val ratio = videoSize.width.toFloat() / videoSize.height
+        videoAspect = when {
+          ratio > 2.39f -> Rational(239, 100)
+          ratio < 1f / 2.39f -> Rational(100, 239)
+          else -> Rational(videoSize.width, videoSize.height)
+        }
+        updatePip()
+      }
       override fun onPlaybackStateChanged(playbackState: Int) {
+        updatePip()
         if (playbackState == Player.STATE_ENDED) {
           reportProgress()
           startAutoNext()
@@ -390,15 +521,22 @@ class PlayerActivity : Activity() {
 
   override fun onStart() {
     super.onStart()
+    stopped = false
     handler.postDelayed(reporter, REPORT_INTERVAL_MS)
   }
 
   override fun onStop() {
     super.onStop()
+    stopped = true
     cancelAutoNext()
     player?.pause()
     handler.removeCallbacks(reporter)
     reportProgress()
+    // The PiP window was closed with its X: nothing is on screen any more, so the player goes too.
+    if (leftPip) {
+      leftPip = false
+      finish()
+    }
   }
 
   /** Live streams and not-yet-loaded media have no duration and are not recorded. */
@@ -411,6 +549,10 @@ class PlayerActivity : Activity() {
 
   override fun onDestroy() {
     super.onDestroy()
+    if (pipReceiverRegistered) {
+      runCatching { unregisterReceiver(pipReceiver) }
+      pipReceiverRegistered = false
+    }
     player?.release()
     player = null
   }
@@ -425,6 +567,7 @@ class PlayerActivity : Activity() {
 
   companion object {
     const val EXTRA_PAYLOAD = "payload"
+    private const val ACTION_PIP_TOGGLE = "com.ozgurceizle.app.PIP_TOGGLE"
     private const val REPORT_INTERVAL_MS = 5_000L
     private const val REFRESH_AFTER_MS = 60_000L
     private const val AUTO_NEXT_SECONDS = 8
