@@ -11,8 +11,8 @@ Rust (Tauri v2) ile yazıldı, arayüzü React ve [Astryx](https://astryx.atmeta
 
 <img width="1280" height="799" alt="Ekran Resmi 2026-12-01 11 50 30" src="https://github.com/user-attachments/assets/ad91c94a-4893-451f-886a-238ea990f7c9" />
 
+<img width="1280" height="832" alt="image" src="https://github.com/user-attachments/assets/c9d3f8dd-f6a2-4147-9147-95188e1c63f7" />
 
-)
 
 ## İndir
 
