@@ -39,6 +39,9 @@ import {
 } from '@phosphor-icons/react';
 
 import type {MediaItem} from './api';
+import {isLocal} from './local';
+import {RandomDialog} from './RandomDialog';
+import {ensureTmdbLanguage} from './artwork';
 import {useOzgurceizle} from './useOzgurceizle';
 import {fold, ratingOf, yearOf} from './robot';
 import {GENRES, metaOf, useMetaVersion} from './meta';
@@ -139,8 +142,24 @@ export function App() {
   const [sortOrder, setSortOrder] = useState('default');
   const [multiOnly, setMultiOnly] = useState(false);
   const [genreFilter, setGenreFilter] = useState('all');
+  const [originFilter, setOriginFilter] = useState<'all' | 'local' | 'foreign'>('all');
   const metaVersion = useMetaVersion();
-  const hasFilters = yearFilter !== 'all' || ratingFilter !== '0' || multiOnly || genreFilter !== 'all';
+  // "Yerli" seçilince TMDB'de dil bilgisi olmayan içeriklere bakılır; geldikçe liste yenilenir.
+  const [langVersion, setLangVersion] = useState(0);
+  useEffect(() => {
+    if (originFilter === 'all') return undefined;
+    let timer: number | undefined;
+    const stop = ensureTmdbLanguage(catalog, () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setLangVersion(v => v + 1), 400);
+    });
+    return () => {
+      stop();
+      window.clearTimeout(timer);
+    };
+  }, [originFilter, catalog]);
+  const hasFilters =
+    yearFilter !== 'all' || ratingFilter !== '0' || multiOnly || genreFilter !== 'all' || originFilter !== 'all';
   const byFilters = useCallback(
     (item: MediaItem) => {
       const year = yearOf(item);
@@ -149,11 +168,12 @@ export function App() {
       if (ratingOf(item) < Number(ratingFilter)) return false;
       if (multiOnly && item.alternateMatches.length === 0) return false;
       if (genreFilter !== 'all' && !metaOf(item)?.genres.includes(genreFilter)) return false;
+      if (originFilter !== 'all' && isLocal(item) !== (originFilter === 'local')) return false;
       return true;
     },
-    // metaVersion: re-filter as genres arrive.
+    // metaVersion / langVersion: re-filter as genres and TMDB languages arrive.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [yearFilter, ratingFilter, multiOnly, genreFilter, metaVersion],
+    [yearFilter, ratingFilter, multiOnly, genreFilter, originFilter, metaVersion, langVersion],
   );
   const [query, setQuery] = useState('');
   const lists = useLists();
@@ -165,6 +185,7 @@ export function App() {
   const [isTvPageOpen, setIsTvPageOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
+  const [isRandomOpen, setIsRandomOpen] = useState(false);
   useEffect(() => initTvPage(), []);
   const maxHeight = useMaxVideoHeight();
   // The quality cap applies to Android's native player.
@@ -393,12 +414,12 @@ export function App() {
               {!isPhone && (
                 <IconButton
                   label="Rastgele film"
-                  tooltip="Rastgele bir filmi rastgele bir yerinden aç"
+                  tooltip="Rastgele film (filtreli)"
                   variant="ghost"
                   icon={<Icon icon={Shuffle} />}
                   isLoading={zs.isRandomLoading}
                   isDisabled={catalog.length === 0}
-                  onClick={() => void zs.playRandom()}
+                  onClick={() => setIsRandomOpen(true)}
                 />
               )}
               <DropdownMenu
@@ -519,6 +540,18 @@ export function App() {
                   onChange={v => setGenreFilter(v ?? 'all')}
                 />
                 <Selector
+                  label="Yapım"
+                  isLabelHidden
+                  width={150}
+                  options={[
+                    {value: 'all', label: 'Yerli ve yabancı'},
+                    {value: 'local', label: 'Yerli'},
+                    {value: 'foreign', label: 'Yabancı'},
+                  ]}
+                  value={originFilter}
+                  onChange={v => setOriginFilter((v as 'all' | 'local' | 'foreign' | null) ?? 'all')}
+                />
+                <Selector
                   label="IMDb puanı"
                   isLabelHidden
                   width={150}
@@ -549,6 +582,7 @@ export function App() {
                       setRatingFilter('0');
                       setMultiOnly(false);
                       setGenreFilter('all');
+                      setOriginFilter('all');
                     }}
                   />
                 )}
@@ -651,7 +685,18 @@ export function App() {
       </Suspense>
       {!player && <ListDropDrawer onNewList={item => setNaming({mode: 'new', withItem: item})} />}
       <Suspense fallback={null}>
-        {isShortcutsOpen && <ShortcutsDialog onClose={() => setIsShortcutsOpen(false)} />}
+        {isRandomOpen && (
+        <RandomDialog
+          catalog={catalog}
+          isLoading={zs.isRandomLoading}
+          onPlay={() => {
+            setIsRandomOpen(false);
+            void zs.playRandom();
+          }}
+          onClose={() => setIsRandomOpen(false)}
+        />
+      )}
+      {isShortcutsOpen && <ShortcutsDialog onClose={() => setIsShortcutsOpen(false)} />}
         {isSettingsOpen && <SettingsDialog providers={zs.providers} onClose={() => setIsSettingsOpen(false)} />}
       </Suspense>
 

@@ -8,7 +8,8 @@ import {playNatively} from './nativePlayer';
 import {checkFollowedSeries} from './follow';
 import {crawlCatalog} from './meta';
 import {useSettings, withoutHiddenProviders} from './settings';
-import {rememberAudio} from './audioPref';
+import {audioKindOf, rememberAudio} from './audioPref';
+import {getRandomFilters, hasRandomFilters, randomPool} from './randomFilters';
 import {notifyNewEpisodes} from './notify';
 import {rememberSearch} from './recentSearches';
 import {cachedCatalog, saveCatalog} from './catalogCache';
@@ -349,17 +350,26 @@ export function useOzgurceizle() {
   const [isRandomLoading, setIsRandomLoading] = useState(false);
   const playRandom = useCallback(
     async (excludeUrl?: string) => {
-      const pool = catalog.filter(i => i.mediaType === 'movie' && i.url !== excludeUrl && !isWatched(i));
-      const candidates = pool.length > 0 ? pool : catalog.filter(i => i.mediaType === 'movie');
+      const filters = getRandomFilters();
+      const pool = randomPool(catalog, filters, excludeUrl);
+      // Filtre yoksa ve hepsi izlendiyse izlenenlerden de seç.
+      const candidates =
+        pool.length > 0 || hasRandomFilters(filters) ? pool : catalog.filter(i => i.mediaType === 'movie');
       if (candidates.length === 0) {
-        showToast({body: 'Rastgele seçecek film yok; katalog henüz yüklenmedi.', type: 'error'});
+        showToast({
+          body: hasRandomFilters(filters)
+            ? 'Bu filtrelere uyan film yok; rastgele düğmesinden filtreleri gevşet.'
+            : 'Rastgele seçecek film yok; katalog henüz yüklenmedi.',
+          type: 'error',
+        });
         return;
       }
       const id = ++extractId.current;
       setIsRandomLoading(true);
       const tried = new Set<string>();
       try {
-        for (let attempt = 0; attempt < 4 && tried.size < candidates.length; attempt += 1) {
+        const attempts = filters.dubOnly ? 8 : 4;
+        for (let attempt = 0; attempt < attempts && tried.size < candidates.length; attempt += 1) {
           let pick = candidates[Math.floor(Math.random() * candidates.length)];
           while (tried.has(pick.url)) pick = candidates[Math.floor(Math.random() * candidates.length)];
           tried.add(pick.url);
@@ -373,6 +383,12 @@ export function useOzgurceizle() {
           }
           if (id !== extractId.current) return;
           if (playableSources(stream).length === 0 || !stream) continue;
+          if (filters.dubOnly) {
+            // Dublajlı kaynak öne alınır ve oradan açılır; yoksa başka film.
+            const dubbed = playableSources(stream).filter(s => audioKindOf(s.label) === 'Dublaj');
+            if (dubbed.length === 0) continue;
+            stream = {...stream, sources: [...dubbed, ...stream.sources.filter(s => !dubbed.includes(s))]};
+          }
           const randomStart = 0.1 + Math.random() * 0.75;
           setSeries(null);
           setPicker(null);
@@ -380,7 +396,12 @@ export function useOzgurceizle() {
           setStatus(`Rastgele: ${pick.title}`);
           return;
         }
-        showToast({body: 'Rastgele seçilen filmlerin kaynakları açılmadı, bir daha dene.', type: 'error'});
+        showToast({
+          body: filters.dubOnly
+            ? 'Denenen filmlerde açılan dublajlı kaynak bulunamadı, bir daha dene.'
+            : 'Rastgele seçilen filmlerin kaynakları açılmadı, bir daha dene.',
+          type: 'error',
+        });
       } finally {
         if (id === extractId.current) {
           setBusyUrl(null);

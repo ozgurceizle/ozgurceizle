@@ -46,6 +46,12 @@ async fn main() {
             println!("türsüz: {} {}", i.provider_id, i.url);
         }
     }
+    let local: Vec<&str> = items
+        .iter()
+        .filter(|i| found.get(&i.url).is_some_and(|m| m.local))
+        .map(|i| i.title.as_str())
+        .collect();
+    println!("yerli ({}): {}", local.len(), local.join(", "));
     println!(
         "\ntür bulunan: {with_genre}/{} ({:.1} sn)",
         items.len(),

@@ -18,6 +18,8 @@ export interface MediaMeta {
   durationMin: number | null;
   description: string | null;
   rating: number | null;
+  /** Yerli yapım (sitenin "Yerli" kategorisi ya da ülke bilgisi). */
+  local?: boolean;
 }
 
 interface Stored extends MediaMeta {
@@ -25,7 +27,8 @@ interface Stored extends MediaMeta {
   at: number;
 }
 
-const STORAGE_KEY = 'ozgurceizle.meta.v1';
+// v2: "local" (yerli) alanı eklendi; eski kayıtlarda olmadığı için baştan okunur.
+const STORAGE_KEY = 'ozgurceizle.meta.v2';
 const MAX_ENTRIES = 4000;
 const STALE_MS = 30 * 24 * 60 * 60 * 1000;
 const BATCH = 12;
