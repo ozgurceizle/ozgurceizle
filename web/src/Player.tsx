@@ -786,7 +786,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
                   />
                 </AspectRatio>
               </Link>
-              <VStack gap={2}>
+              <VStack gap={2} padding={3}>
                 <Heading level={4}>Geliştiriciden kısa bir not</Heading>
                 <Text type="supporting" color="secondary">
                   Bu bir reklam değil, yalnızca kısa bir bilgilendirmedir. Özgürce İzle’nin altyapısını kullanarak
