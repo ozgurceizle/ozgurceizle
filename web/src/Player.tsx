@@ -76,6 +76,8 @@ interface PlayerProps {
 type LoadMode = 'hls' | 'file';
 
 const SAVE_INTERVAL_MS = 5000;
+/** Canlı yayın kopunca en çok bu kadar kez kendiliğinden yeniden bağlanılır. */
+const LIVE_RETRIES = 6;
 const RANDOM_RECORD_AFTER_S = 180;
 /** Jenerikte sıradaki bölüme geçmeden önceki geri sayım (saniye). */
 const NEXT_COUNTDOWN_S = 10;
@@ -404,6 +406,8 @@ export function Player({
     [tryRefreshStream, triedModes, mode, variantIndex, sources, variant, showToast, activateVariant],
   );
 
+  const liveRetry = useRef<{count: number; lastAt: number; timer: number | undefined}>({count: 0, lastAt: 0, timer: undefined});
+  useEffect(() => () => window.clearTimeout(liveRetry.current.timer), []);
   const fallbackAfterError = useCallback(
     (message: string) => {
       // Günlük: hata metni, kaynağın adı ve sunucunun alan adı (içerik adı yazılmaz).
@@ -425,9 +429,27 @@ export function Player({
         activateVariant(variantIndex + 1, true);
         return;
       }
+      // Canlı yayın: bütün adresler denendiyse biraz bekleyip baştan bağlan (yayın kopmuş olabilir).
+      if (isLive) {
+        const retry = liveRetry.current;
+        if (Date.now() - retry.lastAt > 90_000) retry.count = 0;
+        if (retry.count < LIVE_RETRIES) {
+          retry.count += 1;
+          retry.lastAt = Date.now();
+          showToast({body: `Yayın koptu, yeniden bağlanılıyor… (${retry.count}/${LIVE_RETRIES})`, uniqueID: 'player-fallback'});
+          window.clearTimeout(retry.timer);
+          retry.timer = window.setTimeout(() => {
+            setTriedModes([]);
+            setMode('hls');
+            setVariantIndex(0);
+            setRefreshNonce(n => n + 1);
+          }, 2000 * retry.count);
+          return;
+        }
+      }
       showToast({body: `Video akışı oynatılamadı: ${message}`, type: 'error', uniqueID: 'player-fallback'});
     },
-    [triedModes, mode, variantIndex, sources, variant, showToast, activateVariant],
+    [triedModes, mode, variantIndex, sources, variant, showToast, activateVariant, isLive],
   );
 
   const media = useMemo<Media | null>(() => {

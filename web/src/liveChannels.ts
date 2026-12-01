@@ -164,6 +164,12 @@ function subscribeEpg(fn: () => void) {
   };
 }
 
+/** Bütün kanalların yaklaşan programları (rehber ızgarası için). */
+export function useGuide(): Record<string, Programme[]> {
+  useSyncExternalStore(subscribeEpg, () => epgVersion);
+  return epg;
+}
+
 /** Last guide error per address (for the settings dialog). */
 export function useEpgErrors(): Record<string, string> {
   useSyncExternalStore(subscribeEpg, () => epgVersion);
