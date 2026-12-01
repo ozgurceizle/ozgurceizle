@@ -15,6 +15,8 @@ import type Hls from 'hls.js';
 import type {LiveChannel, Programme} from './api';
 import {clockLabel, useGuide} from './liveChannels';
 import {hasReminder, toggleReminder, useReminders} from './liveExtras';
+import {limitMessage, watchLimit} from './parental';
+import {addWatchTime} from './stats';
 import styles from './live.module.css';
 
 /* ───────────────────────── Rehber ızgarası ───────────────────────── */
@@ -221,6 +223,9 @@ function Tile({
   );
 }
 
+/** İzleme süresi bu aralıkla sayılır ve sınır bu aralıkla denetlenir (sn). */
+const TICK_SECONDS = 5;
+
 /** Aynı anda 2 ya da 4 kanal; ses seçili pencereden. */
 export function MultiViewDialog({
   channels,
@@ -243,6 +248,17 @@ export function MultiViewDialog({
     return picked;
   });
   const [active, setActive] = useState(0);
+  // Çocuk profili: burada izlenen süre de günlük sınıra sayılır; sınır dolunca yayınlar kapanır.
+  const [limit, setLimit] = useState(() => limitMessage(watchLimit()));
+  const surface = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const videos = Array.from(surface.current?.querySelectorAll('video') ?? []);
+      if (videos.some(v => !v.paused && !v.ended && v.readyState > 2)) addWatchTime(TICK_SECONDS, 'live', 'Çoklu ekran');
+      setLimit(limitMessage(watchLimit()));
+    }, TICK_SECONDS * 1000);
+    return () => window.clearInterval(timer);
+  }, []);
   const options = useMemo(() => channels.slice(0, 500).map(c => ({value: c.id, label: c.name})), [channels]);
   const tiles = ids
     .slice(0, count)
@@ -274,7 +290,10 @@ export function MultiViewDialog({
         }
         content={
           <LayoutContent padding={0} isScrollable={false}>
-            <div className={styles.multi} data-count={count}>
+            {limit ? (
+              <EmptyState title={limit.title} description={limit.description} actions={<Button label="Kapat" variant="primary" onClick={onClose} />} />
+            ) : (
+            <div ref={surface} className={styles.multi} data-count={count}>
               {tiles.map((channel, index) => (
                 <Tile
                   key={index}
@@ -287,6 +306,7 @@ export function MultiViewDialog({
                 />
               ))}
             </div>
+            )}
           </LayoutContent>
         }
       />
