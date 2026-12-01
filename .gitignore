@@ -4,7 +4,6 @@ npm-debug.log*
 
 # Rust / Cargo build artifacts
 src-tauri/target/
-api-server/target/
 **/*.rs.bk
 *.pdb
 
