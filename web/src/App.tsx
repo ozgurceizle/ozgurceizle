@@ -1,6 +1,9 @@
 import type {ReactNode} from 'react';
 import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {AppShell} from '@astryxdesign/core/AppShell';
+import {MobileNav} from '@astryxdesign/core/MobileNav';
+import {SideNavItem, SideNavSection} from '@astryxdesign/core/SideNav';
+import {Divider} from '@astryxdesign/core/Divider';
 import {TopNav, TopNavHeading, TopNavItem} from '@astryxdesign/core/TopNav';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
 import {Heading, Text} from '@astryxdesign/core/Text';
@@ -195,6 +198,7 @@ export function App() {
   const isNarrow = useMediaQuery(NARROW_QUERY, false);
   const isPhone = useMediaQuery(PHONE_QUERY, false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [isTmdbOpen, setIsTmdbOpen] = useState(false);
   const [pages, setPages] = useState<Page[]>([]);
   const zs = useOzgurceizle();
@@ -492,6 +496,21 @@ export function App() {
       />
     );
   };
+  const mobileNavItem = (target: BrowseSection, label: string, icon: typeof House) => {
+    const selected = section === target && !isSearchView;
+    return (
+      <SideNavItem
+        label={label}
+        icon={<Icon icon={icon} />}
+        isSelected={selected}
+        onClick={event => {
+          event.preventDefault();
+          setIsMobileNavOpen(false);
+          goTo(target);
+        }}
+      />
+    );
+  };
   const listMenuItems: DropdownMenuOption[] = [
     ...lists.map(list => ({
       id: list.id,
@@ -565,6 +584,122 @@ export function App() {
   return (
     <AppShell
       contentPadding={isNarrow ? 3 : 6}
+      mobileNav={{
+        isOpen: isMobileNavOpen,
+        onOpenChange: setIsMobileNavOpen,
+        content: (
+          <MobileNav
+            header={
+              <TopNavHeading
+                logo={<img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" width={24} height={24} />}
+                heading="Özgürce İzle"
+              />
+            }
+            label={t('nav.menu')}
+          >
+            <VStack gap={3}>
+              <TextInput
+                label={t('search.label')}
+                isLabelHidden
+                type="search"
+                placeholder={t('search.placeholder')}
+                value={query}
+                onChange={setQuery}
+                onEnter={() => {
+                  setIsMobileNavOpen(false);
+                  void runSearch(query);
+                }}
+                startIcon="search"
+                hasClear
+                width="100%"
+              />
+              <SideNavSection title={t('nav.menu')} isHeaderHidden>
+                {mobileNavItem('discover', t('nav.home'), House)}
+                {mobileNavItem('series', t('nav.series'), Television)}
+                {mobileNavItem('movie', t('nav.movies'), FilmSlate)}
+                {mobileNavItem('live', t('nav.live'), Broadcast)}
+                {mobileNavItem('all', t('nav.all'), SquaresFour)}
+              </SideNavSection>
+              <Divider />
+              <SideNavSection title={t('nav.lists')}>
+                {lists.map(list => (
+                  <SideNavItem
+                    key={list.id}
+                    label={list.name}
+                    icon={<Icon icon={list.id === WATCH_LATER_ID ? BookmarkSimple : list.id === FAVORITES_ID ? Heart : ListBullets} />}
+                    isSelected={activeList?.id === list.id && !isSearchView}
+                    endContent={list.entries.length > 0 ? <Token label={String(list.entries.length)} size="sm" /> : undefined}
+                    onClick={event => {
+                      event.preventDefault();
+                      setIsMobileNavOpen(false);
+                      goTo(`list:${list.id}`);
+                    }}
+                  />
+                ))}
+                <SideNavItem
+                  label={t('nav.newList')}
+                  icon={<Icon icon={Plus} />}
+                  onClick={event => {
+                    event.preventDefault();
+                    setIsMobileNavOpen(false);
+                    setNaming({mode: 'new', withItem: null});
+                  }}
+                />
+              </SideNavSection>
+              <Divider />
+              <SideNavSection title={t('action.settings')}>
+                <SideNavItem
+                  label={t('action.wizard')}
+                  icon={<Icon icon={MagicWand} />}
+                  isDisabled={catalog.length === 0}
+                  onClick={event => {
+                    event.preventDefault();
+                    setIsMobileNavOpen(false);
+                    setIsWizardOpen(true);
+                  }}
+                />
+                <SideNavItem
+                  label={t('action.random')}
+                  icon={<Icon icon={Shuffle} />}
+                  isDisabled={catalog.length === 0}
+                  onClick={event => {
+                    event.preventDefault();
+                    setIsMobileNavOpen(false);
+                    setIsRandomOpen(true);
+                  }}
+                />
+                <SideNavItem
+                  label={party.status === 'connected' ? party.peerName || 'Birlikte İzle' : 'Birlikte İzle'}
+                  icon={<Icon icon={UsersThree} />}
+                  onClick={event => {
+                    event.preventDefault();
+                    setIsMobileNavOpen(false);
+                    setIsPartyOpen(true);
+                  }}
+                />
+                <SideNavItem
+                  label="İndirilenler"
+                  icon={<Icon icon={DownloadSimple} />}
+                  onClick={event => {
+                    event.preventDefault();
+                    setIsMobileNavOpen(false);
+                    setIsDownloadsOpen(true);
+                  }}
+                />
+                <SideNavItem
+                  label={t('action.settings')}
+                  icon={<Icon icon={GearSix} />}
+                  onClick={event => {
+                    event.preventDefault();
+                    setIsMobileNavOpen(false);
+                    setIsSettingsOpen(true);
+                  }}
+                />
+              </SideNavSection>
+            </VStack>
+          </MobileNav>
+        ),
+      }}
       topNav={
         <TopNav
           label={t('nav.menu')}
