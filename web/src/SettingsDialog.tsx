@@ -16,6 +16,7 @@ import {TextInput} from '@astryxdesign/core/TextInput';
 import {Divider} from '@astryxdesign/core/Divider';
 import {Link} from '@astryxdesign/core/Link';
 import {Banner} from '@astryxdesign/core/Banner';
+import {useMediaQuery} from '@astryxdesign/core/hooks';
 
 import type {MediaItem, ProviderInfo} from './api';
 import {errorText} from './api';
@@ -62,6 +63,7 @@ export function SettingsDialog({
   onClose: () => void;
 }) {
   const [activeId, setActiveId] = useState('appearance');
+  const isCompact = useMediaQuery('(max-width: 720px)', false);
   const settings = useSettings();
   const t = useT();
   const [askProfile, setAskProfile] = useState(alwaysAskProfile);
@@ -421,40 +423,56 @@ export function SettingsDialog({
   ];
   const active = sections.find(section => section.id === activeId) ?? sections[0]!;
 
-  // Ayrı sayfa: solda kategoriler, sağda seçili kategori (açılır menü yerine).
+  // Masaüstünde solda kategoriler + sağda içerik; mobil/dar ekranda üstte yatay sekmeler + tam genişlik içerik.
   return (
     <Dialog isOpen variant="fullscreen" padding={0} aria-label={t('settings.title')} onOpenChange={open => !open && onClose()}>
       <div className={styles.page}>
       <Layout
         header={
-          <LayoutHeader hasDivider padding={4}>
+          <LayoutHeader hasDivider padding={isCompact ? 3 : 4}>
             <HStack gap={3} vAlign="center" justify="between">
               <HStack gap={3} vAlign="center">
                 <Icon icon={GearSix} size="lg" />
-                <Heading level={1}>{t('settings.title')}</Heading>
+                <Heading level={isCompact ? 2 : 1}>{t('settings.title')}</Heading>
               </HStack>
               <IconButton label={t('action.close')} tooltip={`${t('action.close')} (Esc)`} variant="ghost" icon={<Icon icon={X} />} onClick={onClose} />
             </HStack>
+            {isCompact && (
+              <div className={styles.mobileTabs} role="tablist" aria-label="Ayar kategorileri">
+                {sections.map(section => (
+                  <Button
+                    key={section.id}
+                    label={section.label}
+                    size="sm"
+                    variant={section.id === active.id ? 'primary' : 'secondary'}
+                    icon={<Icon icon={section.icon} />}
+                    onClick={() => setActiveId(section.id)}
+                  />
+                ))}
+              </div>
+            )}
           </LayoutHeader>
         }
         start={
-          <LayoutPanel hasDivider width={260} padding={3} label="Ayar kategorileri">
-            <VStack gap={1}>
-              {sections.map(section => (
-                <Button
-                  key={section.id}
-                  label={section.label}
-                  variant={section.id === active.id ? 'primary' : 'ghost'}
-                  icon={<Icon icon={section.icon} />}
-                  width="100%"
-                  onClick={() => setActiveId(section.id)}
-                />
-              ))}
-            </VStack>
-          </LayoutPanel>
+          isCompact ? undefined : (
+            <LayoutPanel hasDivider width={260} padding={3} label="Ayar kategorileri">
+              <VStack gap={1}>
+                {sections.map(section => (
+                  <Button
+                    key={section.id}
+                    label={section.label}
+                    variant={section.id === active.id ? 'primary' : 'ghost'}
+                    icon={<Icon icon={section.icon} />}
+                    width="100%"
+                    onClick={() => setActiveId(section.id)}
+                  />
+                ))}
+              </VStack>
+            </LayoutPanel>
+          )
         }
         content={
-          <LayoutContent padding={8}>
+          <LayoutContent padding={isCompact ? 4 : 8}>
             <VStack gap={5} maxWidth={720}>
               {active.description && (
                 <Text color="secondary">{active.description}</Text>
