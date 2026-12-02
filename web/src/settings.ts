@@ -36,6 +36,10 @@ export interface Settings {
   picture: PictureSettings;
   /** Kart boyutu: sıkı (küçük ekran), normal, geniş (uzaktan bakılan ekran). */
   density: Density;
+  /** Masaüstünde Discord'da izlenen içeriği göster (Rich Presence). */
+  discordPresence: boolean;
+  /** İsteğe bağlı özel Discord Application ID (boşsa derlemedeki kimlik kullanılır). */
+  discordClientId: string;
 }
 
 export interface PictureSettings {
@@ -70,6 +74,8 @@ const DEFAULTS: Settings = {
   audioBalance: 0,
   picture: DEFAULT_PICTURE,
   density: 'normal',
+  discordPresence: true,
+  discordClientId: '',
 };
 
 const CARD_SIZES: Record<Density, {gridMin: number; gridMax: number; rail: number}> = {
@@ -94,6 +100,8 @@ function load(): Settings {
       ...DEFAULTS,
       ...saved,
       hiddenProviders: Array.isArray(saved.hiddenProviders) ? saved.hiddenProviders : [],
+      discordPresence: typeof saved.discordPresence === 'boolean' ? saved.discordPresence : true,
+      discordClientId: typeof saved.discordClientId === 'string' ? saved.discordClientId : '',
       audioDelayMs: numberIn(saved.audioDelayMs, 0, 500, 0),
       audioBalance: numberIn(saved.audioBalance, -1, 1, 0),
       picture: {

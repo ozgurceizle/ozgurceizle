@@ -1,5 +1,6 @@
 pub mod aggregator;
 pub mod cast;
+pub mod discord;
 pub mod dns;
 pub mod iptv;
 pub mod live;
@@ -564,6 +565,19 @@ mod panic_key {
     }
 }
 
+#[tauri::command]
+fn set_discord_presence(
+    state: State<'_, discord::DiscordPresenceState>,
+    payload: discord::PresencePayload,
+) -> bool {
+    state.set(payload)
+}
+
+#[tauri::command]
+fn clear_discord_presence(state: State<'_, discord::DiscordPresenceState>) {
+    state.clear();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let proxy = tauri::async_runtime::block_on(StreamProxy::start())
@@ -582,6 +596,7 @@ pub fn run() {
 
     builder
         .manage(PanicShortcut::default())
+        .manage(discord::DiscordPresenceState::default())
         .manage(AppState {
             aggregator: Arc::new(Aggregator::new()),
             proxy,
@@ -596,6 +611,8 @@ pub fn run() {
             latest_release,
             panic_shortcut,
             set_panic_shortcut,
+            set_discord_presence,
+            clear_discord_presence,
             live_channels,
             iptv_load,
             iptv_epg,

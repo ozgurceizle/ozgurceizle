@@ -44,6 +44,8 @@ import type {IntroMark} from './intro';
 import {FPS, LISTEN_SECONDS, createPrinter, findTemplateStart, forgetTemplate, introTemplate, learnFromEpisode, newPrint} from './introDetect';
 import {episodeKey as historyEpisodeKey} from './history';
 import {SLEEP_MINUTES, getSleepTimer, setSleepTimer, sleepLabel, useSleepTimer} from './sleep';
+import {getSettings} from './settings';
+import {clearDiscordPresence, updateDiscordPresence} from './discordPresence';
 import {formatTime} from './player/playerUtils';
 
 interface PlayerProps {
@@ -304,6 +306,36 @@ export function Player({
     }
     lastPosition.current.savedAt = Date.now();
   }, [historyItem, episode, randomStart]);
+  const discordLastSent = useRef(0);
+  const pushDiscord = useCallback(
+    (playing: boolean, time: number, duration: number, force = false) => {
+      const now = Date.now();
+      if (!force && now - discordLastSent.current < 15_000) return;
+      discordLastSent.current = now;
+      const cfg = getSettings();
+      const details = series?.title ?? historyItem?.title ?? title;
+      const baseState = isLive ? 'Canlı TV' : episode ? episodeTitle(episode) : 'Film';
+      const state = playing ? baseState : `${baseState} • Duraklatıldı`;
+      updateDiscordPresence({
+        details,
+        state,
+        imageUrl: historyItem?.poster ?? series?.poster,
+        imageText: details,
+        positionSec: isLive ? undefined : time,
+        durationSec: isLive ? undefined : duration,
+        playing,
+        enabled: cfg.discordPresence,
+        clientId: cfg.discordClientId,
+      });
+    },
+    [series, historyItem, title, isLive, episode],
+  );
+  useEffect(() => {
+    pushDiscord(true, resumeAt, 0, true);
+    return () => clearDiscordPresence();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [title, episode?.url]);
+
   const onTimeUpdate = useCallback(
     (time: number, duration: number) => {
       const delta = time - lastPosition.current.time;
@@ -326,11 +358,13 @@ export function Player({
       setInIntro(Boolean(mark && time >= mark.start && time < mark.end - 1));
       setInCredits(Boolean(nextEpisode) && duration > 120 && duration - time <= 30 && duration - time > 1);
       if (Date.now() - lastPosition.current.savedAt >= SAVE_INTERVAL_MS) saveProgress();
+      pushDiscord(true, time, duration);
     },
-    [saveProgress, historyItem, episode, title, variant, intro, nextEpisode, isLive],
+    [saveProgress, pushDiscord, historyItem, episode, title, variant, intro, nextEpisode, isLive],
   );
   const onStateChange = useCallback(
     (playing: boolean, time: number) => {
+      pushDiscord(playing, time, lastPosition.current.duration, true);
       if (playing) {
         // Süre / yatma saati sınırı dolmuşken başlatılan oynatma hemen durdurulur.
         if (watchLimit().kind !== 'ok') playerRef.current?.pause();
@@ -343,7 +377,7 @@ export function Player({
       lastPosition.current.time = time;
       saveProgress();
     },
-    [saveProgress],
+    [saveProgress, pushDiscord],
   );
   useEffect(() => () => saveProgress(), [saveProgress]);
 

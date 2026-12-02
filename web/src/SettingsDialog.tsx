@@ -6,6 +6,7 @@ import {Heading, Text} from '@astryxdesign/core/Text';
 import {Button} from '@astryxdesign/core/Button';
 import {Selector} from '@astryxdesign/core/Selector';
 import {Switch} from '@astryxdesign/core/Switch';
+import {TextInput} from '@astryxdesign/core/TextInput';
 import {Divider} from '@astryxdesign/core/Divider';
 import {Link} from '@astryxdesign/core/Link';
 
@@ -93,6 +94,20 @@ export function SettingsDialog({providers, onClose}: {providers: ProviderInfo[];
                   value={settings.notifyNewEpisodes}
                   onChange={v => updateSettings({notifyNewEpisodes: v})}
                 />
+                <Switch
+                  label="Discord Rich Presence"
+                  description="Masaüstünde izlediğin film, dizi veya canlı kanalı Discord profilinde gösterir."
+                  value={settings.discordPresence}
+                  onChange={v => updateSettings({discordPresence: v})}
+                />
+                {settings.discordPresence && (
+                  <TextInput
+                    label="Discord Application ID (isteğe bağlı)"
+                    placeholder="Örn. 1234567890123456789"
+                    value={settings.discordClientId}
+                    onChange={v => updateSettings({discordClientId: v.replace(/[^0-9]/g, '')})}
+                  />
+                )}
                 <Switch
                   label="Açılışta her zaman “Kim izliyor?” sor"
                   description="Kapalıyken tek profil varsa doğrudan açılır."
