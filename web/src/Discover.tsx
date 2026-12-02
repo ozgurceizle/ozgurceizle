@@ -130,14 +130,20 @@ function isAwardedOrMasterpiece(item: MediaItem): boolean {
 
 const ARCHIVE_PROVIDER_PATTERN = /\b(nasa|belgesel|archive|legal)\b/i;
 
-function isArchiveItem(item: MediaItem): boolean {
-  return ARCHIVE_PROVIDER_PATTERN.test(`${item.provider ?? ''} ${item.providerName ?? ''} ${item.url}`);
+export function isArchiveItem(item: MediaItem): boolean {
+  return ARCHIVE_PROVIDER_PATTERN.test(`${item.providerId} ${item.providerName} ${item.url}`);
+}
+
+export function isDocumentaryOrArchive(item: MediaItem): boolean {
+  if (isArchiveItem(item)) return true;
+  const genres = metaOf(item)?.genres ?? [];
+  return genres.some(g => /belgesel|documentary/i.test(g));
 }
 
 function popularityScore(item: MediaItem, currentYear: number): number {
   let score = isArchiveItem(item) ? 0 : 1000;
-  const providerCount = item.providers?.length ?? 1;
-  if (providerCount > 1) score += (providerCount - 1) * 160;
+  const altCount = item.alternateMatches?.length ?? 0;
+  if (altCount > 0) score += altCount * 160;
   const rating = ratingOf(item);
   if (rating > 0) score += rating * 18;
   const year = yearOf(item);

@@ -33,6 +33,7 @@ import {
   Heart,
   ChartBar,
   Broadcast,
+  Planet,
   Shuffle,
   EyeSlash,
   FilmReel,
@@ -65,7 +66,7 @@ import {useT} from './i18n';
 import {fold, ratingOf, yearOf} from './robot';
 import {GENRES, metaOf, useMetaVersion} from './meta';
 import {MediaGrid} from './MediaGrid';
-import {Discover} from './Discover';
+import {Discover, isArchiveItem, isDocumentaryOrArchive} from './Discover';
 import {ProfileSwitcher} from './ProfileSwitcher';
 import {ContentRobot} from './ContentRobot';
 import {SeriesDialog} from './SeriesDialog';
@@ -110,7 +111,7 @@ import {hasNativePlayer} from './nativePlayer';
 import {initPanicShortcut, usePanicShortcut} from './panic';
 import {FAVORITES_ID, WATCH_LATER_ID, addToList, createList, deleteList, isBuiltInList, listItems, removeFromList, renameList, useLists} from './lists';
 
-type BrowseSection = 'discover' | 'all' | 'movie' | 'series' | 'live';
+type BrowseSection = 'discover' | 'all' | 'movie' | 'series' | 'docs' | 'live';
 /** A browse section, or one of the user's lists (`list:<id>`). */
 type Section = BrowseSection | `list:${string}`;
 
@@ -375,7 +376,10 @@ export function App() {
   const gridItems = useMemo(() => {
     const source = isSearchView ? results : catalog;
     const filtered = source.filter(item => {
-      if (!isSearchView && (section === 'movie' || section === 'series') && item.mediaType !== section) return false;
+      if (!isSearchView && section === 'docs') return isDocumentaryOrArchive(item) && byProvider(item) && byFilters(item);
+      if (!isSearchView && (section === 'movie' || section === 'series')) {
+        if (item.mediaType !== section || isArchiveItem(item)) return false;
+      }
       return byProvider(item) && byFilters(item);
     });
     if (sortOrder === 'default') return filtered;
@@ -466,6 +470,7 @@ export function App() {
     all: t('nav.allTitles'),
     movie: t('nav.movies'),
     series: t('nav.series'),
+    docs: 'Belgesel & NASA',
     live: t('nav.live'),
   };
   const heading = isSearchView
@@ -617,6 +622,7 @@ export function App() {
                 {mobileNavItem('discover', t('nav.home'), House)}
                 {mobileNavItem('series', t('nav.series'), Television)}
                 {mobileNavItem('movie', t('nav.movies'), FilmSlate)}
+                {mobileNavItem('docs', 'Belgesel & NASA', Planet)}
                 {mobileNavItem('live', t('nav.live'), Broadcast)}
                 {mobileNavItem('all', t('nav.all'), SquaresFour)}
               </SideNavSection>
@@ -743,6 +749,7 @@ export function App() {
               {!isPhone && navItem('discover', t('nav.home'), House)}
               {!isPhone && navItem('series', t('nav.series'), Television)}
               {!isPhone && navItem('movie', t('nav.movies'), FilmSlate)}
+              {!isPhone && navItem('docs', 'Belgesel & NASA', Planet)}
               {!isPhone && navItem('live', t('nav.live'), Broadcast)}
               {!isNarrow && !isPhone && navItem('all', t('nav.all'), SquaresFour)}
               <DropdownMenu
