@@ -53,6 +53,7 @@ import {formatTime} from './player/playerUtils';
 import {isAndroid} from './tv';
 import {isTauriRuntime} from './webApi';
 import {DownloadChoiceDialog} from './DownloadChoiceDialog';
+import {usePartySync} from './party/usePartySync';
 import type {DownloadChoice} from './downloads';
 
 interface PlayerProps {
@@ -414,8 +415,11 @@ export function Player({
     },
     [saveProgress, pushDiscord, historyItem, episode, title, variant, intro, nextEpisode, isLive],
   );
+  // Birlikte İzle: yerel oynat/durdur/sar karşı tarafa gider, gelen uygulanır.
+  const party = usePartySync(playerRef, !isLive);
   const onStateChange = useCallback(
     (playing: boolean, time: number) => {
+      party.onLocalState(playing, time);
       pushDiscord(playing, time, lastPosition.current.duration, true);
       if (playing) {
         // Süre / yatma saati sınırı dolmuşken başlatılan oynatma hemen durdurulur.
@@ -429,7 +433,7 @@ export function Player({
       lastPosition.current.time = time;
       saveProgress();
     },
-    [saveProgress, pushDiscord],
+    [saveProgress, pushDiscord, party],
   );
   useEffect(() => () => saveProgress(), [saveProgress]);
 
@@ -1200,6 +1204,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
         onPlaybackError={onPlaybackError}
         onTimeUpdate={onTimeUpdate}
         onStateChange={onStateChange}
+        onSeek={party.onLocalSeek}
         startAt={resumeAt}
         startAtFraction={randomStart}
         marks={isLive ? undefined : marks}

@@ -17,6 +17,7 @@ import {DropdownMenu} from '@astryxdesign/core/DropdownMenu';
 import type {DropdownMenuOption} from '@astryxdesign/core/DropdownMenu';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
 import {
+  UsersThree,
   ArrowsClockwise,
   ArrowsLeftRight,
   CalendarBlank,
@@ -47,6 +48,10 @@ import {
 import type {MediaItem} from './api';
 import {errorText} from './api';
 import {playDownload} from './downloads';
+import {PartyDialog} from './party/PartyDialog';
+import {usePartyState} from './party/party';
+import {usePartyMedia} from './party/usePartyMedia';
+import {useActiveProfile} from './profiles';
 import type {DownloadItem} from './downloads';
 import {isLocal} from './local';
 import {RandomDialog} from './RandomDialog';
@@ -193,6 +198,7 @@ export function App() {
   const [isTmdbOpen, setIsTmdbOpen] = useState(false);
   const [pages, setPages] = useState<Page[]>([]);
   const zs = useOzgurceizle();
+  usePartyMedia(zs);
   const {
     providers, catalog, results, isLoading, isSearching, error, activeQuery,
     loadPopular, runSearch, clearSearch, series, setSeries, busyUrl, loadingEpisodeUrl,
@@ -273,6 +279,9 @@ export function App() {
   const [isTransferOpen, setIsTransferOpen] = useState(false);
   const [isTvPageOpen, setIsTvPageOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isPartyOpen, setIsPartyOpen] = useState(false);
+  const party = usePartyState();
+  const activeProfile = useActiveProfile();
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
   const [isRandomOpen, setIsRandomOpen] = useState(false);
   const [isWizardOpen, setIsWizardOpen] = useState(false);
@@ -640,6 +649,14 @@ export function App() {
                 />
               )}
               <Button
+                label={party.status === 'connected' ? party.peerName || 'Birlikte İzle' : 'Birlikte İzle'}
+                tooltip="Birlikte İzle (sunucusuz, cihazdan cihaza)"
+                variant={party.status === 'connected' ? 'primary' : 'ghost'}
+                isIconOnly={party.status !== 'connected'}
+                icon={<Icon icon={UsersThree} />}
+                onClick={() => setIsPartyOpen(true)}
+              />
+              <Button
                 label={t('action.settings')}
                 tooltip={t('action.settings')}
                 variant="ghost"
@@ -956,6 +973,7 @@ export function App() {
         />
       )}
       {isShortcutsOpen && <ShortcutsDialog onClose={() => setIsShortcutsOpen(false)} />}
+        {isPartyOpen && <PartyDialog myName={activeProfile?.name ?? 'Ben'} onClose={() => setIsPartyOpen(false)} />}
         {isSettingsOpen && (
           <SettingsDialog
             providers={zs.providers}

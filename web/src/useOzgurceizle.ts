@@ -242,6 +242,27 @@ export function useOzgurceizle() {
     [showToast, blockUpcoming],
   );
 
+  /** Kaynak seçmeden ilk çalışan kaynakla oynatır (Birlikte İzle'de karşı taraf açınca). */
+  const playMovieDirect = useCallback(
+    async (item: MediaItem) => {
+      if (blockUpcoming(item)) return false;
+      const id = ++extractId.current;
+      setBusyUrl(item.url);
+      setStatus(`${item.title} açılıyor…`);
+      try {
+        const stream = await api.movieStream(item);
+        if (id !== extractId.current) return false;
+        return startPlayer(item.title, stream, {mediaUrl: item.url, series: null, episode: null, movie: item});
+      } catch (err) {
+        if (id === extractId.current) showToast({body: `Akış çözümleme hatası: ${errorText(err)}`, type: 'error'});
+        return false;
+      } finally {
+        if (id === extractId.current) setBusyUrl(null);
+      }
+    },
+    [showToast, blockUpcoming, startPlayer],
+  );
+
   const openItem = useCallback(
     (item: MediaItem) => {
       if (item.mediaType === 'series') setSeries(item);
@@ -511,6 +532,7 @@ export function useOzgurceizle() {
     setPlayer,
     picker,
     chooseSource,
+    playMovieDirect,
     closePicker,
     openMovie,
     openItem,

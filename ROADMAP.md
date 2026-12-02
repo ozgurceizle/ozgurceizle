@@ -388,6 +388,13 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
 - [x] 🔴 **Birlikte izle.** Aynı içeriği iki cihazda eşzamanlı oynatma (oynat/durdur/sar
   senkronu, küçük sohbet). Yerel ağda `transfer.rs` altyapısı, uzaktan bir aktarma sunucusu gerekir.
   *Yapıldı (yerel ağ):* `src-tauri/src/remote.rs` (`/party` oynat/duraklat/zaman eşitleme + sohbet) ve `DiscoveryDialogs.tsx` yerel ağ Birlikte İzle penceresi; uzaktan aktarma sunucusu yok.
+  *Yapıldı (internet, sunucusuz, 03.12.2026):* `web/src/party/` — WebRTC DataChannel ile cihazdan
+  cihaza, uçtan uca şifreli (DTLS). Sinyal sunucusu yok: bağlantı bilgisi sıkıştırılmış "davet" ve
+  "yanıt" kodlarıyla (≈600 karakter) elle paylaşılır; STUN yalnızca adres öğrenmek için. Açılan
+  içerik karşı tarafta da açılır, oynat/durdur/sar ve 4 sn'lik konum eşitlemesi (gecikme telafili),
+  sohbet. İki sekmeyle doğrulandı (gecikme ~1–40 ms, iki taraf arası fark ~0,1 sn).
+  Kalan: Android/TV yerli oynatıcısında senkron yok; çok kısıtlı NAT'larda (simetrik NAT, bazı
+  mobil operatörler) doğrudan bağlantı kurulamayabilir — TURN sunucusu gerektirir.
 - [x] 🟡 **Telefonu kumanda olarak kullanmak:** aynı ağdaki TV/masaüstü uygulamasını
   telefondan yönetme (arama yazma, oynat/durdur, ses).
   *Yapıldı:* `src-tauri/src/remote.rs` (6 haneli PIN korumalı yerel ağ web kumandası, `remote-command` olayı), `remoteControl.ts`, `Player.tsx` ve `App.tsx`.
