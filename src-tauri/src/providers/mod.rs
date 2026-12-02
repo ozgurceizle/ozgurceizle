@@ -12,6 +12,7 @@ pub mod dizirella;
 pub mod diziyou;
 pub mod drfilm;
 pub mod filmizle;
+pub mod filmkovasi;
 pub mod filmmodu;
 pub mod fullhdfilm;
 pub mod hdfilmizle;

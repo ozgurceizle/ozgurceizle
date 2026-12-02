@@ -313,7 +313,7 @@ impl DownloadManager {
         }
         let map = self.items.lock().await;
         let mut out: Vec<DownloadItem> = map.values().cloned().collect();
-        out.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        out.sort_by_key(|a| std::cmp::Reverse(a.created_at));
         out
     }
 

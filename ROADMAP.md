@@ -69,21 +69,30 @@ altında. Yeni sağlayıcı yazma adımları [CONTRIBUTING.md](CONTRIBUTING.md#y
   `.ass` altyazı AnimeciX bölüm listesinden alınıp vekilde WebVTT'ye çevriliyor. Eski bölümlerde
   VidMoly oynuyor. Kalan: bazı bölümlerin tek sunucusu sitenin kendi `mrc` vekili; o da sitede 502
   veriyor.
-- [ ] 🔴 **DiziWatch** (`diziwatch.app`, anime ağırlıklı). Oynatıcı adresi şifreli
+> ⛔ **Bot korumasını aşmak gerektiren siteler eklenmeyecek.** CAPTCHA, Turnstile, Cloudflare
+> doğrulama sayfası ya da proof-of-work gibi otomatik erişimi engellemek için konmuş korumaları
+> aşan kod projeye alınmaz. Aşağıda ⛔ ile işaretli siteler bu yüzden bekliyor; site korumayı
+> kaldırırsa yeniden bakılabilir.
+
+- [ ] ⛔ **DiziWatch** (`diziwatch.app`, anime ağırlıklı). Oynatıcı adresi şifreli
   (PBKDF2-SHA512 + AES-256-CBC) ve HLS listesi küçük bir proof-of-work ister
   (`sha256("{N}|{salt}|{gate.n}")`). Arama: `POST /api/mj` (`Origin` ve `Sec-Fetch-Site:
   same-origin` başlıkları gerekli).
 - [ ] 🔴 **AnimeciX** (`animecix.tv`) — istekler imzalı başlık istiyor.
-- [ ] 🔴 **TRAnimeİzle** (`tranimeizle.live`) — oynatıcı API'si belirsiz, Turnstile olabilir.
-- [ ] 🟡 **Yabancı Dizi** (`yabancidizi.news`) — arama çalışıyor (`POST /search?qr=`),
-  oynatıcı uç noktası `/ajax/service` Cloudflare 520 dönüyor.
-- [ ] 🔴 **Sezonluk Dizi** (`sezonlukdizi.cc`) — Filemoon dışındaki kaynaklar reCAPTCHA arkasında.
+- [ ] ⛔ **TRAnimeİzle** (`tranimeizle.live`) — oynatıcı API'si belirsiz, Turnstile arkasında.
+- [ ] ⛔ **Yabancı Dizi** (`yabancidizi.news`) — arama çalışıyor (`POST /search?qr=`),
+  oynatıcı uç noktası `/ajax/service` Cloudflare 520 dönüyor; ana sayfa da artık (02.12.2026)
+  Cloudflare doğrulama sayfası gösteriyor.
+- [ ] ⛔ **Sezonluk Dizi** (`sezonlukdizi.cc`) — Filemoon dışındaki kaynaklar reCAPTCHA arkasında.
   Filemoon çözücüsü yazılırsa kısmen eklenebilir.
-- [ ] 🟡 **Film Kovası** (`filmkovasi.co`) — ana kaynak TMDB ID ile `vidsrc.me` gömüyor;
-  vidsrc çözücüsü yazılırsa eklenebilir (TMDB işiyle birlikte gider).
-- [ ] 🔴 **Cloudflare arkasındakiler:** hdfilmcehennemi.nl, filmmakinesi.to, webteizle.info,
+- [x] 🟡 **Film Kovası** (`filmkovasi.co`) — *Eklendi (02.12.2026):* DRFilm ile aynı tema;
+  oynatıcı adresleri sayfada `atob("…")` JSON listesinde. Filmlerin yaklaşık yarısı ok.ru
+  (`odnoklassniki.ru` adresi artık ok.ru'ya çevriliyor), bunların çoğu oynuyor. Kalanlar YouTube
+  fragmanı, Dailymotion, vidsrc, closeload ve filmizle1: bunlar için çözücü yazılırsa oran artar.
+  Düşük öncelikli (6): diğer kaynaklarda olmayan filmlerde devreye girer.
+- [ ] ⛔ **Cloudflare arkasındakiler:** hdfilmcehennemi.nl, filmmakinesi.to, webteizle.info,
   anizm.net, FullHDFilm (kod `providers/fullhdfilm.rs` içinde duruyor). Cloudflare'i aşmadan
-  çalışmıyorlar; tarayıcı tabanlı bir çözüm (WebView'de çerez alma) gerekir.
+  çalışmıyorlar.
 - [ ] 🟡 **HDFilmizle** — kod duruyor (`providers/hdfilmizle.rs`), ama video sunucuları
   (Vidrame) kapalı ya da servis sağlayıcılarca engelli. Yeni sunucu adresleri bulunursa geri açılabilir.
 - [ ] 🟢 **Embed çözücüleri:** Filemoon, StreamWish, Voe, Dood. Bunlar `net.rs` →

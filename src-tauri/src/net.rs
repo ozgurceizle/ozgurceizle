@@ -1050,6 +1050,19 @@ async fn resolve_embed_internal(
         return None;
     }
 
+    // odnoklassniki.ru, ok.ru'nun eski alan adı (aynı video); çözücü ok.ru'yu tanıyor.
+    let normalized;
+    let embed_url = if let Some(rest) = embed_url
+        .strip_prefix("https://odnoklassniki.ru/")
+        .or_else(|| embed_url.strip_prefix("https://www.odnoklassniki.ru/"))
+        .or_else(|| embed_url.strip_prefix("http://odnoklassniki.ru/"))
+    {
+        normalized = format!("https://ok.ru/{rest}");
+        normalized.as_str()
+    } else {
+        embed_url
+    };
+
     // (a) VideoPark direct worker MP4
     if embed_url.to_ascii_lowercase().contains("videopark.top") {
         static RE_WORKER: Lazy<Regex> =

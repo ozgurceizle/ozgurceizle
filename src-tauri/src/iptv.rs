@@ -702,8 +702,8 @@ pub async fn xtream_vod(
     let series_url = format!("{api}&action=get_series");
 
     let (vod_res, series_res) = tokio::join!(get_json(&vod_url), get_json(&series_url));
-    if vod_res.is_err() && series_res.is_err() {
-        return Err(vod_res.unwrap_err());
+    if let (Err(e), Err(_)) = (&vod_res, &series_res) {
+        return Err(e.clone());
     }
     let vods = vod_res.unwrap_or(Value::Array(Vec::new()));
     let series = series_res.unwrap_or(Value::Array(Vec::new()));

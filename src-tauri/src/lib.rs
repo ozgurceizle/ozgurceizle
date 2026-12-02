@@ -728,6 +728,7 @@ async fn download_delete<R: tauri::Runtime>(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // Tauri komutu: argümanlar ön yüzden ayrı ayrı gelir
 async fn iptv_record_start<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     state: State<'_, AppState>,
