@@ -128,6 +128,8 @@ export interface HlsPlayerProps extends PlayerEventProps {
   sidePanel?: ReactNode;
   /** Özgürce İzle: videonun ortasında, her şeyin üstünde (izleme süresi doldu uyarısı). */
   centerOverlay?: ReactNode;
+  /** Özgürce İzle: oynatıcıyı kapatıp geri dönmek için (yalnızca kontroller görünürken). */
+  onBack?: () => void;
 }
 
 export interface PlayerStageProps {

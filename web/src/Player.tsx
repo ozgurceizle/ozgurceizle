@@ -3,20 +3,16 @@ import {invoke, isTauri} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
 import {getCurrentWindow} from '@tauri-apps/api/window';
 import {Dialog} from '@astryxdesign/core/Dialog';
-import {Layout, LayoutContent, LayoutHeader} from '@astryxdesign/core/Layout';
-import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
+import {HStack, VStack} from '@astryxdesign/core/Stack';
 import {Heading, Text} from '@astryxdesign/core/Text';
-import {Token} from '@astryxdesign/core/Token';
-import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
 import {useToast} from '@astryxdesign/core/Toast';
 import {Button} from '@astryxdesign/core/Button';
 import {Card} from '@astryxdesign/core/Card';
 import {Link} from '@astryxdesign/core/Link';
 import {AspectRatio} from '@astryxdesign/core/AspectRatio';
-import {ArrowLeft, CaretDown, CaretUp, DownloadSimple, Moon, PictureInPicture, Record as RecordIcon, Screencast, Shuffle, Stack as StackIcon, StopCircle, Warning, FastForward, BookmarkSimple} from '@phosphor-icons/react';
+import {ArrowsVertical, DownloadSimple, Moon, PictureInPicture, Record as RecordIcon, Screencast, Shuffle, Stack as StackIcon, StopCircle, Warning, FastForward, BookmarkSimple} from '@phosphor-icons/react';
 import {CastBar, CastDialog} from './CastDialog';
-import {AddToListButton} from './ListMenu';
 import {toggleInList, useListIdsFor, useLists} from './lists';
 import {useCastStatus} from './cast';
 
@@ -39,14 +35,14 @@ import type {EpisodeItem, LiveChannel, MediaItem, StreamResult} from './api';
 import {ChannelsPanel} from './player/ChannelsPanel.tsx';
 import {api, episodeTitle, looksLikeHls, playableSources, subtitlesFor} from './api';
 import {recordProgress, resumePosition} from './history';
-import {usePanicPause, usePanicShortcut} from './panic';
+import {usePanicPause} from './panic';
 import {addWatchTime} from './stats';
 import {recordSourceResult} from './health';
 import {clearIntro, introFor, markIntro} from './intro';
 import type {IntroMark} from './intro';
 import {FPS, LISTEN_SECONDS, createPrinter, findTemplateStart, forgetTemplate, introTemplate, learnFromEpisode, newPrint} from './introDetect';
 import {episodeKey as historyEpisodeKey} from './history';
-import {SLEEP_MINUTES, getSleepTimer, setSleepTimer, sleepLabel, useSleepTimer} from './sleep';
+import {SLEEP_MINUTES, getSleepTimer, setSleepTimer, useSleepTimer} from './sleep';
 import {getSettings} from './settings';
 import {clearDiscordPresence, updateDiscordPresence} from './discordPresence';
 import {formatTime} from './player/playerUtils';
@@ -165,7 +161,6 @@ export function Player({
   const playerRef = useRef<PlayerHandle | null>(null);
   const stageRef = useRef<HTMLElement | null>(null);
   usePanicPause(playerRef);
-  const {shortcut: panicShortcut} = usePanicShortcut();
 
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
@@ -1017,6 +1012,87 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
             },
           ]
         : []),
+      ...(canOfflineDownload
+        ? [
+            {
+              id: 'offline-download',
+              label: 'İndir',
+              icon: <Icon icon={DownloadSimple} />,
+              value: '',
+              options: [
+                {
+                  value: 'open',
+                  label: isDownloadBusy ? 'İndirme başlatılıyor…' : 'Cihaza indir',
+                  description: 'Çevrimdışı izlemek için ses/altyazı ve kalite seç',
+                },
+              ],
+              onChange: () => {
+                if (!isDownloadBusy) setIsDownloadChoiceOpen(true);
+              },
+            },
+          ]
+        : []),
+      ...(canRecordIptv
+        ? [
+            {
+              id: 'iptv-record',
+              label: recordingId ? 'Kaydı durdur' : 'Kaydet',
+              icon: <Icon icon={recordingId ? StopCircle : RecordIcon} />,
+              value: recordingId ? 'recording' : 'idle',
+              options: [
+                {
+                  value: recordingId ? 'stop' : 'start',
+                  label: isRecordBusy
+                    ? 'İşleniyor…'
+                    : recordingId
+                      ? 'Canlı kaydı durdur'
+                      : 'Canlı yayını kaydet',
+                  description: recordingId
+                    ? 'Aktif kaydı sonlandırıp dosyaya yazar'
+                    : 'Yayını yerel dosyaya kaydetmeye başla',
+                },
+              ],
+              onChange: () => {
+                if (!isRecordBusy) void toggleIptvRecord();
+              },
+            },
+          ]
+        : []),
+      ...(onChannelStep
+        ? [
+            {
+              id: 'channel-step',
+              label: 'Kanal değiştir',
+              icon: <Icon icon={ArrowsVertical} />,
+              value: '',
+              options: [
+                {value: 'prev', label: 'Önceki kanal', description: 'Kısayol: Page Up'},
+                {value: 'next', label: 'Sonraki kanal', description: 'Kısayol: Page Down'},
+              ],
+              onChange: (value: string) => onChannelStep(value === 'prev' ? -1 : 1),
+            },
+          ]
+        : []),
+      ...(onShuffle
+        ? [
+            {
+              id: 'shuffle',
+              label: 'Başka bir tane',
+              icon: <Icon icon={Shuffle} />,
+              value: '',
+              options: [
+                {
+                  value: 'next',
+                  label: isShuffling ? 'Seçiliyor…' : 'Rastgele başka içerik',
+                  description: 'Başka bir film veya bölüme geç',
+                },
+              ],
+              onChange: () => {
+                if (!isShuffling) onShuffle();
+              },
+            },
+          ]
+        : []),
       ...(canUseMiniPlayer
         ? [
             {
@@ -1080,7 +1156,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
           ]
         : []),
     ],
-    [sources, variantIndex, activateVariant, sleepSection, variant, reportBroken, introKey, intro, autoIntro, showToast, listTarget, lists, inLists, canUseMiniPlayer, isMiniPlayer, toggleMiniPlayer, openCast],
+    [sources, variantIndex, activateVariant, sleepSection, variant, reportBroken, introKey, intro, autoIntro, showToast, listTarget, lists, inLists, canOfflineDownload, isDownloadBusy, canRecordIptv, recordingId, isRecordBusy, toggleIptvRecord, onChannelStep, onShuffle, isShuffling, canUseMiniPlayer, isMiniPlayer, toggleMiniPlayer, openCast],
   );
 
   const toggleFullscreen = useCallback(async () => {
@@ -1199,6 +1275,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
         loadingEpisode={loadingEpisodeUrl ?? undefined}
         fullscreenActive={isFullscreen}
         onFullscreenToggle={() => void toggleFullscreen()}
+        onBack={() => void close()}
         onEnded={handleEnded}
         extraSections={sourceSections}
         onPlaybackError={onPlaybackError}
@@ -1350,105 +1427,11 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
   return (
     <>
     <Dialog isOpen variant="fullscreen" padding={0} onOpenChange={open => !open && void close()}>
-      <Layout
-        header={
-          isFullscreen ? undefined : (
-            <LayoutHeader hasDivider padding={3}>
-              <HStack gap={3} vAlign="center">
-                <IconButton label="Geri" variant="ghost" icon={<Icon icon={ArrowLeft} />} onClick={() => void close()} />
-                <StackItem size="fill">
-                  <VStack gap={0.5}>
-                    <Heading level={3} maxLines={1}>
-                      {title}
-                    </Heading>
-                    <Text type="supporting" color="secondary" maxLines={1}>
-                      {[
-                        variant.label,
-                        mode === 'hls' ? 'HLS' : 'MP4',
-                        sources.length > 1 ? `${sources.length} kaynak` : null,
-                        sleepLabel(sleep),
-                        panicShortcut ? `Gizlemek için ${panicShortcut}` : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' • ')}
-                    </Text>
-                  </VStack>
-                </StackItem>
-                {listTarget && <AddToListButton item={listTarget} size="md" />}
-                {canOfflineDownload && (
-                  <Button
-                    label="İndir"
-                    variant="secondary"
-                    icon={<Icon icon={DownloadSimple} />}
-                    isLoading={isDownloadBusy}
-                    onClick={() => setIsDownloadChoiceOpen(true)}
-                  />
-                )}
-                {canRecordIptv && (
-                  <Button
-                    label={recordingId ? 'Kaydı durdur' : 'Kaydet'}
-                    variant={recordingId ? 'primary' : 'secondary'}
-                    icon={<Icon icon={recordingId ? StopCircle : RecordIcon} />}
-                    isLoading={isRecordBusy}
-                    onClick={() => void toggleIptvRecord()}
-                  />
-                )}
-                {canUseMiniPlayer && (
-                  <IconButton
-                    label="Mini oynatıcı"
-                    tooltip={isMiniPlayer ? 'Mini oynatıcıdan çık' : 'Mini oynatıcı (her zaman üstte)'}
-                    variant={isMiniPlayer ? 'primary' : 'secondary'}
-                    icon={<Icon icon={PictureInPicture} />}
-                    onClick={() => void toggleMiniPlayer()}
-                  />
-                )}
-                <IconButton
-                  label="Televizyona gönder"
-                  tooltip="Chromecast / Google TV'ye gönder"
-                  variant={cast.active ? 'primary' : 'secondary'}
-                  icon={<Icon icon={Screencast} />}
-                  onClick={() => setIsCastOpen(true)}
-                />
-                {onChannelStep && (
-                  <HStack gap={1}>
-                    <IconButton
-                      label="Önceki kanal"
-                      tooltip="Önceki kanal (Page Up)"
-                      variant="secondary"
-                      icon={<Icon icon={CaretUp} />}
-                      onClick={() => onChannelStep(-1)}
-                    />
-                    <IconButton
-                      label="Sonraki kanal"
-                      tooltip="Sonraki kanal (Page Down)"
-                      variant="secondary"
-                      icon={<Icon icon={CaretDown} />}
-                      onClick={() => onChannelStep(1)}
-                    />
-                  </HStack>
-                )}
-                {onShuffle && (
-                  <Button
-                    label="Başka bir tane"
-                    variant="secondary"
-                    icon={<Icon icon={Shuffle} />}
-                    isLoading={isShuffling}
-                    onClick={onShuffle}
-                  />
-                )}
-                <Token label={variant.quality || 'HD'} size="sm" />
-              </HStack>
-              {(cast.active || cast.error) && <CastBar />}
-            </LayoutHeader>
-          )
-        }
-        content={
-          <LayoutContent padding={0} isScrollable={false}>
-            {/* The stage grows with `flex: 1`, so it needs a flex column parent. */}
-            <VStack height="100%">{stage}</VStack>
-          </LayoutContent>
-        }
-      />
+      {/* Üst başlık dikdörtgeni kaldırıldı: video ekranı kenardan kenara kaplar; tüm eylemler oynatıcı ayarlarında. */}
+      <VStack height="100%">
+        {(cast.active || cast.error) && <CastBar />}
+        {stage}
+      </VStack>
     </Dialog>
     {isCastOpen && (
       <CastDialog

@@ -9,7 +9,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { Slider } from '@astryxdesign/core/Slider';
 import { useToast } from '@astryxdesign/core/Toast';
 import {
-  ArrowsIn, ArrowsOut, Broadcast, Camera, ClosedCaptioning, GearSix, Pause, PictureInPicture,
+  ArrowLeft, ArrowsIn, ArrowsOut, Broadcast, Camera, ClosedCaptioning, GearSix, Pause, PictureInPicture,
   Play, Playlist, SkipBack, SkipForward, SlidersHorizontal, SpeakerHigh, SpeakerLow, SpeakerSlash, X,
 } from '@phosphor-icons/react';
 import type { AudioTrackInfo, Episode, HlsPlayerProps, PlayerHandle, SubtitleTrack } from './player.types.ts';
@@ -264,6 +264,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   panelLabel = 'Bölümler',
   sidePanel,
   centerOverlay,
+  onBack,
 }, ref) => {
   /* Önizleme karesi: canlı yayında, dokunmatikte ve az bellekli cihazda kapalı. */
   const thumbnailSource = useMemo<ThumbnailSource | null>(() => {
@@ -1545,7 +1546,20 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
 
       {interactive && (
         <div className={styles.chrome} data-visible={chromeVisible}>
-          {/* Üst bar yok: içerik adı ve marka rozeti videonun üstünü kapatıyordu. */}
+          {/* Üst bar yok: içerik ekranı tamamen kaplar; yalnızca kontroller görünürken sol üstte geri düğmesi. */}
+          {onBack && (
+            <div className={styles.backFloating}>
+              <IconButton
+                className={styles.control}
+                variant="ghost"
+                size="lg"
+                label="Geri (Esc)"
+                tooltip="Geri (Esc)"
+                icon={<ArrowLeft />}
+                onClick={onBack}
+              />
+            </div>
+          )}
           <div className={styles.bottom}>
             <Transport
               video={video} cinemaMode={cinemaMode} onSeek={commitSeek} onScrub={(time) => setScrubbing(time != null)}
