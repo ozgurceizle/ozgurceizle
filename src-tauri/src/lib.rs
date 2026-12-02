@@ -215,11 +215,9 @@ fn iptv_catchup_url(
         start_ts,
         duration_sec,
     )?;
-    Ok(state.proxy.proxy_stream_url_with_ua(
-        &catchup,
-        referer.as_deref(),
-        user_agent.as_deref(),
-    ))
+    Ok(state
+        .proxy
+        .proxy_stream_url_with_ua(&catchup, referer.as_deref(), user_agent.as_deref()))
 }
 
 /// Probes user IPTV channels with bounded concurrency + short timeout.

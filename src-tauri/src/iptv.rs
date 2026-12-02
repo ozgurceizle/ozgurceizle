@@ -705,7 +705,13 @@ pub async fn xtream_vod(
     }
     let vods = vod_res.unwrap_or(Value::Array(Vec::new()));
     let series = series_res.unwrap_or(Value::Array(Vec::new()));
-    Ok(xtream_vod_items(&base, user_trimmed, password, &vods, &series))
+    Ok(xtream_vod_items(
+        &base,
+        user_trimmed,
+        password,
+        &vods,
+        &series,
+    ))
 }
 
 /* ----------------------------------------------------- catch-up / timeshift */
@@ -734,7 +740,12 @@ fn unix_to_utc(ts: i64) -> (i64, u32, u32, u32, u32, u32) {
     (y, mo, d, h, mi, s)
 }
 
-fn expand_catchup_template(template: &str, start_ts: i64, duration_sec: u32, now_ts: i64) -> String {
+fn expand_catchup_template(
+    template: &str,
+    start_ts: i64,
+    duration_sec: u32,
+    now_ts: i64,
+) -> String {
     let end_ts = start_ts + duration_sec as i64;
     let offset = (now_ts - start_ts).max(0);
     let (y, mo, d, h, mi, s) = unix_to_utc(start_ts);
@@ -1646,8 +1657,7 @@ rtmp://example.com/live
     #[test]
     fn channel_probe_accepts_tuple_and_object() {
         let t: ChannelProbe =
-            serde_json::from_str(r#"["ch1","https://example.com/a.m3u8","https://ref/"]"#)
-                .unwrap();
+            serde_json::from_str(r#"["ch1","https://example.com/a.m3u8","https://ref/"]"#).unwrap();
         assert_eq!(
             t.into_parts(),
             (

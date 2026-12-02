@@ -191,7 +191,12 @@ mod desktop {
         {
             let mut assets = serde_json::Map::new();
             assets.insert("large_image".into(), json!(img));
-            if let Some(txt) = p.image_text.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(txt) = p
+                .image_text
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 assets.insert("large_text".into(), json!(truncate(txt, 128)));
             }
             activity.insert("assets".into(), Value::Object(assets));
@@ -212,7 +217,10 @@ mod desktop {
         if s.chars().count() <= max_chars {
             s.to_string()
         } else {
-            s.chars().take(max_chars.saturating_sub(1)).collect::<String>() + "…"
+            s.chars()
+                .take(max_chars.saturating_sub(1))
+                .collect::<String>()
+                + "…"
         }
     }
 
