@@ -23,7 +23,7 @@ use crate::providers::{
     dizipub::DizipubProvider, dizirella::DizirellaProvider, diziyou::DiziyouProvider,
     drfilm::DrfilmProvider, filmizle::FilmizleProvider, filmmodu::FilmmoduProvider,
     hdfilmvip::HdfilmVipProvider, izlemovie::IzleMovieProvider, jetfilm::JetfilmProvider,
-    kultfilmler::KultfilmlerProvider,
+    kultfilmler::KultfilmlerProvider, legal::LegalArchiveProvider,
 };
 
 const POPULAR_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
@@ -73,6 +73,7 @@ impl Aggregator {
             Arc::new(DizirellaProvider),
             Arc::new(CizgimaxProvider),
             Arc::new(ArchiveProvider),
+            Arc::new(LegalArchiveProvider),
         ];
         // Stable sort keeps the declared order inside each priority tier.
         providers.sort_by_key(|p| p.priority());
@@ -241,6 +242,9 @@ impl Aggregator {
         }
         if out.rating.is_none() {
             out.rating = item.rating.clone();
+        }
+        if out.tmdb_id.is_none() {
+            out.tmdb_id = item.tmdb_id;
         }
         Some(out)
     }
@@ -696,10 +700,14 @@ fn merge_keys(item: &MediaItem) -> Vec<String> {
         MediaType::Movie => "m",
         MediaType::Series => "s",
     };
-    title_variants(item)
+    let mut keys: Vec<String> = title_variants(item)
         .into_iter()
         .map(|n| format!("{kind}:{n}"))
-        .collect()
+        .collect();
+    if let Some(tid) = item.tmdb_id {
+        keys.push(format!("{kind}:tmdb:{tid}"));
+    }
+    keys
 }
 
 /// 0 = exact title, 1 = all query words, 2 = some query word, 3 = unrelated.
@@ -799,7 +807,8 @@ fn merge_lists(lists: Vec<Vec<MediaItem>>) -> Vec<MediaItem> {
                 }
             }
 
-            // Same work = compatible years and a provider the card does not have yet.
+            // Same work = compatible years (or matching TMDB ID + media_type) and a
+            // provider the card does not have yet. Different TMDB IDs never merge.
             // A provider listing two titles under one key (sequels, remakes) keeps both.
             let merge_into = candidate_positions.iter().copied().find(|&pos| {
                 let existing = &out[pos];
@@ -808,12 +817,23 @@ fn merge_lists(lists: Vec<Vec<MediaItem>>) -> Vec<MediaItem> {
                         .alternate_matches
                         .iter()
                         .any(|a| a.provider_id == item.provider_id);
-                years_compatible(existing, &item) && !dup_provider
+                if dup_provider {
+                    return false;
+                }
+                match (existing.tmdb_id, item.tmdb_id) {
+                    (Some(a), Some(b)) => a == b && existing.media_type == item.media_type,
+                    _ => years_compatible(existing, &item),
+                }
             });
             if merge_into.is_none() {
                 let is_exact_dup = candidate_positions.iter().copied().any(|pos| {
                     let existing = &out[pos];
+                    let tmdb_ok = match (existing.tmdb_id, item.tmdb_id) {
+                        (Some(a), Some(b)) => a == b,
+                        _ => true,
+                    };
                     existing.provider_id == item.provider_id
+                        && tmdb_ok
                         && net::normalize_title(&strip_trailing_year(&existing.title))
                             == net::normalize_title(&strip_trailing_year(&item.title))
                         && years_compatible(existing, &item)
@@ -833,6 +853,9 @@ fn merge_lists(lists: Vec<Vec<MediaItem>>) -> Vec<MediaItem> {
                     }
                     if existing.rating.is_none() {
                         existing.rating = item.rating.clone();
+                    }
+                    if existing.tmdb_id.is_none() {
+                        existing.tmdb_id = item.tmdb_id;
                     }
                     existing.alternate_matches.push(alternate_of(&item));
                     for k in keys {
@@ -1186,5 +1209,38 @@ mod merge_tests {
         let merged = merge_lists(lists);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].alternate_matches.len(), 1);
+    }
+
+    #[test]
+    fn different_tmdb_ids_never_merge() {
+        let mut a = item("Dune", Some("2021"), "a");
+        a.tmdb_id = Some(438631);
+        let mut b = item("Dune", Some("2021"), "b");
+        b.tmdb_id = Some(841);
+        let merged = merge_lists(vec![vec![a], vec![b]]);
+        assert_eq!(merged.len(), 2);
+    }
+
+    #[test]
+    fn same_tmdb_id_merges_even_when_titles_differ() {
+        let mut a = item("Baba", Some("1972"), "a");
+        a.tmdb_id = Some(238);
+        let mut b = item("The Godfather", None, "b");
+        b.tmdb_id = Some(238);
+        let merged = merge_lists(vec![vec![a], vec![b]]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].alternate_matches.len(), 1);
+    }
+
+    #[test]
+    fn same_tmdb_id_different_media_type_does_not_merge() {
+        let mut a = item("Fargo", Some("1996"), "a");
+        a.media_type = MediaType::Movie;
+        a.tmdb_id = Some(275);
+        let mut b = item("Fargo", Some("1996"), "b");
+        b.media_type = MediaType::Series;
+        b.tmdb_id = Some(275);
+        let merged = merge_lists(vec![vec![a], vec![b]]);
+        assert_eq!(merged.len(), 2);
     }
 }

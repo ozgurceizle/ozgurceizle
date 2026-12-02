@@ -1,5 +1,6 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {isTauri} from '@tauri-apps/api/core';
+import {invoke, isTauri} from '@tauri-apps/api/core';
+import {listen} from '@tauri-apps/api/event';
 import {getCurrentWindow} from '@tauri-apps/api/window';
 import {Dialog} from '@astryxdesign/core/Dialog';
 import {Layout, LayoutContent, LayoutHeader} from '@astryxdesign/core/Layout';
@@ -13,7 +14,7 @@ import {Button} from '@astryxdesign/core/Button';
 import {Card} from '@astryxdesign/core/Card';
 import {Link} from '@astryxdesign/core/Link';
 import {AspectRatio} from '@astryxdesign/core/AspectRatio';
-import {ArrowLeft, CaretDown, CaretUp, Moon, PictureInPicture, Screencast, Shuffle, Stack as StackIcon, Warning, FastForward, BookmarkSimple} from '@phosphor-icons/react';
+import {ArrowLeft, CaretDown, CaretUp, DownloadSimple, Moon, PictureInPicture, Record as RecordIcon, Screencast, Shuffle, Stack as StackIcon, StopCircle, Warning, FastForward, BookmarkSimple} from '@phosphor-icons/react';
 import {CastBar, CastDialog} from './CastDialog';
 import {AddToListButton} from './ListMenu';
 import {toggleInList, useListIdsFor, useLists} from './lists';
@@ -49,6 +50,8 @@ import {SLEEP_MINUTES, getSleepTimer, setSleepTimer, sleepLabel, useSleepTimer} 
 import {getSettings} from './settings';
 import {clearDiscordPresence, updateDiscordPresence} from './discordPresence';
 import {formatTime} from './player/playerUtils';
+import {isAndroid} from './tv';
+import {isTauriRuntime} from './webApi';
 
 interface PlayerProps {
   title: string;
@@ -81,6 +84,29 @@ interface PlayerProps {
 type LoadMode = 'hls' | 'file';
 
 const SAVE_INTERVAL_MS = 5000;
+const DOWNLOAD_SETTINGS_KEY = 'ozgurceizle.downloads.settings.v1';
+
+interface RemoteCommandPayload {
+  action?: string;
+  value?: number;
+  query?: string;
+}
+
+function readOfflineDownloadPrefs(): {maxMb: number; deleteAfterWatch: boolean} {
+  try {
+    const raw = window.localStorage.getItem(DOWNLOAD_SETTINGS_KEY);
+    if (!raw) return {maxMb: 4096, deleteAfterWatch: false};
+    const parsed = JSON.parse(raw) as {maxMb?: unknown; deleteAfterWatch?: unknown};
+    const maxMb =
+      typeof parsed.maxMb === 'number' && Number.isFinite(parsed.maxMb) && parsed.maxMb >= 0
+        ? Math.round(parsed.maxMb)
+        : 4096;
+    const deleteAfterWatch = typeof parsed.deleteAfterWatch === 'boolean' ? parsed.deleteAfterWatch : false;
+    return {maxMb, deleteAfterWatch};
+  } catch {
+    return {maxMb: 4096, deleteAfterWatch: false};
+  }
+}
 /** Canlı yayın kopunca en çok bu kadar kez kendiliğinden yeniden bağlanılır. */
 const LIVE_RETRIES = 6;
 /** Yayın bu kadar saniye kesintisiz oynarsa "düzeldi" sayılır ve yeniden bağlanma hakkı yenilenir. */
@@ -320,6 +346,8 @@ export function Player({
     lastPosition.current.savedAt = Date.now();
   }, [historyItem, episode, randomStart]);
   const discordLastSent = useRef(0);
+  const discordImage =
+    art?.backdrop ?? (tmdb?.posterPath ? tmdbImage(tmdb.posterPath, 'w500') : undefined) ?? historyItem?.poster ?? series?.poster;
   const pushDiscord = useCallback(
     (playing: boolean, time: number, duration: number, force = false) => {
       const now = Date.now();
@@ -327,12 +355,13 @@ export function Player({
       discordLastSent.current = now;
       const cfg = getSettings();
       const details = series?.title ?? historyItem?.title ?? title;
-      const baseState = isLive ? 'Canlı TV' : episode ? episodeTitle(episode) : 'Film';
+      const qualitySuffix = variant?.quality ? ` • ${variant.quality}` : '';
+      const baseState = isLive ? 'Canlı TV' : episode ? `${episodeTitle(episode)}${qualitySuffix}` : `Film${qualitySuffix}`;
       const state = playing ? baseState : `${baseState} • Duraklatıldı`;
       updateDiscordPresence({
         details,
         state,
-        imageUrl: historyItem?.poster ?? series?.poster,
+        imageUrl: discordImage,
         imageText: details,
         positionSec: isLive ? undefined : time,
         durationSec: isLive ? undefined : duration,
@@ -341,13 +370,21 @@ export function Player({
         clientId: cfg.discordClientId,
       });
     },
-    [series, historyItem, title, isLive, episode],
+    [series, historyItem, title, isLive, episode, variant?.quality, discordImage],
   );
   useEffect(() => {
     pushDiscord(true, resumeAt, 0, true);
     return () => clearDiscordPresence();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [title, episode?.url]);
+  useEffect(() => {
+    if (!discordImage) return;
+    const playing = playerRef.current?.isPlaying?.() ?? true;
+    const time = playerRef.current?.getCurrentTime?.() ?? lastPosition.current.time;
+    const duration = playerRef.current?.getDuration?.() ?? lastPosition.current.duration;
+    pushDiscord(playing, time, duration, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [discordImage]);
 
   const onTimeUpdate = useCallback(
     (time: number, duration: number) => {
@@ -699,6 +736,125 @@ export function Player({
 
   // Mini oynatıcı (masaüstü Tauri): her zaman üstte + hatırlanan köşe/boyut.
   const canUseMiniPlayer = useMemo(() => isDesktopTauri(), []);
+  const isDesktopTauriApp = useMemo(() => isTauriRuntime() && !isAndroid, []);
+  const activeLiveChannel = isLive && liveList ? (liveList[liveIndex] ?? null) : null;
+  const isUserIptvChannel = Boolean(activeLiveChannel?.source);
+  const canOfflineDownload = isDesktopTauriApp && !isLive && Boolean(variant) && Boolean(historyItem || (series && episode));
+  const canRecordIptv = isDesktopTauriApp && isLive && isUserIptvChannel && Boolean(variant);
+  const [isDownloadBusy, setIsDownloadBusy] = useState(false);
+  const [recordingId, setRecordingId] = useState<string | null>(null);
+  const [isRecordBusy, setIsRecordBusy] = useState(false);
+  const recordingIdRef = useRef<string | null>(null);
+  recordingIdRef.current = recordingId;
+
+  const startOfflineDownload = useCallback(async () => {
+    if (!canOfflineDownload || !variant || isDownloadBusy) return;
+    setIsDownloadBusy(true);
+    try {
+      const {maxMb, deleteAfterWatch} = readOfflineDownloadPrefs();
+      const downloadTitle = episode ? `${series?.title ?? title} — ${episodeTitle(episode)}` : title;
+      const subtitleUrl = subtitlesFor(variant, currentStream)[0]?.file || undefined;
+      const id = `offline-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      await invoke('download_start', {
+        id,
+        title: downloadTitle,
+        url: variant.streamUrl,
+        referer: variant.referer || undefined,
+        subtitleUrl,
+        maxMb,
+        deleteAfterWatch,
+      });
+      showToast({body: `İndirme başlatıldı: ${downloadTitle}`, uniqueID: 'player-download'});
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err || 'Bilinmeyen hata');
+      showToast({body: `İndirme başlatılamadı: ${detail}`, type: 'error', uniqueID: 'player-download'});
+    } finally {
+      setIsDownloadBusy(false);
+    }
+  }, [canOfflineDownload, currentStream, episode, isDownloadBusy, series?.title, showToast, title, variant]);
+
+  const toggleIptvRecord = useCallback(async () => {
+    if (!canRecordIptv || !variant || isRecordBusy) return;
+    setIsRecordBusy(true);
+    try {
+      if (recordingIdRef.current) {
+        const activeId = recordingIdRef.current;
+        await invoke('iptv_record_stop', {id: activeId});
+        setRecordingId(null);
+        showToast({body: 'IPTV kaydı durduruldu', uniqueID: 'player-record'});
+      } else {
+        const recordTitle = activeLiveChannel?.name || title;
+        const id = `rec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        await invoke('iptv_record_start', {
+          id,
+          title: recordTitle,
+          url: variant.streamUrl,
+          referer: variant.referer || undefined,
+        });
+        setRecordingId(id);
+        showToast({body: `IPTV kaydı başlatıldı: ${recordTitle}`, uniqueID: 'player-record'});
+      }
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err || 'Bilinmeyen hata');
+      showToast({body: `IPTV kaydı işlemi başarısız: ${detail}`, type: 'error', uniqueID: 'player-record'});
+    } finally {
+      setIsRecordBusy(false);
+    }
+  }, [activeLiveChannel?.name, canRecordIptv, isRecordBusy, showToast, title, variant]);
+
+  useEffect(() => {
+    return () => {
+      const activeId = recordingIdRef.current;
+      if (activeId && isTauriRuntime()) {
+        recordingIdRef.current = null;
+        void invoke('iptv_record_stop', {id: activeId}).catch(() => {});
+      }
+    };
+  }, [variant?.streamUrl]);
+
+  // LAN telefon kumandası: Tauri 'remote-command' olaylarını oynatıcıya bağlar.
+  useEffect(() => {
+    if (!isTauriRuntime()) return undefined;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void listen<RemoteCommandPayload>('remote-command', event => {
+      if (disposed) return;
+      const payload = event.payload;
+      const player = playerRef.current;
+      if (!payload?.action || !player) return;
+      switch (payload.action) {
+        case 'play':
+          player.play();
+          break;
+        case 'pause':
+          player.pause();
+          break;
+        case 'seek':
+          if (!isLive && typeof payload.value === 'number' && Number.isFinite(payload.value)) {
+            const current = player.getCurrentTime();
+            const duration = player.getDuration() || Number.MAX_SAFE_INTEGER;
+            player.seekTo(Math.min(duration, Math.max(0, current + payload.value)));
+          }
+          break;
+        case 'volume':
+          if (typeof payload.value === 'number' && Number.isFinite(payload.value)) {
+            player.setVolume(Math.min(100, Math.max(0, Math.round(payload.value))));
+          }
+          break;
+        default:
+          break;
+      }
+    })
+      .then(stop => {
+        if (disposed) stop();
+        else unlisten = stop;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [isLive]);
   const [isMiniPlayer, setIsMiniPlayer] = useState(false);
   const miniSnapshotRef = useRef<WindowSnapshot | null>(null);
   const miniBusyRef = useRef(false);
@@ -1210,6 +1366,24 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
                   </VStack>
                 </StackItem>
                 {listTarget && <AddToListButton item={listTarget} size="md" />}
+                {canOfflineDownload && (
+                  <Button
+                    label="İndir"
+                    variant="secondary"
+                    icon={<Icon icon={DownloadSimple} />}
+                    isLoading={isDownloadBusy}
+                    onClick={() => void startOfflineDownload()}
+                  />
+                )}
+                {canRecordIptv && (
+                  <Button
+                    label={recordingId ? 'Kaydı durdur' : 'Kaydet'}
+                    variant={recordingId ? 'primary' : 'secondary'}
+                    icon={<Icon icon={recordingId ? StopCircle : RecordIcon} />}
+                    isLoading={isRecordBusy}
+                    onClick={() => void toggleIptvRecord()}
+                  />
+                )}
                 {canUseMiniPlayer && (
                   <IconButton
                     label="Mini oynatıcı"

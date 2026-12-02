@@ -21,6 +21,7 @@ import type { SettingsSection } from './PlayerSettings.tsx';
 import AudioSubtitlePanel from './AudioSubtitlePanel.tsx';
 import { AudioGraph, needsGraph } from './audioGraph.ts';
 import type { AudioEffects } from './audioGraph.ts';
+import { WebGlUpscaler, isWebGlUpscalerSupported } from './upscaler.ts';
 import { ErrorOverlay, GestureFeedbackView, LoadingOverlay } from './PlayerOverlays.tsx';
 import { useAutoHide } from './useAutoHide.ts';
 import { usePlayerGestures } from './usePlayerGestures.ts';
@@ -281,14 +282,36 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   const settings = useSettings();
   const showToast = useToast();
   const [boost, setBoostState] = useState(sessionBoost);
+  /* Ses senkronu (-500..+500 ms): pozitif değer WebAudio DelayNode kullanır;
+     negatif değer Bluetooth gibi durumlarda mikro sarma (nudge) uygular. */
+  const [audioSyncMs, setAudioSyncMs] = useState<number>(() => settings.audioDelayMs);
+  useEffect(() => {
+    if (settings.audioDelayMs > 0) setAudioSyncMs(settings.audioDelayMs);
+  }, [settings.audioDelayMs]);
   const audioEffects = useMemo<AudioEffects>(() => ({
     normalize: settings.normalizeVolume,
     night: settings.nightMode,
-    delay: settings.audioDelayMs / 1000,
+    delay: Math.max(0, audioSyncMs) / 1000,
     mono: settings.monoAudio,
     balance: settings.audioBalance,
     boost,
-  }), [boost, settings.audioBalance, settings.audioDelayMs, settings.monoAudio, settings.nightMode, settings.normalizeVolume]);
+  }), [audioSyncMs, boost, settings.audioBalance, settings.monoAudio, settings.nightMode, settings.normalizeVolume]);
+
+  /* WebGL RCAS keskinleştirme (FSR esinli): varsayılan kapalı, WebGL yoksa devre dışı. */
+  const webglSupported = useMemo(() => isWebGlUpscalerSupported(), []);
+  const [fsrEnabled, setFsrEnabled] = useState(false);
+  const [upscalerCanvas, setUpscalerCanvas] = useState<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    if (!fsrEnabled || !webglSupported || !video || !upscalerCanvas) return undefined;
+    const upscaler = new WebGlUpscaler(video, upscalerCanvas, {
+      sharpness: 0.55,
+      onUnavailable: (reason) => {
+        setFsrEnabled(false);
+        showToast({ body: reason || 'WebGL keskinleştirme kullanılamıyor', uniqueID: 'player-fsr' });
+      },
+    });
+    return () => { upscaler.destroy(); };
+  }, [fsrEnabled, showToast, upscalerCanvas, video, webglSupported]);
   const audioGraph = useRef<AudioGraph | null>(null);
   useEffect(() => {
     if (!video) return;
@@ -1212,6 +1235,34 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     selectedQuality, selectedSubtitle, setLoopPoint, subtitleSection, subtitleStyle, subtitleDelay,
   ]);
 
+  const applyAudioSync = useCallback((nextMs: number) => {
+    const clamped = clamp(Math.round(nextMs), -500, 500);
+    const prevNegMs = audioSyncMs < 0 ? audioSyncMs : 0;
+    const nextNegMs = clamped < 0 ? clamped : 0;
+    setAudioSyncMs(clamped);
+    updateSettings({ audioDelayMs: Math.max(0, clamped) });
+
+    if (clamped < 0) {
+      const element = videoRef.current;
+      if (element && !cinemaMode) {
+        const deltaSec = (nextNegMs - prevNegMs) / 1000;
+        const total = Number.isFinite(element.duration) ? element.duration : Number.MAX_SAFE_INTEGER;
+        if (deltaSec !== 0) {
+          try {
+            element.currentTime = clamp((element.currentTime || 0) + deltaSec, 0, total);
+          } catch { /* meta veri hazır değil */ }
+        }
+      }
+      flashPill(`Ses senkronu: ${clamped} ms`, 1400);
+      showToast({
+        body: `Negatif ses senkronu (${clamped} ms): mikro sarma uygulandı. Bluetooth gecikmesi için kulaklık düşük gecikme modunu da kontrol edin.`,
+        uniqueID: 'player-audio-sync',
+      });
+    } else if (prevNegMs < 0) {
+      flashPill(clamped === 0 ? 'Ses senkronu: Normal' : `Ses gecikmesi: +${clamped} ms`, 1200);
+    }
+  }, [audioSyncMs, cinemaMode, flashPill, showToast]);
+
   /* "Ses ve görüntü" menüsü: ses yükseltici, gece modu, gecikme, mono/denge ve görüntü ayarları. */
   const effectSections = useMemo<SettingsSection[]>(() => {
     const picture = settings.picture;
@@ -1239,13 +1290,20 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         onChange: (value) => updateSettings({ nightMode: value === 'on' }),
       },
       {
-        id: 'audio-delay', label: 'Ses gecikmesi', value: String(settings.audioDelayMs),
-        options: [0, 50, 100, 150, 200, 300, 400, 500].map((ms) => ({
+        id: 'audio-delay',
+        label: 'Ses senkronu',
+        value: String(audioSyncMs),
+        hint: 'Pozitif (+): sesi geciktirir · Negatif (−): Bluetooth için mikro sarma',
+        options: [-500, -400, -300, -200, -150, -100, -50, 0, 50, 100, 150, 200, 300, 400, 500].map((ms) => ({
           value: String(ms),
-          label: ms === 0 ? 'Yok' : `${ms} ms`,
-          description: ms === 0 ? 'Ses görüntüden önce geliyorsa geciktirin' : undefined,
+          label: ms === 0 ? '0 ms (Normal)' : ms > 0 ? `+${ms} ms` : `${ms} ms`,
+          description: ms === 0
+            ? 'Varsayılan senkron'
+            : ms > 0
+              ? 'Ses görüntüden önce geliyorsa geciktirin'
+              : 'Bluetooth / geç ses için mikro sarma uygular',
         })),
-        onChange: (value) => updateSettings({ audioDelayMs: Number(value) }),
+        onChange: (value) => applyAudioSync(Number(value)),
       },
       {
         id: 'mono', label: 'Mono ses', value: settings.monoAudio ? 'on' : 'off',
@@ -1260,6 +1318,29 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         options: ([[-1, 'Yalnız sol'], [-0.5, 'Sola yakın'], [0, 'Orta'], [0.5, 'Sağa yakın'], [1, 'Yalnız sağ']] as const)
           .map(([value, label]) => ({ value: String(value), label })),
         onChange: (value) => updateSettings({ audioBalance: Number(value) }),
+      },
+      {
+        id: 'fsr-upscaler',
+        label: 'FSR Keskinleştirme (WebGL)',
+        value: fsrEnabled && webglSupported ? 'on' : 'off',
+        hint: webglSupported
+          ? 'Düşük çözünürlüklü yayınları RCAS WebGL gölgelendiricisiyle keskinleştirir'
+          : 'Bu cihazda WebGL desteklenmiyor',
+        options: webglSupported
+          ? [
+              { value: 'off', label: 'Kapalı' },
+              { value: 'on', label: 'Açık', description: 'WebGL RCAS keskinleştirme (düşük çözünürlükler için)' },
+            ]
+          : [
+              { value: 'off', label: 'Kullanılamıyor', description: 'WebGL desteklenmiyor', disabled: true },
+            ],
+        onChange: (value) => {
+          if (!webglSupported) {
+            setFsrEnabled(false);
+            return;
+          }
+          setFsrEnabled(value === 'on');
+        },
       },
       {
         id: 'picture', label: 'Görüntü', value: isNormal ? 'normal' : isDark ? 'dark' : 'custom',
@@ -1298,7 +1379,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         onChange: (value) => setPicture({ saturation: Number(value) }),
       },
     ];
-  }, [boost, setBoost, settings.audioBalance, settings.audioDelayMs, settings.monoAudio, settings.nightMode, settings.picture]);
+  }, [applyAudioSync, audioSyncMs, boost, fsrEnabled, setBoost, settings.audioBalance, settings.monoAudio, settings.nightMode, settings.picture, webglSupported]);
 
   const screenshotSection = useMemo<SettingsSection>(() => {
     const subs = selectedSubtitle >= 0;
@@ -1374,6 +1455,17 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
           <track key={`${track.file}-${index}`} src={track.file} label={languageLabel(track.label) || 'Altyazı'} srcLang={track.language} kind="subtitles" default={Boolean(track.default)} />
         ))}
       </video>
+      {fsrEnabled && webglSupported && (
+        <canvas
+          ref={setUpscalerCanvas}
+          className={styles.video}
+          aria-hidden="true"
+          style={{
+            ...(filter ? { filter } : {}),
+            pointerEvents: 'none',
+          }}
+        />
+      )}
       <input
         ref={subtitleFile}
         type="file"

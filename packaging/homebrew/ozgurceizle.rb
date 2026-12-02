@@ -1,7 +1,7 @@
 cask "ozgurceizle" do
   arch arm: "aarch64", intel: "x64"
 
-  version "1.8.0"
+  version "1.9.0"
   # Replace :no_check with the release DMG SHA256 checksums when publishing a release.
   sha256 arm:   :no_check,
          intel: :no_check

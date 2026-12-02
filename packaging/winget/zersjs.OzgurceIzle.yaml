@@ -2,7 +2,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
 
 PackageIdentifier: zersjs.OzgurceIzle
-PackageVersion: 1.8.0
+PackageVersion: 1.9.0
 PackageLocale: tr-TR
 Publisher: zersjs
 PublisherUrl: https://github.com/zersjs
@@ -27,13 +27,13 @@ Tags:
   - video
   - tauri
   - open-source
-ReleaseNotesUrl: https://github.com/zersjs/ozgurceizle/releases/tag/v1.8.0
+ReleaseNotesUrl: https://github.com/zersjs/ozgurceizle/releases/tag/v1.9.0
 Installers:
   - Architecture: x64
     InstallerType: nullsoft
     Scope: user
-    InstallerUrl: https://github.com/zersjs/ozgurceizle/releases/download/v1.8.0/Ozgurceizle_1.8.0_x64-setup.exe
-    # Replace with the actual SHA256 of Ozgurceizle_1.8.0_x64-setup.exe when publishing a release.
+    InstallerUrl: https://github.com/zersjs/ozgurceizle/releases/download/v1.9.0/Ozgurceizle_1.9.0_x64-setup.exe
+    # Replace with the actual SHA256 of Ozgurceizle_1.9.0_x64-setup.exe when publishing a release.
     InstallerSha256: 0000000000000000000000000000000000000000000000000000000000000000
     InstallerSwitches:
       Silent: /S

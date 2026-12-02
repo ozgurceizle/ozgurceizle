@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {Dialog, DialogHeader} from '@astryxdesign/core/Dialog';
 import {Layout, LayoutContent, LayoutFooter} from '@astryxdesign/core/Layout';
 import {HStack, VStack} from '@astryxdesign/core/Stack';
@@ -9,25 +9,130 @@ import {Switch} from '@astryxdesign/core/Switch';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {Divider} from '@astryxdesign/core/Divider';
 import {Link} from '@astryxdesign/core/Link';
+import {Banner} from '@astryxdesign/core/Banner';
 
-import type {ProviderInfo} from './api';
+import type {MediaItem, ProviderInfo} from './api';
+import {errorText} from './api';
 import {useT} from './i18n';
 import {alwaysAskProfile, setAlwaysAskProfile} from './profiles';
 import {updateSettings, useSettings} from './settings';
 import {clearErrorLog, errorLogCount, saveErrorLog} from './errorLog';
 import type {AudioChoice, Density, Language, ThemeChoice} from './settings';
+import {
+  disconnectTrakt,
+  importTraktLibrary,
+  pollDeviceToken,
+  requestDeviceCode,
+  setTraktClientId,
+  setTraktClientSecret,
+  useTraktState,
+} from './trakt';
+import type {TraktDeviceCode} from './trakt';
 
 const LANGUAGES: {value: Language; label: string}[] = [
   {value: 'tr', label: 'Türkçe'},
   {value: 'en', label: 'English'},
 ];
 
-/** Genel ayarlar: görünüm, oynatma, bildirimler, profiller ve gösterilecek siteler. */
-export function SettingsDialog({providers, onClose}: {providers: ProviderInfo[]; onClose: () => void}) {
+/** Genel ayarlar: görünüm, oynatma, bildirimler, profiller, Trakt ve gösterilecek siteler. */
+export function SettingsDialog({
+  providers,
+  catalog = [],
+  onClose,
+}: {
+  providers: ProviderInfo[];
+  catalog?: MediaItem[];
+  onClose: () => void;
+}) {
   const settings = useSettings();
   const t = useT();
   const [askProfile, setAskProfile] = useState(alwaysAskProfile);
   const [logNote, setLogNote] = useState<string | null>(null);
+  const trakt = useTraktState();
+  const [traktBusy, setTraktBusy] = useState(false);
+  const [traktImporting, setTraktImporting] = useState(false);
+  const [deviceCode, setDeviceCode] = useState<TraktDeviceCode | null>(null);
+  const [traktNote, setTraktNote] = useState<string | null>(null);
+  const [traktError, setTraktError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!deviceCode) return undefined;
+    let cancelled = false;
+    let delayMs = deviceCode.interval * 1000;
+    let timer: number | undefined;
+
+    const tick = async () => {
+      if (cancelled) return;
+      try {
+        const res = await pollDeviceToken(deviceCode.deviceCode);
+        if (cancelled) return;
+        if (res.status === 'authorized') {
+          setDeviceCode(null);
+          setTraktError(null);
+          setTraktNote('Trakt hesabı başarıyla bağlandı.');
+          return;
+        }
+        if (res.status === 'expired') {
+          setDeviceCode(null);
+          setTraktError('Doğrulama kodunun süresi doldu. Tekrar dene.');
+          return;
+        }
+        if (res.status === 'denied') {
+          setDeviceCode(null);
+          setTraktError('Trakt bağlantısı reddedildi.');
+          return;
+        }
+        if (res.status === 'error') {
+          setDeviceCode(null);
+          setTraktError(res.message);
+          return;
+        }
+        if (res.status === 'slow_down') delayMs += 2000;
+      } catch (err) {
+        if (cancelled) return;
+        setDeviceCode(null);
+        setTraktError(errorText(err));
+        return;
+      }
+      timer = window.setTimeout(() => void tick(), delayMs);
+    };
+
+    timer = window.setTimeout(() => void tick(), delayMs);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [deviceCode]);
+
+  const startTraktConnect = async () => {
+    setTraktError(null);
+    setTraktNote(null);
+    setTraktBusy(true);
+    try {
+      const code = await requestDeviceCode(trakt.clientId);
+      setDeviceCode(code);
+    } catch (err) {
+      setTraktError(errorText(err));
+    } finally {
+      setTraktBusy(false);
+    }
+  };
+
+  const runTraktImport = async () => {
+    setTraktError(null);
+    setTraktNote(null);
+    setTraktImporting(true);
+    try {
+      const res = await importTraktLibrary(catalog);
+      setTraktNote(
+        `İçe aktarıldı: ${res.watchedMatched}/${res.watchedTotal} izlenen, ${res.watchlistMatched}/${res.watchlistTotal} izleme listesi öğesi eşleşti.`,
+      );
+    } catch (err) {
+      setTraktError(errorText(err));
+    } finally {
+      setTraktImporting(false);
+    }
+  };
 
   const themes: {value: ThemeChoice; label: string}[] = [
     {value: 'dark', label: t('settings.themeDark')},
@@ -131,6 +236,77 @@ export function SettingsDialog({providers, onClose}: {providers: ProviderInfo[];
                     setAskProfile(v);
                   }}
                 />
+              </VStack>
+              <Divider />
+              <VStack gap={3}>
+                <Heading level={3}>Trakt</Heading>
+                <Text type="supporting" color="secondary">
+                  Trakt hesabını bağlayarak izlediklerini ve izleme listeni içe aktarabilirsin.
+                </Text>
+                <TextInput
+                  label="Trakt Client ID"
+                  placeholder="Trakt uygulamanızın Client ID değeri"
+                  value={trakt.clientId}
+                  onChange={setTraktClientId}
+                />
+                <TextInput
+                  label="Trakt Client Secret (isteğe bağlı)"
+                  placeholder="Uygulama gerektiriyorsa Client Secret"
+                  type="password"
+                  value={trakt.clientSecret}
+                  onChange={setTraktClientSecret}
+                />
+                {deviceCode && (
+                  <Banner
+                    status="info"
+                    title={`Doğrulama kodu: ${deviceCode.userCode}`}
+                    description={`Aşağıdaki bağlantıyı açıp bu kodu gir. Onayladığında bağlantı otomatik tamamlanır.`}
+                    collapsible={false}
+                  />
+                )}
+                {deviceCode && (
+                  <HStack gap={2} vAlign="center" wrap="wrap">
+                    <Link href={deviceCode.verificationUrl} target="_blank" isExternalLink>
+                      {deviceCode.verificationUrl}
+                    </Link>
+                    <Button label="İptal" variant="ghost" size="sm" onClick={() => setDeviceCode(null)} />
+                  </HStack>
+                )}
+                {traktError && <Banner status="error" title="Trakt hatası" description={traktError} collapsible={false} />}
+                {traktNote && <Banner status="success" title="Trakt" description={traktNote} collapsible={false} />}
+                {trakt.connected ? (
+                  <HStack gap={2} vAlign="center" wrap="wrap">
+                    <Button
+                      label="Geçmişi içe aktar"
+                      variant="primary"
+                      size="sm"
+                      isLoading={traktImporting}
+                      onClick={() => void runTraktImport()}
+                    />
+                    <Button
+                      label="Bağlantıyı kes"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setDeviceCode(null);
+                        setTraktError(null);
+                        setTraktNote('Trakt bağlantısı kesildi.');
+                        disconnectTrakt();
+                      }}
+                    />
+                  </HStack>
+                ) : (
+                  <HStack gap={2} vAlign="center" wrap="wrap">
+                    <Button
+                      label="Trakt ile bağlan"
+                      variant="secondary"
+                      size="sm"
+                      isLoading={traktBusy}
+                      isDisabled={!trakt.clientId.trim() || Boolean(deviceCode)}
+                      onClick={() => void startTraktConnect()}
+                    />
+                  </HStack>
+                )}
               </VStack>
               <Divider />
               <VStack gap={3}>

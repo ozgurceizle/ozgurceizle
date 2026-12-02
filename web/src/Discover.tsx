@@ -118,6 +118,16 @@ interface DiscoverProps {
   onShowAll: (target: 'movie' | 'series') => void;
 }
 
+const AWARD_PATTERN = /\b(oscar|akademi ödül|altın palmiye|palme d'or|cannes|emmy|bafta|altın küre|golden globe|venedik|berlinale|ödüllü|award)\b/i;
+
+function isAwardedOrMasterpiece(item: MediaItem): boolean {
+  const score = ratingOf(item);
+  if (score >= 8) return true;
+  if (score < 7.5) return false;
+  const text = `${item.description ?? ''} ${metaOf(item)?.description ?? ''}`;
+  return AWARD_PATTERN.test(text);
+}
+
 /** Curated rails built from the merged popular catalog (shared with the TV layout). */
 export function buildRails(items: MediaItem[]): Rail[] {
   {
@@ -154,12 +164,15 @@ export function buildRails(items: MediaItem[]): Rail[] {
       },
       {id: 'series', title: 'Popüler diziler', subtitle: `${series.length} dizi`, items: series.slice(0, RAIL_SIZE), target: 'series'},
       {id: 'movies', title: 'Popüler filmler', subtitle: `${movies.length} film`, items: movies.slice(0, RAIL_SIZE), target: 'movie'},
-      // Hazır listeler: puan, yıl ve (sitelerin sayfalarından okunan) süreye göre.
+      // Hazır listeler: puan, ödül, yıl ve (sitelerin sayfalarından okunan) süreye göre.
       {
         id: 'masterpieces',
-        title: 'Başyapıtlar',
-        subtitle: 'IMDb puanı 8 ve üzeri, en yüksekten',
-        items: items.filter(i => ratingOf(i) >= 8).sort((a, b) => ratingOf(b) - ratingOf(a)).slice(0, RAIL_SIZE),
+        title: 'Ödüllü & Başyapıtlar',
+        subtitle: 'IMDb 8+ ve ödüllü seçkiler, en yüksekten',
+        items: items
+          .filter(isAwardedOrMasterpiece)
+          .sort((a, b) => ratingOf(b) - ratingOf(a))
+          .slice(0, RAIL_SIZE),
       },
       {
         id: 'classics',

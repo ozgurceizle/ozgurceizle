@@ -557,6 +557,7 @@ impl MediaProvider for FilmmoduProvider {
                         provider_name: self.name().to_string(),
                         episodes: Vec::new(),
                         alternate_matches: Vec::new(),
+                        tmdb_id: None,
                     });
                 }
             }
@@ -670,6 +671,7 @@ impl MediaProvider for FilmmoduProvider {
                     provider_name: self.name().to_string(),
                     episodes: Vec::new(),
                     alternate_matches: Vec::new(),
+                    tmdb_id: None,
                 };
 
                 if is_series {
@@ -873,6 +875,7 @@ impl MediaProvider for FilmmoduProvider {
             provider_name: self.name().to_string(),
             episodes,
             alternate_matches: Vec::new(),
+            tmdb_id: None,
         })
     }
 

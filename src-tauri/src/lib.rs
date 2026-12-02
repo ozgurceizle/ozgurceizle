@@ -2,6 +2,7 @@ pub mod aggregator;
 pub mod cast;
 pub mod discord;
 pub mod dns;
+pub mod download;
 pub mod iptv;
 pub mod live;
 pub mod meta;
@@ -9,6 +10,7 @@ pub mod models;
 pub mod net;
 pub mod providers;
 pub mod proxy;
+pub mod remote;
 pub mod tmdb;
 pub mod transfer;
 pub mod tvpage;
@@ -657,6 +659,128 @@ fn clear_discord_presence(state: State<'_, discord::DiscordPresenceState>) {
     state.clear();
 }
 
+/// Offline HLS / MP4 downloader (downloads/) and live IPTV recorder (recordings/).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn download_start<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: State<'_, AppState>,
+    downloads: State<'_, download::DownloadManager>,
+    id: String,
+    title: String,
+    url: String,
+    referer: Option<String>,
+    subtitle_url: Option<String>,
+    max_mb: Option<u64>,
+    delete_after_watch: Option<bool>,
+) -> Result<download::DownloadItem, String> {
+    use tauri::Manager;
+    let base_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let (raw_url, proxied_ref, _) = state.proxy.unwrap_proxied_url(&url);
+    let final_ref = referer
+        .filter(|r| !r.trim().is_empty())
+        .or(proxied_ref)
+        .unwrap_or_default();
+    let final_sub = subtitle_url
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| state.proxy.unwrap_proxied_url(&s).0);
+    downloads
+        .start_download(
+            base_dir,
+            id,
+            title,
+            raw_url,
+            final_ref,
+            final_sub,
+            max_mb,
+            delete_after_watch.unwrap_or(false),
+        )
+        .await
+}
+
+#[tauri::command]
+async fn download_list<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    downloads: State<'_, download::DownloadManager>,
+) -> Result<Vec<download::DownloadItem>, String> {
+    use tauri::Manager;
+    let base_dir = app.path().app_data_dir().ok();
+    Ok(downloads.list(base_dir).await)
+}
+
+#[tauri::command]
+async fn download_cancel(
+    downloads: State<'_, download::DownloadManager>,
+    id: String,
+) -> Result<bool, String> {
+    Ok(downloads.cancel(&id).await)
+}
+
+#[tauri::command]
+async fn download_delete<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    downloads: State<'_, download::DownloadManager>,
+    id: String,
+) -> Result<bool, String> {
+    use tauri::Manager;
+    let base_dir = app.path().app_data_dir().ok();
+    Ok(downloads.delete(base_dir, &id).await)
+}
+
+#[tauri::command]
+async fn iptv_record_start<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: State<'_, AppState>,
+    downloads: State<'_, download::DownloadManager>,
+    id: String,
+    title: String,
+    url: String,
+    referer: Option<String>,
+    duration_sec: Option<u64>,
+) -> Result<download::DownloadItem, String> {
+    use tauri::Manager;
+    let base_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let (raw_url, proxied_ref, _) = state.proxy.unwrap_proxied_url(&url);
+    let final_ref = referer
+        .filter(|r| !r.trim().is_empty())
+        .or(proxied_ref)
+        .unwrap_or_default();
+    downloads
+        .start_recording(base_dir, id, title, raw_url, final_ref, duration_sec)
+        .await
+}
+
+#[tauri::command]
+async fn iptv_record_stop(
+    downloads: State<'_, download::DownloadManager>,
+    id: String,
+) -> Result<bool, String> {
+    Ok(downloads.stop_recording(&id).await)
+}
+
+/// LAN phone remote control + watch history sync + local watch-party server.
+#[tauri::command]
+async fn remote_start<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+) -> Result<remote::RemoteInfo, String> {
+    use tauri::Emitter;
+    let handle = app.clone();
+    let emitter: remote::CommandEmitter = Arc::new(move |cmd| {
+        let _ = handle.emit("remote-command", cmd);
+    });
+    remote::start(emitter).await
+}
+
+#[tauri::command]
+async fn remote_stop() {
+    remote::stop().await;
+}
+
+#[tauri::command]
+async fn remote_status() -> remote::RemoteInfo {
+    remote::status().await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let proxy = tauri::async_runtime::block_on(StreamProxy::start())
@@ -676,6 +800,7 @@ pub fn run() {
     builder
         .manage(PanicShortcut::default())
         .manage(discord::DiscordPresenceState::default())
+        .manage(download::DownloadManager::default())
         .manage(AppState {
             aggregator: Arc::new(Aggregator::new()),
             proxy,
@@ -698,6 +823,15 @@ pub fn run() {
             iptv_catchup_url,
             iptv_check_channels,
             iptv_xtream_vod,
+            download_start,
+            download_list,
+            download_cancel,
+            download_delete,
+            iptv_record_start,
+            iptv_record_stop,
+            remote_start,
+            remote_stop,
+            remote_status,
             media_meta,
             tmdb_request,
             transfer_receive_start,

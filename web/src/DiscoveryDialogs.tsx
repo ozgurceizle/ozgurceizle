@@ -1,9 +1,9 @@
-import {useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {getVersion} from '@tauri-apps/api/app';
 import {Dialog, DialogHeader} from '@astryxdesign/core/Dialog';
 import {Layout, LayoutContent, LayoutFooter} from '@astryxdesign/core/Layout';
-import {HStack, VStack} from '@astryxdesign/core/Stack';
+import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
 import {Grid} from '@astryxdesign/core/Grid';
 import {Heading, Text} from '@astryxdesign/core/Text';
 import {Button} from '@astryxdesign/core/Button';
@@ -12,15 +12,33 @@ import {Spinner} from '@astryxdesign/core/Spinner';
 import {Center} from '@astryxdesign/core/Center';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {Link} from '@astryxdesign/core/Link';
+import {Banner} from '@astryxdesign/core/Banner';
+import {Divider} from '@astryxdesign/core/Divider';
+import {Selector} from '@astryxdesign/core/Selector';
+import {Switch} from '@astryxdesign/core/Switch';
+import {Token} from '@astryxdesign/core/Token';
 
 import type {MediaItem} from './api';
+import {errorText} from './api';
 import {resolveTmdbRef, useTmdbKey} from './artwork';
+import {
+  cancelDownload,
+  deleteDownload,
+  formatBytes,
+  listDownloads,
+  updateDownloadSettings,
+  useDownloadSettings,
+} from './downloads';
+import type {DownloadItem} from './downloads';
 import {followedSeries} from './follow';
 import {isWatched} from './history';
 import {BackdropCard} from './MediaGrid';
 import {metaOf, useMetaVersion} from './meta';
+import {remoteStart, remoteStatus, remoteStop} from './remoteControl';
+import type {RemoteInfo} from './remoteControl';
 import {ratingOf} from './robot';
 import {fetchDetails, formatDate} from './tmdbData';
+import {isTauriRuntime} from './webApi';
 
 /* ───────────────────────── Bugün ne izlesem? ───────────────────────── */
 
@@ -369,6 +387,318 @@ export function WhatsNew() {
           <LayoutFooter>
             <HStack gap={2} hAlign="end">
               <Button label="Tamam" variant="primary" onClick={close} />
+            </HStack>
+          </LayoutFooter>
+        }
+      />
+    </Dialog>
+  );
+}
+
+/* ───────────────────────── İndirilenler ───────────────────────── */
+
+const STORAGE_LIMIT_OPTIONS = [
+  {value: '0', label: 'Sınırsız'},
+  {value: '1024', label: '1 GB'},
+  {value: '2048', label: '2 GB'},
+  {value: '4096', label: '4 GB'},
+  {value: '8192', label: '8 GB'},
+  {value: '16384', label: '16 GB'},
+];
+
+function downloadStatusLabel(item: DownloadItem): string {
+  switch (item.status) {
+    case 'queued':
+      return 'Sırada';
+    case 'downloading': {
+      const pct = Math.max(0, Math.min(100, Math.round(item.progress * 100)));
+      return item.totalSegments > 0
+        ? `İndiriliyor • %${pct} (${item.completedSegments}/${item.totalSegments})`
+        : `İndiriliyor • %${pct}`;
+    }
+    case 'completed':
+      return 'Tamamlandı';
+    case 'cancelled':
+      return 'İptal edildi';
+    case 'failed':
+      return item.error ? `Hata: ${item.error}` : 'Başarısız';
+  }
+}
+
+/** Çevrimdışı indirmeler listesi, depolama sınırı ve izlendikten sonra silme ayarı. */
+export function DownloadsDialog({onClose}: {onClose: () => void}) {
+  const settings = useDownloadSettings();
+  const [items, setItems] = useState<DownloadItem[] | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const supported = isTauriRuntime();
+
+  const refresh = useCallback(async () => {
+    try {
+      const list = await listDownloads();
+      setItems(list);
+      setError(null);
+    } catch (err) {
+      setError(errorText(err));
+      setItems(prev => prev ?? []);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const hasActive = useMemo(
+    () => Boolean(items?.some(i => i.status === 'queued' || i.status === 'downloading')),
+    [items],
+  );
+
+  useEffect(() => {
+    if (!hasActive) return undefined;
+    const timer = window.setInterval(() => void refresh(), 2500);
+    return () => window.clearInterval(timer);
+  }, [hasActive, refresh]);
+
+  const totalBytes = useMemo(
+    () => (items ?? []).reduce((sum, i) => sum + (Number.isFinite(i.bytesDownloaded) ? i.bytesDownloaded : 0), 0),
+    [items],
+  );
+
+  const handleAction = async (item: DownloadItem) => {
+    setBusyId(item.id);
+    setError(null);
+    try {
+      if (item.status === 'queued' || item.status === 'downloading') {
+        await cancelDownload(item.id);
+      } else {
+        await deleteDownload(item.id);
+      }
+      await refresh();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <Dialog isOpen width={640} maxHeight="88dvh" onOpenChange={open => !open && onClose()}>
+      <Layout
+        header={<DialogHeader title="İndirilenler" onOpenChange={open => !open && onClose()} />}
+        content={
+          <LayoutContent>
+            <VStack gap={4}>
+              <VStack gap={3}>
+                <Heading level={3}>İndirme ayarları</Heading>
+                <Selector
+                  label="Depolama sınırı"
+                  description="Yeni çevrimdışı indirmeler için toplam disk üst sınırı."
+                  options={STORAGE_LIMIT_OPTIONS}
+                  value={String(settings.maxMb)}
+                  onChange={v => updateDownloadSettings({maxMb: Number(v ?? '4096') || 0})}
+                />
+                <Switch
+                  label="İzlendikten sonra otomatik sil"
+                  description="İndirilen içerik izlenip bitince depolama alanı açmak için işaretlenir."
+                  value={settings.deleteAfterWatch}
+                  onChange={v => updateDownloadSettings({deleteAfterWatch: v})}
+                />
+              </VStack>
+              <Divider />
+              <HStack gap={2} vAlign="center">
+                <StackItem size="fill">
+                  <HStack gap={2} vAlign="center">
+                    <Heading level={3}>Dosyalar</Heading>
+                    {items && items.length > 0 && <Token label={`${items.length} • ${formatBytes(totalBytes)}`} size="sm" />}
+                  </HStack>
+                </StackItem>
+                <Button label="Yenile" variant="ghost" size="sm" onClick={() => void refresh()} />
+              </HStack>
+              {error && <Banner status="error" title="İndirme hatası" description={error} collapsible={false} />}
+              {!supported ? (
+                <EmptyState
+                  isCompact
+                  title="Masaüstü uygulaması gerekli"
+                  description="Çevrimdışı indirme özelliği yalnızca masaüstü uygulamasında çalışır."
+                />
+              ) : items === null ? (
+                <Center padding={6}>
+                  <Spinner size="md" label="İndirilenler yükleniyor" />
+                </Center>
+              ) : items.length === 0 ? (
+                <EmptyState
+                  isCompact
+                  title="Henüz indirilen içerik yok"
+                  description="Bir film, bölüm veya IPTV yayınını oynatırken “İndir” ya da “Kaydet” düğmesiyle buraya ekleyebilirsin."
+                />
+              ) : (
+                <List hasDividers density="compact">
+                  {items.map(item => {
+                    const active = item.status === 'queued' || item.status === 'downloading';
+                    const kindLabel = item.kind === 'recording' ? 'IPTV Kaydı' : 'Çevrimdışı';
+                    const desc = [kindLabel, downloadStatusLabel(item), formatBytes(item.bytesDownloaded)]
+                      .filter(Boolean)
+                      .join(' • ');
+                    return (
+                      <ListItem
+                        key={item.id}
+                        label={item.title}
+                        description={desc}
+                        endContent={
+                          <Button
+                            label={active ? 'İptal et' : 'Sil'}
+                            variant={active ? 'secondary' : 'ghost'}
+                            size="sm"
+                            isLoading={busyId === item.id}
+                            onClick={() => void handleAction(item)}
+                          />
+                        }
+                      />
+                    );
+                  })}
+                </List>
+              )}
+            </VStack>
+          </LayoutContent>
+        }
+        footer={
+          <LayoutFooter>
+            <HStack hAlign="end">
+              <Button label="Kapat" variant="secondary" onClick={onClose} />
+            </HStack>
+          </LayoutFooter>
+        }
+      />
+    </Dialog>
+  );
+}
+
+/* ──────────── Telefon Kumandası / Birlikte İzle (LAN) ──────────── */
+
+/** Aynı Wi-Fi ağındaki telefondan uzaktan kumanda ve yerel birlikte izleme sunucusu. */
+export function RemoteControlDialog({onClose}: {onClose: () => void}) {
+  const [info, setInfo] = useState<RemoteInfo | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const supported = isTauriRuntime();
+
+  useEffect(() => {
+    let cancelled = false;
+    void remoteStatus()
+      .then(status => {
+        if (!cancelled) setInfo(status);
+      })
+      .catch(err => {
+        if (!cancelled) setError(errorText(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleStart = async () => {
+    setBusy(true);
+    setError(null);
+    setCopied(false);
+    try {
+      const started = await remoteStart();
+      setInfo(started);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStop = async () => {
+    setBusy(true);
+    setError(null);
+    setCopied(false);
+    try {
+      await remoteStop();
+      setInfo({running: false, url: '', address: '', pin: '', port: 0});
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copyUrl = async () => {
+    if (!info?.url) return;
+    try {
+      await navigator.clipboard.writeText(info.url);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <Dialog isOpen width={560} maxHeight="88dvh" onOpenChange={open => !open && onClose()}>
+      <Layout
+        header={<DialogHeader title="Telefon Kumandası / Birlikte İzle (LAN)" onOpenChange={open => !open && onClose()} />}
+        content={
+          <LayoutContent>
+            <VStack gap={4}>
+              <Text color="secondary">
+                Aynı Wi-Fi ağındaki telefonundan oynatıcıyı yönet, ses/arama gönder ya da ikinci cihazla yerel ağda birlikte izle.
+              </Text>
+              {error && <Banner status="error" title="Bağlantı hatası" description={error} collapsible={false} />}
+              {!supported ? (
+                <EmptyState
+                  isCompact
+                  title="Masaüstü uygulaması gerekli"
+                  description="Yerel ağ kumanda sunucusu yalnızca masaüstü / uygulama sürümünde başlatılabilir."
+                />
+              ) : info === null ? (
+                <Center padding={6}>
+                  <Spinner size="md" label="Sunucu durumu kontrol ediliyor" />
+                </Center>
+              ) : info.running ? (
+                <VStack gap={3}>
+                  <Banner
+                    status="success"
+                    title="LAN sunucusu aktif"
+                    description="Telefonunun tarayıcısında aşağıdaki adresi açıp 6 haneli PIN kodunu gir."
+                    collapsible={false}
+                  />
+                  <VStack gap={2}>
+                    <Text type="supporting" color="secondary">
+                      Adres
+                    </Text>
+                    <HStack gap={2} vAlign="center" wrap="wrap">
+                      <Token label={info.url} />
+                      <Button label={copied ? 'Kopyalandı' : 'Adresi kopyala'} variant="secondary" size="sm" onClick={() => void copyUrl()} />
+                    </HStack>
+                  </VStack>
+                  <VStack gap={2}>
+                    <Text type="supporting" color="secondary">
+                      PIN Kodu
+                    </Text>
+                    <HStack gap={2} vAlign="center">
+                      <Heading level={2}>{info.pin}</Heading>
+                      {info.port > 0 && <Token label={`Port ${info.port}`} size="sm" />}
+                    </HStack>
+                  </VStack>
+                  <HStack gap={2}>
+                    <Button label="Sunucuyu durdur" variant="secondary" isLoading={busy} onClick={() => void handleStop()} />
+                  </HStack>
+                </VStack>
+              ) : (
+                <HStack gap={2}>
+                  <Button label="Sunucuyu başlat" variant="primary" isLoading={busy} onClick={() => void handleStart()} />
+                </HStack>
+              )}
+            </VStack>
+          </LayoutContent>
+        }
+        footer={
+          <LayoutFooter>
+            <HStack hAlign="end">
+              <Button label="Kapat" variant="secondary" onClick={onClose} />
             </HStack>
           </LayoutFooter>
         }

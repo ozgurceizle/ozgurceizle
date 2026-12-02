@@ -20,8 +20,32 @@ export interface DiscordPresenceInput {
   clientId?: string;
 }
 
+const DEFAULT_DISCORD_IMAGE = 'https://raw.githubusercontent.com/zersjs/ozgurceizle/main/src-tauri/icons/128x128.png';
+
 function canUseDiscord(): boolean {
   return isTauriRuntime() && !isAndroid;
+}
+
+/**
+ * Resolves a public HTTPS image URL for Discord Rich Presence.
+ * Unwraps local proxy URLs (`http://127.0.0.1:<port>/img?url=...`) and falls
+ * back to the app icon so Discord never displays a broken `?` placeholder.
+ */
+function resolveDiscordImage(raw?: string): string {
+  if (!raw) return DEFAULT_DISCORD_IMAGE;
+  const trimmed = raw.trim();
+  if (!trimmed) return DEFAULT_DISCORD_IMAGE;
+  try {
+    const parsed = new URL(trimmed);
+    if ((parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') && parsed.pathname.includes('/img')) {
+      const inner = parsed.searchParams.get('url')?.trim();
+      if (inner && inner.startsWith('https://')) return inner;
+    }
+    if (parsed.protocol === 'https:') return trimmed;
+  } catch {
+    if (trimmed.startsWith('https://')) return trimmed;
+  }
+  return DEFAULT_DISCORD_IMAGE;
 }
 
 export function updateDiscordPresence(input: DiscordPresenceInput): void {
@@ -39,7 +63,7 @@ export function updateDiscordPresence(input: DiscordPresenceInput): void {
       endTs = startTs + Math.floor(input.durationSec);
     }
   }
-  const safeImage = input.imageUrl && input.imageUrl.startsWith('https://') ? input.imageUrl : undefined;
+  const safeImage = resolveDiscordImage(input.imageUrl);
   void invoke('set_discord_presence', {
     payload: {
       clientId: input.clientId?.trim() || undefined,

@@ -112,6 +112,7 @@ impl FullhdfilmProvider {
                 provider_name: self.name().to_string(),
                 episodes: Vec::new(),
                 alternate_matches: Vec::new(),
+                tmdb_id: None,
             });
         }
 
@@ -375,6 +376,7 @@ impl MediaProvider for FullhdfilmProvider {
             provider_name: self.name().to_string(),
             episodes: Vec::new(),
             alternate_matches: Vec::new(),
+            tmdb_id: None,
         })
     }
 

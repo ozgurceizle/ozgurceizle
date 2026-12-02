@@ -26,7 +26,7 @@ modules:
   - name: ozgurceizle
     buildsystem: simple
     build-commands:
-      - ar x Ozgurceizle_1.8.0_amd64.deb
+      - ar x Ozgurceizle_1.9.0_amd64.deb
       - tar -xf data.tar.*
       - install -Dm755 usr/bin/ozgurceizle /app/bin/ozgurceizle
       - |
@@ -50,8 +50,8 @@ modules:
         EOF
     sources:
       - type: file
-        url: https://github.com/zersjs/ozgurceizle/releases/download/v1.8.0/Ozgurceizle_1.8.0_amd64.deb
-        # Replace with the actual SHA256 of Ozgurceizle_1.8.0_amd64.deb when publishing a release.
+        url: https://github.com/zersjs/ozgurceizle/releases/download/v1.9.0/Ozgurceizle_1.9.0_amd64.deb
+        # Replace with the actual SHA256 of Ozgurceizle_1.9.0_amd64.deb when publishing a release.
         sha256: 0000000000000000000000000000000000000000000000000000000000000000
         only-arches:
           - x86_64

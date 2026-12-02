@@ -12,7 +12,6 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
@@ -20,14 +19,12 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Rational
-import android.util.TypedValue
-import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
-import android.widget.FrameLayout
-import android.widget.LinearLayout
+import android.widget.ImageButton
+import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.annotation.RequiresApi
@@ -57,9 +54,10 @@ import org.json.JSONObject
  * the app's local proxy); when one fails, the next one takes over at the same
  * position, so a broken source never ends playback with an error screen.
  *
- * With the controls up, a "Kaynak" button lists the sources to switch by hand
- * and, for a series, "Sonraki bölüm" asks the page to open the next episode;
- * at the end of an episode that happens on its own after a short countdown.
+ * Uses the custom Netflix-style `exo_player_control_view.xml` overlay with
+ * DPAD focusable highlights, progressive accelerated seeking when holding
+ * DPAD Left/Right, a source switcher, subtitle/PiP buttons, and auto-next
+ * countdown for series.
  *
  * On phones and tablets (Android 8+) leaving the app while a video plays
  * shrinks it into a picture-in-picture window with a play / pause button.
@@ -81,9 +79,20 @@ class PlayerActivity : Activity() {
   /** Title of the next episode, when there is one. */
   private var nextTitle: String? = null
 
-  private lateinit var overlay: LinearLayout
+  private var titleView: TextView? = null
+  private var subtitleView: TextView? = null
   private var sourceButton: Button? = null
   private var nextButton: Button? = null
+  private var pipButton: ImageButton? = null
+  private var seekBadge: TextView? = null
+  private var playPauseButton: View? = null
+
+  /** True while the user is holding DPAD_LEFT / DPAD_RIGHT for progressive seek. */
+  private var isHoldingSeek = false
+  private val hideSeekBadge = Runnable {
+    seekBadge?.visibility = View.GONE
+  }
+
   private var countdown = 0
   private var counting = false
   private val autoNext = object : Runnable {
@@ -171,27 +180,14 @@ class PlayerActivity : Activity() {
       setShowSubtitleButton(true)
       setShowNextButton(false)
       setShowPreviousButton(false)
+      controllerShowTimeoutMs = CONTROLLER_TIMEOUT_MS
       controllerAutoShow = true
       keepScreenOn = true
       setBackgroundColor(Color.BLACK)
     }
-    overlay = buildOverlay()
-    playerView.setControllerVisibilityListener(
-      PlayerView.ControllerVisibilityListener { visibility ->
-        if (!counting) overlay.visibility = visibility
-      },
-    )
-    setContentView(
-      FrameLayout(this).apply {
-        addView(playerView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        // `this@PlayerActivity`: inside apply, plain `overlay` is the FrameLayout's own ViewOverlay.
-        addView(
-          this@PlayerActivity.overlay,
-          FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END)
-            .apply { setMargins(dp(16), dp(16), dp(16), dp(16)) },
-        )
-      },
-    )
+    setContentView(playerView)
+    bindCustomControls()
+
     createPlayer()
     if (supportsPip) {
       ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(ACTION_PIP_TOGGLE), ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -199,6 +195,55 @@ class PlayerActivity : Activity() {
     }
     play(index, startMs = (payload.optDouble("startAt", 0.0) * 1000).toLong())
     updatePip()
+  }
+
+  /** Wires the custom views defined in `res/layout/exo_player_control_view.xml`. */
+  private fun bindCustomControls() {
+    titleView = playerView.findViewById<TextView>(R.id.player_title)?.apply {
+      text = title
+    }
+    subtitleView = playerView.findViewById<TextView>(R.id.player_subtitle)?.apply {
+      text = sources.getOrNull(index)?.label.orEmpty()
+    }
+    playerView.findViewById<ImageButton>(R.id.player_back_btn)?.setOnClickListener {
+      finish()
+    }
+    seekBadge = playerView.findViewById(R.id.player_seek_badge)
+    playPauseButton = playerView.findViewById(androidx.media3.ui.R.id.exo_play_pause)
+
+    sourceButton = playerView.findViewById<Button>(R.id.player_source_btn)?.apply {
+      if (sources.size > 1) {
+        visibility = View.VISIBLE
+        text = sourceLabel()
+        setOnClickListener { showSourceMenu() }
+      } else {
+        visibility = View.GONE
+      }
+    }
+
+    nextButton = playerView.findViewById<Button>(R.id.player_next_btn)?.apply {
+      if (nextTitle != null) {
+        visibility = View.VISIBLE
+        text = "Sonraki bölüm"
+        setOnClickListener { goNext() }
+      } else {
+        visibility = View.GONE
+      }
+    }
+
+    pipButton = playerView.findViewById<ImageButton>(R.id.player_pip_btn)?.apply {
+      if (supportsPip) {
+        visibility = View.VISIBLE
+        setOnClickListener { enterPipNow() }
+      } else {
+        visibility = View.GONE
+      }
+    }
+  }
+
+  private fun enterPipNow() {
+    if (!supportsPip || Build.VERSION.SDK_INT < Build.VERSION_CODES.O || counting) return
+    runCatching { enterPictureInPictureMode(pipParams()) }
   }
 
   /** Window shape, the play / pause button and (Android 12+) entering by itself on Home. */
@@ -250,7 +295,6 @@ class PlayerActivity : Activity() {
     playerView.useController = !isInPictureInPictureMode
     if (isInPictureInPictureMode) {
       playerView.hideController()
-      overlay.visibility = View.GONE
     } else {
       hideSystemBars()
     }
@@ -260,49 +304,6 @@ class PlayerActivity : Activity() {
     super.onResume()
     // Back to full screen: the PiP window was expanded, not closed.
     leftPip = false
-  }
-
-  private fun dp(v: Int): Int =
-    TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
-
-  private fun overlayButton(text: String, onClick: () -> Unit): Button =
-    Button(this).apply {
-      this.text = text
-      isAllCaps = false
-      setTextColor(Color.WHITE)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-      setPadding(dp(16), dp(8), dp(16), dp(8))
-      minHeight = 0
-      minimumHeight = 0
-      isFocusable = true
-      background = GradientDrawable().apply {
-        cornerRadius = dp(20).toFloat()
-        setColor(Color.argb(170, 0, 0, 0))
-        setStroke(dp(1), Color.argb(90, 255, 255, 255))
-      }
-      setOnFocusChangeListener { v, focused ->
-        (v.background as? GradientDrawable)?.setColor(if (focused) Color.argb(230, 22, 95, 167) else Color.argb(170, 0, 0, 0))
-      }
-      setOnClickListener { onClick() }
-    }
-
-  /** Top-right buttons, shown together with the player controls. */
-  private fun buildOverlay(): LinearLayout {
-    val row = LinearLayout(this).apply {
-      orientation = LinearLayout.HORIZONTAL
-      visibility = View.GONE
-    }
-    if (sources.size > 1) {
-      sourceButton = overlayButton(sourceLabel()) { showSourceMenu() }.also { row.addView(it) }
-    }
-    nextTitle?.let {
-      nextButton = overlayButton("Sonraki bölüm ▶") { goNext() }.also { b ->
-        b.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-          .apply { marginStart = dp(8) }
-        row.addView(b)
-      }
-    }
-    return row
   }
 
   private fun sourceLabel(): String = "Kaynak: ${sources.getOrNull(index)?.label ?: ""}  ▾"
@@ -330,6 +331,7 @@ class PlayerActivity : Activity() {
     handler.removeCallbacks(autoNext)
     counting = false
     countdown = 0
+    playerView.controllerShowTimeoutMs = CONTROLLER_TIMEOUT_MS
     reportProgress()
     Toast.makeText(this, "Sonraki bölüm açılıyor: $nextTitle", Toast.LENGTH_SHORT).show()
     MainActivity.requestNext()
@@ -343,7 +345,9 @@ class PlayerActivity : Activity() {
     if (counting || inPip) return
     countdown = AUTO_NEXT_SECONDS
     counting = true
-    overlay.visibility = View.VISIBLE
+    playerView.controllerShowTimeoutMs = 0
+    playerView.showController()
+    button.visibility = View.VISIBLE
     button.requestFocus()
     handler.post(autoNext)
   }
@@ -353,8 +357,37 @@ class PlayerActivity : Activity() {
     handler.removeCallbacks(autoNext)
     counting = false
     countdown = 0
-    nextButton?.text = "Sonraki bölüm ▶"
+    playerView.controllerShowTimeoutMs = CONTROLLER_TIMEOUT_MS
+    nextButton?.text = "Sonraki bölüm"
     return true
+  }
+
+  /** Progressive seek acceleration when holding DPAD_LEFT / DPAD_RIGHT: 10s -> 20s -> 30s -> 60s. */
+  private fun seekStepMs(repeatCount: Int): Long = when {
+    repeatCount < 3 -> 10_000L
+    repeatCount < 6 -> 20_000L
+    repeatCount < 10 -> 30_000L
+    else -> 60_000L
+  }
+
+  private fun performAcceleratedSeek(forward: Boolean, repeatCount: Int) {
+    val exo = player ?: return
+    val stepMs = seekStepMs(repeatCount)
+    val delta = if (forward) stepMs else -stepMs
+    val duration = exo.duration
+    val target = (exo.currentPosition + delta).let { pos ->
+      if (duration != C.TIME_UNSET && duration > 0) pos.coerceIn(0L, duration) else pos.coerceAtLeast(0L)
+    }
+    exo.seekTo(target)
+
+    val stepSec = stepMs / 1_000L
+    seekBadge?.apply {
+      text = if (forward) "+${stepSec} sn »" else "« -${stepSec} sn"
+      visibility = View.VISIBLE
+    }
+    handler.removeCallbacks(hideSeekBadge)
+    handler.postDelayed(hideSeekBadge, SEEK_BADGE_HIDE_MS)
+    playerView.showController()
   }
 
   private fun parseSources(arr: JSONArray?): List<Source> {
@@ -445,6 +478,7 @@ class PlayerActivity : Activity() {
     index = i
     retriedSame = false
     sourceButton?.text = sourceLabel()
+    subtitleView?.text = sources.getOrNull(i)?.label.orEmpty()
     exo.setMediaItem(mediaItemFor(sources[i]), startMs.coerceAtLeast(0))
     exo.prepare()
     exo.play()
@@ -480,6 +514,14 @@ class PlayerActivity : Activity() {
   }
 
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (event.action == KeyEvent.ACTION_UP &&
+      (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) &&
+      isHoldingSeek
+    ) {
+      isHoldingSeek = false
+      return true
+    }
+
     if (event.action == KeyEvent.ACTION_DOWN) {
       // While counting down to the next episode, OK goes on and anything else stops the countdown.
       if (counting) {
@@ -494,21 +536,25 @@ class PlayerActivity : Activity() {
         KeyEvent.KEYCODE_MEDIA_NEXT -> { goNext(); return true }
         KeyEvent.KEYCODE_MENU -> { if (sources.size > 1) showSourceMenu(); return true }
       }
-    }
-    // Controls up: Up from the bar reaches the source / next buttons.
-    if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_UP &&
-      playerView.isControllerFullyVisible && overlay.visibility == View.VISIBLE && !overlay.hasFocus()
-    ) {
-      (sourceButton ?: nextButton)?.requestFocus()
-      return true
-    }
-    // Remote: OK / arrows bring up the controls, media keys work directly.
-    if (event.action == KeyEvent.ACTION_DOWN && !playerView.isControllerFullyVisible) {
-      when (event.keyCode) {
-        KeyEvent.KEYCODE_DPAD_LEFT -> { player?.seekBack(); playerView.showController(); return true }
-        KeyEvent.KEYCODE_DPAD_RIGHT -> { player?.seekForward(); playerView.showController(); return true }
-        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_UP,
-        KeyEvent.KEYCODE_DPAD_DOWN -> { playerView.showController(); return true }
+      // Holding DPAD Left/Right while watching (or continuing a hold) accelerates seeking:
+      // 10s -> 20s -> 30s -> 60s.
+      if ((!playerView.isControllerFullyVisible || isHoldingSeek) &&
+        (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
+      ) {
+        isHoldingSeek = true
+        performAcceleratedSeek(forward = event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT, repeatCount = event.repeatCount)
+        return true
+      }
+      // Remote: OK / Up / Down bring up the controls and focus Play/Pause.
+      if (!playerView.isControllerFullyVisible) {
+        when (event.keyCode) {
+          KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_UP,
+          KeyEvent.KEYCODE_DPAD_DOWN -> {
+            playerView.showController()
+            playPauseButton?.requestFocus()
+            return true
+          }
+        }
       }
     }
     return playerView.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
@@ -528,9 +574,11 @@ class PlayerActivity : Activity() {
   override fun onStop() {
     super.onStop()
     stopped = true
+    isHoldingSeek = false
     cancelAutoNext()
     player?.pause()
     handler.removeCallbacks(reporter)
+    handler.removeCallbacks(hideSeekBadge)
     reportProgress()
     // The PiP window was closed with its X: nothing is on screen any more, so the player goes too.
     if (leftPip) {
@@ -549,6 +597,7 @@ class PlayerActivity : Activity() {
 
   override fun onDestroy() {
     super.onDestroy()
+    handler.removeCallbacks(hideSeekBadge)
     if (pipReceiverRegistered) {
       runCatching { unregisterReceiver(pipReceiver) }
       pipReceiverRegistered = false
@@ -571,6 +620,8 @@ class PlayerActivity : Activity() {
     private const val REPORT_INTERVAL_MS = 5_000L
     private const val REFRESH_AFTER_MS = 60_000L
     private const val AUTO_NEXT_SECONDS = 8
+    private const val CONTROLLER_TIMEOUT_MS = 5_000
+    private const val SEEK_BADGE_HIDE_MS = 1_200L
     private val RETRYABLE = setOf(
       PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
       PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,

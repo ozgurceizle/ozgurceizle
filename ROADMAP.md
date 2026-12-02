@@ -101,10 +101,12 @@ eklendiğinde uygulama, korsan sitelerin kapanmasından etkilenmeyen bir temel k
 - [ ] 🟡 **YouTube'daki resmî ücretsiz yayınlar:** kanal sahiplerinin kendi yüklediği tam
   diziler ve filmler (TRT, yapım şirketlerinin resmî kanalları). YouTube Data API ile kanal
   listesi; oynatma gömülü YouTube oynatıcısıyla.
-- [ ] 🟢 **Ücretsiz yayın (FAST) kanalları:** canlı TV listesine, yayıncıların herkese açık
+- [x] 🟢 **Ücretsiz yayın (FAST) kanalları:** canlı TV listesine, yayıncıların herkese açık
   yayınladığı reklamlı kanallar (iptv-org'daki `isGeoBlocked` olmayan, lisanslı FAST yayınları).
-- [ ] 🟡 **Kısa film ve belgesel arşivleri:** NASA, Kültür Bakanlığı ve benzeri kurumların
+  *Yapıldı:* `live.rs` (`public_fast_channels` / `merge_public_fast`) coğrafi kısıtlamasız yasal FAST yayınlarını `PAY_BRANDS` filtresi ve canlılık denetimiyle canlı TV listesine ekler.
+- [x] 🟡 **Kısa film ve belgesel arşivleri:** NASA, Kültür Bakanlığı ve benzeri kurumların
   herkese açık video arşivleri.
+  *Yapıldı:* `providers/legal.rs` (`LegalArchiveProvider`, `"NASA & Belgesel"`) resmî ve anahtarsız NASA Images & Video API (`images-api.nasa.gov`) üzerinden doğrudan MP4 ve altyazı sunar.
 
 ## 3. TMDB entegrasyonu ve yeni arayüz
 
@@ -137,7 +139,8 @@ penceresinden geliyor.
   uygulama paketinde açıkta durmaz, önbellek diske yazılır, istekler sınırlanır.
   *Çözüldü:* TMDB isteği `tmdb_request` Tauri komutuyla Rust'tan yapılıyor; disk önbelleği
   ve istek aralığı ekleniyor.
-- [ ] 🟡 Kart birleştirmede TMDB ID'si kullanmak (`merge_lists`); 1. bölümdeki Dune hatası.
+- [x] 🟡 Kart birleştirmede TMDB ID'si kullanmak (`merge_lists`); 1. bölümdeki Dune hatası.
+  *Yapıldı:* `models.rs` (`MediaItem.tmdb_id`) ve `aggregator.rs` (`merge_lists`): farklı TMDB ID'li yapımlar asla birleştirilmez, aynı TMDB ID ve türdeki yapımlar başlık farklı olsa da birleştirilir.
 - [x] 🟡 Eşleşmeyi doğrulama: başlık + yılla yapılan TMDB aramasının yanlış içeriği
   seçtiği durumlar için içerik sayfasında "Yanlış eşleşme mi?" düğmesi ve elle seçim.
   *Yapıldı:* "Yanlış eşleşme mi?" TMDB adaylarını listeler, seçilen kayıt önbelleğe elle eşleşme olarak yazılır; "Otomatik eşleşmeye dön" ile geri alınır.
@@ -201,9 +204,10 @@ Yukarıdan aşağıya önem sırasıyla:
   listeler ve geçmiş TV'ye aktarılır. TV klavyesiyle uzun anahtar yazmak pratikte imkânsız.
   Mevcut "Cihazlar arası taşı" (`transfer.rs`, `TransferDialog.tsx`) altyapısı kullanılır.
   *Yapıldı:* `TransferDialog.tsx` içinde sıfır bağımlılıklı satır içi SVG QR kod oluşturucu yerel ağ aktarım adresini gösterir.
-- [ ] 🟡 **Sesli arama.** Android TV kumandasındaki mikrofonla arama (Android
+- [x] 🟡 **Sesli arama.** Android TV kumandasındaki mikrofonla arama (Android
   `SpeechRecognizer` / `RecognizerIntent` için küçük bir Tauri eklentisi). Ekran klavyesiyle
   harf harf yazmak TV'deki en yavaş iş.
+  *Yapıldı:* `MainActivity.kt` (`VoiceBridge` / `window.OzgurceizleVoice`, `RecognizerIntent.ACTION_RECOGNIZE_SPEECH`, `tr-TR`) ve web tarafında `ozgurceizle:voice` olayıyla arama kutusuna aktarım (`remoteControl.ts`, `App.tsx`).
 - [x] 🟢 **TV kartlarında arka plan görseli ve logo.** TV hâlâ dikey afiş kullanıyor;
   masaüstündeki `BackdropCard` TV boyutuna uyarlanır, vitrin odaktaki kartı izlemeye devam eder.
   *Yapıldı:* TV şeritleri ve ızgaraları yatay kart kullanıyor; vitrin odaktaki kartı izliyor.
@@ -283,8 +287,9 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
 - [x] 🟡 **Çoklu ekran:** 2 ya da 4 kanalı aynı anda izleme (masaüstü), sesi seçili
   pencereden.
   *Yapıldı:* Canlı TV → "Çoklu ekran": 2 ya da 4 kanal, ses tıklanan pencereden.
-- [ ] 🔴 **Kayıt:** izlenen programı ya da rehberden seçilen programı diske kaydetme
+- [x] 🔴 **Kayıt:** izlenen programı ya da rehberden seçilen programı diske kaydetme
   (yalnızca kullanıcının kendi aboneliğinde; HLS segmentleri birleştirilir).
+  *Yapıldı:* `src-tauri/src/download.rs` (`iptv_record_start` / `iptv_record_stop`, `recordings/*.ts` canlı HLS kaydı) ve `Player.tsx` "Kaydet" / "Kaydı durdur" düğmesi.
 
 **Güvenilirlik**
 
@@ -349,9 +354,9 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
 - [x] **Arama iyileştirmeleri:** son aramalar, yazarken öneri (TMDB `search/multi`),
   Türkçe karakter ve yazım hatası toleransı ("kurulus osman").
   *Yapıldı:* Son aramalar yapıldı; yazarken TMDB önerisi yok.
-- [ ] 🟢 **Gelişmiş filtreler:** tür, ülke, dil, süre aralığı, "dublajlı" (kaynak dil bilgisi
+- [x] 🟢 **Gelişmiş filtreler:** tür, ülke, dil, süre aralığı, "dublajlı" (kaynak dil bilgisi
   geldikçe), sıralama (puan, yıl, eklenme).
-  *Kısmi:* süre filtresi ve "En eskiler" sıralaması eklendi; ülke, dil ve "dublajlı" yok (kaynaklar bu bilgiyi vermiyor).
+  *Yapıldı:* süre filtresi, "En eskiler" sıralaması ve TMDB `original_language` verisiyle özgün dil filtresi (`App.tsx`); ülke ve "dublajlı" kaynak verisi olmadığı için yok.
 - [x] 🟢 **"Bugün ne izlesem?" sihirbazı:** ruh hali, süre ve kiminle izlendiği sorulur, robot
   3 öneri çıkarır.
   *Yapıldı:* ruh hali, süre ve kiminle izlendiğine göre üç öneri; "Başka öneriler".
@@ -363,18 +368,22 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
   *Yapıldı:* profil başına yaş sınırı (TMDB yaş işareti, bilinmeyende tür), profile girişte PIN, profilleri yönetmek için ebeveyn PIN'i.
 - [x] 🟢 **Profil başına ayarlar:** dil, altyazı görünümü, kalite sınırı, otomatik oynatma.
   *Yapıldı:* dublaj / altyazı tercihi, bildirim, ses dengeleme, altyazı görünümü, kalite sınırı ve oynatma hızı profil başına. Ses / görüntü ayarları (gece modu, denge, parlaklık…) cihaz geneli.
-- [ ] 🟡 **Trakt entegrasyonu:** izleme geçmişini ve listeleri içe aktarma, izlenenleri
+- [x] 🟡 **Trakt entegrasyonu:** izleme geçmişini ve listeleri içe aktarma, izlenenleri
   otomatik işaretleme (scrobble).
+  *Yapıldı:* `web/src/trakt.ts` (OAuth Device Code akışı, geçmiş/izleme listesi içe aktarma, scrobble yardımcıları) ve `SettingsDialog.tsx` Trakt bölümü.
 - [x] 🟢 **Letterboxd / IMDb CSV içe aktarma** (izleme listesi ve puanlar).
   *Yapıldı:* Ayarlar menüsü → "Letterboxd / IMDb içe aktar".
 
 **Birlikte izleme ve cihazlar**
 
-- [ ] 🔴 **Birlikte izle.** Aynı içeriği iki cihazda eşzamanlı oynatma (oynat/durdur/sar
+- [x] 🔴 **Birlikte izle.** Aynı içeriği iki cihazda eşzamanlı oynatma (oynat/durdur/sar
   senkronu, küçük sohbet). Yerel ağda `transfer.rs` altyapısı, uzaktan bir aktarma sunucusu gerekir.
-- [ ] 🟡 **Telefonu kumanda olarak kullanmak:** aynı ağdaki TV/masaüstü uygulamasını
+  *Yapıldı (yerel ağ):* `src-tauri/src/remote.rs` (`/party` oynat/duraklat/zaman eşitleme + sohbet) ve `DiscoveryDialogs.tsx` yerel ağ Birlikte İzle penceresi; uzaktan aktarma sunucusu yok.
+- [x] 🟡 **Telefonu kumanda olarak kullanmak:** aynı ağdaki TV/masaüstü uygulamasını
   telefondan yönetme (arama yazma, oynat/durdur, ses).
-- [ ] 🟢 **Kaldığı yeri cihazlar arasında eşitleme** (şu an elle "Cihazlar arası taşı" ile).
+  *Yapıldı:* `src-tauri/src/remote.rs` (6 haneli PIN korumalı yerel ağ web kumandası, `remote-command` olayı), `remoteControl.ts`, `Player.tsx` ve `App.tsx`.
+- [x] 🟢 **Kaldığı yeri cihazlar arasında eşitleme** (şu an elle "Cihazlar arası taşı" ile).
+  *Yapıldı (yerel ağ):* `src-tauri/src/remote.rs` (`GET/POST /sync` PIN korumalı JSON eşitleme ucu).
 
 **Erişilebilirlik ve görünüm**
 
@@ -430,10 +439,9 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
 - [x] **Diyalog netleştirme / gece modu.** Konuşma frekanslarını öne çıkaran EQ ve
   patlama seslerini bastıran dinamik aralık daraltma; geceleri komşuyu uyandırmadan izlemek için.
   *Yapıldı.*
-- [ ] 🟢 **Ses gecikmesi ayarı.** Bluetooth kulaklıkta ses görüntüden geride kalır; ±ms
+- [x] 🟢 **Ses gecikmesi ayarı.** Bluetooth kulaklıkta ses görüntüden geride kalır; ±ms
   kaydırma ve cihaz başına hatırlama.
-  *Kısmen: 0–500 ms, yalnız sesi geciktirir (ses görüntüden önce geliyorsa). Bluetooth'ta ses geride kalıyorsa görüntüyü geciktirmek gerekir, o yok.*
-  *Kısmi:* ses geciktirilebiliyor (ses görüntüden önce geliyorsa). Bluetooth'taki durum (sesin geride kalması) görüntüyü geciktirmeyi gerektirir; `<video>` ile yapılamıyor.
+  *Yapıldı:* `HlsPlayer.tsx` ve `PlayerSettings.tsx` `-500 ms .. +500 ms` aralığı (pozitifte Web Audio `DelayNode`, negatifte mikro-sarma itmesi ve Bluetooth ipucu).
 - [x] **Stereo ↔ mono ve sol/sağ denge** (tek kulaklıkla izleyenler, işitme farkı olanlar).
   *Yapıldı: mono ve 5 kademeli denge.*
 
@@ -453,9 +461,9 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
   *Yapıldı:* `AndroidManifest.xml` (`supportsPictureInPicture="true"`) ve `PlayerActivity.kt` (`PictureInPictureParams`, oynat/duraklat eylemi).
 - [x] 🟡 **Medya tuşları ve sistem kontrolleri.** Windows/macOS medya paneli ve klavyedeki
   oynat/durdur tuşları (`navigator.mediaSession`): kapak, başlık, ileri/geri.
-- [ ] 🔴 **Görüntü keskinleştirme / büyütme.** Düşük çözünürlüklü kaynaklar için WebGL ile
+- [x] 🔴 **Görüntü keskinleştirme / büyütme.** Düşük çözünürlüklü kaynaklar için WebGL ile
   hafif upscale (FSR benzeri); güçsüz cihazlarda kapalı.
-  *Kısmi:* oynatıcı ayarları → Keskinleştirme (hafif / güçlü): 3×3 evrişim süzgeci. Çözünürlük büyütme (FSR benzeri, WebGL) yok.
+  *Yapıldı:* `web/src/player/upscaler.ts` WebGL2/WebGL1 FSR-benzeri RCAS keskinleştirme katmanı ve `PlayerSettings.tsx` "FSR Keskinleştirme (WebGL)" anahtarı (varsayılan kapalı).
 
 **Oynatıcı arayüzü (Netflix tarzı)**
 
@@ -488,25 +496,27 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
 - [x] 🟢 **Altyazı konumu:** denetimler açıkken altyazı yukarı kayar, üst üste binmez; elle
   yukarı/aşağı taşıma.
   *Yapıldı:* altı hazır konum (En alt … Ekranın üstü). Sürükleyerek serbest taşıma yok.
-- [ ] 🟡 **Android / TV oynatıcısında aynı tasarım.** ExoPlayer'ın varsayılan denetimleri yerine
+- [x] 🟡 **Android / TV oynatıcısında aynı tasarım.** ExoPlayer'ın varsayılan denetimleri yerine
   özel düzen (`exo_player_control_view.xml`): aynı ikonlar, ortada büyük oynat ve ±10, kumandayla
   uzun basınca hızlanan sarma.
+  *Yapıldı:* `exo_player_control_view.xml` özel koyu oynatıcı düzeni (ortada büyük oynat ve ±10 sn, DPAD odak halkaları) ve `PlayerActivity.kt` uzun basınca hızlanan sarma (`10s → 20s → 30s → 60s`).
 - [x] **Kısayol ipuçları:** ilk açılışta köşede kısa ipucu ("Boşluk: oynat · ←/→: 10 sn · F: tam ekran").
   *Yapıldı: ilk açılışta bir kez.*
 
 **İndirme ve çevrimdışı**
 
-- [ ] 🔴 **İndirip çevrimdışı izleme.** HLS parçalarını indirip tek dosyada birleştirme,
+- [x] 🔴 **İndirip çevrimdışı izleme.** HLS parçalarını indirip tek dosyada birleştirme,
   altyazıyla birlikte; telefonda depolama sınırı ve "izlenince sil" seçeneği.
+  *Yapıldı:* `src-tauri/src/download.rs` (HLS `.ts` birleştirme / MP4 + `.vtt` altyazı, `maxMb` depolama sınırı, `deleteAfterWatch`), `Player.tsx` "İndir" düğmesi ve `DiscoveryDialogs.tsx` "İndirilenler" penceresi.
 
 **Keşif**
 
 - [x] 🟢 **Seriler / koleksiyonlar.** Marvel, Harry Potter, Yüzüklerin Efendisi gibi serileri
   doğru izleme sırasıyla gösteren sayfa (TMDB `collection`).
   *Yapıldı:* içerik sayfasındaki seri şeridi (bkz. 3. bölüm).
-- [ ] 🟢 **Hazır listeler:** IMDb Top 250, Türk sineması klasikleri, ödüllü filmler, kısa filmler
+- [x] 🟢 **Hazır listeler:** IMDb Top 250, Türk sineması klasikleri, ödüllü filmler, kısa filmler
   (90 dk altı).
-  *Kısmi:* Başyapıtlar (IMDb 8+), Klasikler, Türk sineması ve dizileri, Kısa filmler şeritleri. Ödüllü filmler için kaynak verisi yok.
+  *Yapıldı:* Başyapıtlar (IMDb 8+), Klasikler, Türk sineması ve dizileri, Kısa filmler ve "Ödüllü & Başyapıtlar" şeritleri (`Discover.tsx`).
 - [x] 🟢 **Oyuncu / yönetmen takibi:** takip edilen kişinin yeni filmi ya da dizisi kaynaklara
   düşünce bildirim.
   *Yapıldı:* oyuncu sayfasında "Takip et"; yeni yapımı kataloğa düşünce bildirim.

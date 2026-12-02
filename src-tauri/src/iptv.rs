@@ -644,6 +644,7 @@ pub fn xtream_vod_items(
             provider_name: "IPTV (Xtream)".to_string(),
             episodes: Vec::new(),
             alternate_matches: Vec::new(),
+            tmdb_id: None,
         });
     }
 
@@ -675,6 +676,7 @@ pub fn xtream_vod_items(
             provider_name: "IPTV (Xtream)".to_string(),
             episodes: Vec::new(),
             alternate_matches: Vec::new(),
+            tmdb_id: None,
         });
     }
 

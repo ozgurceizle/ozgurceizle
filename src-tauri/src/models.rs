@@ -141,6 +141,8 @@ pub struct MediaItem {
     pub episodes: Vec<EpisodeItem>,
     #[serde(default)]
     pub alternate_matches: Vec<AlternateMatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tmdb_id: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

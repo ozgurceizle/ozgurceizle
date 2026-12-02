@@ -97,7 +97,8 @@ pub async fn channels(force_refresh: bool) -> Result<Vec<LiveChannel>, String> {
         return Err(format!("kanal listesi alınamadı: HTTP {}", resp.status()));
     }
     let text = resp.text().await.map_err(|e| e.to_string())?;
-    let parsed = parse(&text);
+    let mut parsed = parse(&text);
+    merge_public_fast(&mut parsed);
     let total = parsed.len();
     // Only channels that actually answer with a playable HLS list are kept.
     let list: Vec<LiveChannel> = stream::iter(parsed)
@@ -294,9 +295,125 @@ pub fn parse(text: &str) -> Vec<LiveChannel> {
     out
 }
 
+/// Herkese açık, coğrafi kısıtlamasız (non-geoblocked) yasal FAST ve kamu yayınları.
+/// Mevcut `PAY_BRANDS` filtresinden geçer ve canlılık denetimi (`is_playing`) uygulanır.
+pub fn public_fast_channels() -> Vec<LiveChannel> {
+    const FAST_DEFS: &[(&str, &str, &str, &str, &str)] = &[
+        (
+            "NASAPlus.us@FAST",
+            "NASA+",
+            "Belgesel",
+            "1080p",
+            "https://ntv1.akamaized.net/hls/live/2014075/NASA-NTV1-HLS/master.m3u8",
+        ),
+        (
+            "RedBullTV.at@FAST",
+            "Red Bull TV",
+            "Spor",
+            "1080p",
+            "https://rbmn-live.akamaized.net/hls/live/590964/BoRB-AT/master.m3u8",
+        ),
+        (
+            "DWEnglish.de@FAST",
+            "DW English",
+            "Haber",
+            "1080p",
+            "https://dwamdstream102.akamaized.net/hls/live/2015525/dwstream102/index.m3u8",
+        ),
+        (
+            "France24English.fr@FAST",
+            "France 24 English",
+            "Haber",
+            "1080p",
+            "https://live.france24.com/hls/live/2037218-b/F24_EN_HI_HLS/master_5000.m3u8",
+        ),
+        (
+            "NHKWorldJapan.jp@FAST",
+            "NHK World-Japan",
+            "Belgesel",
+            "1080p",
+            "https://nhkwlive-ojp.akamaized.net/hls/live/2003459/nhkwlive-ojp-en/index.m3u8",
+        ),
+        (
+            "AlJazeeraEnglish.qa@FAST",
+            "Al Jazeera English",
+            "Haber",
+            "1080p",
+            "https://live-hls-web-aje.getaj.net/AJE/index.m3u8",
+        ),
+        (
+            "FailArmy.int@FAST",
+            "FailArmy FAST",
+            "Film ve dizi",
+            "1080p",
+            "https://failarmy-international-eu.rakuten.wurl.tv/playlist.m3u8",
+        ),
+        (
+            "FashionTV.int@FAST",
+            "FashionTV FAST",
+            "Genel",
+            "1080p",
+            "https://fashiontv-fashiontv-1-eu.rakuten.wurl.tv/playlist.m3u8",
+        ),
+    ];
+
+    FAST_DEFS
+        .iter()
+        .filter(|(_, name, _, _, _)| {
+            let lower = name.to_lowercase();
+            !PAY_BRANDS.iter().any(|b| lower.contains(b))
+        })
+        .map(|(id, name, group, quality, url)| LiveChannel {
+            id: (*id).to_string(),
+            name: (*name).to_string(),
+            logo: String::new(),
+            group: (*group).to_string(),
+            quality: (*quality).to_string(),
+            url: (*url).to_string(),
+            referer: String::new(),
+            is_part_time: false,
+            is_geo_blocked: false,
+            user_agent: String::new(),
+            tvg_id: (*id).to_string(),
+            tvg_name: (*name).to_string(),
+            chno: None,
+            has_catchup: false,
+        })
+        .collect()
+}
+
+pub fn merge_public_fast(list: &mut Vec<LiveChannel>) {
+    for ch in public_fast_channels() {
+        if ch.is_geo_blocked {
+            continue;
+        }
+        let dup = list
+            .iter()
+            .any(|c| c.url == ch.url || (c.name == ch.name && c.group == ch.group));
+        if !dup {
+            list.push(ch);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn public_fast_channels_are_non_geoblocked_and_filtered() {
+        let fast = public_fast_channels();
+        assert!(!fast.is_empty());
+        assert!(fast.iter().all(|c| !c.is_geo_blocked));
+        assert!(fast
+            .iter()
+            .all(|c| !PAY_BRANDS.iter().any(|b| c.name.to_lowercase().contains(b))));
+        let mut list = Vec::new();
+        merge_public_fast(&mut list);
+        let first_len = list.len();
+        merge_public_fast(&mut list);
+        assert_eq!(list.len(), first_len, "FAST merge must deduplicate");
+    }
 
     #[test]
     fn parses_and_filters() {

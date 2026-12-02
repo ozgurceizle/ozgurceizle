@@ -15,6 +15,7 @@ export interface SettingsOption {
   value: string;
   label: string;
   description?: string;
+  disabled?: boolean;
 }
 
 /** Ayar menüsünün bir bölümü: kalite, altyazı, ses, hız … Tek seçimlik. */
@@ -25,6 +26,8 @@ export interface SettingsSection {
   value: string;
   options: SettingsOption[];
   onChange: (value: string) => void;
+  /** İsteğe bağlı kısa açıklama/ipucu (ör. Bluetooth gecikme notu). */
+  hint?: string;
 }
 
 export interface PlayerSettingsProps {
@@ -81,21 +84,29 @@ export default function PlayerSettings({
 
   if (isTouch) {
     const optionList = (section: SettingsSection) => (
-      <List density="spacious">
-        {section.options.map((option) => {
-          const selected = option.value === section.value;
-          return (
-            <ListItem
-              key={option.value}
-              label={option.label}
-              description={option.description}
-              isSelected={selected}
-              endContent={selected ? <Check size={18} weight="bold" aria-hidden="true" /> : undefined}
-              onClick={() => choose(section, option.value)}
-            />
-          );
-        })}
-      </List>
+      <>
+        {section.hint && (
+          <div style={{ padding: '0 16px 8px' }}>
+            <Text type="supporting" color="secondary">{section.hint}</Text>
+          </div>
+        )}
+        <List density="spacious">
+          {section.options.map((option) => {
+            const selected = option.value === section.value;
+            return (
+              <ListItem
+                key={option.value}
+                label={option.label}
+                description={option.description}
+                isSelected={selected}
+                isDisabled={option.disabled}
+                endContent={selected ? <Check size={18} weight="bold" aria-hidden="true" /> : undefined}
+                onClick={() => { if (!option.disabled) choose(section, option.value); }}
+              />
+            );
+          })}
+        </List>
+      </>
     );
 
     return (
@@ -147,9 +158,22 @@ export default function PlayerSettings({
   }
 
   const radioGroup = (section: SettingsSection) => (
-    <DropdownMenuRadioGroup value={section.value} onChange={section.onChange} label={section.label}>
+    <DropdownMenuRadioGroup
+      value={section.value}
+      onChange={(nextValue: string) => {
+        const picked = section.options.find((option) => option.value === nextValue);
+        if (!picked?.disabled) section.onChange(nextValue);
+      }}
+      label={section.label}
+    >
       {section.options.map((option) => (
-        <DropdownMenuRadioItem key={option.value} value={option.value} label={option.label} description={option.description} />
+        <DropdownMenuRadioItem
+          key={option.value}
+          value={option.value}
+          label={option.label}
+          description={option.description}
+          isDisabled={option.disabled}
+        />
       ))}
     </DropdownMenuRadioGroup>
   );

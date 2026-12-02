@@ -482,6 +482,7 @@ impl MediaProvider for HdfilmVipProvider {
                 provider_name: self.name().to_string(),
                 episodes: Vec::new(),
                 alternate_matches: Vec::new(),
+                tmdb_id: None,
             });
         }
 
@@ -551,6 +552,7 @@ impl MediaProvider for HdfilmVipProvider {
                     provider_name: self.name().to_string(),
                     episodes: Vec::new(),
                     alternate_matches: Vec::new(),
+                    tmdb_id: None,
                 });
             }
         };
@@ -658,6 +660,7 @@ impl MediaProvider for HdfilmVipProvider {
             provider_name: self.name().to_string(),
             episodes,
             alternate_matches: Vec::new(),
+            tmdb_id: None,
         })
     }
 

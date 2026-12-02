@@ -1,0 +1,278 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#33000000">
+
+    <!-- Top scrim: Back button, Title / Subtitle, and Next Episode pill -->
+    <LinearLayout
+        android:id="@+id/player_top_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:background="@drawable/player_top_gradient"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="24dp"
+        android:paddingTop="20dp"
+        android:paddingEnd="24dp"
+        android:paddingBottom="32dp">
+
+        <ImageButton
+            android:id="@+id/player_back_btn"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="@drawable/player_control_focus_bg"
+            android:contentDescription="Geri"
+            android:focusable="true"
+            android:nextFocusDown="@id/exo_play_pause"
+            android:padding="10dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_player_back" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="14dp"
+            android:layout_marginEnd="14dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/player_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:shadowColor="#CC000000"
+                android:shadowDx="0"
+                android:shadowDy="1"
+                android:shadowRadius="4"
+                android:textColor="#FFFFFFFF"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/player_subtitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="#CCFFFFFF"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/player_next_btn"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:background="@drawable/player_pill_focus_bg"
+            android:drawableStart="@drawable/ic_player_next"
+            android:drawablePadding="6dp"
+            android:focusable="true"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:nextFocusDown="@id/exo_play_pause"
+            android:paddingStart="14dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="6dp"
+            android:text="Sonraki bölüm"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFFFF"
+            android:textSize="14sp"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <!-- Center Netflix-style controls: accelerated seek badge + large ±10s & Play/Pause -->
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:gravity="center"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/player_seek_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:background="@drawable/player_seek_badge_bg"
+            android:paddingStart="20dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="20dp"
+            android:paddingBottom="8dp"
+            android:textColor="#FFFFFFFF"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/player_center_controls"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@id/exo_rew"
+                android:layout_width="64dp"
+                android:layout_height="64dp"
+                android:background="@drawable/player_control_focus_bg"
+                android:contentDescription="10 saniye geri"
+                android:focusable="true"
+                android:nextFocusUp="@id/player_back_btn"
+                android:nextFocusRight="@id/exo_play_pause"
+                android:nextFocusDown="@id/exo_progress"
+                android:padding="12dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_player_rew_10" />
+
+            <ImageButton
+                android:id="@id/exo_play_pause"
+                android:layout_width="84dp"
+                android:layout_height="84dp"
+                android:layout_marginStart="36dp"
+                android:layout_marginEnd="36dp"
+                android:background="@drawable/player_control_focus_bg"
+                android:contentDescription="Oynat / Duraklat"
+                android:focusable="true"
+                android:nextFocusLeft="@id/exo_rew"
+                android:nextFocusUp="@id/player_back_btn"
+                android:nextFocusRight="@id/exo_ffwd"
+                android:nextFocusDown="@id/exo_progress"
+                android:padding="16dp"
+                android:scaleType="centerInside"
+                android:tint="#FFFFFFFF" />
+
+            <ImageButton
+                android:id="@id/exo_ffwd"
+                android:layout_width="64dp"
+                android:layout_height="64dp"
+                android:background="@drawable/player_control_focus_bg"
+                android:contentDescription="10 saniye ileri"
+                android:focusable="true"
+                android:nextFocusLeft="@id/exo_play_pause"
+                android:nextFocusUp="@id/player_next_btn"
+                android:nextFocusDown="@id/exo_progress"
+                android:padding="12dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_player_ffwd_10" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Bottom scrim: Timebar + Subtitle / Source / PiP actions -->
+    <LinearLayout
+        android:id="@+id/player_bottom_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="@drawable/player_bottom_gradient"
+        android:orientation="vertical"
+        android:paddingStart="24dp"
+        android:paddingTop="28dp"
+        android:paddingEnd="24dp"
+        android:paddingBottom="20dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@id/exo_position"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:minWidth="48dp"
+                android:textColor="#FFFFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <androidx.media3.ui.DefaultTimeBar
+                android:id="@id/exo_progress"
+                android:layout_width="0dp"
+                android:layout_height="32dp"
+                android:layout_marginStart="12dp"
+                android:layout_marginEnd="12dp"
+                android:layout_weight="1"
+                android:focusable="true"
+                android:nextFocusUp="@id/exo_play_pause"
+                app:bar_height="4dp"
+                app:buffered_color="#80FFFFFF"
+                app:played_color="#FFE50914"
+                app:scrubber_color="#FFFFFFFF"
+                app:scrubber_dragged_size="18dp"
+                app:scrubber_enabled_size="14dp"
+                app:unplayed_color="#40FFFFFF" />
+
+            <TextView
+                android:id="@id/exo_duration"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:includeFontPadding="false"
+                android:minWidth="48dp"
+                android:textColor="#CCFFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center_vertical|end"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@id/exo_subtitle"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="@drawable/player_control_focus_bg"
+                android:contentDescription="Altyazı"
+                android:focusable="true"
+                android:nextFocusUp="@id/exo_progress"
+                android:padding="10dp"
+                android:scaleType="centerInside" />
+
+            <Button
+                android:id="@+id/player_source_btn"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginStart="10dp"
+                android:background="@drawable/player_pill_focus_bg"
+                android:drawableStart="@drawable/ic_player_source"
+                android:drawablePadding="8dp"
+                android:focusable="true"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:nextFocusUp="@id/exo_progress"
+                android:paddingStart="14dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="6dp"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFFFF"
+                android:textSize="14sp"
+                android:visibility="gone" />
+
+            <ImageButton
+                android:id="@+id/player_pip_btn"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="10dp"
+                android:background="@drawable/player_control_focus_bg"
+                android:contentDescription="Resim içinde resim"
+                android:focusable="true"
+                android:nextFocusUp="@id/exo_progress"
+                android:padding="10dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_player_pip"
+                android:visibility="gone" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

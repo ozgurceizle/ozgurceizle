@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -24,6 +25,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import org.json.JSONObject
 import java.io.File
 import java.lang.ref.WeakReference
 
@@ -80,7 +82,47 @@ class MainActivity : TauriActivity() {
     webView.settings.userAgentString = webView.settings.userAgentString + marker
     webView.addJavascriptInterface(UpdateBridge(), "OzgurceizleAndroid")
     webView.addJavascriptInterface(PlayerBridge(), "OzgurceizlePlayer")
+    webView.addJavascriptInterface(VoiceBridge(), "OzgurceizleVoice")
     webViewRef = WeakReference(webView)
+  }
+
+  @Deprecated("Deprecated in Java")
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    @Suppress("DEPRECATION")
+    super.onActivityResult(requestCode, resultCode, data)
+    if (requestCode != REQUEST_VOICE_SEARCH || resultCode != RESULT_OK) return
+    val spoken = data
+      ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+      ?.firstOrNull { it.isNotBlank() }
+      ?.trim()
+      ?: return
+    dispatchVoiceResult(spoken)
+  }
+
+  /**
+   * Android / Android TV voice search bridge (`window.OzgurceizleVoice`).
+   * Launches the system speech recognizer (Turkish preferred) and dispatches
+   * the recognized phrase back to the WebView as an `ozgurceizle:voice` event.
+   * Gracefully no-ops if no speech recognizer is installed on the device.
+   */
+  inner class VoiceBridge {
+    @JavascriptInterface
+    fun start(): Boolean {
+      val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "tr-TR")
+        putExtra(RecognizerIntent.EXTRA_PROMPT, "Ne izlemek istersin?")
+      }
+      if (intent.resolveActivity(packageManager) == null) return false
+      runOnUiThread {
+        runCatching {
+          @Suppress("DEPRECATION")
+          startActivityForResult(intent, REQUEST_VOICE_SEARCH)
+        }
+      }
+      return true
+    }
   }
 
   override fun onResume() {
@@ -172,9 +214,18 @@ class MainActivity : TauriActivity() {
 
   companion object {
     private const val RELEASE_PREFIX = "https://github.com/zersjs/ozgurceizle/releases/download/"
+    private const val REQUEST_VOICE_SEARCH = 4107
 
     private var webViewRef: WeakReference<WebView>? = null
     @Volatile private var pendingProgress: String? = null
+
+    /** Dispatches the recognized speech text to the WebView as `ozgurceizle:voice`. */
+    fun dispatchVoiceResult(text: String) {
+      val webView = webViewRef?.get() ?: return
+      val quoted = JSONObject.quote(text)
+      val js = "window.dispatchEvent(new CustomEvent('ozgurceizle:voice',{detail:$quoted}))"
+      webView.post { webView.evaluateJavascript(js, null) }
+    }
 
     /** Called by PlayerActivity; the page records it in the watch history (nativePlayer.ts). */
     fun reportProgress(positionSec: Double, durationSec: Double) {

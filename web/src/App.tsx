@@ -19,6 +19,8 @@ import {
   ArrowsClockwise,
   ArrowsLeftRight,
   CalendarBlank,
+  DeviceMobile,
+  DownloadSimple,
   UploadSimple,
   MagicWand,
   Screencast,
@@ -80,7 +82,10 @@ const ShortcutsDialog = lazy(() => import('./ShortcutsDialog').then(m => ({defau
 const WizardDialog = lazy(() => import('./DiscoveryDialogs').then(m => ({default: m.WizardDialog})));
 const CalendarDialog = lazy(() => import('./DiscoveryDialogs').then(m => ({default: m.CalendarDialog})));
 const WhatsNew = lazy(() => import('./DiscoveryDialogs').then(m => ({default: m.WhatsNew})));
+const DownloadsDialog = lazy(() => import('./DiscoveryDialogs').then(m => ({default: m.DownloadsDialog})));
+const RemoteControlDialog = lazy(() => import('./DiscoveryDialogs').then(m => ({default: m.RemoteControlDialog})));
 const CsvImportDialog = lazy(() => import('./CsvImport').then(m => ({default: m.CsvImportDialog})));
+import {listenRemoteSearch, listenVoiceSearch} from './remoteControl';
 import {checkFollowedPeople} from './personFollow';
 import {notifyNewEpisodes, notifyNow} from './notify';
 import {takeDueReminders} from './liveExtras';
@@ -131,6 +136,41 @@ const DURATION_FILTERS = [
   {value: 'mid', label: '90–120 dk'},
   {value: 'long', label: '2 saatten uzun'},
 ];
+const LANGUAGE_FILTERS = [
+  {value: 'all', label: 'Tümü'},
+  {value: 'tr', label: 'Türkçe'},
+  {value: 'en', label: 'İngilizce'},
+  {value: 'ko', label: 'Korece'},
+  {value: 'ja', label: 'Japonca'},
+  {value: 'es', label: 'İspanyolca'},
+  {value: 'fr', label: 'Fransızca'},
+];
+const TMDB_ARTWORK_CACHE_KEY = 'ozgurceizle:tmdb-artwork:v3';
+
+function normalizeArtworkKey(text: string): string {
+  return text
+    .toLocaleLowerCase('tr-TR')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ı/g, 'i')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function readOriginalLanguages(): Record<string, string> {
+  try {
+    const raw = window.localStorage.getItem(TMDB_ARTWORK_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, {o?: string}>;
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && typeof v.o === 'string' && v.o) out[k] = v.o.toLowerCase();
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
 /** Üst üste açılan sayfalar: içerik, kataloğda olmayan yapım, kişi. */
 type Page =
   | {kind: 'item'; item: MediaItem}
@@ -164,11 +204,12 @@ export function App() {
   const [genreFilter, setGenreFilter] = useState('all');
   const [durationFilter, setDurationFilter] = useState('all');
   const [originFilter, setOriginFilter] = useState<'all' | 'local' | 'foreign'>('all');
+  const [languageFilter, setLanguageFilter] = useState('all');
   const metaVersion = useMetaVersion();
-  // "Yerli" seçilince TMDB'de dil bilgisi olmayan içeriklere bakılır; geldikçe liste yenilenir.
+  // "Yerli" veya orijinal dil seçilince TMDB'de dil bilgisi olmayan içeriklere bakılır; geldikçe liste yenilenir.
   const [langVersion, setLangVersion] = useState(0);
   useEffect(() => {
-    if (originFilter === 'all') return undefined;
+    if (originFilter === 'all' && languageFilter === 'all') return undefined;
     let timer: number | undefined;
     const stop = ensureTmdbLanguage(catalog, () => {
       window.clearTimeout(timer);
@@ -178,9 +219,20 @@ export function App() {
       stop();
       window.clearTimeout(timer);
     };
-  }, [originFilter, catalog]);
+  }, [originFilter, languageFilter, catalog]);
+  const originalLanguages = useMemo(
+    () => (languageFilter === 'all' ? {} : readOriginalLanguages()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [languageFilter, langVersion],
+  );
   const hasFilters =
-    yearFilter !== 'all' || ratingFilter !== '0' || multiOnly || genreFilter !== 'all' || originFilter !== 'all' || durationFilter !== 'all';
+    yearFilter !== 'all' ||
+    ratingFilter !== '0' ||
+    multiOnly ||
+    genreFilter !== 'all' ||
+    originFilter !== 'all' ||
+    durationFilter !== 'all' ||
+    languageFilter !== 'all';
   const byFilters = useCallback(
     (item: MediaItem) => {
       const year = yearOf(item);
@@ -197,11 +249,16 @@ export function App() {
         if (durationFilter === 'long' && minutes <= 120) return false;
       }
       if (originFilter !== 'all' && isLocal(item) !== (originFilter === 'local')) return false;
+      if (languageFilter !== 'all') {
+        const key = `${item.mediaType}|${normalizeArtworkKey(item.originalTitle || item.title)}|${item.year ?? ''}`;
+        const lang = originalLanguages[key] ?? (isLocal(item) ? 'tr' : null);
+        if (lang !== languageFilter) return false;
+      }
       return true;
     },
     // metaVersion / langVersion: re-filter as genres and TMDB languages arrive.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [yearFilter, ratingFilter, multiOnly, genreFilter, originFilter, durationFilter, metaVersion, langVersion],
+    [yearFilter, ratingFilter, multiOnly, genreFilter, originFilter, durationFilter, languageFilter, originalLanguages, metaVersion, langVersion],
   );
   const [query, setQuery] = useState('');
   const lists = useLists();
@@ -217,7 +274,24 @@ export function App() {
   const [isWizardOpen, setIsWizardOpen] = useState(false);
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
+  const [isDownloadsOpen, setIsDownloadsOpen] = useState(false);
+  const [isRemoteOpen, setIsRemoteOpen] = useState(false);
   const showToast = useToast();
+  // Android TV sesli arama (`ozgurceizle:voice`) ve LAN telefon kumandasından gelen arama komutları.
+  useEffect(() => {
+    const applySpokenQuery = (spoken: string) => {
+      setPages([]);
+      setIsSearchOpen(true);
+      setQuery(spoken);
+      void runSearch(spoken);
+    };
+    const stopVoice = listenVoiceSearch(applySpokenQuery);
+    const stopRemote = listenRemoteSearch(applySpokenQuery);
+    return () => {
+      stopVoice();
+      stopRemote();
+    };
+  }, [runSearch]);
   // Takip edilen oyuncu / yönetmenlerin kataloğa yeni düşen yapımları (açılıştan biraz sonra).
   const hasCatalog = catalog.length > 0;
   useEffect(() => {
@@ -424,6 +498,13 @@ export function App() {
     {id: 'stats', label: t('action.stats'), icon: <Icon icon={ChartBar} />, onClick: () => setIsStatsOpen(true)},
     {id: 'transfer', label: t('action.transfer'), icon: <Icon icon={ArrowsLeftRight} />, onClick: () => setIsTransferOpen(true)},
     {id: 'import', label: t('action.import'), icon: <Icon icon={UploadSimple} />, onClick: () => setIsImportOpen(true)},
+    {id: 'downloads', label: 'İndirilenler', icon: <Icon icon={DownloadSimple} />, onClick: () => setIsDownloadsOpen(true)},
+    {
+      id: 'remote',
+      label: 'Telefon Kumandası / Birlikte İzle (LAN)',
+      icon: <Icon icon={DeviceMobile} />,
+      onClick: () => setIsRemoteOpen(true),
+    },
     {id: 'tvpage', label: t('action.tvPage'), icon: <Icon icon={Screencast} />, onClick: () => setIsTvPageOpen(true)},
     {id: 'tmdb', label: t('action.tmdb'), icon: <Icon icon={ImageSquare} />, onClick: () => setIsTmdbOpen(true)},
     ...(hasQualitySetting
@@ -653,6 +734,14 @@ export function App() {
                   onChange={v => setOriginFilter((v as 'all' | 'local' | 'foreign' | null) ?? 'all')}
                 />
                 <Selector
+                  label="Orijinal dil"
+                  isLabelHidden
+                  width={150}
+                  options={LANGUAGE_FILTERS}
+                  value={languageFilter}
+                  onChange={v => setLanguageFilter(v ?? 'all')}
+                />
+                <Selector
                   label="Süre"
                   isLabelHidden
                   width={160}
@@ -693,6 +782,7 @@ export function App() {
                       setGenreFilter('all');
                       setDurationFilter('all');
                       setOriginFilter('all');
+                      setLanguageFilter('all');
                     }}
                   />
                 )}
@@ -829,7 +919,9 @@ export function App() {
         />
       )}
       {isShortcutsOpen && <ShortcutsDialog onClose={() => setIsShortcutsOpen(false)} />}
-        {isSettingsOpen && <SettingsDialog providers={zs.providers} onClose={() => setIsSettingsOpen(false)} />}
+        {isSettingsOpen && <SettingsDialog providers={zs.providers} catalog={catalog} onClose={() => setIsSettingsOpen(false)} />}
+        {isDownloadsOpen && <DownloadsDialog onClose={() => setIsDownloadsOpen(false)} />}
+        {isRemoteOpen && <RemoteControlDialog onClose={() => setIsRemoteOpen(false)} />}
         {isWizardOpen && !player && !topPage && (
           <WizardDialog catalog={catalog} busyUrl={busyUrl} onOpen={openDetail} onClose={() => setIsWizardOpen(false)} />
         )}

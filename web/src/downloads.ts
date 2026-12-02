@@ -1,0 +1,113 @@
+/**
+ * Çevrimdışı indirmeler ve IPTV kayıtları için Tauri köprüsü + ayarlar.
+ */
+import {useSyncExternalStore} from 'react';
+import {invoke} from '@tauri-apps/api/core';
+
+import {isTauriRuntime} from './webApi';
+
+const SETTINGS_KEY = 'ozgurceizle.downloads.settings.v1';
+
+export interface DownloadItem {
+  id: string;
+  title: string;
+  kind: 'offline' | 'recording';
+  status: 'queued' | 'downloading' | 'completed' | 'cancelled' | 'failed';
+  filePath: string;
+  subtitlePath?: string | null;
+  bytesDownloaded: number;
+  totalSegments: number;
+  completedSegments: number;
+  progress: number;
+  deleteAfterWatch: boolean;
+  error?: string | null;
+  createdAt: number;
+}
+
+export interface DownloadSettings {
+  /** Maksimum indirme depolama sınırı (MB). 0 = sınırsız. */
+  maxMb: number;
+  /** İzlendikten sonra indirilen dosyayı otomatik silme tercihi. */
+  deleteAfterWatch: boolean;
+}
+
+const DEFAULTS: DownloadSettings = {
+  maxMb: 4096,
+  deleteAfterWatch: false,
+};
+
+function readSettings(): DownloadSettings {
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return DEFAULTS;
+    const parsed = JSON.parse(raw) as Partial<DownloadSettings>;
+    const maxMb =
+      typeof parsed.maxMb === 'number' && Number.isFinite(parsed.maxMb) && parsed.maxMb >= 0
+        ? Math.round(parsed.maxMb)
+        : DEFAULTS.maxMb;
+    const deleteAfterWatch =
+      typeof parsed.deleteAfterWatch === 'boolean' ? parsed.deleteAfterWatch : DEFAULTS.deleteAfterWatch;
+    return {maxMb, deleteAfterWatch};
+  } catch {
+    return DEFAULTS;
+  }
+}
+
+let currentSettings: DownloadSettings = typeof window !== 'undefined' ? readSettings() : DEFAULTS;
+const listeners = new Set<() => void>();
+
+export function getDownloadSettings(): DownloadSettings {
+  return currentSettings;
+}
+
+export function updateDownloadSettings(patch: Partial<DownloadSettings>) {
+  const next: DownloadSettings = {
+    maxMb:
+      patch.maxMb !== undefined && Number.isFinite(patch.maxMb) && patch.maxMb >= 0
+        ? Math.round(patch.maxMb)
+        : currentSettings.maxMb,
+    deleteAfterWatch: patch.deleteAfterWatch ?? currentSettings.deleteAfterWatch,
+  };
+  currentSettings = next;
+  try {
+    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+  } catch {
+    // Depolama kapalı.
+  }
+  listeners.forEach(fn => fn());
+}
+
+export function useDownloadSettings(): DownloadSettings {
+  return useSyncExternalStore(
+    fn => {
+      listeners.add(fn);
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+    () => currentSettings,
+  );
+}
+
+export async function listDownloads(): Promise<DownloadItem[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<DownloadItem[]>('download_list');
+}
+
+export async function cancelDownload(id: string): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('download_cancel', {id});
+}
+
+export async function deleteDownload(id: string): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('download_delete', {id});
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
