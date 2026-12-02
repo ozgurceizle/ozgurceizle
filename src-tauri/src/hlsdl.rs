@@ -27,8 +27,12 @@ use crate::net;
 type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-/// Segments downloaded in parallel (written in order).
-const PARALLEL: usize = 4;
+/// Segments downloaded in parallel (written in order). Films are split into
+/// hundreds or thousands of segments, so per-request latency, not bandwidth,
+/// sets the speed. Measured on a JetFilm film (944 segments, 285 MB, gigabit):
+/// 4 → 22.6 MB/s, 16 → 51.1 MB/s, 32 → 62.8 MB/s. 24 keeps most of the gain
+/// without hammering the host (retries with back-off handle a 429).
+pub const PARALLEL: usize = 24;
 const RETRIES: u32 = 5;
 
 /* --------------------------------------------------------------- types */
@@ -396,6 +400,19 @@ pub async fn fetch_track(
     max_bytes: Option<u64>,
     cancelled: &AtomicBool,
 ) -> Result<(), String> {
+    fetch_track_with(pl, referer, out, progress, max_bytes, cancelled, PARALLEL).await
+}
+
+/// `fetch_track` with an explicit number of segments in flight.
+pub async fn fetch_track_with(
+    pl: &MediaPlaylist,
+    referer: &str,
+    out: &Path,
+    progress: &Progress,
+    max_bytes: Option<u64>,
+    cancelled: &AtomicBool,
+    parallel: usize,
+) -> Result<(), String> {
     if pl.unsupported_key {
         return Err("bu yayın DRM / SAMPLE-AES ile korunuyor, indirilemez".into());
     }
@@ -438,7 +455,7 @@ pub async fn fetch_track(
                 }
             }
         })
-        .buffered(PARALLEL);
+        .buffered(parallel.max(1));
     let mut written: u64 = 0;
     while let Some(res) = stream.next().await {
         if cancelled.load(Ordering::Relaxed) {

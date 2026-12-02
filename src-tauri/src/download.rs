@@ -75,6 +75,12 @@ pub struct DownloadItem {
     /// Non-fatal remark, e.g. "MP4'e çevrilemedi, .ts olarak kaydedildi".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Current download speed (bytes/s), while downloading.
+    #[serde(default)]
+    pub speed_bps: u64,
+    /// Estimated seconds left, while downloading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eta_sec: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -442,6 +448,8 @@ impl DownloadManager {
             audio_labels: Vec::new(),
             quality: None,
             note: None,
+            speed_bps: 0,
+            eta_sec: None,
         };
 
         let token = Arc::new(CancelToken::default());
@@ -538,6 +546,8 @@ impl DownloadManager {
             audio_labels: Vec::new(),
             quality: None,
             note: None,
+            speed_bps: 0,
+            eta_sec: None,
         };
 
         let token = Arc::new(CancelToken::default());
@@ -959,16 +969,32 @@ async fn run_hls_download(
             Arc::clone(&finished),
         );
         tokio::spawn(async move {
+            let (mut last_bytes, mut last_at, mut speed) = (0u64, Instant::now(), 0f64);
             while !finished.load(Ordering::Relaxed) {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 if finished.load(Ordering::Relaxed) {
                     break;
                 }
+                let bytes = progress.bytes.load(Ordering::Relaxed);
+                let dt = last_at.elapsed().as_secs_f64().max(0.001);
+                let now_speed = (bytes.saturating_sub(last_bytes)) as f64 / dt;
+                speed = if speed == 0.0 {
+                    now_speed
+                } else {
+                    speed * 0.8 + now_speed * 0.2
+                };
+                (last_bytes, last_at) = (bytes, Instant::now());
                 if let Some(entry) = mgr.items.lock().await.get_mut(&id) {
                     let done = progress.done.load(Ordering::Relaxed) as u32;
                     entry.completed_segments = done;
-                    entry.bytes_downloaded = progress.bytes.load(Ordering::Relaxed);
+                    entry.bytes_downloaded = bytes;
                     entry.progress = (done as f32 / total.max(1) as f32 * 100.0).min(99.0);
+                    entry.speed_bps = speed as u64;
+                    // Parça başına ortalama boyuttan toplam tahmini → kalan süre.
+                    entry.eta_sec = (done > 0 && speed > 1.0).then(|| {
+                        let est_total = bytes as f64 / done as f64 * total as f64;
+                        ((est_total - bytes as f64).max(0.0) / speed) as u64
+                    });
                 }
             }
         });
@@ -993,6 +1019,8 @@ async fn run_hls_download(
     if let Some(entry) = mgr.items.lock().await.get_mut(id) {
         entry.completed_segments = progress.done.load(Ordering::Relaxed) as u32;
         entry.bytes_downloaded = progress.bytes.load(Ordering::Relaxed);
+        entry.speed_bps = 0;
+        entry.eta_sec = None;
     }
     if let Err(e) = result {
         for p in &parts {

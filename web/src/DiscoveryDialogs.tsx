@@ -27,6 +27,7 @@ import {
   cancelDownload,
   deleteDownload,
   formatBytes,
+  formatEta,
   listDownloads,
   updateDownloadSettings,
   useDownloadSettings,
@@ -415,9 +416,15 @@ function downloadStatusLabel(item: DownloadItem): string {
     case 'downloading': {
       // progress arka uçtan zaten 0–100 gelir.
       const pct = Math.max(0, Math.min(100, Math.round(item.progress)));
-      return item.totalSegments > 0
-        ? `İndiriliyor • %${pct} (${item.completedSegments}/${item.totalSegments})`
-        : `İndiriliyor • %${pct}`;
+      const speed = item.speedBps && item.speedBps > 0 ? `${formatBytes(item.speedBps)}/sn` : null;
+      const eta = item.etaSec ? formatEta(item.etaSec) : null;
+      return [
+        item.totalSegments > 0 ? `İndiriliyor • %${pct} (${item.completedSegments}/${item.totalSegments})` : `İndiriliyor • %${pct}`,
+        speed,
+        eta,
+      ]
+        .filter(Boolean)
+        .join(' • ');
     }
     case 'converting':
       return "MP4'e dönüştürülüyor…";

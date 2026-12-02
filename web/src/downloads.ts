@@ -26,6 +26,17 @@ export interface DownloadItem {
   audioLabels?: string[];
   quality?: string | null;
   note?: string | null;
+  /** İndirme hızı (bayt/sn), indirilirken. */
+  speedBps?: number;
+  /** Tahmini kalan süre (sn), indirilirken. */
+  etaSec?: number | null;
+}
+
+export function formatEta(sec: number): string {
+  if (!Number.isFinite(sec) || sec <= 0) return '';
+  if (sec < 60) return `${Math.round(sec)} sn kaldı`;
+  const m = Math.round(sec / 60);
+  return m < 60 ? `~${m} dk kaldı` : `~${Math.floor(m / 60)} sa ${m % 60} dk kaldı`;
 }
 
 /* ------------------------------------------- indirme öncesi seçenekler */
