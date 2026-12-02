@@ -1350,11 +1350,9 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
   return (
     <>
     <Dialog isOpen variant="fullscreen" padding={0} onOpenChange={open => !open && void close()}>
-      {isFullscreen ? (
-        stage
-      ) : (
-        <Layout
-          header={
+      <Layout
+        header={
+          isFullscreen ? undefined : (
             <LayoutHeader hasDivider padding={3}>
               <HStack gap={3} vAlign="center">
                 <IconButton label="Geri" variant="ghost" icon={<Icon icon={ArrowLeft} />} onClick={() => void close()} />
@@ -1442,15 +1440,15 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
               </HStack>
               {(cast.active || cast.error) && <CastBar />}
             </LayoutHeader>
-          }
-          content={
-            <LayoutContent padding={0} isScrollable={false}>
-              {/* The stage grows with `flex: 1`, so it needs a flex column parent. */}
-              <VStack height="100%">{stage}</VStack>
-            </LayoutContent>
-          }
-        />
-      )}
+          )
+        }
+        content={
+          <LayoutContent padding={0} isScrollable={false}>
+            {/* The stage grows with `flex: 1`, so it needs a flex column parent. */}
+            <VStack height="100%">{stage}</VStack>
+          </LayoutContent>
+        }
+      />
     </Dialog>
     {isCastOpen && (
       <CastDialog
