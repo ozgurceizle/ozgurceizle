@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {isTauri} from '@tauri-apps/api/core';
 import {getCurrentWindow} from '@tauri-apps/api/window';
 import {Dialog} from '@astryxdesign/core/Dialog';
 import {Layout, LayoutContent, LayoutHeader} from '@astryxdesign/core/Layout';
@@ -129,6 +130,7 @@ export function Player({
   useEffect(() => setCurrentStream(stream), [stream]);
   const sources = useMemo(() => playableSources(currentStream), [currentStream]);
   const playerRef = useRef<PlayerHandle | null>(null);
+  const stageRef = useRef<HTMLElement | null>(null);
   usePanicPause(playerRef);
   const {shortcut: panicShortcut} = usePanicShortcut();
 
@@ -807,6 +809,33 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
   );
 
   const toggleFullscreen = useCallback(async () => {
+    const target = playerRef.current?.getFullscreenElement();
+    if (target?.webkitEnterFullscreen) {
+      target.webkitEnterFullscreen();
+      return;
+    }
+
+    if (!isTauri()) {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        return;
+      }
+
+      const stageElement = stageRef.current;
+      if (stageElement?.requestFullscreen) {
+        try {
+          await stageElement.requestFullscreen();
+          return;
+        } catch {
+          setIsFullscreen(true);
+          return;
+        }
+      }
+
+      setIsFullscreen(value => !value);
+      return;
+    }
+
     try {
       const win = getCurrentWindow();
       const next = !(await win.isFullscreen());
@@ -871,7 +900,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
   if (!media || !variant) return null;
 
   const stage = (
-    <PlayerStage label={`${title} oynatıcısı`} fullscreenMode={isFullscreen ? 'fallback' : null}>
+    <PlayerStage ref={stageRef} label={`${title} oynatıcısı`} fullscreenMode={isFullscreen ? 'fallback' : null}>
       <HlsPlayer
         key={`${variant.streamUrl}|${mode}|${refreshNonce}`}
         ref={playerRef}
