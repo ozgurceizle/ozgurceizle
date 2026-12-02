@@ -339,6 +339,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   const [selectedQuality, setSelectedQuality] = useState(-1);
   const [selectedAudio, setSelectedAudio] = useState(0);
   const [selectedSubtitle, setSelectedSubtitle] = useState(-1);
+  const selectedSubtitleRef = useRef(selectedSubtitle);
+  selectedSubtitleRef.current = selectedSubtitle;
   const [cues, setCues] = useState<SubtitleCue[]>([]);
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle>(DEFAULT_SUBTITLE_STYLE);
   /* Altyazı sesle kaymışsa düzeltmek için (saniye); her yayın için ayrı, kaydedilmez. */
@@ -748,8 +750,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
 
     /* iOS yerel tam ekranı: kendi altyazı katmanımız orada görünmez, yerel izi aç. */
     const showNativeTrack = (showing: boolean) => {
-      Array.from(video.textTracks).forEach((track) => {
-        if (track.mode !== 'disabled') track.mode = showing ? 'showing' : 'hidden';
+      Array.from(video.textTracks).forEach((track, index) => {
+        track.mode = index === selectedSubtitleRef.current && showing ? 'showing' : 'disabled';
       });
     };
     const begin = () => { showNativeTrack(true); callbacksRef.current.onNativeFullscreenChange?.(true); };
