@@ -166,11 +166,11 @@ export function isTypingTarget(target: EventTarget | null): boolean {
   return Boolean(element?.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="dialog"], [role="menu"], [role="listbox"]'));
 }
 
-/** Öğe tam ekran API'si yok ama `<video>` için iOS yerel tam ekranı var mı? (iPhone Safari) */
+/** iOS'ta genel tam ekran yerine yerel video tam ekranını kullanmalı mı? */
 export function needsVideoElementFullscreen(video: HTMLVideoElement | null): boolean {
-  if (!video || typeof document === 'undefined') return false;
+  if (!video || typeof navigator === 'undefined') return false;
   const webkitVideo = video as HTMLVideoElement & { webkitEnterFullscreen?: () => void };
-  const doc = document as Document & { webkitFullscreenEnabled?: boolean };
-  const elementFullscreen = Boolean(document.fullscreenEnabled || doc.webkitFullscreenEnabled);
-  return typeof webkitVideo.webkitEnterFullscreen === 'function' && !elementFullscreen;
+  const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return isIOS && typeof webkitVideo.webkitEnterFullscreen === 'function';
 }
