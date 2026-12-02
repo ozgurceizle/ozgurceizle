@@ -1,0 +1,57 @@
+# Flatpak manifest for Özgürce İzle (https://github.com/zersjs/ozgurceizle)
+id: com.ozgurceizle.app
+runtime: org.gnome.Platform
+runtime-version: '47'
+sdk: org.gnome.Sdk
+command: ozgurceizle
+
+finish-args:
+  # Display & WebKitGTK hardware acceleration (Wayland primary, X11 fallback)
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # Network access for providers, DoH, local stream proxy, and LAN/Chromecast
+  - --share=network
+  # Audio playback
+  - --socket=pulseaudio
+  # Desktop notifications, media controls, and screensaver inhibit
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.ScreenSaver
+  - --own-name=org.mpris.MediaPlayer2.ozgurceizle
+  # Optional Discord Rich Presence IPC socket
+  - --filesystem=xdg-run/discord-ipc-0
+
+modules:
+  - name: ozgurceizle
+    buildsystem: simple
+    build-commands:
+      - ar x Ozgurceizle_1.8.0_amd64.deb
+      - tar -xf data.tar.*
+      - install -Dm755 usr/bin/ozgurceizle /app/bin/ozgurceizle
+      - |
+        for size in 32x32 128x128 256x256@2; do
+          src="usr/share/icons/hicolor/${size}/apps/ozgurceizle.png"
+          if [ -f "$src" ]; then
+            install -Dm644 "$src" "/app/share/icons/hicolor/${size}/apps/com.ozgurceizle.app.png"
+          fi
+        done
+      - |
+        install -Dm644 /dev/stdin /app/share/applications/com.ozgurceizle.app.desktop <<'EOF'
+        [Desktop Entry]
+        Name=Özgürce İzle
+        Comment=Açık kaynaklı, reklamsız film, dizi ve canlı TV istemcisi
+        Exec=ozgurceizle %U
+        Icon=com.ozgurceizle.app
+        Terminal=false
+        Type=Application
+        Categories=AudioVideo;Video;Player;Network;
+        StartupWMClass=Ozgurceizle
+        EOF
+    sources:
+      - type: file
+        url: https://github.com/zersjs/ozgurceizle/releases/download/v1.8.0/Ozgurceizle_1.8.0_amd64.deb
+        # Replace with the actual SHA256 of Ozgurceizle_1.8.0_amd64.deb when publishing a release.
+        sha256: 0000000000000000000000000000000000000000000000000000000000000000
+        only-arches:
+          - x86_64

@@ -13,7 +13,7 @@ import {Button} from '@astryxdesign/core/Button';
 import {Card} from '@astryxdesign/core/Card';
 import {Link} from '@astryxdesign/core/Link';
 import {AspectRatio} from '@astryxdesign/core/AspectRatio';
-import {ArrowLeft, CaretDown, CaretUp, Moon, Screencast, Shuffle, Stack as StackIcon, Warning, FastForward, BookmarkSimple} from '@phosphor-icons/react';
+import {ArrowLeft, CaretDown, CaretUp, Moon, PictureInPicture, Screencast, Shuffle, Stack as StackIcon, Warning, FastForward, BookmarkSimple} from '@phosphor-icons/react';
 import {CastBar, CastDialog} from './CastDialog';
 import {AddToListButton} from './ListMenu';
 import {toggleInList, useListIdsFor, useLists} from './lists';
@@ -25,8 +25,10 @@ import type {ContentInfo, Episode, Media, PlayerHandle} from './player/player.ty
 import type {SettingsSection} from './player/PlayerSettings.tsx';
 import type {TimelineMark} from './player/PlayerTimeline.tsx';
 import {EpisodesPanel} from './player/EpisodesPanel.tsx';
+import {enterMiniPlayer, exitMiniPlayer, isDesktopTauri, watchMiniPlayerBounds} from './player/miniPlayer';
+import type {WindowSnapshot} from './player/miniPlayer';
 import endStyles from './player/episodes.module.css';
-import {useArtwork} from './artwork';
+import {tmdbImage, useArtwork} from './artwork';
 import {useTmdbDetails, useTmdbSeason} from './tmdbData';
 import {limitMessage, watchLimit} from './parental';
 import type {WatchLimit} from './parental';
@@ -277,6 +279,17 @@ export function Player({
   const seasonMeta = useTmdbSeason(tvId, episode?.season ?? null);
   const episodeMeta =
     episode && seasonMeta.status === 'ready' ? seasonMeta.data.episodes.find(e => e.episode === episode.episode) ?? null : null;
+  const nextSeasonMeta = useTmdbSeason(tvId, nextEpisode?.season ?? null);
+  const nextEpisodeMeta =
+    nextEpisode && nextSeasonMeta.status === 'ready'
+      ? nextSeasonMeta.data.episodes.find(e => e.episode === nextEpisode.episode) ?? null
+      : null;
+  const nextEpisodeStill = tmdbImage(nextEpisodeMeta?.stillPath, 'w500');
+  const [nextStillFailed, setNextStillFailed] = useState(false);
+  useEffect(() => setNextStillFailed(false), [nextEpisodeStill]);
+  const nextEpisodeName =
+    nextEpisodeMeta?.name ||
+    (nextEpisode?.title && !/^\d+\. bölüm$/i.test(nextEpisode.title.trim()) ? nextEpisode.title.trim() : '');
   const [isEpisodesOpen, setIsEpisodesOpen] = useState(false);
   const hasChannelList = Boolean(isLive && onLiveSelect && liveList && liveList.length > 1);
   const [isChannelsOpen, setIsChannelsOpenState] = useState(() => channelsPanelOpen && hasChannelList);
@@ -684,6 +697,50 @@ export function Player({
     [sleep, series, episode],
   );
 
+  // Mini oynatıcı (masaüstü Tauri): her zaman üstte + hatırlanan köşe/boyut.
+  const canUseMiniPlayer = useMemo(() => isDesktopTauri(), []);
+  const [isMiniPlayer, setIsMiniPlayer] = useState(false);
+  const miniSnapshotRef = useRef<WindowSnapshot | null>(null);
+  const miniBusyRef = useRef(false);
+
+  const toggleMiniPlayer = useCallback(async () => {
+    if (!canUseMiniPlayer || miniBusyRef.current) return;
+    miniBusyRef.current = true;
+    try {
+      if (miniSnapshotRef.current) {
+        const snap = miniSnapshotRef.current;
+        miniSnapshotRef.current = null;
+        setIsMiniPlayer(false);
+        await exitMiniPlayer(snap, true);
+        if (snap.fullscreen) setIsFullscreen(true);
+      } else {
+        const snap = await enterMiniPlayer();
+        if (snap) {
+          miniSnapshotRef.current = snap;
+          setIsFullscreen(false);
+          setIsMiniPlayer(true);
+        }
+      }
+    } finally {
+      miniBusyRef.current = false;
+    }
+  }, [canUseMiniPlayer]);
+
+  useEffect(() => {
+    if (!isMiniPlayer) return undefined;
+    return watchMiniPlayerBounds();
+  }, [isMiniPlayer]);
+
+  useEffect(() => {
+    return () => {
+      if (miniSnapshotRef.current) {
+        const snap = miniSnapshotRef.current;
+        miniSnapshotRef.current = null;
+        void exitMiniPlayer(snap, false);
+      }
+    };
+  }, []);
+
   /** Tam ekranda pencereler görünmez: önce tam ekrandan çıkıp gönderme penceresini aç. */
   const openCast = useCallback(async () => {
     try {
@@ -794,6 +851,24 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
             },
           ]
         : []),
+      ...(canUseMiniPlayer
+        ? [
+            {
+              id: 'mini-player',
+              label: 'Mini oynatıcı',
+              icon: <Icon icon={PictureInPicture} />,
+              value: isMiniPlayer ? 'on' : 'off',
+              options: [
+                {value: 'off', label: 'Kapalı', description: 'Normal pencere boyutu'},
+                {value: 'on', label: 'Açık (her zaman üstte)', description: 'Küçük pencere, konumu hatırlanır'},
+              ],
+              onChange: (value: string) => {
+                const want = value === 'on';
+                if (want !== isMiniPlayer) void toggleMiniPlayer();
+              },
+            },
+          ]
+        : []),
       {
         id: 'cast',
         label: 'Televizyona gönder',
@@ -839,7 +914,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
           ]
         : []),
     ],
-    [sources, variantIndex, activateVariant, sleepSection, variant, reportBroken, introKey, intro, autoIntro, showToast, listTarget, lists, inLists, openCast],
+    [sources, variantIndex, activateVariant, sleepSection, variant, reportBroken, introKey, intro, autoIntro, showToast, listTarget, lists, inLists, canUseMiniPlayer, isMiniPlayer, toggleMiniPlayer, openCast],
   );
 
   const toggleFullscreen = useCallback(async () => {
@@ -873,6 +948,12 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
     try {
       const win = getCurrentWindow();
       const next = !(await win.isFullscreen());
+      if (next && miniSnapshotRef.current) {
+        const snap = miniSnapshotRef.current;
+        miniSnapshotRef.current = null;
+        setIsMiniPlayer(false);
+        await exitMiniPlayer(snap, false);
+      }
       await win.setFullscreen(next);
       setIsFullscreen(next);
     } catch {
@@ -881,6 +962,12 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
   }, []);
 
   const close = useCallback(async () => {
+    if (miniSnapshotRef.current) {
+      const snap = miniSnapshotRef.current;
+      miniSnapshotRef.current = null;
+      setIsMiniPlayer(false);
+      await exitMiniPlayer(snap, false);
+    }
     if (isFullscreen) {
       try {
         await getCurrentWindow().setFullscreen(false);
@@ -1032,20 +1119,51 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
               </VStack>
             </Card>
           ) : inCredits && nextEpisode ? (
-            <HStack gap={2}>
-              {countdown !== null && (
-                <Button label="İptal" variant="secondary" onClick={() => {
-                  setCountdown(null);
-                  setNextCancelled(true);
-                }} />
+            <Card padding={0} width="min(320px, calc(100vw - 32px))">
+              {nextEpisodeStill && !nextStillFailed && (
+                <AspectRatio ratio={16 / 9} fit="cover">
+                  <img
+                    src={nextEpisodeStill}
+                    alt={nextEpisodeName || `Sıradaki bölüm ${nextEpisode.season}x${String(nextEpisode.episode).padStart(2, '0')}`}
+                    loading="lazy"
+                    decoding="async"
+                    onError={() => setNextStillFailed(true)}
+                  />
+                </AspectRatio>
               )}
-              <Button
-                label={`Sıradaki: ${nextEpisode.season}x${String(nextEpisode.episode).padStart(2, '0')}${countdown !== null ? ` · ${countdown} sn` : ''}`}
-                variant="primary"
-                icon={<Icon icon={FastForward} />}
-                onClick={() => goToNext(false)}
-              />
-            </HStack>
+              <VStack gap={2} padding={3}>
+                <VStack gap={0.5}>
+                  <Text type="supporting" color="secondary" maxLines={1}>
+                    {`Sıradaki: ${nextEpisode.season}x${String(nextEpisode.episode).padStart(2, '0')}${countdown !== null ? ` · ${countdown} sn` : ''}`}
+                  </Text>
+                  {nextEpisodeName && (
+                    <Text weight="semibold" maxLines={2}>
+                      {nextEpisodeName}
+                    </Text>
+                  )}
+                </VStack>
+                <HStack gap={2}>
+                  {countdown !== null && (
+                    <Button
+                      label="İptal"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setCountdown(null);
+                        setNextCancelled(true);
+                      }}
+                    />
+                  )}
+                  <Button
+                    label="Şimdi oynat"
+                    variant="primary"
+                    size="sm"
+                    icon={<Icon icon={FastForward} />}
+                    onClick={() => goToNext(false)}
+                  />
+                </HStack>
+              </VStack>
+            </Card>
           ) : inIntro && activeIntro ? (
             <Button
               label="Girişi atla"
@@ -1092,6 +1210,15 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
                   </VStack>
                 </StackItem>
                 {listTarget && <AddToListButton item={listTarget} size="md" />}
+                {canUseMiniPlayer && (
+                  <IconButton
+                    label="Mini oynatıcı"
+                    tooltip={isMiniPlayer ? 'Mini oynatıcıdan çık' : 'Mini oynatıcı (her zaman üstte)'}
+                    variant={isMiniPlayer ? 'primary' : 'secondary'}
+                    icon={<Icon icon={PictureInPicture} />}
+                    onClick={() => void toggleMiniPlayer()}
+                  />
+                )}
                 <IconButton
                   label="Televizyona gönder"
                   tooltip="Chromecast / Google TV'ye gönder"

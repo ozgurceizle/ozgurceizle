@@ -13,9 +13,12 @@ import type {MediaItem} from './api';
 export type ThemeChoice = 'dark' | 'light' | 'system';
 export type AudioChoice = 'any' | 'dub' | 'sub';
 export type Density = 'compact' | 'normal' | 'roomy';
+export type Language = 'tr' | 'en';
 
 export interface Settings {
   theme: ThemeChoice;
+  /** Arayüz dili: Türkçe veya İngilizce. */
+  language: Language;
   /** Kaynak listesinde önce gelen ses türü. */
   audio: AudioChoice;
   /** Hiç gösterilmeyecek sağlayıcı kimlikleri. */
@@ -64,6 +67,7 @@ type ProfileSettings = Pick<Settings, (typeof PROFILE_FIELDS)[number]>;
 
 const DEFAULTS: Settings = {
   theme: 'dark',
+  language: 'tr',
   audio: 'any',
   hiddenProviders: [],
   notifyNewEpisodes: true,
@@ -99,6 +103,7 @@ function load(): Settings {
     return {
       ...DEFAULTS,
       ...saved,
+      language: saved.language === 'en' ? 'en' : 'tr',
       hiddenProviders: Array.isArray(saved.hiddenProviders) ? saved.hiddenProviders : [],
       discordPresence: typeof saved.discordPresence === 'boolean' ? saved.discordPresence : true,
       discordClientId: typeof saved.discordClientId === 'string' ? saved.discordClientId : '',

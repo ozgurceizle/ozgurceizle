@@ -11,7 +11,7 @@ use axum::routing::get;
 use axum::Router;
 use once_cell::sync::Lazy;
 use regex::{Captures, Regex};
-use reqwest::header::{ACCEPT, ORIGIN, RANGE, REFERER};
+use reqwest::header::{ACCEPT, ORIGIN, RANGE, REFERER, USER_AGENT};
 use serde::Deserialize;
 use tokio::sync::RwLock;
 use url::Url;
@@ -235,7 +235,50 @@ impl StreamProxy {
     }
 
     pub fn proxy_stream_url(&self, target_url: &str, referer: Option<&str>) -> String {
-        build_proxied_url(self.port, &self.token, "proxy", target_url, referer)
+        self.proxy_stream_url_with_ua(target_url, referer, None)
+    }
+
+    pub fn proxy_stream_url_with_ua(
+        &self,
+        target_url: &str,
+        referer: Option<&str>,
+        user_agent: Option<&str>,
+    ) -> String {
+        build_proxied_url_with_ua(
+            self.port,
+            &self.token,
+            "proxy",
+            target_url,
+            referer,
+            user_agent,
+        )
+    }
+
+    /// If `raw_url` is one of this proxy's local `/proxy?...` URLs, extracts
+    /// `(upstream_url, referer, user_agent)`. Otherwise returns `(raw_url, None, None)`.
+    pub fn unwrap_proxied_url(&self, raw_url: &str) -> (String, Option<String>, Option<String>) {
+        let prefix = format!("http://127.0.0.1:{}/proxy?", self.port);
+        if let Some(query) = raw_url.trim().strip_prefix(&prefix) {
+            let mut target = None;
+            let mut referer = None;
+            let mut ua = None;
+            for (k, v) in url::form_urlencoded::parse(query.as_bytes()) {
+                let val = v.trim().to_string();
+                if val.is_empty() {
+                    continue;
+                }
+                match k.as_ref() {
+                    "u" => target = Some(val),
+                    "r" => referer = Some(val),
+                    "ua" => ua = Some(val),
+                    _ => {}
+                }
+            }
+            if let Some(u) = target {
+                return (u, referer, ua);
+            }
+        }
+        (raw_url.trim().to_string(), None, None)
     }
 
     pub fn proxy_subtitle_url(&self, subtitle_url: &str, referer: Option<&str>) -> String {
@@ -263,6 +306,17 @@ fn build_proxied_url(
     target_url: &str,
     referer: Option<&str>,
 ) -> String {
+    build_proxied_url_with_ua(port, token, route, target_url, referer, None)
+}
+
+fn build_proxied_url_with_ua(
+    port: u16,
+    token: &str,
+    route: &str,
+    target_url: &str,
+    referer: Option<&str>,
+    user_agent: Option<&str>,
+) -> String {
     let trimmed = target_url.trim();
     if trimmed.is_empty() || port == 0 {
         return String::new();
@@ -275,19 +329,23 @@ fn build_proxied_url(
         return trimmed.to_string();
     }
     let encoded_u = urlencoding::encode(trimmed);
-    match referer.map(str::trim).filter(|r| !r.is_empty()) {
-        Some(r) => format!(
-            "http://127.0.0.1:{port}/{route}?k={token}&u={encoded_u}&r={}",
-            urlencoding::encode(r)
-        ),
-        None => format!("http://127.0.0.1:{port}/{route}?k={token}&u={encoded_u}"),
+    let mut out = format!("http://127.0.0.1:{port}/{route}?k={token}&u={encoded_u}");
+    if let Some(r) = referer.map(str::trim).filter(|r| !r.is_empty()) {
+        out.push_str("&r=");
+        out.push_str(&urlencoding::encode(r));
     }
+    if let Some(ua) = user_agent.map(str::trim).filter(|s| !s.is_empty()) {
+        out.push_str("&ua=");
+        out.push_str(&urlencoding::encode(ua));
+    }
+    out
 }
 
 #[derive(Deserialize)]
 struct ProxyQuery {
     u: Option<String>,
     r: Option<String>,
+    ua: Option<String>,
 }
 
 /// Refuses every request whose `k` query parameter is not this run's key.
@@ -445,6 +503,18 @@ fn apply_referer_and_origin(
     req
 }
 
+fn apply_user_agent(
+    mut req: reqwest::RequestBuilder,
+    user_agent: Option<&str>,
+) -> reqwest::RequestBuilder {
+    if let Some(ua) = user_agent.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Ok(hv) = HeaderValue::from_str(ua) {
+            req = req.header(USER_AGENT, hv);
+        }
+    }
+    req
+}
+
 async fn handle_stream_proxy(
     State(state): State<ProxyState>,
     method: Method,
@@ -460,6 +530,12 @@ async fn handle_stream_proxy(
         Some(r) => r.to_string(),
         None => state.active_referer.read().await.clone(),
     };
+    let user_agent = query
+        .ua
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
 
     // Segments the read-ahead already downloaded are answered from memory, and
     // every segment request starts downloading the next few in the background.
@@ -494,6 +570,7 @@ async fn handle_stream_proxy(
         .request(req_method.clone(), target_uri.clone())
         .header(ACCEPT, "*/*");
     req = apply_referer_and_origin(req, &referer);
+    req = apply_user_agent(req, user_agent.as_deref());
 
     if let Some(range_val) = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
         if !range_val.is_empty() {
@@ -519,7 +596,7 @@ async fn handle_stream_proxy(
         // Some CDNs drop the connection on a Range request they cannot serve:
         // ask once more for the whole file; it is cut to the range below.
         None if wanted_range.is_some() => {
-            match whole_file(&target_uri, &req_method, &referer).await {
+            match whole_file(&target_uri, &req_method, &referer, user_agent.as_deref()).await {
                 Some(r) => r,
                 None => return StatusCode::BAD_GATEWAY.into_response(),
             }
@@ -532,6 +609,7 @@ async fn handle_stream_proxy(
             .request(req_method.clone(), target_uri.clone())
             .header(ACCEPT, "*/*");
         again = apply_referer_and_origin(again, &referer);
+        again = apply_user_agent(again, user_agent.as_deref());
         if let Some(range_val) = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
             again = again.header(RANGE, range_val);
         }
@@ -547,7 +625,8 @@ async fn handle_stream_proxy(
         && (upstream.status().is_server_error()
             || upstream.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE)
     {
-        if let Some(r) = whole_file(&target_uri, &req_method, &referer).await {
+        if let Some(r) = whole_file(&target_uri, &req_method, &referer, user_agent.as_deref()).await
+        {
             upstream = r;
         }
     }
@@ -587,7 +666,14 @@ async fn handle_stream_proxy(
         };
 
         if is_genuine_hls_playlist(&raw_bytes) {
-            return playlist_response(&state, &raw_bytes, &final_uri, &referer, status);
+            return playlist_response(
+                &state,
+                &raw_bytes,
+                &final_uri,
+                &referer,
+                user_agent.as_deref(),
+                status,
+            );
         }
 
         let resolved_ct = if raw_bytes.first() == Some(&0x47) || target_lower.contains(".ts") {
@@ -638,7 +724,14 @@ async fn handle_stream_proxy(
                     return StatusCode::BAD_GATEWAY.into_response();
                 }
             }
-            return playlist_response(&state, &raw, &final_uri, &referer, status);
+            return playlist_response(
+                &state,
+                &raw,
+                &final_uri,
+                &referer,
+                user_agent.as_deref(),
+                status,
+            );
         }
         match first {
             Some(first_chunk) => Body::from_stream(
@@ -688,6 +781,7 @@ async fn whole_file(
     target: &Url,
     method: &reqwest::Method,
     referer: &str,
+    user_agent: Option<&str>,
 ) -> Option<reqwest::Response> {
     let req = apply_referer_and_origin(
         net::client()
@@ -695,6 +789,7 @@ async fn whole_file(
             .header(ACCEPT, "*/*"),
         referer,
     );
+    let req = apply_user_agent(req, user_agent);
     let resp = req.send().await.ok()?;
     resp.status().is_success().then_some(resp)
 }
@@ -973,6 +1068,7 @@ fn playlist_response(
     raw_bytes: &[u8],
     final_uri: &Url,
     referer: &str,
+    user_agent: Option<&str>,
     status: StatusCode,
 ) -> Response {
     let offset = if raw_bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
@@ -989,11 +1085,13 @@ fn playlist_response(
         &state.public_base,
         &state.token,
         ref_opt,
+        user_agent,
     );
     remember_segments(
         &state.segments,
         media_segments(manifest, final_uri),
         referer,
+        user_agent,
     );
 
     let mut resp = Response::new(Body::from(rewritten.into_bytes()));
@@ -1033,6 +1131,7 @@ pub fn rewrite_m3u8(
         &format!("http://127.0.0.1:{port}"),
         token,
         referer,
+        None,
     )
 }
 
@@ -1044,13 +1143,19 @@ fn rewrite_playlist(
     public_base: &str,
     token: &str,
     referer: Option<&str>,
+    user_agent: Option<&str>,
 ) -> String {
     static RE_URI_ATTR: Lazy<Regex> = Lazy::new(|| Regex::new(r#"URI="([^"]+)""#).unwrap());
 
-    let r_param = match referer.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(r) => format!("&r={}", urlencoding::encode(r)),
-        None => String::new(),
-    };
+    let mut extra_params = String::new();
+    if let Some(r) = referer.map(str::trim).filter(|s| !s.is_empty()) {
+        extra_params.push_str("&r=");
+        extra_params.push_str(&urlencoding::encode(r));
+    }
+    if let Some(ua) = user_agent.map(str::trim).filter(|s| !s.is_empty()) {
+        extra_params.push_str("&ua=");
+        extra_params.push_str(&urlencoding::encode(ua));
+    }
 
     let mut out = String::with_capacity(manifest.len() * 2);
     for line in manifest.lines() {
@@ -1065,7 +1170,7 @@ fn rewrite_playlist(
                     format!(
                         "URI=\"{public_base}/proxy?k={token}&u={}{}\"",
                         urlencoding::encode(abs.as_str()),
-                        r_param
+                        extra_params
                     )
                 } else {
                     caps[0].to_string()
@@ -1077,7 +1182,7 @@ fn rewrite_playlist(
             out.push_str(&format!(
                 "{public_base}/proxy?k={token}&u={}{}\n",
                 urlencoding::encode(abs.as_str()),
-                r_param
+                extra_params
             ));
         } else {
             out.push_str(trimmed);
@@ -1302,8 +1407,8 @@ type SegmentFuture = Shared<BoxFuture<'static, Option<Arc<CachedSegment>>>>;
 
 #[derive(Default)]
 struct SegmentCache {
-    /// Segment URL -> (the segments after it, referer to fetch them with).
-    next: HashMap<String, (Vec<String>, String)>,
+    /// Segment URL -> (the segments after it, referer, optional user-agent).
+    next: HashMap<String, (Vec<String>, String, Option<String>)>,
     ready: HashMap<String, Arc<CachedSegment>>,
     order: VecDeque<String>,
     bytes: usize,
@@ -1350,7 +1455,12 @@ fn media_segments(manifest: &str, base: &Url) -> Vec<String> {
         .collect()
 }
 
-fn remember_segments(cache: &Mutex<SegmentCache>, segments: Vec<String>, referer: &str) {
+fn remember_segments(
+    cache: &Mutex<SegmentCache>,
+    segments: Vec<String>,
+    referer: &str,
+    user_agent: Option<&str>,
+) {
     if segments.len() < 2 {
         return;
     }
@@ -1358,6 +1468,10 @@ fn remember_segments(cache: &Mutex<SegmentCache>, segments: Vec<String>, referer
     if c.next.len() + segments.len() > MAX_KNOWN_SEGMENTS {
         c.next.clear();
     }
+    let ua = user_agent
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     for (i, url) in segments.iter().enumerate() {
         let following: Vec<String> = segments[i + 1..]
             .iter()
@@ -1365,20 +1479,21 @@ fn remember_segments(cache: &Mutex<SegmentCache>, segments: Vec<String>, referer
             .take(PREFETCH_AHEAD)
             .cloned()
             .collect();
-        c.next.insert(url.clone(), (following, referer.to_string()));
+        c.next
+            .insert(url.clone(), (following, referer.to_string(), ua.clone()));
     }
 }
 
 fn prefetch_after(cache: &Arc<Mutex<SegmentCache>>, url: &str) {
     let Ok(mut c) = cache.lock() else { return };
-    let Some((following, referer)) = c.next.get(url).cloned() else {
+    let Some((following, referer, user_agent)) = c.next.get(url).cloned() else {
         return;
     };
     for next_url in following {
         if c.ready.contains_key(&next_url) || c.inflight.contains_key(&next_url) {
             continue;
         }
-        let fut = fetch_segment(next_url.clone(), referer.clone())
+        let fut = fetch_segment(next_url.clone(), referer.clone(), user_agent.clone())
             .boxed()
             .shared();
         c.inflight.insert(next_url.clone(), fut.clone());
@@ -1412,12 +1527,17 @@ async fn take_segment(cache: &Mutex<SegmentCache>, url: &str) -> Option<Arc<Cach
     Some(seg)
 }
 
-async fn fetch_segment(url: String, referer: String) -> Option<Arc<CachedSegment>> {
+async fn fetch_segment(
+    url: String,
+    referer: String,
+    user_agent: Option<String>,
+) -> Option<Arc<CachedSegment>> {
     for attempt in 0..2 {
         if attempt > 0 {
             tokio::time::sleep(Duration::from_millis(400)).await;
         }
         let req = apply_referer_and_origin(net::client().get(&url).header(ACCEPT, "*/*"), &referer);
+        let req = apply_user_agent(req, user_agent.as_deref());
         let Ok(Ok(mut resp)) = tokio::time::timeout(SEGMENT_TIMEOUT, req.send()).await else {
             continue;
         };
@@ -1501,6 +1621,27 @@ mod tests {
             2,
             "{out}"
         );
+
+        let with_ua = build_proxied_url_with_ua(
+            4000,
+            TOKEN,
+            "proxy",
+            "https://cdn.example.com/live.m3u8",
+            Some("https://ref.example/"),
+            Some("VLC/3.0"),
+        );
+        assert!(with_ua.contains("&r=https%3A%2F%2Fref.example%2F"));
+        assert!(with_ua.contains("&ua=VLC%2F3.0"));
+
+        let out_ua = rewrite_playlist(
+            manifest,
+            &base,
+            "http://127.0.0.1:4000",
+            TOKEN,
+            Some("https://ref.example/"),
+            Some("VLC/3.0"),
+        );
+        assert_eq!(out_ua.matches("&ua=VLC%2F3.0").count(), 2, "{out_ua}");
     }
 
     #[test]

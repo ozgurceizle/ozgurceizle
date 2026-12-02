@@ -32,12 +32,14 @@ import {
   PlayCircle,
   Star,
   Television,
+  UsersThree,
   X,
   YoutubeLogo,
 } from '@phosphor-icons/react';
 
 import {api, episodeTitle, errorText, providerSummary} from './api';
 import type {EpisodeItem, MediaItem} from './api';
+import {useT} from './i18n';
 import {currentTmdbId, isManualMatch, searchTmdbCandidates, setTmdbMatch, tmdbImage, useArtwork, useIsDarkLogo} from './artwork';
 import type {TmdbCandidate, TmdbRef} from './artwork';
 import {continueEpisode, episodeKey, markWatched, progressRatio, remainingLabel, useHistoryEntry} from './history';
@@ -144,6 +146,7 @@ function DetailBody({
   hasPlayFocus = false,
 }: DetailPageProps & {tmdb: TmdbDetails | null; isTmdbLoading: boolean; title: string}) {
   const showToast = useToast();
+  const t = useT();
   const isSeries = item ? item.mediaType === 'series' : tmdb?.ref.type === 'tv';
   const art = useArtwork(item, true, 'hero');
   const [failedImages, setFailedImages] = useState<string[]>([]);
@@ -237,16 +240,16 @@ function DetailBody({
         ? `Devam et: ${resume.episode.season}. Sezon ${resume.episode.episode}. Bölüm`
         : episodes[0]
           ? `${episodes[0].season}. Sezon ${episodes[0].episode}. Bölüm oynat`
-          : 'Oynat'
+          : t('detail.play')
       : movieProgress > 0
         ? `İzlemeye devam et (%${Math.round(movieProgress * 100)})`
-        : 'Oynat';
+        : t('detail.play');
   // Kumandayla açıldığında tek OK ile oynatılabilsin diye odak oynat düğmesinde bekler.
   useEffect(() => {
     if (!hasPlayFocus || !item) return undefined;
     const timer = window.setTimeout(() => {
       const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>(`.${styles.hero} button`));
-      const target = buttons.find(b => !b.disabled && /oynat|devam et/i.test(b.textContent ?? ''));
+      const target = buttons.find(b => !b.disabled && /oynat|devam et|play|continue/i.test(b.textContent ?? ''));
       target?.focus({preventScroll: true, focusVisible: true} as FocusOptions);
     }, 150);
     return () => window.clearTimeout(timer);
@@ -280,11 +283,25 @@ function DetailBody({
         <div className={styles.heroShade} />
         <div className={styles.topBar}>
           {canGoBack ? (
-            <IconButton label="Geri" tooltip="Geri" variant="secondary" icon={<Icon icon={ArrowLeft} />} onClick={onBack} />
+            <IconButton
+              label={t('action.back')}
+              tooltip={t('action.back')}
+              aria-label={t('action.back')}
+              variant="secondary"
+              icon={<Icon icon={ArrowLeft} />}
+              onClick={onBack}
+            />
           ) : (
             <span />
           )}
-          <IconButton label="Kapat" tooltip="Kapat (Esc)" variant="secondary" icon={<Icon icon={X} />} onClick={onClose} />
+          <IconButton
+            label={t('action.close')}
+            tooltip={`${t('action.close')} (Esc)`}
+            aria-label={t('action.close')}
+            variant="secondary"
+            icon={<Icon icon={X} />}
+            onClick={onClose}
+          />
         </div>
         <VStack gap={4} paddingInline={8} paddingBlockEnd={8} paddingBlockStart={10}>
           {logo ? (
@@ -295,7 +312,7 @@ function DetailBody({
             </Heading>
           )}
           <HStack gap={2} wrap="wrap" vAlign="center">
-            <Token label={isSeries ? 'Dizi' : 'Film'} color={isSeries ? 'purple' : 'blue'} />
+            <Token label={isSeries ? t('detail.series') : t('detail.movie')} color={isSeries ? 'purple' : 'blue'} />
             {year && <Token label={year} />}
             {lengthLabel && <Token label={lengthLabel} icon={<Icon icon={isSeries ? ListBullets : Clock} />} />}
             {tmdb?.certification && <Token label={tmdb.certification} />}
@@ -307,6 +324,7 @@ function DetailBody({
                   key={g.id}
                   label={g.name}
                   description={target ? `${target} türündeki içerikleri göster` : undefined}
+                  aria-label={target ? `${g.name} — ${target} türündeki içerikleri göster` : undefined}
                   onClick={target ? () => onOpenGenre?.(target) : undefined}
                 />
               );
@@ -333,7 +351,8 @@ function DetailBody({
             {item ? (
               <HStack gap={2} wrap="wrap" vAlign="center">
                 <Button
-                  label={isUpcoming ? 'Yakında' : playLabel}
+                  label={isUpcoming ? t('detail.upcoming') : playLabel}
+                  aria-label={isUpcoming ? `${title} — ${t('detail.upcoming')}` : `${playLabel} — ${title}`}
                   variant="primary"
                   size="lg"
                   icon={<Icon icon={Play} />}
@@ -343,7 +362,8 @@ function DetailBody({
                 />
                 {tmdb && (
                   <Button
-                    label="Yanlış eşleşme mi?"
+                    label={t('detail.wrongMatch')}
+                    aria-label={`${t('detail.wrongMatch')} (${title})`}
                     variant="ghost"
                     size="sm"
                     onClick={() => setIsMatchOpen(true)}
@@ -352,16 +372,34 @@ function DetailBody({
               </HStack>
             ) : (
               <Button
-                label="Uygulamada ara"
+                label={t('detail.searchInApp')}
+                aria-label={`${t('detail.searchInApp')}: ${title}`}
                 variant="primary"
                 size="lg"
                 icon={<Icon icon={MagnifyingGlass} />}
                 onClick={() => onSearch(title)}
               />
             )}
+            {title && (
+              <Button
+                label={t('detail.watchTogether')}
+                aria-label={`${t('detail.watchTogether')}: ${title}`}
+                variant="secondary"
+                size="lg"
+                icon={<Icon icon={UsersThree} />}
+                onClick={() => {
+                  window.open(
+                    `https://birlikteizlee.com/?q=${encodeURIComponent(title)}`,
+                    '_blank',
+                    'noopener,noreferrer',
+                  );
+                }}
+              />
+            )}
             {tmdb && tmdb.videos.length > 0 && (
               <Button
-                label="Fragman"
+                label={t('detail.trailer')}
+                aria-label={`${t('detail.trailer')}: ${title}`}
                 variant="secondary"
                 size="lg"
                 icon={<Icon icon={YoutubeLogo} />}
@@ -373,7 +411,9 @@ function DetailBody({
             {item && <TasteButtons item={item} />}
             {item && (
               <Button
-                label={inFavorites ? 'Favorilerden çıkar' : 'Favorilere ekle'}
+                label={inFavorites ? t('detail.removeFavorite') : t('detail.addFavorite')}
+                aria-label={`${inFavorites ? t('detail.removeFavorite') : t('detail.addFavorite')}: ${item.title}`}
+                aria-pressed={inFavorites}
                 variant={inFavorites ? 'primary' : 'secondary'}
                 size="lg"
                 isIconOnly
@@ -402,17 +442,17 @@ function DetailBody({
         {(tmdb?.cast.length || people.length || item) && (
           <Grid columns={{minWidth: 260, max: 3}} gap={6}>
             {tmdb && tmdb.cast.length > 0 && (
-              <Facts title="Oyuncular">
+              <Facts title={t('detail.cast')}>
                 <PeopleLinks people={tmdb.cast.slice(0, 5)} onOpen={onOpenPerson} />
               </Facts>
             )}
             {people.length > 0 && (
-              <Facts title={isSeries && tmdb?.creators.length ? 'Yaratıcı' : 'Yönetmen'}>
+              <Facts title={isSeries && tmdb?.creators.length ? t('detail.creator') : t('detail.director')}>
                 <PeopleLinks people={people.slice(0, 3)} onOpen={onOpenPerson} />
               </Facts>
             )}
             {item && (
-              <Facts title="Kaynaklar">
+              <Facts title={t('detail.sources')}>
                 <Text color="secondary">{providerSummary(item)}</Text>
               </Facts>
             )}
@@ -450,7 +490,7 @@ function DetailBody({
 
         {/* ── Oyuncu kadrosu ── */}
         {tmdb && tmdb.cast.length > 0 && (
-          <Rail title="Oyuncu kadrosu" subtitle={`${tmdb.cast.length} kişi`}>
+          <Rail title={t('detail.castFull')} subtitle={`${tmdb.cast.length} kişi`}>
             {tmdb.cast.map(c => (
               <PersonCard key={c.id} id={c.id} name={c.name} role={c.character} profilePath={c.profilePath} onOpen={onOpenPerson} />
             ))}
@@ -464,6 +504,7 @@ function DetailBody({
               <Button
                 key={v.key}
                 label={v.name}
+                aria-label={`${t('detail.trailer')}: ${v.name}`}
                 variant="secondary"
                 icon={<Icon icon={YoutubeLogo} />}
                 onClick={() => setTrailer(v)}
@@ -474,7 +515,7 @@ function DetailBody({
 
         {/* ── Benzer içerikler ── */}
         {related.length > 0 && (
-          <Rail title="Benzer içerikler" subtitle="Uygulamada olanlar önce">
+          <Rail title={t('detail.similar')} subtitle="Uygulamada olanlar önce">
             {related.map(r => (
               <TmdbTitleCard key={`${r.type}:${r.id}`} title={r} isAvailable={!!r.match} width={280} onOpen={onOpenTitle} />
             ))}
@@ -539,6 +580,7 @@ function PeopleLinks({people, onOpen}: {people: Array<{id: number; name: string}
         <Text key={p.id}>
           <Link
             href="#"
+            aria-label={p.name}
             onClick={e => {
               e.preventDefault();
               onOpen(p.id);
@@ -694,6 +736,7 @@ function Episodes({
               key={number}
               align="start"
               isDisabled={!episode}
+              aria-label={episode ? `${number}. ${meta?.name || episode.title || 'Bölüm'}` : undefined}
               onClick={episode ? () => onPlay(episode) : undefined}
               startContent={
                 <EpisodeStill

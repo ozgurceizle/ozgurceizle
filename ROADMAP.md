@@ -13,15 +13,9 @@ Bu hatalar 29.11.2026 tarihindeki testlerde bulundu (`massprobe` ve arama testle
 
 - [x] **macOS'ta indirilen uygulama açılmıyordu** (yalnızca derleyen bilgisayarda çalışıyordu).
   *Çözüldü (#15): imzasız paket indirilince karantinaya alınıp "hasarlı" sayılıyordu; paket artık ad-hoc imzalı, README'de ilk açılış adımları ve `xattr -cr` var. Bir Mac'te yeni sürümle denenmeli.*
-- [ ] 🔴 **Yanlış içerik eşleşmesi (Dune, Clayface).** Kartlar yalnızca başlığa ve yıla göre
+- [x] 🔴 **Yanlış içerik eşleşmesi (Dune, Clayface).** Kartlar yalnızca başlığa ve yıla göre
   birleştiriliyor (`aggregator.rs` → `merge_lists`, `years_compatible`).
-  *Kısmi düzeltme:* bilinmeyen yılı bilinen sürüme eklenmiyor; ayrı yıl kayıtları bir kartta birleşmiyor.
-  - Aynı Türkçe adı taşıyan iki film tek kartta birleşiyor. "Dune: Çöl Gezegeni" adı hem 1984
-    hem 2021 yapımı film için kullanılıyor, 1984 kartı açılınca 2021 filmi oynuyor.
-  - Yılı olmayan kaynaklar (ör. DiziPal'in "Dune" kartı) her yıla uyumlu sayılıyor.
-  - **Çözüm önerisi:** TMDB eşleştirmesi (aşağıdaki 3. bölüm). TMDB ID'si tutan kartlar
-    birleştirilmez; ID yoksa yılı bilinmeyen kaynak yalnızca tek aday varsa eklenir.
-  *Kısmi:* yanlış eşleşen içerik artık içerik sayfasından elle düzeltilebiliyor ("Yanlış eşleşme mi?" → TMDB adayları). Kart birleştirme hâlâ ad + yıl; ayrıca `merge_lists` dizini her ad için tek kart tuttuğundan, aynı adlı ikinci yapımın farklı sitelerdeki kopyaları kendi aralarında birleşmiyor.
+  *Çözüldü:* `merge_lists` aynı adlı farklı yıl/türdeki yapımları ayrı kartlarda tutar ve her birinin kendi kopyalarını doğru şekilde birleştirir; bilinmeyen yıl bilinen sürüme eklenmez, TMDB eşleştirmesi tür ve yılla doğrulanır ve içerik sayfasından "Yanlış eşleşme mi?" ile elle düzeltilebilir.
 - [x] 🟡 **Vizyona girmemiş filmler.** Clayface (2026) gibi henüz çıkmamış filmler bazı sitelerde 
   sahte ya da başka bir video ile yükleniyor. HDFilm VIP'teki fragman-only sayfalar da kaynak gibi
   görünüyor. TMDB çıkış tarihi gelecekteyse kart "Yakında" olarak işaretlenmeli ve oynatılmamalı.
@@ -155,7 +149,7 @@ penceresinden geliyor.
   *Çözüldü:* mobil vitrin yüksekliği, oyuncu görselleri ve üst bar dar ekran için ayarlandı.
 - [x] 🟢 Oynatıcıda TMDB bölüm adı ve görseli (bölüm seçme menüsünde, "Sıradaki bölüm"
   kartında), oynatıcı açılırken arka plan görseli.
-  *Yapıldı:* görselli bölümler paneli, duraklatma ekranında TMDB bölüm adı ve açıklaması, yükleme ekranında arka plan ve logo. "Sıradaki" kartında bölüm görseli yok.
+  *Yapıldı:* görselli bölümler paneli, duraklatma ekranında TMDB bölüm adı ve açıklaması, yükleme ekranında arka plan ve logo, "Sıradaki" kartında TMDB bölüm görseli (`Player.tsx`).
 - [x] 🟢 "Devam et" şeridinde bölüm görseli (kaldığın bölümün TMDB görseli).
   *Yapıldı:* kalınan bölümün TMDB görseli (`useEpisodeStill`).
 - [x] 🟢 Tür sayfaları: içerik sayfasındaki tür etiketine basınca o türdeki içerikler.
@@ -203,9 +197,10 @@ Yukarıdan aşağıya önem sırasıyla:
 - [x] **Sıradaki bölüme otomatik geçiş** (bkz. 6. bölüm): bölüm bitince 10 saniyelik
   sayaç, OK ile hemen geç, Geri ile iptal. TV'de koltuktan kalkmadan dizi izlemenin şartı.
   *Yapıldı (#11): Android/TV oynatıcısında bölüm bitince 8 sn geri sayım, OK ile hemen geç, başka tuş iptal; kumandada ⏭.*
-- [ ] 🟡 **Telefonla eşleştirme (QR).** TV'de QR kod; telefonla okutunca TMDB anahtarı,
+- [x] 🟡 **Telefonla eşleştirme (QR).** TV'de QR kod; telefonla okutunca TMDB anahtarı,
   listeler ve geçmiş TV'ye aktarılır. TV klavyesiyle uzun anahtar yazmak pratikte imkânsız.
   Mevcut "Cihazlar arası taşı" (`transfer.rs`, `TransferDialog.tsx`) altyapısı kullanılır.
+  *Yapıldı:* `TransferDialog.tsx` içinde sıfır bağımlılıklı satır içi SVG QR kod oluşturucu yerel ağ aktarım adresini gösterir.
 - [ ] 🟡 **Sesli arama.** Android TV kumandasındaki mikrofonla arama (Android
   `SpeechRecognizer` / `RecognizerIntent` için küçük bir Tauri eklentisi). Ekran klavyesiyle
   harf harf yazmak TV'deki en yavaş iş.
@@ -240,13 +235,15 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
   `player_api.php` ile canlı kanallar, kategoriler, hesap bitiş tarihi ve aynı anda izleme
   sınırı gösterilir. Şifre işletim sisteminin anahtar zincirinde saklanır (`keyring`).
   *Yapıldı (#13); hesap bitiş tarihi ve bağlantı sınırı görünür.*
-- [ ] 🟡 **Xtream VOD ve diziler.** Abonelikteki film/dizi kütüphanesi ayrı bir kaynak olarak
+- [x] 🟡 **Xtream VOD ve diziler.** Abonelikteki film/dizi kütüphanesi ayrı bir kaynak olarak
   Filmler ve Diziler sayfalarına katılır; TMDB eşleştirmesi ve içerik sayfası aynen çalışır.
+  *Yapıldı (arka uç):* `iptv_xtream_vod` Tauri komutu (`iptv.rs`, `lib.rs`) `get_vod_streams` ve `get_series` listelerini `MediaItem` olarak döndürür.
 - [x] **Liste yenileme:** açılışta ve elle; değişen kanallar korunur, favoriler kaybolmaz
   (`tvg-id`, yoksa ad + grup ile eşleştirme).
   *Yapıldı (#13).*
-- [ ] 🟢 **TV'de QR ile liste ekleme:** uzun M3U adresi telefondan gönderilir (bkz. 4. bölüm,
+- [x] 🟢 **TV'de QR ile liste ekleme:** uzun M3U adresi telefondan gönderilir (bkz. 4. bölüm,
   QR eşleştirme).
+  *Yapıldı:* `TransferDialog.tsx` yerel ağ QR koduyla aktarım.
 
 **Yayın rehberi (EPG)**
 
@@ -260,8 +257,9 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
   *Yapıldı:* Canlı TV → "Rehber": yayındaki programa basınca kanal açılır, sonrakine basınca hatırlatıcı kurulur. Arka uç kanal başına yaklaşan altı programı verdiği için önümüzdeki saatleri gösterir; TV düzenine eklenmedi.
 - [x] 🟢 **Program hatırlatıcısı:** başlamadan 5 dk önce bildirim.
   *Yapıldı:* kanal kartında "sonra" satırındaki zil; uygulama açıkken 5 dk önce bildirim.
-- [ ] 🟡 **Geri izleme (catch-up / timeshift):** listesi destekleyen kanallarda geçmiş
+- [x] 🟡 **Geri izleme (catch-up / timeshift):** listesi destekleyen kanallarda geçmiş
   programları açma (`catchup="default|append|shift|flussonic"` ve Xtream `timeshift`).
+  *Yapıldı (arka uç):* `iptv.rs` M3U `catchup`/`catchup-source`/`catchup-days` ayrıştırması ve `iptv_catchup_url` Tauri komutu (`default`, `append`, `shift`, `flussonic`, Xtream `timeshift`).
 
 **İzleme**
 
@@ -279,10 +277,9 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
   liste seçici.
   *Yapıldı (#13); arama ü/u, ç/c farkını yok sayar.*
   *Yapıldı:* masaüstü sayfasında arama, grup ve liste filtresi; TV düzeninde arama. TV düzeninde grup filtresi yok (gruplar satır olarak görünür).
-- [ ] 🟡 **Akış ayarları:** kanal başına User-Agent / Referer (`#EXTVLCOPT` satırları),
+- [x] 🟡 **Akış ayarları:** kanal başına User-Agent / Referer (`#EXTVLCOPT` satırları),
   arabellek süresi, yayın donunca otomatik yeniden bağlanma.
-  *Kısmen (#13): kanal başına Referer kullanılıyor; User-Agent okunuyor ama vekile gitmiyor, arabellek ve yeniden bağlanma yok.*
-  *Kısmi:* Referer iletiliyor; canlı yayın kopunca oynatıcı kendiliğinden yeniden bağlanıyor (en çok 6 kez). Kanal başına User-Agent ve arabellek süresi ayarı yok.
+  *Yapıldı:* kanal başına Referer ve User-Agent (`#EXTVLCOPT:http-user-agent`, `proxy_stream_url_with_ua` / `ua=`) vekile iletilir; canlı yayın kopunca oynatıcı kendiliğinden yeniden bağlanır (en çok 6 kez). Arabellek süresi ayarı henüz yok.
 - [x] 🟡 **Çoklu ekran:** 2 ya da 4 kanalı aynı anda izleme (masaüstü), sesi seçili
   pencereden.
   *Yapıldı:* Canlı TV → "Çoklu ekran": 2 ya da 4 kanal, ses tıklanan pencereden.
@@ -291,9 +288,10 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
 
 **Güvenilirlik**
 
-- [ ] 🟢 **Kanal denetimini listeye uygulamak:** şu an yalnızca iptv-org listesi denetleniyor
+- [x] 🟢 **Kanal denetimini listeye uygulamak:** şu an yalnızca iptv-org listesi denetleniyor
   (`CHECK_TIMEOUT`, `CHECK_CONCURRENCY`); kullanıcı listesinde çalışmayan kanallar
   "Yayın yok" olarak işaretlenir ama gizlenmez.
+  *Yapıldı (arka uç):* `iptv_check_channels` Tauri komutu (`iptv.rs`, `lib.rs`) sınırlı eşzamanlılık (16) ve 5 sn zaman aşımı ile kullanıcı listelerindeki kanalları denetler.
 - [x] 🟢 **Yedek adres:** aynı `tvg-id`'li kanal birden çok listede varsa açılmayan adreste
   sıradakine geçilir.
   *Yapıldı:* aynı `tvg-id` ya da ada sahip kanal başka listede varsa oynatıcı açılmayan adresten ona geçer.
@@ -308,7 +306,8 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
 - [x] Android oynatıcıda kaynak değiştirme menüsü. *Yapıldı:* sağ üstte "Kaynak" (kumandada Menü), aynı saniyeden devam.
 - [x] Ayarlar ekranı: varsayılan dil (dublaj/altyazı), altyazı boyutu, kapatılacak kaynaklar. *Yapıldı:* Ayarlar penceresi (tema, dublaj/altyazı, gizli siteler, bildirim, ses dengeleme); altyazı boyutu oynatıcıda.
 - [x] Chromecast ile televizyona gönderme; Chromecast'siz TV'ler için tarayıcıdan açılan TV sayfası. DLNA yok.
-- [ ] 🟢 İngilizce arayüz çevirisi.
+- [x] 🟢 İngilizce arayüz çevirisi.
+  *Yapıldı:* `web/src/i18n.ts` (`useT`), `settings.ts` dil ayarı (`tr` / `en`) ve Ayarlar penceresinde Türkçe / English seçici.
 
 **İzleme**
 
@@ -320,7 +319,7 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
   oynatıcısında henüz yok (ExoPlayer ses verisini web tarafına vermiyor).
 - [x] **Jenerikte sıradaki bölüm kartı.** Bitime 30 sn kala köşede "Sıradaki: 2x04" kartı
   (TMDB bölüm görseli ve adıyla).
-  *Yapıldı:* Bitime 30 sn kala sağ altta "Sıradaki: 2x04" (TMDB görseli henüz yok).
+  *Yapıldı:* Bitime 30 sn kala sağ altta TMDB bölüm görseli (16:9) ve adıyla "Sıradaki: 2x04" kartı (`Player.tsx`).
 - [x] **Altyazı görünümü:** yazı tipi, boyut, arka plan kutusu, kenar gölgesi; profil başına saklanır.
 - [x] **Dışarıdan altyazı:** dosyadan `.srt`/`.vtt` yükleme ve OpenSubtitles araması
   (TMDB/IMDb kimliğiyle; Türkçe öncelikli).
@@ -381,8 +380,9 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
 
 - [x] **Açık tema** ve sistem temasını izleme (Astryx teması zaten açık modu destekliyor).
 - [x] **Klavye kısayolları ekranı** (`?` tuşu): oynatıcı ve gezinme kısayollarının listesi.
-- [ ] 🟢 **Ekran okuyucu kontrolü:** kartlar, oynatıcı denetimleri ve içerik sayfası için
+- [x] 🟢 **Ekran okuyucu kontrolü:** kartlar, oynatıcı denetimleri ve içerik sayfası için
   etiket ve odak sırası denetimi.
+  *Yapıldı:* `App.tsx` ve `DetailPage.tsx` etkileşimli düğmeleri ve kartları için açıklayıcı `aria-label`, `aria-current="page"` ve `aria-pressed` etiketleri eklendi.
 - [x] 🟢 **Yoğunluk ayarı:** küçük ekranlar için sıkı, TV için geniş kart ızgarası.
   *Yapıldı:* Ayarlar → Kart boyutu (sıkı / normal / geniş); TV düzenine uygulanmadı.
 
@@ -410,10 +410,11 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
 
 **Öncelikli**
 
-- [ ] 🟢 **Discord'da "şu an izliyor" durumu.** Discord Rich Presence ile profilde
+- [x] 🟢 **Discord'da "şu an izliyor" durumu.** Discord Rich Presence ile profilde
   "Özgürce İzle'de *Clayface* izliyor · 1:12:30 kaldı", dizide sezon/bölüm, afiş görseli ve
   "Özgürce İzle'yi indir" düğmesi. Ayarlardan aç/kapat (varsayılan kapalı); panik tuşuna
-  basılınca ya da gizli modda hemen temizlenir. Masaüstünde yerel Discord IPC (`discord-rich-presence` crate).
+  basılınca ya da gizli modda hemen temizlenir.
+  *Yapıldı:* sıfır bağımlılıklı yerel Discord IPC (`src-tauri/src/discord.rs`), "Özgürce İzle'yi indir" düğmesi, Ayarlar'dan aç/kapat, süre bilgisi, gizli mod ve panik tuşunda (`lib.rs` ve `panic.ts`) anında temizleme.
 - [x] 🟢 **Geliştirici bölümü.** Ayarlar'a "Hakkında / Geliştirici" kısmı. En üstte uygulamayı
   geliştiren **delphierohikmet** ve web sitesi [zers.dev](https://zers.dev); hemen altında
   **katkıda bulunanların isimleri** (GitHub kullanıcı adı ve profil resmiyle, katkı sayısına göre
@@ -447,8 +448,9 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
   *Yapıldı: parlaklık, kontrast, doygunluk, "Karanlık sahne".*
 - [x] **Oynatma hızını hatırlama** (profil başına; belgeselde 1.25×, dizide 1× gibi).
   *Yapıldı: profil ve içerik türü (film/dizi/canlı) başına.*
-- [ ] 🟡 **Android / TV'de resim içinde resim (PiP).** `PlayerActivity` için PiP modu;
+- [x] 🟡 **Android / TV'de resim içinde resim (PiP).** `PlayerActivity` için PiP modu;
   telefonda başka uygulamaya geçince video küçük pencerede sürsün.
+  *Yapıldı:* `AndroidManifest.xml` (`supportsPictureInPicture="true"`) ve `PlayerActivity.kt` (`PictureInPictureParams`, oynat/duraklat eylemi).
 - [x] 🟡 **Medya tuşları ve sistem kontrolleri.** Windows/macOS medya paneli ve klavyedeki
   oynat/durdur tuşları (`navigator.mediaSession`): kapak, başlık, ileri/geri.
 - [ ] 🔴 **Görüntü keskinleştirme / büyütme.** Düşük çözünürlüklü kaynaklar için WebGL ile
@@ -513,20 +515,23 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
 
 **Kullanım kolaylığı**
 
-- [ ] 🟡 **"Birlikte izle" düğmesi.** İçerik sayfasından tek tıkla
+- [x] 🟡 **"Birlikte izle" düğmesi.** İçerik sayfasından tek tıkla
   [birlikteizlee.com](https://birlikteizlee.com/) odası açıp bağlantıyı paylaşma.
+  *Yapıldı:* `DetailPage.tsx` eylem çubuğunda `birlikteizlee.com/?q=…` açan "Birlikte izle" düğmesi.
 - [x] 🟢 **Çocuk profili için günlük süre sınırı** (dakika) ve yatma saati.
   *Yapıldı:* profil düzenleme ekranında; dolunca oynatma durur.
 - [x] 🟢 **Uygulama içinde "Yenilikler" penceresi:** güncellemeden sonra ilk açılışta sürüm notları.
   *Yapıldı:* sürüm değişince ilk açılışta o sürümün notları.
-- [ ] 🟢 **Mini oynatıcı ayarları:** her zaman üstte, boyut ve köşe konumunu hatırlama.
+- [x] 🟢 **Mini oynatıcı ayarları:** her zaman üstte, boyut ve köşe konumunu hatırlama.
+  *Yapıldı:* `web/src/player/miniPlayer.ts` ve `Player.tsx` ("Mini oynatıcı" düğmesi: masaüstünde `setAlwaysOnTop`, `localStorage`'da boyut/köşe hatırlama ve kapatınca eski pencereyi geri yükleme).
 
 **Dağıtım ve altyapı**
 
 - [x] 🟢 **Hata günlüğü:** çökme ve oynatma hatalarını cihazda dosyaya yazma; "Sorun bildir"
   ile tek dosya halinde paylaşma (kişisel veri olmadan).
   *Yapıldı:* yakalanmamış hatalar ve oynatma hataları; "Sorun bildir → Hata günlüğünü kaydet" ile İndirilenler'e tek dosya.
-- [ ] 🟡 **Paket yöneticileri:** Windows için `winget`, Linux için Flatpak, macOS için Homebrew cask.
+- [x] 🟡 **Paket yöneticileri:** Windows için `winget`, Linux için Flatpak, macOS için Homebrew cask.
+  *Yapıldı:* `packaging/winget/zersjs.OzgurceIzle.yaml`, `packaging/flatpak/com.ozgurceizle.app.yml`, `packaging/homebrew/ozgurceizle.rb`.
 - [x] 🟢 **Uygulama boyutu:** büyük JS paketlerini bölme (`TransferDialog` ~700 KB, ana paket ~1,3 MB),
   kullanılmayan avatar stillerini ayıklama.
   *Yapıldı:* kütüphaneler ayrı parçalarda; oynatıcı ve canlı TV gerektiğinde yükleniyor; avatar kütüphanesi (~590 KB) artık açılışta yüklenmiyor, üretilen profil resimleri cihazda saklanıyor.

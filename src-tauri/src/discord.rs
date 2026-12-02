@@ -196,6 +196,15 @@ mod desktop {
             }
             activity.insert("assets".into(), Value::Object(assets));
         }
+        activity.insert(
+            "buttons".into(),
+            json!([
+                {
+                    "label": "Özgürce İzle'yi indir",
+                    "url": "https://zersjs.github.io/ozgurceizle/"
+                }
+            ]),
+        );
         Value::Object(activity)
     }
 
@@ -264,6 +273,28 @@ mod desktop {
                     *guard = None;
                 }
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn activity_includes_download_button() {
+            let act = build_activity(&PresencePayload {
+                client_id: None,
+                details: "Örnek Film".into(),
+                state: Some("1. Sezon 2. Bölüm".into()),
+                image_url: None,
+                image_text: None,
+                start_ts: None,
+                end_ts: None,
+            });
+            let buttons = act["buttons"].as_array().expect("buttons array");
+            assert_eq!(buttons.len(), 1);
+            assert_eq!(buttons[0]["label"], "Özgürce İzle'yi indir");
+            assert_eq!(buttons[0]["url"], "https://zersjs.github.io/ozgurceizle/");
         }
     }
 }

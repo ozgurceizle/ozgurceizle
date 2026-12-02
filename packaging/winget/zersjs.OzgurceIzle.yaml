@@ -1,0 +1,43 @@
+# Created for Özgürce İzle (https://github.com/zersjs/ozgurceizle)
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
+
+PackageIdentifier: zersjs.OzgurceIzle
+PackageVersion: 1.8.0
+PackageLocale: tr-TR
+Publisher: zersjs
+PublisherUrl: https://github.com/zersjs
+PublisherSupportUrl: https://github.com/zersjs/ozgurceizle/issues
+Author: delphierohikmet
+PackageName: Özgürce İzle
+PackageUrl: https://zersjs.github.io/ozgurceizle/
+License: MIT
+LicenseUrl: https://github.com/zersjs/ozgurceizle/blob/main/LICENSE
+Copyright: Copyright (c) 2026 Özgürce İzle katkıcıları
+ShortDescription: Açık kaynaklı, reklamsız film, dizi ve canlı TV istemcisi.
+Description: >-
+  Özgürce İzle; Rust (Tauri v2), React ve Astryx ile yazılmış, çoklu kaynak
+  destekli, yerleşik DNS-over-HTTPS çözücülü ve yerel akış vekilli açık kaynaklı
+  film, dizi ve canlı TV masaüstü istemcisidir.
+Moniker: ozgurceizle
+Tags:
+  - film
+  - dizi
+  - streaming
+  - iptv
+  - video
+  - tauri
+  - open-source
+ReleaseNotesUrl: https://github.com/zersjs/ozgurceizle/releases/tag/v1.8.0
+Installers:
+  - Architecture: x64
+    InstallerType: nullsoft
+    Scope: user
+    InstallerUrl: https://github.com/zersjs/ozgurceizle/releases/download/v1.8.0/Ozgurceizle_1.8.0_x64-setup.exe
+    # Replace with the actual SHA256 of Ozgurceizle_1.8.0_x64-setup.exe when publishing a release.
+    InstallerSha256: 0000000000000000000000000000000000000000000000000000000000000000
+    InstallerSwitches:
+      Silent: /S
+      SilentWithProgress: /S
+    UpgradeBehavior: install
+ManifestType: singleton
+ManifestVersion: 1.6.0

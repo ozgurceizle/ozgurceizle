@@ -11,28 +11,35 @@ import {Divider} from '@astryxdesign/core/Divider';
 import {Link} from '@astryxdesign/core/Link';
 
 import type {ProviderInfo} from './api';
+import {useT} from './i18n';
 import {alwaysAskProfile, setAlwaysAskProfile} from './profiles';
 import {updateSettings, useSettings} from './settings';
 import {clearErrorLog, errorLogCount, saveErrorLog} from './errorLog';
-import type {AudioChoice, Density, ThemeChoice} from './settings';
+import type {AudioChoice, Density, Language, ThemeChoice} from './settings';
 
-const THEMES: {value: ThemeChoice; label: string}[] = [
-  {value: 'dark', label: 'Koyu'},
-  {value: 'light', label: 'Açık'},
-  {value: 'system', label: 'Sistemle aynı'},
-];
-
-const AUDIO: {value: AudioChoice; label: string}[] = [
-  {value: 'any', label: 'Fark etmez'},
-  {value: 'dub', label: 'Önce dublaj'},
-  {value: 'sub', label: 'Önce altyazılı'},
+const LANGUAGES: {value: Language; label: string}[] = [
+  {value: 'tr', label: 'Türkçe'},
+  {value: 'en', label: 'English'},
 ];
 
 /** Genel ayarlar: görünüm, oynatma, bildirimler, profiller ve gösterilecek siteler. */
 export function SettingsDialog({providers, onClose}: {providers: ProviderInfo[]; onClose: () => void}) {
   const settings = useSettings();
+  const t = useT();
   const [askProfile, setAskProfile] = useState(alwaysAskProfile);
   const [logNote, setLogNote] = useState<string | null>(null);
+
+  const themes: {value: ThemeChoice; label: string}[] = [
+    {value: 'dark', label: t('settings.themeDark')},
+    {value: 'light', label: t('settings.themeLight')},
+    {value: 'system', label: t('settings.themeSystem')},
+  ];
+
+  const audioOptions: {value: AudioChoice; label: string}[] = [
+    {value: 'any', label: t('settings.audioAny')},
+    {value: 'dub', label: t('settings.audioDub')},
+    {value: 'sub', label: t('settings.audioSub')},
+  ];
 
   const toggleProvider = (id: string, visible: boolean) => {
     const hidden = new Set(settings.hiddenProviders);
@@ -44,25 +51,32 @@ export function SettingsDialog({providers, onClose}: {providers: ProviderInfo[];
   return (
     <Dialog isOpen onOpenChange={open => !open && onClose()} width={560}>
       <Layout
-        header={<DialogHeader title="Ayarlar" onOpenChange={open => !open && onClose()} />}
+        header={<DialogHeader title={t('settings.title')} onOpenChange={open => !open && onClose()} />}
         content={
           <LayoutContent>
             <VStack gap={5}>
               <VStack gap={3}>
-                <Heading level={3}>Görünüm</Heading>
+                <Heading level={3}>{t('settings.appearance')}</Heading>
                 <Selector
-                  label="Tema"
-                  options={THEMES}
+                  label={t('settings.language')}
+                  description={t('settings.languageDesc')}
+                  options={LANGUAGES}
+                  value={settings.language}
+                  onChange={v => updateSettings({language: (v as Language | null) ?? 'tr'})}
+                />
+                <Selector
+                  label={t('settings.theme')}
+                  options={themes}
                   value={settings.theme}
                   onChange={v => updateSettings({theme: (v as ThemeChoice | null) ?? 'dark'})}
                 />
                 <Selector
-                  label="Kart boyutu"
-                  description="Sıkı: küçük ekranda daha çok içerik. Geniş: uzaktan bakılan ekranlar için."
+                  label={t('settings.density')}
+                  description={t('settings.densityDesc')}
                   options={[
-                    {value: 'compact', label: 'Sıkı'},
-                    {value: 'normal', label: 'Normal'},
-                    {value: 'roomy', label: 'Geniş'},
+                    {value: 'compact', label: t('settings.densityCompact')},
+                    {value: 'normal', label: t('settings.densityNormal')},
+                    {value: 'roomy', label: t('settings.densityRoomy')},
                   ]}
                   value={settings.density}
                   onChange={v => updateSettings({density: (v as Density | null) ?? 'normal'})}
@@ -70,47 +84,47 @@ export function SettingsDialog({providers, onClose}: {providers: ProviderInfo[];
               </VStack>
               <Divider />
               <VStack gap={3}>
-                <Heading level={3}>Oynatma</Heading>
+                <Heading level={3}>{t('settings.playback')}</Heading>
                 <Selector
-                  label="Dublaj / altyazı"
-                  description="Kaynak listesinde önce gelen. Bir dizide seçtiğin tür o dizinin sonraki bölümlerinde hatırlanır."
-                  options={AUDIO}
+                  label={t('settings.audio')}
+                  description={t('settings.audioDesc')}
+                  options={audioOptions}
                   value={settings.audio}
                   onChange={v => updateSettings({audio: (v as AudioChoice | null) ?? 'any'})}
                 />
                 <Switch
-                  label="Ses seviyesini dengele"
-                  description="Kaynaklar arasında ses çok farklıysa yumuşatır (bilgisayardaki oynatıcı)."
+                  label={t('settings.normalizeVolume')}
+                  description={t('settings.normalizeVolumeDesc')}
                   value={settings.normalizeVolume}
                   onChange={v => updateSettings({normalizeVolume: v})}
                 />
               </VStack>
               <Divider />
               <VStack gap={3}>
-                <Heading level={3}>Bildirimler ve profiller</Heading>
+                <Heading level={3}>{t('settings.notificationsProfiles')}</Heading>
                 <Switch
-                  label="Yeni bölüm bildirimi"
-                  description="Takip ettiğin diziye yeni bölüm gelince sistem bildirimi."
+                  label={t('settings.notifyNewEpisodes')}
+                  description={t('settings.notifyNewEpisodesDesc')}
                   value={settings.notifyNewEpisodes}
                   onChange={v => updateSettings({notifyNewEpisodes: v})}
                 />
                 <Switch
-                  label="Discord Rich Presence"
-                  description="Masaüstünde izlediğin film, dizi veya canlı kanalı Discord profilinde gösterir."
+                  label={t('settings.discordPresence')}
+                  description={t('settings.discordPresenceDesc')}
                   value={settings.discordPresence}
                   onChange={v => updateSettings({discordPresence: v})}
                 />
                 {settings.discordPresence && (
                   <TextInput
-                    label="Discord Application ID (isteğe bağlı)"
+                    label={t('settings.discordClientId')}
                     placeholder="Örn. 1234567890123456789"
                     value={settings.discordClientId}
                     onChange={v => updateSettings({discordClientId: v.replace(/[^0-9]/g, '')})}
                   />
                 )}
                 <Switch
-                  label="Açılışta her zaman “Kim izliyor?” sor"
-                  description="Kapalıyken tek profil varsa doğrudan açılır."
+                  label={t('settings.askProfile')}
+                  description={t('settings.askProfileDesc')}
                   value={askProfile}
                   onChange={v => {
                     setAlwaysAskProfile(v);
@@ -120,9 +134,9 @@ export function SettingsDialog({providers, onClose}: {providers: ProviderInfo[];
               </VStack>
               <Divider />
               <VStack gap={3}>
-                <Heading level={3}>Siteler</Heading>
+                <Heading level={3}>{t('settings.sites')}</Heading>
                 <Text type="supporting" color="secondary">
-                  Kapattığın sitelerin içerikleri listelerde görünmez, kaynak aranırken de atlanır.
+                  {t('settings.sitesDesc')}
                 </Text>
                 {providers.map(p => (
                   <Switch
@@ -135,45 +149,45 @@ export function SettingsDialog({providers, onClose}: {providers: ProviderInfo[];
               </VStack>
               <Divider />
               <VStack gap={3}>
-                <Heading level={3}>Hakkında / Geliştirici</Heading>
+                <Heading level={3}>{t('settings.about')}</Heading>
                 <Text>
-                  Özgürce İzle — açık kaynak film ve dizi istemcisi
+                  {t('settings.aboutTagline')}
                 </Text>
                 <Text type="supporting" color="secondary">
-                  Geliştirici: <Link href="https://zers.dev" target="_blank">delphierohikmet</Link>
+                  {t('settings.developer')} <Link href="https://zers.dev" target="_blank">delphierohikmet</Link>
                 </Text>
                 <Text type="supporting" color="secondary">
-                  Birlikte İzlee’yi keşfet:
+                  {t('settings.discoverWatchTogether')}
                 </Text>
                 <Link href="https://birlikteizlee.com" target="_blank">
                   birlikteizlee.com
                 </Link>
                 <Link href="https://github.com/zersjs/ozgurceizle" target="_blank">
-                  GitHub deposu
+                  {t('settings.githubRepo')}
                 </Link>
                 <HStack gap={2} vAlign="center" wrap="wrap">
                   <Button
-                    label="Hata günlüğünü kaydet"
+                    label={t('settings.saveErrorLog')}
                     variant="secondary"
                     size="sm"
                     onClick={() =>
                       void saveErrorLog().then(
-                        ({path}) => setLogNote(path ? `Kaydedildi: ${path}` : 'Panoya kopyalandı'),
-                        () => setLogNote('Kaydedilemedi'),
+                        ({path}) => setLogNote(path ? `${t('settings.logSaved')} ${path}` : t('settings.logCopied')),
+                        () => setLogNote(t('settings.logFailed')),
                       )
                     }
                   />
                   <Button
-                    label="Günlüğü temizle"
+                    label={t('settings.clearErrorLog')}
                     variant="ghost"
                     size="sm"
                     onClick={() => {
                       clearErrorLog();
-                      setLogNote('Günlük temizlendi');
+                      setLogNote(t('settings.logCleared'));
                     }}
                   />
                   <Text type="supporting" color="secondary">
-                    {logNote ?? `${errorLogCount()} kayıt • sorun bildirirken ekleyebilirsin; kişisel veri içermez`}
+                    {logNote ?? `${errorLogCount()} ${t('settings.logHint')}`}
                   </Text>
                 </HStack>
               </VStack>
@@ -183,7 +197,7 @@ export function SettingsDialog({providers, onClose}: {providers: ProviderInfo[];
         footer={
           <LayoutFooter>
             <HStack hAlign="end">
-              <Button label="Kapat" variant="secondary" onClick={onClose} />
+              <Button label={t('action.close')} variant="secondary" onClick={onClose} />
             </HStack>
           </LayoutFooter>
         }

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use futures::stream::{self, StreamExt};
 use md5::{Digest, Md5};
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,7 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::live::LiveChannel;
+use crate::models::{MediaItem, MediaType};
 use crate::net;
 
 /// En büyük M3U listesi (indirilen bayt).
@@ -170,9 +172,19 @@ pub fn parse_m3u(text: &str) -> M3uPlaylist {
                     .parse()
                     .ok()
                     .or_else(|| get("channel-number").parse().ok()),
-                catchup: get("catchup"),
+                catchup: {
+                    let c = get("catchup");
+                    if c.is_empty() {
+                        get("catchup-type")
+                    } else {
+                        c
+                    }
+                },
                 catchup_source: get("catchup-source"),
-                catchup_days: get("catchup-days").parse().ok(),
+                catchup_days: get("catchup-days")
+                    .parse()
+                    .ok()
+                    .or_else(|| get("tvg-rec").parse().ok()),
                 ..Default::default()
             });
         } else if let Some(v) = line.strip_prefix("#EXTVLCOPT:") {
@@ -555,6 +567,448 @@ async fn xtream_load(server: &str, username: &str, password: &str) -> Result<Ipt
         epg_url: format!("{base}/xmltv.php?username={user}&password={pass}"),
         account: Some(account),
     })
+}
+
+fn extract_year(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    if bytes.len() < 4 {
+        return None;
+    }
+    for i in 0..=bytes.len() - 4 {
+        let slice = &bytes[i..i + 4];
+        if slice.iter().all(|b| b.is_ascii_digit())
+            && (slice.starts_with(b"19") || slice.starts_with(b"20"))
+        {
+            return std::str::from_utf8(slice).ok().map(str::to_string);
+        }
+    }
+    None
+}
+
+fn clean_rating(v: &Value) -> Option<String> {
+    let s = value_str(v);
+    if s.is_empty() || s == "0" || s == "0.0" || s.eq_ignore_ascii_case("n/a") {
+        None
+    } else {
+        Some(s)
+    }
+}
+
+/// Converts Xtream `get_vod_streams` and `get_series` JSON arrays into catalog
+/// `MediaItem`s.
+pub fn xtream_vod_items(
+    base: &str,
+    username: &str,
+    password: &str,
+    vods: &Value,
+    series: &Value,
+) -> Vec<MediaItem> {
+    let enc_user = urlencoding::encode(username).into_owned();
+    let enc_pass = urlencoding::encode(password).into_owned();
+    let mut out = Vec::new();
+
+    for v in vods.as_array().map(Vec::as_slice).unwrap_or(&[]) {
+        let stream_id = value_str(&v["stream_id"]);
+        let title = value_str(&v["name"]);
+        if stream_id.is_empty() || title.is_empty() {
+            continue;
+        }
+        let ext = {
+            let e = value_str(&v["container_extension"]);
+            if e.is_empty() {
+                "mp4".to_string()
+            } else {
+                e.trim_start_matches('.').to_string()
+            }
+        };
+        let url = format!(
+            "{base}/movie/{enc_user}/{enc_pass}/{}.{}",
+            urlencoding::encode(&stream_id),
+            urlencoding::encode(&ext)
+        );
+        let year = extract_year(&value_str(&v["year"]))
+            .or_else(|| extract_year(&value_str(&v["releaseDate"])))
+            .or_else(|| extract_year(&title));
+        let rating = clean_rating(&v["rating"]).or_else(|| clean_rating(&v["rating_5based"]));
+        let plot = value_str(&v["plot"]);
+        out.push(MediaItem {
+            title,
+            original_title: None,
+            url,
+            poster: value_str(&v["stream_icon"]),
+            year,
+            rating,
+            description: (!plot.is_empty()).then_some(plot),
+            media_type: MediaType::Movie,
+            provider_id: "xtream".to_string(),
+            provider_name: "IPTV (Xtream)".to_string(),
+            episodes: Vec::new(),
+            alternate_matches: Vec::new(),
+        });
+    }
+
+    for s in series.as_array().map(Vec::as_slice).unwrap_or(&[]) {
+        let series_id = value_str(&s["series_id"]);
+        let title = value_str(&s["name"]);
+        if series_id.is_empty() || title.is_empty() {
+            continue;
+        }
+        let url = format!(
+            "{base}/player_api.php?username={enc_user}&password={enc_pass}&action=get_series_info&series_id={}",
+            urlencoding::encode(&series_id)
+        );
+        let year = extract_year(&value_str(&s["releaseDate"]))
+            .or_else(|| extract_year(&value_str(&s["year"])))
+            .or_else(|| extract_year(&title));
+        let rating = clean_rating(&s["rating"]).or_else(|| clean_rating(&s["rating_5based"]));
+        let plot = value_str(&s["plot"]);
+        out.push(MediaItem {
+            title,
+            original_title: None,
+            url,
+            poster: value_str(&s["cover"]),
+            year,
+            rating,
+            description: (!plot.is_empty()).then_some(plot),
+            media_type: MediaType::Series,
+            provider_id: "xtream".to_string(),
+            provider_name: "IPTV (Xtream)".to_string(),
+            episodes: Vec::new(),
+            alternate_matches: Vec::new(),
+        });
+    }
+
+    out
+}
+
+/// Fetches VOD movies (`get_vod_streams`) and series (`get_series`) from an
+/// Xtream Codes server and returns them as `MediaItem`s.
+pub async fn xtream_vod(
+    server: &str,
+    username: &str,
+    password: &str,
+) -> Result<Vec<MediaItem>, String> {
+    let base = xtream_base(server)?;
+    let user_trimmed = username.trim();
+    if user_trimmed.is_empty() || password.is_empty() {
+        return Err("kullanıcı adı ve şifre gerekli".into());
+    }
+    let enc_user = urlencoding::encode(user_trimmed).into_owned();
+    let enc_pass = urlencoding::encode(password).into_owned();
+    let api = format!("{base}/player_api.php?username={enc_user}&password={enc_pass}");
+    let vod_url = format!("{api}&action=get_vod_streams");
+    let series_url = format!("{api}&action=get_series");
+
+    let (vod_res, series_res) = tokio::join!(get_json(&vod_url), get_json(&series_url));
+    if vod_res.is_err() && series_res.is_err() {
+        return Err(vod_res.unwrap_err());
+    }
+    let vods = vod_res.unwrap_or(Value::Array(Vec::new()));
+    let series = series_res.unwrap_or(Value::Array(Vec::new()));
+    Ok(xtream_vod_items(&base, user_trimmed, password, &vods, &series))
+}
+
+/* ----------------------------------------------------- catch-up / timeshift */
+
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    (y, m as u32, d as u32)
+}
+
+fn unix_to_utc(ts: i64) -> (i64, u32, u32, u32, u32, u32) {
+    let days = ts.div_euclid(86_400);
+    let secs = ts.rem_euclid(86_400) as u32;
+    let (y, mo, d) = civil_from_days(days);
+    let h = secs / 3600;
+    let mi = (secs % 3600) / 60;
+    let s = secs % 60;
+    (y, mo, d, h, mi, s)
+}
+
+fn expand_catchup_template(template: &str, start_ts: i64, duration_sec: u32, now_ts: i64) -> String {
+    let end_ts = start_ts + duration_sec as i64;
+    let offset = (now_ts - start_ts).max(0);
+    let (y, mo, d, h, mi, s) = unix_to_utc(start_ts);
+    let yyyy = format!("{y:04}");
+    let mm = format!("{mo:02}");
+    let dd = format!("{d:02}");
+    let hh = format!("{h:02}");
+    let min = format!("{mi:02}");
+    let sec = format!("{s:02}");
+    let start_s = start_ts.to_string();
+    let end_s = end_ts.to_string();
+    let now_s = now_ts.to_string();
+    let dur_s = duration_sec.to_string();
+    let off_s = offset.to_string();
+
+    template
+        .replace("${start}", &start_s)
+        .replace("{utc}", &start_s)
+        .replace("${end}", &end_s)
+        .replace("{utcend}", &end_s)
+        .replace("${timestamp}", &now_s)
+        .replace("{lutc}", &now_s)
+        .replace("${duration}", &dur_s)
+        .replace("{duration}", &dur_s)
+        .replace("${offset}", &off_s)
+        .replace("{offset}", &off_s)
+        .replace("${Y}", &yyyy)
+        .replace("{Y}", &yyyy)
+        .replace("${m}", &mm)
+        .replace("{m}", &mm)
+        .replace("${d}", &dd)
+        .replace("{d}", &dd)
+        .replace("${H}", &hh)
+        .replace("{H}", &hh)
+        .replace("${M}", &min)
+        .replace("{M}", &min)
+        .replace("${S}", &sec)
+        .replace("{S}", &sec)
+}
+
+fn append_query_or_suffix(base: &str, suffix: &str) -> String {
+    let has_q = base.contains('?');
+    if let Some(rest) = suffix.strip_prefix('?') {
+        if has_q {
+            format!("{base}&{rest}")
+        } else {
+            format!("{base}?{rest}")
+        }
+    } else if let Some(rest) = suffix.strip_prefix('&') {
+        if has_q {
+            format!("{base}&{rest}")
+        } else {
+            format!("{base}?{rest}")
+        }
+    } else {
+        format!("{base}{suffix}")
+    }
+}
+
+/// Builds a catch-up / timeshift stream URL for a channel.
+/// Supports `default`, `append`, `shift`, `flussonic`, and Xtream `timeshift`.
+pub fn build_catchup_url(
+    channel_url: &str,
+    catchup_mode: Option<&str>,
+    catchup_source: Option<&str>,
+    start_ts: i64,
+    duration_sec: u32,
+) -> Result<String, String> {
+    build_catchup_url_at(
+        channel_url,
+        catchup_mode,
+        catchup_source,
+        start_ts,
+        duration_sec,
+        now_unix(),
+    )
+}
+
+fn build_catchup_url_at(
+    channel_url: &str,
+    catchup_mode: Option<&str>,
+    catchup_source: Option<&str>,
+    start_ts: i64,
+    duration_sec: u32,
+    now_ts: i64,
+) -> Result<String, String> {
+    let base_url = check_http_url(channel_url)?;
+    let duration_sec = duration_sec.max(60);
+    let source = catchup_source.map(str::trim).unwrap_or("");
+    let mode_raw = catchup_mode
+        .map(str::trim)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mode = if mode_raw.is_empty() {
+        if !source.is_empty() {
+            "default"
+        } else {
+            "shift"
+        }
+    } else {
+        mode_raw.as_str()
+    };
+
+    match mode {
+        "default" => {
+            if source.is_empty() {
+                return Err("catchup-source adresi eksik".into());
+            }
+            let expanded = expand_catchup_template(source, start_ts, duration_sec, now_ts);
+            let lower = expanded.to_ascii_lowercase();
+            if lower.starts_with("http://") || lower.starts_with("https://") {
+                check_http_url(&expanded)?;
+                Ok(expanded)
+            } else if expanded.starts_with('?') || expanded.starts_with('&') {
+                Ok(append_query_or_suffix(base_url.as_str(), &expanded))
+            } else {
+                base_url
+                    .join(&expanded)
+                    .map(|u| u.to_string())
+                    .map_err(|_| "geçersiz catchup adresi".to_string())
+            }
+        }
+        "append" => {
+            if source.is_empty() {
+                return Err("catchup-source adresi eksik".into());
+            }
+            let expanded = expand_catchup_template(source, start_ts, duration_sec, now_ts);
+            Ok(append_query_or_suffix(base_url.as_str(), &expanded))
+        }
+        "shift" => {
+            if !source.is_empty() {
+                let expanded = expand_catchup_template(source, start_ts, duration_sec, now_ts);
+                return Ok(append_query_or_suffix(base_url.as_str(), &expanded));
+            }
+            let q = format!("?utc={start_ts}&lutc={now_ts}");
+            Ok(append_query_or_suffix(base_url.as_str(), &q))
+        }
+        "flussonic" | "flussonic-hls" | "flussonic-ts" | "fs" => {
+            let mut u = base_url;
+            let archive = format!("archive-{start_ts}-{duration_sec}.m3u8");
+            let path = u.path().to_string();
+            let new_path = if path.ends_with('/') {
+                format!("{path}{archive}")
+            } else if let Some((dir, _)) = path.rsplit_once('/') {
+                format!("{dir}/{archive}")
+            } else {
+                format!("/{archive}")
+            };
+            u.set_path(&new_path);
+            Ok(u.to_string())
+        }
+        "timeshift" | "xtream" | "xc" => {
+            let mut u = base_url;
+            let segs: Vec<String> = u
+                .path()
+                .split('/')
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
+            let (prefix, user, pass, file) =
+                if let Some(live_idx) = segs.iter().position(|s| s == "live") {
+                    if segs.len() < live_idx + 4 {
+                        return Err("Xtream timeshift için kanal adresi çözümlenemedi".into());
+                    }
+                    (
+                        &segs[..live_idx],
+                        &segs[live_idx + 1],
+                        &segs[live_idx + 2],
+                        &segs[live_idx + 3],
+                    )
+                } else if segs.len() == 3 {
+                    (&segs[..0], &segs[0], &segs[1], &segs[2])
+                } else {
+                    return Err("Xtream timeshift için kanal adresi çözümlenemedi".into());
+                };
+            let file_with_ext = if file.contains('.') {
+                file.clone()
+            } else {
+                format!("{file}.m3u8")
+            };
+            let duration_min = (duration_sec / 60).max(1);
+            let (y, mo, d, h, mi, _) = unix_to_utc(start_ts);
+            let date_str = format!("{y:04}-{mo:02}-{d:02}:{h:02}-{mi:02}");
+            let prefix_part = if prefix.is_empty() {
+                String::new()
+            } else {
+                format!("/{}", prefix.join("/"))
+            };
+            u.set_path(&format!(
+                "{prefix_part}/timeshift/{user}/{pass}/{duration_min}/{date_str}/{file_with_ext}"
+            ));
+            Ok(u.to_string())
+        }
+        other => Err(format!("desteklenmeyen catchup modu: {other}")),
+    }
+}
+
+/* ----------------------------------------------------------- sağlık testi */
+
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
+const HEALTH_CONCURRENCY: usize = 16;
+
+/// Accepts either `{ id, url, referer?, userAgent? }` or `(id, url, referer)` / `(id, url)`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum ChannelProbe {
+    Object {
+        id: String,
+        url: String,
+        #[serde(default)]
+        referer: String,
+        #[serde(default, alias = "userAgent")]
+        user_agent: String,
+    },
+    Tuple3(String, String, String),
+    Tuple2(String, String),
+}
+
+impl ChannelProbe {
+    pub fn into_parts(self) -> (String, String, String, String) {
+        match self {
+            ChannelProbe::Object {
+                id,
+                url,
+                referer,
+                user_agent,
+            } => (id, url, referer, user_agent),
+            ChannelProbe::Tuple3(id, url, referer) => (id, url, referer, String::new()),
+            ChannelProbe::Tuple2(id, url) => (id, url, String::new(), String::new()),
+        }
+    }
+}
+
+async fn probe_one(url: &str, referer: &str, user_agent: &str) -> bool {
+    let Ok(parsed) = check_http_url(url) else {
+        return false;
+    };
+    let build = |method: reqwest::Method| {
+        let mut req = net::client()
+            .request(method, parsed.clone())
+            .timeout(HEALTH_TIMEOUT);
+        if !referer.trim().is_empty() {
+            req = req.header(reqwest::header::REFERER, referer.trim());
+        }
+        if !user_agent.trim().is_empty() {
+            req = req.header(reqwest::header::USER_AGENT, user_agent.trim());
+        }
+        req
+    };
+
+    if let Ok(resp) = build(reqwest::Method::HEAD).send().await {
+        if resp.status().is_success() {
+            return true;
+        }
+    }
+    if let Ok(resp) = build(reqwest::Method::GET).send().await {
+        return resp.status().is_success();
+    }
+    false
+}
+
+/// Probes user IPTV channels with bounded concurrency and a short timeout,
+/// returning `id -> is_alive` so the UI can mark dead channels without hiding them.
+pub async fn check_channels(
+    channels: Vec<(String, String, String, String)>,
+) -> HashMap<String, bool> {
+    stream::iter(channels)
+        .map(|(id, url, referer, user_agent)| async move {
+            let ok = probe_one(&url, &referer, &user_agent).await;
+            (id, ok)
+        })
+        .buffer_unordered(HEALTH_CONCURRENCY)
+        .collect()
+        .await
 }
 
 /* ---------------------------------------------------------------- XMLTV */
@@ -1079,5 +1533,142 @@ rtmp://example.com/live
         let gz = enc.finish().unwrap();
         assert_eq!(decode_epg_bytes(&gz).unwrap(), XML);
         assert_eq!(decode_epg_bytes(XML.as_bytes()).unwrap(), XML);
+    }
+
+    #[test]
+    fn catchup_url_modes() {
+        // 2026-11-30 15:30:00 UTC
+        let start = 1_796_052_600;
+        let now = start + 7200;
+        assert_eq!(unix_to_utc(0), (1970, 1, 1, 0, 0, 0));
+        assert_eq!(unix_to_utc(start), (2026, 11, 30, 15, 30, 0));
+
+        // default: full template URL
+        let u = build_catchup_url_at(
+            "https://cdn.example.com/ch1/index.m3u8",
+            Some("default"),
+            Some("https://arch.example.com/ch1/{Y}-{m}-{d}-{H}-{M}.m3u8?d={duration}"),
+            start,
+            3600,
+            now,
+        )
+        .unwrap();
+        assert_eq!(
+            u,
+            "https://arch.example.com/ch1/2026-11-30-15-30.m3u8?d=3600"
+        );
+
+        // append: query onto existing query
+        let u = build_catchup_url_at(
+            "https://cdn.example.com/live.m3u8?token=abc",
+            Some("append"),
+            Some("?utc={utc}&lutc={lutc}"),
+            start,
+            1800,
+            now,
+        )
+        .unwrap();
+        assert_eq!(
+            u,
+            format!("https://cdn.example.com/live.m3u8?token=abc&utc={start}&lutc={now}")
+        );
+
+        // shift
+        let u = build_catchup_url_at(
+            "https://cdn.example.com/live.m3u8",
+            Some("shift"),
+            None,
+            start,
+            1800,
+            now,
+        )
+        .unwrap();
+        assert_eq!(
+            u,
+            format!("https://cdn.example.com/live.m3u8?utc={start}&lutc={now}")
+        );
+
+        // flussonic
+        let u = build_catchup_url_at(
+            "https://cdn.example.com/trt1/index.m3u8?token=xyz",
+            Some("flussonic"),
+            None,
+            start,
+            3600,
+            now,
+        )
+        .unwrap();
+        assert_eq!(
+            u,
+            format!("https://cdn.example.com/trt1/archive-{start}-3600.m3u8?token=xyz")
+        );
+
+        // xtream timeshift
+        let u = build_catchup_url_at(
+            "http://example.com:8080/live/ali/p%40ss/101.m3u8",
+            Some("timeshift"),
+            None,
+            start,
+            3600,
+            now,
+        )
+        .unwrap();
+        assert_eq!(
+            u,
+            "http://example.com:8080/timeshift/ali/p%40ss/60/2026-11-30:15-30/101.m3u8"
+        );
+    }
+
+    #[test]
+    fn xtream_vod_and_series_conversion() {
+        let vods: Value = serde_json::from_str(
+            r#"[{"stream_id":42,"name":"Örnek Film (2024)","stream_icon":"https://i/f.jpg","container_extension":"mkv","rating":"8.1","plot":"Kısa özet"}]"#,
+        )
+        .unwrap();
+        let series: Value = serde_json::from_str(
+            r#"[{"series_id":99,"name":"Örnek Dizi","cover":"https://i/d.jpg","releaseDate":"2023-09-01","rating":"7.5","plot":"Dizi özeti"}]"#,
+        )
+        .unwrap();
+        let items = xtream_vod_items("http://ex.com:8080", "ali", "p@ss", &vods, &series);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].media_type, MediaType::Movie);
+        assert_eq!(items[0].url, "http://ex.com:8080/movie/ali/p%40ss/42.mkv");
+        assert_eq!(items[0].year.as_deref(), Some("2024"));
+        assert_eq!(items[0].rating.as_deref(), Some("8.1"));
+        assert_eq!(items[1].media_type, MediaType::Series);
+        assert_eq!(
+            items[1].url,
+            "http://ex.com:8080/player_api.php?username=ali&password=p%40ss&action=get_series_info&series_id=99"
+        );
+        assert_eq!(items[1].year.as_deref(), Some("2023"));
+    }
+
+    #[test]
+    fn channel_probe_accepts_tuple_and_object() {
+        let t: ChannelProbe =
+            serde_json::from_str(r#"["ch1","https://example.com/a.m3u8","https://ref/"]"#)
+                .unwrap();
+        assert_eq!(
+            t.into_parts(),
+            (
+                "ch1".into(),
+                "https://example.com/a.m3u8".into(),
+                "https://ref/".into(),
+                String::new()
+            )
+        );
+        let o: ChannelProbe = serde_json::from_str(
+            r#"{"id":"ch2","url":"https://example.com/b.m3u8","userAgent":"VLC/3.0"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            o.into_parts(),
+            (
+                "ch2".into(),
+                "https://example.com/b.m3u8".into(),
+                String::new(),
+                "VLC/3.0".into()
+            )
+        );
     }
 }

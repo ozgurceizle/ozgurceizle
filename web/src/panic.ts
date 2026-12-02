@@ -10,6 +10,7 @@ import type {RefObject} from 'react';
 import {listen} from '@tauri-apps/api/event';
 
 import {api} from './api';
+import {clearDiscordPresence} from './discordPresence';
 import type {PlayerHandle} from './player/player.types';
 import {readStorage, writeStorage} from './player/playerUtils';
 import {isAndroid} from './tv';
@@ -24,6 +25,7 @@ export function usePanicPause(playerRef: RefObject<PlayerHandle | null>) {
     let unlisten: (() => void) | null = null;
     let disposed = false;
     listen<boolean>('panic', event => {
+      if (event.payload) clearDiscordPresence();
       const player = playerRef.current;
       if (!player) return;
       if (event.payload) {

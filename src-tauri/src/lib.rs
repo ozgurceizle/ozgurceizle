@@ -155,7 +155,14 @@ fn proxify_channels(state: &AppState, list: Vec<live::LiveChannel>) -> Vec<live:
             } else {
                 Some(c.referer.as_str())
             };
-            c.url = state.proxy.proxy_stream_url(&c.url, referer);
+            let user_agent = if c.user_agent.is_empty() {
+                None
+            } else {
+                Some(c.user_agent.as_str())
+            };
+            c.url = state
+                .proxy
+                .proxy_stream_url_with_ua(&c.url, referer, user_agent);
             if !c.logo.is_empty() {
                 c.logo = state.proxy.proxy_image_url(&c.logo, None);
             }
@@ -188,6 +195,79 @@ async fn iptv_epg<R: tauri::Runtime>(
     use tauri::Manager;
     let dir = app.path().app_cache_dir().ok();
     iptv::epg(&url, channels, dir, force_refresh.unwrap_or(false)).await
+}
+
+/// Builds a proxied catch-up / timeshift stream URL for an IPTV channel.
+#[tauri::command]
+fn iptv_catchup_url(
+    state: State<'_, AppState>,
+    channel_url: String,
+    catchup_mode: Option<String>,
+    catchup_source: Option<String>,
+    start_ts: i64,
+    duration_sec: u32,
+) -> Result<String, String> {
+    let (raw_url, referer, user_agent) = state.proxy.unwrap_proxied_url(&channel_url);
+    let catchup = iptv::build_catchup_url(
+        &raw_url,
+        catchup_mode.as_deref(),
+        catchup_source.as_deref(),
+        start_ts,
+        duration_sec,
+    )?;
+    Ok(state.proxy.proxy_stream_url_with_ua(
+        &catchup,
+        referer.as_deref(),
+        user_agent.as_deref(),
+    ))
+}
+
+/// Probes user IPTV channels with bounded concurrency + short timeout.
+/// Returns `id -> is_alive` so the UI can mark dead channels without hiding them.
+#[tauri::command]
+async fn iptv_check_channels(
+    state: State<'_, AppState>,
+    channels: Vec<iptv::ChannelProbe>,
+) -> Result<std::collections::HashMap<String, bool>, String> {
+    let resolved = channels
+        .into_iter()
+        .map(|probe| {
+            let (id, url, referer, user_agent) = probe.into_parts();
+            let (raw_url, p_ref, p_ua) = state.proxy.unwrap_proxied_url(&url);
+            let final_ref = if !referer.trim().is_empty() {
+                referer
+            } else {
+                p_ref.unwrap_or_default()
+            };
+            let final_ua = if !user_agent.trim().is_empty() {
+                user_agent
+            } else {
+                p_ua.unwrap_or_default()
+            };
+            (id, raw_url, final_ref, final_ua)
+        })
+        .collect();
+    Ok(iptv::check_channels(resolved).await)
+}
+
+/// Loads VOD movies and series from an Xtream Codes server as catalog items.
+#[tauri::command]
+async fn iptv_xtream_vod(
+    state: State<'_, AppState>,
+    server: String,
+    username: String,
+    password: String,
+) -> Result<Vec<MediaItem>, String> {
+    let items = iptv::xtream_vod(&server, &username, &password).await?;
+    Ok(items
+        .into_iter()
+        .map(|mut item| {
+            if !item.poster.is_empty() {
+                item.poster = state.proxy.proxy_image_url(&item.poster, None);
+            }
+            item
+        })
+        .collect())
 }
 
 /// Device-to-device transfer on the local network (see transfer.rs).
@@ -556,6 +636,7 @@ mod panic_key {
             // Pause first so the sound stops with the picture.
             let _ = window.emit("panic", true);
             let _ = window.hide();
+            app.state::<super::discord::DiscordPresenceState>().clear();
         } else {
             let _ = window.show();
             let _ = window.unminimize();
@@ -616,6 +697,9 @@ pub fn run() {
             live_channels,
             iptv_load,
             iptv_epg,
+            iptv_catchup_url,
+            iptv_check_channels,
+            iptv_xtream_vod,
             media_meta,
             tmdb_request,
             transfer_receive_start,

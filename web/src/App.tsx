@@ -47,6 +47,7 @@ import {RandomDialog} from './RandomDialog';
 import {ensureTmdbLanguage} from './artwork';
 import {useOzgurceizle} from './useOzgurceizle';
 import {reloadSettings} from './settings';
+import {useT} from './i18n';
 import {fold, ratingOf, yearOf} from './robot';
 import {GENRES, metaOf, useMetaVersion} from './meta';
 import {MediaGrid} from './MediaGrid';
@@ -96,14 +97,6 @@ type BrowseSection = 'discover' | 'all' | 'movie' | 'series' | 'live';
 /** A browse section, or one of the user's lists (`list:<id>`). */
 type Section = BrowseSection | `list:${string}`;
 
-const SECTION_TITLES: Record<BrowseSection, string> = {
-  discover: 'Ana sayfa',
-  all: 'Tüm içerikler',
-  movie: 'Filmler',
-  series: 'Diziler',
-  live: 'Canlı TV',
-};
-
 // Bu modül profil seçildikten sonra yüklenir: o profilin kişisel ayarlarını oku.
 reloadSettings();
 
@@ -149,6 +142,7 @@ const NARROW_QUERY = '(max-width: 900px)';
 const PHONE_QUERY = '(max-width: 560px)';
 
 export function App() {
+  const t = useT();
   const isNarrow = useMediaQuery(NARROW_QUERY, false);
   const isPhone = useMediaQuery(PHONE_QUERY, false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -376,29 +370,41 @@ export function App() {
   const showDiscover = section === 'discover' && !isSearchView;
   const showList = activeList !== null && !isSearchView;
   const showLive = section === 'live' && !isSearchView;
+  const sectionTitles: Record<BrowseSection, string> = {
+    discover: t('nav.home'),
+    all: t('nav.allTitles'),
+    movie: t('nav.movies'),
+    series: t('nav.series'),
+    live: t('nav.live'),
+  };
   const heading = isSearchView
-    ? `“${activeQuery}” sonuçları`
+    ? `“${activeQuery}” ${t('search.resultsSuffix')}`
     : activeList
       ? activeList.name
-      : SECTION_TITLES[section as BrowseSection];
+      : sectionTitles[section as BrowseSection];
   const count = showDiscover ? discoverItems.length : showList ? activeListItems.length : gridItems.length;
   const busy = isLoading || isSearching;
   const refresh = () => (isSearchView ? void runSearch(activeQuery) : void loadPopular(true));
 
   const isSearchVisible = isSearchOpen || query.length > 0;
   const recentSearches = useRecentSearches();
-  const navItem = (target: BrowseSection, label: string, icon: typeof House) => (
-    <TopNavItem
-      label={label}
-      icon={isNarrow ? <Icon icon={icon} /> : undefined}
-      isIconOnly={isNarrow}
-      isSelected={section === target && !isSearchView}
-      onClick={event => {
-        event.preventDefault();
-        goTo(target);
-      }}
-    />
-  );
+  const navItem = (target: BrowseSection, label: string, icon: typeof House) => {
+    const selected = section === target && !isSearchView;
+    return (
+      <TopNavItem
+        label={label}
+        aria-label={label}
+        aria-current={selected ? 'page' : undefined}
+        icon={isNarrow ? <Icon icon={icon} /> : undefined}
+        isIconOnly={isNarrow}
+        isSelected={selected}
+        onClick={event => {
+          event.preventDefault();
+          goTo(target);
+        }}
+      />
+    );
+  };
   const listMenuItems: DropdownMenuOption[] = [
     ...lists.map(list => ({
       id: list.id,
@@ -408,26 +414,26 @@ export function App() {
       onClick: () => goTo(`list:${list.id}`),
     })),
     {type: 'divider'},
-    {id: 'new', label: 'Yeni liste', icon: <Icon icon={Plus} />, onClick: () => setNaming({mode: 'new', withItem: null})},
+    {id: 'new', label: t('nav.newList'), icon: <Icon icon={Plus} />, onClick: () => setNaming({mode: 'new', withItem: null})},
   ];
   const settingsItems: DropdownMenuOption[] = [
-    {id: 'settings', label: 'Ayarlar', icon: <Icon icon={GearSix} />, onClick: () => setIsSettingsOpen(true)},
-    {id: 'shortcuts', label: 'Klavye kısayolları', icon: <Icon icon={Keyboard} />, endContent: '?', onClick: () => setIsShortcutsOpen(true)},
-    {id: 'wizard', label: 'Bugün ne izlesem?', icon: <Icon icon={MagicWand} />, onClick: () => setIsWizardOpen(true)},
-    {id: 'calendar', label: 'Yayın takvimi', icon: <Icon icon={CalendarBlank} />, onClick: () => setIsCalendarOpen(true)},
-    {id: 'stats', label: 'İzleme istatistikleri', icon: <Icon icon={ChartBar} />, onClick: () => setIsStatsOpen(true)},
-    {id: 'transfer', label: 'Cihazlar arası taşı', icon: <Icon icon={ArrowsLeftRight} />, onClick: () => setIsTransferOpen(true)},
-    {id: 'import', label: 'Letterboxd / IMDb içe aktar', icon: <Icon icon={UploadSimple} />, onClick: () => setIsImportOpen(true)},
-    {id: 'tvpage', label: 'Televizyona gönderme', icon: <Icon icon={Screencast} />, onClick: () => setIsTvPageOpen(true)},
-    {id: 'tmdb', label: 'Görseller (TMDB)', icon: <Icon icon={ImageSquare} />, onClick: () => setIsTmdbOpen(true)},
+    {id: 'settings', label: t('action.settings'), icon: <Icon icon={GearSix} />, onClick: () => setIsSettingsOpen(true)},
+    {id: 'shortcuts', label: t('action.shortcuts'), icon: <Icon icon={Keyboard} />, endContent: '?', onClick: () => setIsShortcutsOpen(true)},
+    {id: 'wizard', label: t('action.wizard'), icon: <Icon icon={MagicWand} />, onClick: () => setIsWizardOpen(true)},
+    {id: 'calendar', label: t('action.calendar'), icon: <Icon icon={CalendarBlank} />, onClick: () => setIsCalendarOpen(true)},
+    {id: 'stats', label: t('action.stats'), icon: <Icon icon={ChartBar} />, onClick: () => setIsStatsOpen(true)},
+    {id: 'transfer', label: t('action.transfer'), icon: <Icon icon={ArrowsLeftRight} />, onClick: () => setIsTransferOpen(true)},
+    {id: 'import', label: t('action.import'), icon: <Icon icon={UploadSimple} />, onClick: () => setIsImportOpen(true)},
+    {id: 'tvpage', label: t('action.tvPage'), icon: <Icon icon={Screencast} />, onClick: () => setIsTvPageOpen(true)},
+    {id: 'tmdb', label: t('action.tmdb'), icon: <Icon icon={ImageSquare} />, onClick: () => setIsTmdbOpen(true)},
     ...(hasQualitySetting
-      ? [{id: 'quality', label: 'Video kalitesi', icon: <Icon icon={FilmReel} />, endContent: qualityLabel(maxHeight), onClick: () => setIsQualityOpen(true)}]
+      ? [{id: 'quality', label: t('action.quality'), icon: <Icon icon={FilmReel} />, endContent: qualityLabel(maxHeight), onClick: () => setIsQualityOpen(true)}]
       : []),
     ...(panic.isAvailable
-      ? [{id: 'panic', label: 'Panik tuşu', icon: <Icon icon={EyeSlash} />, endContent: panic.shortcut ?? 'Kapalı', onClick: () => setIsPanicOpen(true)}]
+      ? [{id: 'panic', label: t('action.panic'), icon: <Icon icon={EyeSlash} />, endContent: panic.shortcut ?? t('action.panicOff'), onClick: () => setIsPanicOpen(true)}]
       : []),
     {type: 'divider'},
-    {id: 'refresh', label: 'İçerikleri yenile', icon: <Icon icon={ArrowsClockwise} />, onClick: refresh},
+    {id: 'refresh', label: t('action.refresh'), icon: <Icon icon={ArrowsClockwise} />, onClick: refresh},
   ];
 
   return (
@@ -435,7 +441,7 @@ export function App() {
       contentPadding={isNarrow ? 3 : 6}
       topNav={
         <TopNav
-          label="Ana menü"
+          label={t('nav.menu')}
           heading={
             <TopNavHeading
               logo={<img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" width={28} height={28} />}
@@ -447,10 +453,10 @@ export function App() {
               {isSearchVisible ? (
                 <StackItem ref={searchBox}>
                   <TextInput
-                    label="Ara"
+                    label={t('search.label')}
                     isLabelHidden
                     type="search"
-                    placeholder="Film veya dizi ara…"
+                    placeholder={t('search.placeholder')}
                     value={query}
                     onChange={setQuery}
                     onEnter={() => void runSearch(query)}
@@ -462,8 +468,9 @@ export function App() {
                 </StackItem>
               ) : (
                 <IconButton
-                  label="Ara"
-                  tooltip="Ara ( / )"
+                  label={t('search.label')}
+                  aria-label={t('search.label')}
+                  tooltip={t('search.tooltip')}
                   variant="ghost"
                   icon={<Icon icon={MagnifyingGlass} />}
                   onClick={() => {
@@ -472,14 +479,14 @@ export function App() {
                   }}
                 />
               )}
-              {!isPhone && navItem('discover', 'Ana sayfa', House)}
-              {!isPhone && navItem('series', 'Diziler', Television)}
-              {!isPhone && navItem('movie', 'Filmler', FilmSlate)}
-              {!isPhone && navItem('live', 'Canlı TV', Broadcast)}
-              {!isNarrow && !isPhone && navItem('all', 'Tümü', SquaresFour)}
+              {!isPhone && navItem('discover', t('nav.home'), House)}
+              {!isPhone && navItem('series', t('nav.series'), Television)}
+              {!isPhone && navItem('movie', t('nav.movies'), FilmSlate)}
+              {!isPhone && navItem('live', t('nav.live'), Broadcast)}
+              {!isNarrow && !isPhone && navItem('all', t('nav.all'), SquaresFour)}
               <DropdownMenu
                 button={{
-                  label: 'Listelerim',
+                  label: t('nav.lists'),
                   variant: activeList && !isSearchView ? 'secondary' : 'ghost',
                   isIconOnly: isNarrow,
                   icon: isNarrow ? <Icon icon={ListBullets} /> : undefined,
@@ -494,8 +501,9 @@ export function App() {
             <HStack gap={1} vAlign="center">
               {!isPhone && (
                 <IconButton
-                  label="Bugün ne izlesem?"
-                  tooltip="Bugün ne izlesem? Üç soruda üç öneri"
+                  label={t('action.wizard')}
+                  aria-label={t('action.wizard')}
+                  tooltip={t('action.wizardTooltip')}
                   variant="ghost"
                   icon={<Icon icon={MagicWand} />}
                   isDisabled={catalog.length === 0}
@@ -504,8 +512,9 @@ export function App() {
               )}
               {!isPhone && (
                 <IconButton
-                  label="Rastgele film"
-                  tooltip="Rastgele film (filtreli)"
+                  label={t('action.random')}
+                  aria-label={t('action.random')}
+                  tooltip={t('action.randomTooltip')}
                   variant="ghost"
                   icon={<Icon icon={Shuffle} />}
                   isLoading={zs.isRandomLoading}
@@ -514,7 +523,7 @@ export function App() {
                 />
               )}
               <DropdownMenu
-                button={{label: 'Ayarlar', variant: 'ghost', isIconOnly: true, icon: <Icon icon={GearSix} />}}
+                button={{label: t('action.settings'), variant: 'ghost', isIconOnly: true, icon: <Icon icon={GearSix} />}}
                 hasChevron={false}
                 alignment="end"
                 menuWidth={260}
@@ -530,12 +539,13 @@ export function App() {
         {isSearchOpen && query.length === 0 && recentSearches.length > 0 && (
           <HStack gap={2} wrap="wrap" vAlign="center">
             <Text type="supporting" color="secondary">
-              Son aramalar:
+              {t('search.recent')}
             </Text>
             {recentSearches.map(q => (
               <Button
                 key={q}
                 label={q}
+                aria-label={`${t('search.label')}: ${q}`}
                 variant="secondary"
                 size="sm"
                 onMouseDown={e => e.preventDefault()}
@@ -545,7 +555,7 @@ export function App() {
                 }}
               />
             ))}
-            <Button label="Temizle" variant="ghost" size="sm" onMouseDown={e => e.preventDefault()} onClick={clearRecentSearches} />
+            <Button label={t('search.clear')} variant="ghost" size="sm" onMouseDown={e => e.preventDefault()} onClick={clearRecentSearches} />
           </HStack>
         )}
         {error && <Banner status="error" title="İçerikler yüklenemedi" description={error} collapsible={false} />}
@@ -571,12 +581,12 @@ export function App() {
               <StackItem size="fill">
                 <HStack gap={3} vAlign="center">
                   <Heading level={1}>{heading}</Heading>
-                  {!busy && !showLive && <Token label={`${count} içerik`} size="sm" />}
+                  {!busy && !showLive && <Token label={`${count} ${t('action.itemsCount')}`} size="sm" />}
                 </HStack>
               </StackItem>
               {showList && activeListItems.length > 0 && (
                 <Button
-                  label={isEditingList ? 'Bitti' : 'Düzenle'}
+                  label={isEditingList ? t('action.done') : t('action.edit')}
                   variant={isEditingList ? 'primary' : 'ghost'}
                   onClick={() => setIsEditingList(v => !v)}
                 />
@@ -673,7 +683,7 @@ export function App() {
                 />
                 {hasFilters && (
                   <Button
-                    label="Filtreleri temizle"
+                    label={t('action.clearFilters')}
                     variant="ghost"
                     size="sm"
                     onClick={() => {
