@@ -128,30 +128,60 @@ function isAwardedOrMasterpiece(item: MediaItem): boolean {
   return AWARD_PATTERN.test(text);
 }
 
+const ARCHIVE_PROVIDER_PATTERN = /\b(nasa|belgesel|archive|legal)\b/i;
+
+function isArchiveItem(item: MediaItem): boolean {
+  return ARCHIVE_PROVIDER_PATTERN.test(`${item.provider ?? ''} ${item.providerName ?? ''} ${item.url}`);
+}
+
+function popularityScore(item: MediaItem, currentYear: number): number {
+  let score = isArchiveItem(item) ? 0 : 1000;
+  const providerCount = item.providers?.length ?? 1;
+  if (providerCount > 1) score += (providerCount - 1) * 160;
+  const rating = ratingOf(item);
+  if (rating > 0) score += rating * 18;
+  const year = yearOf(item);
+  if (year >= currentYear - 1) score += 80;
+  else if (year >= currentYear - 3) score += 45;
+  if (item.poster) score += 40;
+  if (item.description) score += 15;
+  return score;
+}
+
 /** Curated rails built from the merged popular catalog (shared with the TV layout). */
 export function buildRails(items: MediaItem[]): Rail[] {
   {
     const currentYear = new Date().getFullYear();
-    const movies = items.filter(i => i.mediaType === 'movie');
-    const series = items.filter(i => i.mediaType === 'series');
+    const mainCatalog = items.some(i => !isArchiveItem(i)) ? items.filter(i => !isArchiveItem(i)) : items;
+    const popularSorted = mainCatalog
+      .slice()
+      .sort((a, b) => popularityScore(b, currentYear) - popularityScore(a, currentYear));
+    const movies = mainCatalog.filter(i => i.mediaType === 'movie');
+    const series = mainCatalog.filter(i => i.mediaType === 'series');
     const list: Rail[] = [
+      {
+        id: 'popular',
+        title: 'Popüler içerikler',
+        subtitle: 'En çok izlenen ve öne çıkan film ve diziler',
+        items: popularSorted.slice(0, RAIL_SIZE),
+      },
       {
         id: 'pick',
         title: 'Robotun bugünkü seçimi',
         subtitle: 'Her gün yenilenen karışık seçki',
-        items: seededShuffle(items, todaySeed()).slice(0, RAIL_SIZE),
+        items: seededShuffle(mainCatalog, todaySeed()).slice(0, RAIL_SIZE),
       },
       {
         id: 'new',
         title: 'Yeni çıkanlar',
         subtitle: `${currentYear - 1}–${currentYear} yapımları`,
-        items: items.filter(i => yearOf(i) >= currentYear - 1).slice(0, RAIL_SIZE),
+        items: mainCatalog.filter(i => yearOf(i) >= currentYear - 1).slice(0, RAIL_SIZE),
       },
       {
         id: 'top',
         title: 'Yüksek puanlılar',
         subtitle: 'IMDb puanı 7 ve üzeri',
-        items: items.filter(i => ratingOf(i) >= 7).sort((a, b) => ratingOf(b) - ratingOf(a)).slice(0, RAIL_SIZE),
+        items: mainCatalog.filter(i => ratingOf(i) >= 7).sort((a, b) => ratingOf(b) - ratingOf(a)).slice(0, RAIL_SIZE),
       },
       {
         id: 'multi',
@@ -281,10 +311,14 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
     (newEpisodesRail ? 1 : 0) + (continueRail ? 1 : 0) + (forYouRail ? 1 : 0) + listRails.length + 2,
     rails.length - 1,
   );
-  // Vitrin: günün seçkisinden afişi ve açıklaması olan ilk içerik (gün boyu sabit).
+  // Vitrin: popüler film ve dizilerden (NASA/arşiv klipleri hariç) afişi olan en popüler 12'den gün boyu sabit seçim.
   const featured = useMemo(() => {
-    const pool = catalogRails.find(r => r.id === 'pick')?.items ?? items;
-    return pool.find(i => i.poster && i.description) ?? pool.find(i => i.poster) ?? null;
+    const popular = catalogRails.find(r => r.id === 'popular')?.items ?? items;
+    const candidates = popular.filter(i => i.poster && !isArchiveItem(i));
+    const pool = candidates.length > 0 ? candidates : popular.filter(i => i.poster);
+    if (pool.length === 0) return null;
+    const top = pool.slice(0, 12);
+    return top[todaySeed() % top.length] ?? top[0] ?? null;
   }, [catalogRails, items]);
 
   if (isLoading || items.length === 0) {

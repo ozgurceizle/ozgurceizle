@@ -109,17 +109,38 @@
     min-height: 0;
   }
   .hasBackdrop {
-    min-height: 380px;
+    min-height: 340px;
   }
   .hasBackdrop .shade {
-    background: linear-gradient(0deg, rgb(0 0 0 / 0.88) 0%, rgb(0 0 0 / 0.55) 55%, rgb(0 0 0 / 0.15) 100%);
+    background: linear-gradient(0deg, rgb(0 0 0 / 0.92) 0%, rgb(0 0 0 / 0.62) 55%, rgb(0 0 0 / 0.18) 100%);
   }
   .logo {
-    max-height: 90px;
+    max-width: 82%;
+    max-height: 76px;
   }
   .poster {
     width: 112px;
   }
+}
+
+.mobileBody {
+  width: 100%;
+  min-width: 0;
+}
+
+.posterMobile {
+  width: 128px;
+  margin: 0 auto;
+  border-radius: var(--radius-element, 8px);
+  overflow: hidden;
+  box-shadow: 0 14px 36px rgb(0 0 0 / 0.6);
+}
+
+.posterMobile img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
 }
 
 /* Koyu logo: koyu zeminde okunmadığı için beyaza çevrilir. */
