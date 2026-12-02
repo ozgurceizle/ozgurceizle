@@ -517,6 +517,12 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
 - [x] 🔴 **İndirip çevrimdışı izleme.** HLS parçalarını indirip tek dosyada birleştirme,
   altyazıyla birlikte; telefonda depolama sınırı ve "izlenince sil" seçeneği.
   *Yapıldı:* `src-tauri/src/download.rs` (HLS `.ts` birleştirme / MP4 + `.vtt` altyazı, `maxMb` depolama sınırı, `deleteAfterWatch`), `Player.tsx` "İndir" düğmesi ve `DiscoveryDialogs.tsx` "İndirilenler" penceresi.
+  *Sağlamlaştırıldı (02.12.2026):* indirmeden önce kalite, ses (dublaj/orijinal) ve altyazı seçimi
+  (`DownloadChoiceDialog.tsx`, `hlsdl.rs`); AES-128 şifreli yayınlar çözülüyor; parçalar 4'erli,
+  5 denemeli; doğrudan MP4'te kopan bağlantı kaldığı yerden (Range) sürüyor. Bitince TS → MP4
+  dönüştürme (`remux.rs`, yeniden kodlama yok; seçilen sesler ayrı ses parçası). "İndirilenler"de
+  **Oynat**: dosya yerel vekilden (Range destekli, yalnızca kayıtlı dosyalar) uygulamanın kendi
+  oynatıcısında, internetsiz açılır. Kalan: HEVC (H.265) yayınlar MP4'e çevrilemiyor, `.ts` kalıyor.
 
 **Keşif**
 

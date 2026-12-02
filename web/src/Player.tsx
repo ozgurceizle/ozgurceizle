@@ -52,6 +52,8 @@ import {clearDiscordPresence, updateDiscordPresence} from './discordPresence';
 import {formatTime} from './player/playerUtils';
 import {isAndroid} from './tv';
 import {isTauriRuntime} from './webApi';
+import {DownloadChoiceDialog} from './DownloadChoiceDialog';
+import type {DownloadChoice} from './downloads';
 
 interface PlayerProps {
   title: string;
@@ -747,8 +749,11 @@ export function Player({
   const recordingIdRef = useRef<string | null>(null);
   recordingIdRef.current = recordingId;
 
-  const startOfflineDownload = useCallback(async () => {
+  // "İndir": önce kalite / ses / altyazı seçimi, sonra indirme.
+  const [isDownloadChoiceOpen, setIsDownloadChoiceOpen] = useState(false);
+  const startOfflineDownload = useCallback(async (choice?: DownloadChoice) => {
     if (!canOfflineDownload || !variant || isDownloadBusy) return;
+    setIsDownloadChoiceOpen(false);
     setIsDownloadBusy(true);
     try {
       const {maxMb, deleteAfterWatch} = readOfflineDownloadPrefs();
@@ -763,8 +768,9 @@ export function Player({
         subtitleUrl,
         maxMb,
         deleteAfterWatch,
+        choice,
       });
-      showToast({body: `İndirme başlatıldı: ${downloadTitle}`, uniqueID: 'player-download'});
+      showToast({body: `İndirme başlatıldı: ${downloadTitle}. İlerlemeyi Ayarlar → Araçlar → İndirilenler'de görebilirsin.`, uniqueID: 'player-download'});
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err || 'Bilinmeyen hata');
       showToast({body: `İndirme başlatılamadı: ${detail}`, type: 'error', uniqueID: 'player-download'});
@@ -1372,7 +1378,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
                     variant="secondary"
                     icon={<Icon icon={DownloadSimple} />}
                     isLoading={isDownloadBusy}
-                    onClick={() => void startOfflineDownload()}
+                    onClick={() => setIsDownloadChoiceOpen(true)}
                   />
                 )}
                 {canRecordIptv && (
@@ -1453,6 +1459,17 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
         }}
         onStarted={() => playerRef.current?.pause()}
         onClose={() => setIsCastOpen(false)}
+      />
+    )}
+    {isDownloadChoiceOpen && (
+      <DownloadChoiceDialog
+        title={episode ? `${series?.title ?? title} — ${episodeTitle(episode)}` : title}
+        streamUrl={variant.streamUrl}
+        referer={variant.referer || undefined}
+        durationSec={playerRef.current?.getDuration() || undefined}
+        sidecarSubtitles={subtitlesFor(variant, currentStream)}
+        onConfirm={choice => void startOfflineDownload(choice)}
+        onClose={() => setIsDownloadChoiceOpen(false)}
       />
     )}
     </>

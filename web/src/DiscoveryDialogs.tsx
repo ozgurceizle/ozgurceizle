@@ -10,6 +10,8 @@ import {Button} from '@astryxdesign/core/Button';
 import {List, ListItem} from '@astryxdesign/core/List';
 import {Spinner} from '@astryxdesign/core/Spinner';
 import {Center} from '@astryxdesign/core/Center';
+import {Icon} from '@astryxdesign/core/Icon';
+import {Play} from '@phosphor-icons/react';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {Link} from '@astryxdesign/core/Link';
 import {Banner} from '@astryxdesign/core/Banner';
@@ -411,11 +413,14 @@ function downloadStatusLabel(item: DownloadItem): string {
     case 'queued':
       return 'Sırada';
     case 'downloading': {
-      const pct = Math.max(0, Math.min(100, Math.round(item.progress * 100)));
+      // progress arka uçtan zaten 0–100 gelir.
+      const pct = Math.max(0, Math.min(100, Math.round(item.progress)));
       return item.totalSegments > 0
         ? `İndiriliyor • %${pct} (${item.completedSegments}/${item.totalSegments})`
         : `İndiriliyor • %${pct}`;
     }
+    case 'converting':
+      return "MP4'e dönüştürülüyor…";
     case 'completed':
       return 'Tamamlandı';
     case 'cancelled':
@@ -426,7 +431,7 @@ function downloadStatusLabel(item: DownloadItem): string {
 }
 
 /** Çevrimdışı indirmeler listesi, depolama sınırı ve izlendikten sonra silme ayarı. */
-export function DownloadsDialog({onClose}: {onClose: () => void}) {
+export function DownloadsDialog({onClose, onPlay}: {onClose: () => void; onPlay?: (item: DownloadItem) => void}) {
   const settings = useDownloadSettings();
   const [items, setItems] = useState<DownloadItem[] | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -449,7 +454,7 @@ export function DownloadsDialog({onClose}: {onClose: () => void}) {
   }, [refresh]);
 
   const hasActive = useMemo(
-    () => Boolean(items?.some(i => i.status === 'queued' || i.status === 'downloading')),
+    () => Boolean(items?.some(i => i.status === 'queued' || i.status === 'downloading' || i.status === 'converting')),
     [items],
   );
 
@@ -534,9 +539,18 @@ export function DownloadsDialog({onClose}: {onClose: () => void}) {
               ) : (
                 <List hasDividers density="compact">
                   {items.map(item => {
-                    const active = item.status === 'queued' || item.status === 'downloading';
+                    const active = item.status === 'queued' || item.status === 'downloading' || item.status === 'converting';
                     const kindLabel = item.kind === 'recording' ? 'IPTV Kaydı' : 'Çevrimdışı';
-                    const desc = [kindLabel, downloadStatusLabel(item), formatBytes(item.bytesDownloaded)]
+                    const fileType = item.filePath.toLowerCase().endsWith('.mp4') ? 'MP4' : item.filePath ? 'TS' : null;
+                    const extras = item.status === 'completed'
+                      ? [
+                          fileType,
+                          item.quality,
+                          (item.audioLabels?.length ?? 0) > 1 ? `${item.audioLabels!.length} ses: ${item.audioLabels!.join(', ')}` : null,
+                          (item.subtitles?.length ?? 0) > 0 ? `${item.subtitles!.length} altyazı` : null,
+                        ]
+                      : [];
+                    const desc = [kindLabel, downloadStatusLabel(item), formatBytes(item.bytesDownloaded), ...extras, item.note]
                       .filter(Boolean)
                       .join(' • ');
                     return (
@@ -545,13 +559,24 @@ export function DownloadsDialog({onClose}: {onClose: () => void}) {
                         label={item.title}
                         description={desc}
                         endContent={
-                          <Button
-                            label={active ? 'İptal et' : 'Sil'}
-                            variant={active ? 'secondary' : 'ghost'}
-                            size="sm"
-                            isLoading={busyId === item.id}
-                            onClick={() => void handleAction(item)}
-                          />
+                          <HStack gap={1} vAlign="center">
+                            {item.status === 'completed' && onPlay && (
+                              <Button
+                                label="Oynat"
+                                variant="primary"
+                                size="sm"
+                                icon={<Icon icon={Play} />}
+                                onClick={() => onPlay(item)}
+                              />
+                            )}
+                            <Button
+                              label={active ? 'İptal et' : 'Sil'}
+                              variant={active ? 'secondary' : 'ghost'}
+                              size="sm"
+                              isLoading={busyId === item.id}
+                              onClick={() => void handleAction(item)}
+                            />
+                          </HStack>
                         }
                       />
                     );

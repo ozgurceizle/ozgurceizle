@@ -70,7 +70,12 @@ struct ProxyState {
     active_referer: Arc<RwLock<String>>,
     img_cache: Arc<RwLock<ImageCache>>,
     segments: Arc<Mutex<SegmentCache>>,
+    local_files: LocalFiles,
 }
+
+/// Downloaded files the player may open offline: random id → path. Only files
+/// registered here are served (never an arbitrary path from the request).
+type LocalFiles = Arc<RwLock<HashMap<String, std::path::PathBuf>>>;
 
 /// The proxy's second, LAN-facing listener, opened the first time something is cast.
 #[derive(Clone)]
@@ -86,6 +91,7 @@ pub struct StreamProxy {
     active_referer: Arc<RwLock<String>>,
     img_cache: Arc<RwLock<ImageCache>>,
     segments: Arc<Mutex<SegmentCache>>,
+    local_files: LocalFiles,
     lan: Arc<tokio::sync::Mutex<Option<LanDoor>>>,
 }
 
@@ -103,6 +109,12 @@ fn router(state: ProxyState, open_cors: bool) -> Router {
         )
         .route("/sub", get(handle_subtitle_proxy).options(handle_options))
         .route("/img", get(handle_image_proxy).options(handle_options))
+        .route(
+            "/local",
+            get(handle_local_file)
+                .head(handle_local_file)
+                .options(handle_options),
+        )
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             token_middleware,
@@ -137,6 +149,7 @@ impl StreamProxy {
         let active_referer = Arc::new(RwLock::new(String::new()));
         let img_cache = Arc::new(RwLock::new(ImageCache::default()));
         let segments = Arc::new(Mutex::new(SegmentCache::default()));
+        let local_files: LocalFiles = Arc::default();
 
         let state = ProxyState {
             public_base: format!("http://127.0.0.1:{port}"),
@@ -144,6 +157,7 @@ impl StreamProxy {
             active_referer: Arc::clone(&active_referer),
             img_cache: Arc::clone(&img_cache),
             segments: Arc::clone(&segments),
+            local_files: Arc::clone(&local_files),
         };
         let app = router(state, false);
 
@@ -157,12 +171,30 @@ impl StreamProxy {
             active_referer,
             img_cache,
             segments,
+            local_files,
             lan: Arc::new(tokio::sync::Mutex::new(None)),
         })
     }
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// Makes a downloaded file playable through the proxy (Range supported)
+    /// and returns its URL. The id is random, so a URL does not reveal or
+    /// reach any other file.
+    pub async fn local_file_url(&self, path: std::path::PathBuf) -> Result<String, String> {
+        let id = new_token().map_err(|e| e.to_string())?;
+        let name = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| format!("file.{e}"))
+            .unwrap_or_else(|| "file".into());
+        self.local_files.write().await.insert(id.clone(), path);
+        Ok(format!(
+            "http://127.0.0.1:{}/local?k={}&f={id}&n={name}",
+            self.port, self.token
+        ))
     }
 
     /// The LAN door (started on first use): a second listener on the local
@@ -198,6 +230,7 @@ impl StreamProxy {
             active_referer: Arc::clone(&self.active_referer),
             img_cache: Arc::clone(&self.img_cache),
             segments: Arc::clone(&self.segments),
+            local_files: Arc::clone(&self.local_files),
         };
         // Streams need the token; the TV page has its own code check.
         let app = router(state, true).merge(crate::tvpage::router());
@@ -762,6 +795,86 @@ async fn handle_stream_proxy(
 
 /// "bytes=100-199" → (100, Some(199)), "bytes=100-" → (100, None). Suffix
 /// ("bytes=-500") and multi-part ranges are left to the host.
+#[derive(Deserialize)]
+struct LocalQuery {
+    f: Option<String>,
+}
+
+/// Serves a registered downloaded file with HTTP Range support (seeking).
+async fn handle_local_file(
+    State(state): State<ProxyState>,
+    Query(query): Query<LocalQuery>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let Some(path) = (match query.f {
+        Some(id) => state.local_files.read().await.get(&id).cloned(),
+        None => None,
+    }) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(mut file) = tokio::fs::File::open(&path).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let size = match file.metadata().await {
+        Ok(m) => m.len(),
+        Err(_) => return StatusCode::NOT_FOUND.into_response(),
+    };
+    let content_type = match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("mp4") | Some("m4v") => "video/mp4",
+        Some("ts") => "video/mp2t",
+        Some("vtt") => "text/vtt; charset=utf-8",
+        Some("m4a") => "audio/mp4",
+        _ => "application/octet-stream",
+    };
+    let range = headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(parse_range);
+    let (status, start, end) = match range {
+        Some((start, _)) if start >= size => {
+            let mut resp = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+            if let Ok(v) = HeaderValue::from_str(&format!("bytes */{size}")) {
+                resp.headers_mut().insert(header::CONTENT_RANGE, v);
+            }
+            return resp;
+        }
+        Some((start, end)) => (
+            StatusCode::PARTIAL_CONTENT,
+            start,
+            end.unwrap_or(size - 1).min(size - 1),
+        ),
+        None => (StatusCode::OK, 0, size.saturating_sub(1)),
+    };
+    let len = if size == 0 { 0 } else { end - start + 1 };
+    let mut builder = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, content_type)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, len.to_string());
+    if status == StatusCode::PARTIAL_CONTENT {
+        builder = builder.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"));
+    }
+    if method == Method::HEAD || len == 0 {
+        return builder
+            .body(Body::empty())
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    }
+    if file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    let stream = tokio_util::io::ReaderStream::with_capacity(file.take(len), 256 * 1024);
+    builder
+        .body(Body::from_stream(stream))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
 fn parse_range(value: &str) -> Option<(u64, Option<u64>)> {
     let spec = value.trim().strip_prefix("bytes=")?;
     if spec.contains(',') {

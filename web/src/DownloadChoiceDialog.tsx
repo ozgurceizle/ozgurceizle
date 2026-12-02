@@ -1,0 +1,157 @@
+import {useEffect, useMemo, useState} from 'react';
+import {Dialog, DialogHeader} from '@astryxdesign/core/Dialog';
+import {Layout, LayoutContent, LayoutFooter} from '@astryxdesign/core/Layout';
+import {HStack, VStack} from '@astryxdesign/core/Stack';
+import {Text} from '@astryxdesign/core/Text';
+import {Button} from '@astryxdesign/core/Button';
+import {Banner} from '@astryxdesign/core/Banner';
+import {Spinner} from '@astryxdesign/core/Spinner';
+import {Center} from '@astryxdesign/core/Center';
+import {RadioList, RadioListItem} from '@astryxdesign/core/RadioList';
+import {CheckboxList, CheckboxListItem} from '@astryxdesign/core/CheckboxList';
+import {Icon} from '@astryxdesign/core/Icon';
+import {DownloadSimple} from '@phosphor-icons/react';
+
+import type {SubtitleTrack} from './api';
+import {errorText} from './api';
+import {formatBytes, getDownloadOptions} from './downloads';
+import type {DownloadChoice, DownloadOptions} from './downloads';
+
+/**
+ * İndirmeden önce: kalite, ses (dublaj / orijinal) ve altyazı seçimi.
+ * Yayının kendi altyazıları (`sidecarSubtitles`) da listelenir.
+ */
+export function DownloadChoiceDialog({
+  title,
+  streamUrl,
+  referer,
+  durationSec,
+  sidecarSubtitles,
+  onConfirm,
+  onClose,
+}: {
+  title: string;
+  streamUrl: string;
+  referer?: string;
+  /** Biliniyorsa boyut tahmini için (sn). */
+  durationSec?: number;
+  sidecarSubtitles: SubtitleTrack[];
+  onConfirm: (choice: DownloadChoice) => void;
+  onClose: () => void;
+}) {
+  const [options, setOptions] = useState<DownloadOptions | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [variant, setVariant] = useState('');
+  const [audio, setAudio] = useState<string[]>([]);
+  const [subs, setSubs] = useState<string[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    getDownloadOptions(streamUrl, referer).then(
+      opts => {
+        if (cancelled) return;
+        setOptions(opts);
+        setVariant(opts.variants[0]?.url ?? '');
+        // Ses: hepsi (dublaj + orijinal) seçili gelir; dosyada ses parçası olarak durur.
+        setAudio(opts.audio.map(a => a.url));
+        // Altyazı: Türkçe olanlar seçili gelir.
+        const all = [...opts.subtitles.map(s => ({url: s.url, lang: s.language, name: s.name})), ...sidecarSubtitles.map(s => ({url: s.file, lang: s.language, name: s.label}))];
+        setSubs(all.filter(s => /^tr|türk/i.test(`${s.lang} ${s.name}`)).map(s => s.url));
+      },
+      err => !cancelled && setError(errorText(err)),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [streamUrl, referer, sidecarSubtitles]);
+
+  const subtitleChoices = useMemo(() => {
+    const fromHls = options?.subtitles.map(s => ({url: s.url, name: s.name, language: s.language})) ?? [];
+    const fromStream = sidecarSubtitles
+      .filter(s => !fromHls.some(h => h.url === s.file))
+      .map(s => ({url: s.file, name: s.label || 'Altyazı', language: s.language}));
+    return [...fromHls, ...fromStream];
+  }, [options, sidecarSubtitles]);
+
+  const estimate = (bandwidth: number) =>
+    durationSec && bandwidth > 0 ? `≈ ${formatBytes((bandwidth / 8) * durationSec)}` : undefined;
+
+  const confirm = () => {
+    if (!options) return;
+    const v = options.variants.find(x => x.url === variant);
+    onConfirm({
+      variantUrl: options.kind === 'hls' ? variant || undefined : undefined,
+      quality: v?.label,
+      audio: options.audio.filter(a => audio.includes(a.url)).map(a => ({url: a.url, name: a.name, language: a.language})),
+      subtitles: subtitleChoices.filter(s => subs.includes(s.url)),
+    });
+  };
+
+  return (
+    <Dialog isOpen width={520} maxHeight="88dvh" onOpenChange={open => !open && onClose()}>
+      <Layout
+        header={<DialogHeader title="İndirme seçenekleri" subtitle={title} onOpenChange={open => !open && onClose()} />}
+        content={
+          <LayoutContent>
+            {error ? (
+              <Banner status="error" title="Seçenekler alınamadı" description={error} collapsible={false} />
+            ) : !options ? (
+              <Center padding={8}>
+                <Spinner size="lg" label="Kalite ve ses seçenekleri okunuyor…" />
+              </Center>
+            ) : (
+              <VStack gap={5}>
+                {options.kind === 'hls' && options.variants.length > 1 && (
+                  <RadioList label="Kalite" value={variant} onChange={setVariant}>
+                    {options.variants.map(v => (
+                      <RadioListItem key={v.url} value={v.url} label={v.label} description={estimate(v.bandwidth)} />
+                    ))}
+                  </RadioList>
+                )}
+                {options.audio.length > 0 && (
+                  <CheckboxList
+                    label="Ses"
+                    description="Seçilenler tek dosyada ayrı ses parçaları olur; oynatırken değiştirilebilir."
+                    value={audio}
+                    onChange={setAudio}>
+                    {options.audio.map(a => (
+                      <CheckboxListItem key={a.url} value={a.url} label={a.name} description={a.isDefault ? 'Varsayılan' : undefined} />
+                    ))}
+                  </CheckboxList>
+                )}
+                {subtitleChoices.length > 0 ? (
+                  <CheckboxList label="Altyazı" description="Video ile birlikte .vtt olarak kaydedilir." value={subs} onChange={setSubs}>
+                    {subtitleChoices.map(s => (
+                      <CheckboxListItem key={s.url} value={s.url} label={s.name} description={s.language || undefined} />
+                    ))}
+                  </CheckboxList>
+                ) : (
+                  <Text color="secondary">Bu kaynakta altyazı yok.</Text>
+                )}
+                <Text type="supporting" color="secondary">
+                  {options.kind === 'hls'
+                    ? 'İndirme bitince parçalar tek bir MP4 dosyasında birleştirilir (yeniden kodlama yok, kalite kaybı yok).'
+                    : 'Bu kaynak doğrudan video dosyası; olduğu gibi indirilir. Bağlantı koparsa kaldığı yerden devam eder.'}
+                </Text>
+              </VStack>
+            )}
+          </LayoutContent>
+        }
+        footer={
+          <LayoutFooter>
+            <HStack gap={2} hAlign="end">
+              <Button label="Vazgeç" variant="ghost" onClick={onClose} />
+              <Button
+                label="İndir"
+                variant="primary"
+                icon={<Icon icon={DownloadSimple} />}
+                isDisabled={!options}
+                onClick={confirm}
+              />
+            </HStack>
+          </LayoutFooter>
+        }
+      />
+    </Dialog>
+  );
+}

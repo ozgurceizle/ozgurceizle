@@ -3,6 +3,7 @@ pub mod cast;
 pub mod discord;
 pub mod dns;
 pub mod download;
+pub mod hlsdl;
 pub mod iptv;
 pub mod live;
 pub mod meta;
@@ -11,6 +12,7 @@ pub mod net;
 pub mod providers;
 pub mod proxy;
 pub mod remote;
+pub mod remux;
 pub mod tmdb;
 pub mod transfer;
 pub mod tvpage;
@@ -673,6 +675,7 @@ async fn download_start<R: tauri::Runtime>(
     subtitle_url: Option<String>,
     max_mb: Option<u64>,
     delete_after_watch: Option<bool>,
+    choice: Option<hlsdl::DownloadChoice>,
 ) -> Result<download::DownloadItem, String> {
     use tauri::Manager;
     let base_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
@@ -694,8 +697,102 @@ async fn download_start<R: tauri::Runtime>(
             final_sub,
             max_mb,
             delete_after_watch.unwrap_or(false),
+            unwrap_choice(&state, choice.unwrap_or_default()),
         )
         .await
+}
+
+/// The dialog sends back URLs from `download_options` (upstream) or from the
+/// stream (proxied); the downloader needs the upstream ones.
+fn unwrap_choice(state: &AppState, mut choice: hlsdl::DownloadChoice) -> hlsdl::DownloadChoice {
+    let raw = |u: &str| state.proxy.unwrap_proxied_url(u).0;
+    choice.variant_url = choice.variant_url.map(|v| raw(&v));
+    for t in choice.audio.iter_mut().chain(choice.subtitles.iter_mut()) {
+        t.url = raw(&t.url);
+    }
+    choice
+}
+
+/// Qualities, audio renditions and subtitles a stream offers for download.
+#[tauri::command]
+async fn download_options(
+    state: State<'_, AppState>,
+    url: String,
+    referer: Option<String>,
+) -> Result<hlsdl::DownloadOptions, String> {
+    let (raw_url, proxied_ref, _) = state.proxy.unwrap_proxied_url(&url);
+    let referer = referer
+        .filter(|r| !r.trim().is_empty())
+        .or(proxied_ref)
+        .unwrap_or_default();
+    let parsed = url::Url::parse(&raw_url).map_err(|_| "geçersiz akış adresi".to_string())?;
+    hlsdl::options(&parsed, &referer).await
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OfflinePlayback {
+    video_url: String,
+    subtitles: Vec<OfflineSubtitle>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OfflineSubtitle {
+    url: String,
+    label: String,
+    language: String,
+}
+
+/// Local URLs (served by the proxy with Range) for playing a finished download offline.
+#[tauri::command]
+async fn download_play<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: State<'_, AppState>,
+    downloads: State<'_, download::DownloadManager>,
+    id: String,
+) -> Result<OfflinePlayback, String> {
+    use tauri::Manager;
+    let base_dir = app.path().app_data_dir().ok();
+    let item = downloads
+        .list(base_dir)
+        .await
+        .into_iter()
+        .find(|i| i.id == id)
+        .ok_or("indirme bulunamadı")?;
+    if item.status != download::DownloadStatus::Completed {
+        return Err("indirme henüz tamamlanmadı".into());
+    }
+    let path = std::path::PathBuf::from(&item.file_path);
+    if !path.is_file() {
+        return Err("dosya bulunamadı (silinmiş ya da taşınmış olabilir)".into());
+    }
+    let video_url = state.proxy.local_file_url(path).await?;
+    let mut subtitles = Vec::new();
+    let mut subs = item.subtitles.clone();
+    if subs.is_empty() {
+        if let Some(p) = item.subtitle_path.clone() {
+            subs.push(download::SavedSubtitle {
+                path: p,
+                label: "Altyazı".into(),
+                language: String::new(),
+            });
+        }
+    }
+    for sub in subs {
+        let p = std::path::PathBuf::from(&sub.path);
+        if p.is_file() {
+            subtitles.push(OfflineSubtitle {
+                url: state.proxy.local_file_url(p).await?,
+                label: sub.label,
+                language: sub.language,
+            });
+        }
+    }
+    Ok(OfflinePlayback {
+        video_url,
+        subtitles,
+    })
 }
 
 #[tauri::command]
@@ -825,6 +922,8 @@ pub fn run() {
             iptv_check_channels,
             iptv_xtream_vod,
             download_start,
+            download_options,
+            download_play,
             download_list,
             download_cancel,
             download_delete,

@@ -12,7 +12,7 @@ export interface DownloadItem {
   id: string;
   title: string;
   kind: 'offline' | 'recording';
-  status: 'queued' | 'downloading' | 'completed' | 'cancelled' | 'failed';
+  status: 'queued' | 'downloading' | 'converting' | 'completed' | 'cancelled' | 'failed';
   filePath: string;
   subtitlePath?: string | null;
   bytesDownloaded: number;
@@ -22,6 +22,55 @@ export interface DownloadItem {
   deleteAfterWatch: boolean;
   error?: string | null;
   createdAt: number;
+  subtitles?: Array<{path: string; label: string; language: string}>;
+  audioLabels?: string[];
+  quality?: string | null;
+  note?: string | null;
+}
+
+/* ------------------------------------------- indirme öncesi seçenekler */
+
+export interface DownloadVariant {
+  url: string;
+  label: string;
+  height?: number | null;
+  bandwidth: number;
+}
+
+export interface DownloadTrack {
+  url: string;
+  name: string;
+  language: string;
+  isDefault: boolean;
+}
+
+export interface DownloadOptions {
+  /** "hls": kalite / ses / altyazı seçilebilir; "file": doğrudan video. */
+  kind: 'hls' | 'file';
+  variants: DownloadVariant[];
+  audio: DownloadTrack[];
+  subtitles: DownloadTrack[];
+}
+
+export interface DownloadChoice {
+  variantUrl?: string;
+  quality?: string;
+  audio: Array<{url: string; name: string; language: string}>;
+  subtitles: Array<{url: string; name: string; language: string}>;
+}
+
+export async function getDownloadOptions(url: string, referer?: string): Promise<DownloadOptions> {
+  return invoke<DownloadOptions>('download_options', {url, referer: referer || undefined});
+}
+
+export interface OfflinePlayback {
+  videoUrl: string;
+  subtitles: Array<{url: string; label: string; language: string}>;
+}
+
+/** İndirilmiş dosyayı yerel vekil üzerinden (Range destekli) oynatmak için adresler. */
+export async function playDownload(id: string): Promise<OfflinePlayback> {
+  return invoke<OfflinePlayback>('download_play', {id});
 }
 
 export interface DownloadSettings {

@@ -1,6 +1,12 @@
 import {useEffect, useState} from 'react';
-import {Dialog, DialogHeader} from '@astryxdesign/core/Dialog';
-import {Layout, LayoutContent, LayoutFooter} from '@astryxdesign/core/Layout';
+import type {ReactNode} from 'react';
+import styles from './settings.module.css';
+import type {Icon as PhosphorIcon} from '@phosphor-icons/react';
+import {Bell, GearSix, GlobeSimple, Info, LinkSimple, Palette, PlayCircle, Wrench, X} from '@phosphor-icons/react';
+import {Icon} from '@astryxdesign/core/Icon';
+import {IconButton} from '@astryxdesign/core/IconButton';
+import {Dialog} from '@astryxdesign/core/Dialog';
+import {Layout, LayoutContent, LayoutHeader, LayoutPanel} from '@astryxdesign/core/Layout';
 import {HStack, VStack} from '@astryxdesign/core/Stack';
 import {Heading, Text} from '@astryxdesign/core/Text';
 import {Button} from '@astryxdesign/core/Button';
@@ -35,15 +41,27 @@ const LANGUAGES: {value: Language; label: string}[] = [
 ];
 
 /** Genel ayarlar: görünüm, oynatma, bildirimler, profiller, Trakt ve gösterilecek siteler. */
+export interface SettingsTool {
+  id: string;
+  label: string;
+  icon?: ReactNode;
+  endContent?: string;
+  onClick: () => void;
+}
+
 export function SettingsDialog({
   providers,
   catalog = [],
+  tools = [],
   onClose,
 }: {
   providers: ProviderInfo[];
   catalog?: MediaItem[];
+  /** Eskiden dişli menüsündeki araçlar: ayarlar sayfasında "Araçlar" kategorisi. */
+  tools?: SettingsTool[];
   onClose: () => void;
 }) {
+  const [activeId, setActiveId] = useState('appearance');
   const settings = useSettings();
   const t = useT();
   const [askProfile, setAskProfile] = useState(alwaysAskProfile);
@@ -153,231 +171,300 @@ export function SettingsDialog({
     updateSettings({hiddenProviders: [...hidden]});
   };
 
-  return (
-    <Dialog isOpen onOpenChange={open => !open && onClose()} width={560}>
-      <Layout
-        header={<DialogHeader title={t('settings.title')} onOpenChange={open => !open && onClose()} />}
-        content={
-          <LayoutContent>
-            <VStack gap={5}>
-              <VStack gap={3}>
-                <Heading level={3}>{t('settings.appearance')}</Heading>
-                <Selector
-                  label={t('settings.language')}
-                  description={t('settings.languageDesc')}
-                  options={LANGUAGES}
-                  value={settings.language}
-                  onChange={v => updateSettings({language: (v as Language | null) ?? 'tr'})}
-                />
-                <Selector
-                  label={t('settings.theme')}
-                  options={themes}
-                  value={settings.theme}
-                  onChange={v => updateSettings({theme: (v as ThemeChoice | null) ?? 'dark'})}
-                />
-                <Selector
-                  label={t('settings.density')}
-                  description={t('settings.densityDesc')}
-                  options={[
-                    {value: 'compact', label: t('settings.densityCompact')},
-                    {value: 'normal', label: t('settings.densityNormal')},
-                    {value: 'roomy', label: t('settings.densityRoomy')},
-                  ]}
-                  value={settings.density}
-                  onChange={v => updateSettings({density: (v as Density | null) ?? 'normal'})}
-                />
-              </VStack>
-              <Divider />
-              <VStack gap={3}>
-                <Heading level={3}>{t('settings.playback')}</Heading>
-                <Selector
-                  label={t('settings.audio')}
-                  description={t('settings.audioDesc')}
-                  options={audioOptions}
-                  value={settings.audio}
-                  onChange={v => updateSettings({audio: (v as AudioChoice | null) ?? 'any'})}
-                />
-                <Switch
-                  label={t('settings.normalizeVolume')}
-                  description={t('settings.normalizeVolumeDesc')}
-                  value={settings.normalizeVolume}
-                  onChange={v => updateSettings({normalizeVolume: v})}
-                />
-              </VStack>
-              <Divider />
-              <VStack gap={3}>
-                <Heading level={3}>{t('settings.notificationsProfiles')}</Heading>
-                <Switch
-                  label={t('settings.notifyNewEpisodes')}
-                  description={t('settings.notifyNewEpisodesDesc')}
-                  value={settings.notifyNewEpisodes}
-                  onChange={v => updateSettings({notifyNewEpisodes: v})}
-                />
-                <Switch
-                  label={t('settings.discordPresence')}
-                  description={t('settings.discordPresenceDesc')}
-                  value={settings.discordPresence}
-                  onChange={v => updateSettings({discordPresence: v})}
-                />
-                {settings.discordPresence && (
-                  <TextInput
-                    label={t('settings.discordClientId')}
-                    placeholder="Örn. 1234567890123456789"
-                    value={settings.discordClientId}
-                    onChange={v => updateSettings({discordClientId: v.replace(/[^0-9]/g, '')})}
-                  />
-                )}
-                <Switch
-                  label={t('settings.askProfile')}
-                  description={t('settings.askProfileDesc')}
-                  value={askProfile}
-                  onChange={v => {
-                    setAlwaysAskProfile(v);
-                    setAskProfile(v);
-                  }}
-                />
-              </VStack>
-              <Divider />
-              <VStack gap={3}>
-                <Heading level={3}>Trakt</Heading>
-                <Text type="supporting" color="secondary">
-                  Trakt hesabını bağlayarak izlediklerini ve izleme listeni içe aktarabilirsin.
-                </Text>
-                <TextInput
-                  label="Trakt Client ID"
-                  placeholder="Trakt uygulamanızın Client ID değeri"
-                  value={trakt.clientId}
-                  onChange={setTraktClientId}
-                />
-                <TextInput
-                  label="Trakt Client Secret (isteğe bağlı)"
-                  placeholder="Uygulama gerektiriyorsa Client Secret"
-                  type="password"
-                  value={trakt.clientSecret}
-                  onChange={setTraktClientSecret}
-                />
-                {deviceCode && (
-                  <Banner
-                    status="info"
-                    title={`Doğrulama kodu: ${deviceCode.userCode}`}
-                    description={`Aşağıdaki bağlantıyı açıp bu kodu gir. Onayladığında bağlantı otomatik tamamlanır.`}
-                    collapsible={false}
-                  />
-                )}
-                {deviceCode && (
-                  <HStack gap={2} vAlign="center" wrap="wrap">
-                    <Link href={deviceCode.verificationUrl} target="_blank" isExternalLink>
-                      {deviceCode.verificationUrl}
-                    </Link>
-                    <Button label="İptal" variant="ghost" size="sm" onClick={() => setDeviceCode(null)} />
-                  </HStack>
-                )}
-                {traktError && <Banner status="error" title="Trakt hatası" description={traktError} collapsible={false} />}
-                {traktNote && <Banner status="success" title="Trakt" description={traktNote} collapsible={false} />}
-                {trakt.connected ? (
-                  <HStack gap={2} vAlign="center" wrap="wrap">
-                    <Button
-                      label="Geçmişi içe aktar"
-                      variant="primary"
-                      size="sm"
-                      isLoading={traktImporting}
-                      onClick={() => void runTraktImport()}
-                    />
-                    <Button
-                      label="Bağlantıyı kes"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        setDeviceCode(null);
-                        setTraktError(null);
-                        setTraktNote('Trakt bağlantısı kesildi.');
-                        disconnectTrakt();
-                      }}
-                    />
-                  </HStack>
-                ) : (
-                  <HStack gap={2} vAlign="center" wrap="wrap">
-                    <Button
-                      label="Trakt ile bağlan"
-                      variant="secondary"
-                      size="sm"
-                      isLoading={traktBusy}
-                      isDisabled={!trakt.clientId.trim() || Boolean(deviceCode)}
-                      onClick={() => void startTraktConnect()}
-                    />
-                  </HStack>
-                )}
-              </VStack>
-              <Divider />
-              <VStack gap={3}>
-                <Heading level={3}>{t('settings.sites')}</Heading>
-                <Text type="supporting" color="secondary">
-                  {t('settings.sitesDesc')}
-                </Text>
-                {providers.map(p => (
-                  <Switch
-                    key={p.id}
-                    label={p.name}
-                    value={!settings.hiddenProviders.includes(p.id)}
-                    onChange={v => toggleProvider(p.id, v)}
+  const section_appearance = (
+        <VStack gap={3}>
+          <Heading level={3}>{t('settings.appearance')}</Heading>
+          <Selector
+            label={t('settings.language')}
+            description={t('settings.languageDesc')}
+            options={LANGUAGES}
+            value={settings.language}
+            onChange={v => updateSettings({language: (v as Language | null) ?? 'tr'})}
+          />
+          <Selector
+            label={t('settings.theme')}
+            options={themes}
+            value={settings.theme}
+            onChange={v => updateSettings({theme: (v as ThemeChoice | null) ?? 'dark'})}
+          />
+          <Selector
+            label={t('settings.density')}
+            description={t('settings.densityDesc')}
+            options={[
+              {value: 'compact', label: t('settings.densityCompact')},
+              {value: 'normal', label: t('settings.densityNormal')},
+              {value: 'roomy', label: t('settings.densityRoomy')},
+            ]}
+            value={settings.density}
+            onChange={v => updateSettings({density: (v as Density | null) ?? 'normal'})}
+          />
+        </VStack>
+  );
+  const section_playback = (
+        <VStack gap={3}>
+          <Heading level={3}>{t('settings.playback')}</Heading>
+          <Selector
+            label={t('settings.audio')}
+            description={t('settings.audioDesc')}
+            options={audioOptions}
+            value={settings.audio}
+            onChange={v => updateSettings({audio: (v as AudioChoice | null) ?? 'any'})}
+          />
+          <Switch
+            label={t('settings.normalizeVolume')}
+            description={t('settings.normalizeVolumeDesc')}
+            value={settings.normalizeVolume}
+            onChange={v => updateSettings({normalizeVolume: v})}
+          />
+        </VStack>
+  );
+  const section_notify = (
+        <VStack gap={3}>
+          <Heading level={3}>{t('settings.notificationsProfiles')}</Heading>
+          <Switch
+            label={t('settings.notifyNewEpisodes')}
+            description={t('settings.notifyNewEpisodesDesc')}
+            value={settings.notifyNewEpisodes}
+            onChange={v => updateSettings({notifyNewEpisodes: v})}
+          />
+          <Switch
+            label={t('settings.discordPresence')}
+            description={t('settings.discordPresenceDesc')}
+            value={settings.discordPresence}
+            onChange={v => updateSettings({discordPresence: v})}
+          />
+          {settings.discordPresence && (
+            <TextInput
+              label={t('settings.discordClientId')}
+              placeholder="Örn. 1234567890123456789"
+              value={settings.discordClientId}
+              onChange={v => updateSettings({discordClientId: v.replace(/[^0-9]/g, '')})}
+            />
+          )}
+          <Switch
+            label={t('settings.askProfile')}
+            description={t('settings.askProfileDesc')}
+            value={askProfile}
+            onChange={v => {
+              setAlwaysAskProfile(v);
+              setAskProfile(v);
+            }}
+          />
+        </VStack>
+  );
+  const section_trakt = (
+        <VStack gap={3}>
+          <Heading level={3}>Trakt</Heading>
+          <Text type="supporting" color="secondary">
+            Trakt hesabını bağlayarak izlediklerini ve izleme listeni içe aktarabilirsin.
+          </Text>
+          <TextInput
+            label="Trakt Client ID"
+            placeholder="Trakt uygulamanızın Client ID değeri"
+            value={trakt.clientId}
+            onChange={setTraktClientId}
+          />
+          <TextInput
+            label="Trakt Client Secret (isteğe bağlı)"
+            placeholder="Uygulama gerektiriyorsa Client Secret"
+            type="password"
+            value={trakt.clientSecret}
+            onChange={setTraktClientSecret}
+          />
+          {deviceCode && (
+            <Banner
+              status="info"
+              title={`Doğrulama kodu: ${deviceCode.userCode}`}
+              description={`Aşağıdaki bağlantıyı açıp bu kodu gir. Onayladığında bağlantı otomatik tamamlanır.`}
+              collapsible={false}
+            />
+          )}
+          {deviceCode && (
+            <HStack gap={2} vAlign="center" wrap="wrap">
+              <Link href={deviceCode.verificationUrl} target="_blank" isExternalLink>
+                {deviceCode.verificationUrl}
+              </Link>
+              <Button label="İptal" variant="ghost" size="sm" onClick={() => setDeviceCode(null)} />
+            </HStack>
+          )}
+          {traktError && <Banner status="error" title="Trakt hatası" description={traktError} collapsible={false} />}
+          {traktNote && <Banner status="success" title="Trakt" description={traktNote} collapsible={false} />}
+          {trakt.connected ? (
+            <HStack gap={2} vAlign="center" wrap="wrap">
+              <Button
+                label="Geçmişi içe aktar"
+                variant="primary"
+                size="sm"
+                isLoading={traktImporting}
+                onClick={() => void runTraktImport()}
+              />
+              <Button
+                label="Bağlantıyı kes"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setDeviceCode(null);
+                  setTraktError(null);
+                  setTraktNote('Trakt bağlantısı kesildi.');
+                  disconnectTrakt();
+                }}
+              />
+            </HStack>
+          ) : (
+            <HStack gap={2} vAlign="center" wrap="wrap">
+              <Button
+                label="Trakt ile bağlan"
+                variant="secondary"
+                size="sm"
+                isLoading={traktBusy}
+                isDisabled={!trakt.clientId.trim() || Boolean(deviceCode)}
+                onClick={() => void startTraktConnect()}
+              />
+            </HStack>
+          )}
+        </VStack>
+  );
+  const section_sites = (
+        <VStack gap={3}>
+          <Heading level={3}>{t('settings.sites')}</Heading>
+          <Text type="supporting" color="secondary">
+            {t('settings.sitesDesc')}
+          </Text>
+          {providers.map(p => (
+            <Switch
+              key={p.id}
+              label={p.name}
+              value={!settings.hiddenProviders.includes(p.id)}
+              onChange={v => toggleProvider(p.id, v)}
+            />
+          ))}
+        </VStack>
+  );
+  const section_about = (
+        <VStack gap={3}>
+          <Heading level={3}>{t('settings.about')}</Heading>
+          <Text>
+            {t('settings.aboutTagline')}
+          </Text>
+          <Text type="supporting" color="secondary">
+            {t('settings.developer')} <Link href="https://zers.dev" target="_blank">delphierohikmet</Link>
+          </Text>
+          <Text type="supporting" color="secondary">
+            {t('settings.discoverWatchTogether')}
+          </Text>
+          <Link href="https://birlikteizlee.com" target="_blank">
+            birlikteizlee.com
+          </Link>
+          <Link href="https://github.com/zersjs/ozgurceizle" target="_blank">
+            {t('settings.githubRepo')}
+          </Link>
+          <HStack gap={2} vAlign="center" wrap="wrap">
+            <Button
+              label={t('settings.saveErrorLog')}
+              variant="secondary"
+              size="sm"
+              onClick={() =>
+                void saveErrorLog().then(
+                  ({path}) => setLogNote(path ? `${t('settings.logSaved')} ${path}` : t('settings.logCopied')),
+                  () => setLogNote(t('settings.logFailed')),
+                )
+              }
+            />
+            <Button
+              label={t('settings.clearErrorLog')}
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                clearErrorLog();
+                setLogNote(t('settings.logCleared'));
+              }}
+            />
+            <Text type="supporting" color="secondary">
+              {logNote ?? `${errorLogCount()} ${t('settings.logHint')}`}
+            </Text>
+          </HStack>
+        </VStack>
+  );
+
+  const sections: Array<{id: string; label: string; icon: PhosphorIcon; description?: string; node: ReactNode}> = [
+    {id: 'appearance', label: t('settings.appearance'), icon: Palette, node: section_appearance},
+    {id: 'playback', label: t('settings.playback'), icon: PlayCircle, node: section_playback},
+    {id: 'notify', label: t('settings.notificationsProfiles'), icon: Bell, node: section_notify},
+    {id: 'trakt', label: 'Trakt', icon: LinkSimple, node: section_trakt},
+    {id: 'sites', label: t('settings.sites'), icon: GlobeSimple, node: section_sites},
+    ...(tools.length
+      ? [
+          {
+            id: 'tools',
+            label: 'Araçlar',
+            icon: Wrench,
+            description: 'İndirilenler, kalite, panik tuşu, cihazlar arası taşıma ve diğerleri.',
+            node: (
+              <VStack gap={2}>
+                {tools.map(tool => (
+                  <Button
+                    key={tool.id}
+                    label={tool.label}
+                    variant="secondary"
+                    size="lg"
+                    icon={tool.icon}
+                    endContent={tool.endContent ? <Text type="supporting" color="secondary">{tool.endContent}</Text> : undefined}
+                    onClick={tool.onClick}
                   />
                 ))}
               </VStack>
-              <Divider />
-              <VStack gap={3}>
-                <Heading level={3}>{t('settings.about')}</Heading>
-                <Text>
-                  {t('settings.aboutTagline')}
-                </Text>
-                <Text type="supporting" color="secondary">
-                  {t('settings.developer')} <Link href="https://zers.dev" target="_blank">delphierohikmet</Link>
-                </Text>
-                <Text type="supporting" color="secondary">
-                  {t('settings.discoverWatchTogether')}
-                </Text>
-                <Link href="https://birlikteizlee.com" target="_blank">
-                  birlikteizlee.com
-                </Link>
-                <Link href="https://github.com/zersjs/ozgurceizle" target="_blank">
-                  {t('settings.githubRepo')}
-                </Link>
-                <HStack gap={2} vAlign="center" wrap="wrap">
-                  <Button
-                    label={t('settings.saveErrorLog')}
-                    variant="secondary"
-                    size="sm"
-                    onClick={() =>
-                      void saveErrorLog().then(
-                        ({path}) => setLogNote(path ? `${t('settings.logSaved')} ${path}` : t('settings.logCopied')),
-                        () => setLogNote(t('settings.logFailed')),
-                      )
-                    }
-                  />
-                  <Button
-                    label={t('settings.clearErrorLog')}
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      clearErrorLog();
-                      setLogNote(t('settings.logCleared'));
-                    }}
-                  />
-                  <Text type="supporting" color="secondary">
-                    {logNote ?? `${errorLogCount()} ${t('settings.logHint')}`}
-                  </Text>
-                </HStack>
-              </VStack>
+            ),
+          },
+        ]
+      : []),
+    {id: 'about', label: t('settings.about'), icon: Info, node: section_about},
+  ];
+  const active = sections.find(section => section.id === activeId) ?? sections[0]!;
+
+  // Ayrı sayfa: solda kategoriler, sağda seçili kategori (açılır menü yerine).
+  return (
+    <Dialog isOpen variant="fullscreen" padding={0} aria-label={t('settings.title')} onOpenChange={open => !open && onClose()}>
+      <div className={styles.page}>
+      <Layout
+        header={
+          <LayoutHeader hasDivider padding={4}>
+            <HStack gap={3} vAlign="center" justify="between">
+              <HStack gap={3} vAlign="center">
+                <Icon icon={GearSix} size="lg" />
+                <Heading level={1}>{t('settings.title')}</Heading>
+              </HStack>
+              <IconButton label={t('action.close')} tooltip={`${t('action.close')} (Esc)`} variant="ghost" icon={<Icon icon={X} />} onClick={onClose} />
+            </HStack>
+          </LayoutHeader>
+        }
+        start={
+          <LayoutPanel hasDivider width={260} padding={3} label="Ayar kategorileri">
+            <VStack gap={1}>
+              {sections.map(section => (
+                <Button
+                  key={section.id}
+                  label={section.label}
+                  variant={section.id === active.id ? 'primary' : 'ghost'}
+                  icon={<Icon icon={section.icon} />}
+                  width="100%"
+                  onClick={() => setActiveId(section.id)}
+                />
+              ))}
+            </VStack>
+          </LayoutPanel>
+        }
+        content={
+          <LayoutContent padding={8}>
+            <VStack gap={5} maxWidth={720}>
+              {active.description && (
+                <Text color="secondary">{active.description}</Text>
+              )}
+              {active.node}
             </VStack>
           </LayoutContent>
         }
-        footer={
-          <LayoutFooter>
-            <HStack hAlign="end">
-              <Button label={t('action.close')} variant="secondary" onClick={onClose} />
-            </HStack>
-          </LayoutFooter>
-        }
       />
+      </div>
     </Dialog>
   );
 }

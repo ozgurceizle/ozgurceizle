@@ -1,8 +1,10 @@
 //! Offline HLS / MP4 downloader and live IPTV HLS recorder.
 //!
-//! - Offline downloads are stored in `<app_data_dir>/downloads/` as a single
-//!   `.ts` (HLS segments concatenated) or `.mp4` (progressive), plus an optional
-//!   `.vtt` subtitle file alongside.
+//! - Offline downloads are stored in `<app_data_dir>/downloads/`. HLS is
+//!   downloaded with the chosen quality, audio renditions (dubs) and
+//!   subtitles (see `hlsdl`), then remuxed into one `.mp4` (`remux`); if the
+//!   video is not H.264 the `.ts` is kept. Progressive MP4 is downloaded with
+//!   resume on dropped connections. Subtitles are saved as `.vtt` alongside.
 //! - User IPTV live recordings are stored in `<app_data_dir>/recordings/` as
 //!   `.ts` files, polling the live HLS playlist until stopped or `duration_sec`
 //!   elapses.
@@ -36,6 +38,8 @@ pub enum DownloadKind {
 pub enum DownloadStatus {
     Queued,
     Downloading,
+    /// TS → MP4 dönüştürülüyor.
+    Converting,
     Completed,
     Cancelled,
     Failed,
@@ -59,6 +63,26 @@ pub struct DownloadItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     pub created_at: u64,
+    /// Every saved subtitle (the first one is also in `subtitle_path`).
+    #[serde(default)]
+    pub subtitles: Vec<SavedSubtitle>,
+    /// Audio tracks inside the file, in order ("Orijinal", "Türkçe Dublaj" …).
+    #[serde(default)]
+    pub audio_labels: Vec<String>,
+    /// Chosen quality ("1080p").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quality: Option<String>,
+    /// Non-fatal remark, e.g. "MP4'e çevrilemedi, .ts olarak kaydedildi".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedSubtitle {
+    pub path: String,
+    pub label: String,
+    pub language: String,
 }
 
 #[derive(Default)]
@@ -359,6 +383,9 @@ impl DownloadManager {
             if let Some(sub) = item.subtitle_path {
                 let _ = tokio::fs::remove_file(sub).await;
             }
+            for sub in item.subtitles {
+                let _ = tokio::fs::remove_file(sub.path).await;
+            }
             if let Some(dir) = base_dir.as_deref() {
                 self.persist(dir).await;
             }
@@ -379,6 +406,7 @@ impl DownloadManager {
         subtitle_url: Option<String>,
         max_mb: Option<u64>,
         delete_after_watch: bool,
+        choice: crate::hlsdl::DownloadChoice,
     ) -> Result<DownloadItem, String> {
         self.ensure_loaded(&base_dir).await;
         let parsed_url = Url::parse(url.trim()).map_err(|_| "geçersiz akış adresi".to_string())?;
@@ -410,6 +438,10 @@ impl DownloadManager {
             delete_after_watch,
             error: None,
             created_at: now_unix(),
+            subtitles: Vec::new(),
+            audio_labels: Vec::new(),
+            quality: None,
+            note: None,
         };
 
         let token = Arc::new(CancelToken::default());
@@ -433,6 +465,7 @@ impl DownloadManager {
                 subtitle_url.as_deref(),
                 cap_bytes,
                 &token,
+                &choice,
             )
             .await;
 
@@ -501,6 +534,10 @@ impl DownloadManager {
             delete_after_watch: false,
             error: None,
             created_at: now_unix(),
+            subtitles: Vec::new(),
+            audio_labels: Vec::new(),
+            quality: None,
+            note: None,
         };
 
         let token = Arc::new(CancelToken::default());
@@ -565,6 +602,7 @@ async fn run_offline_download(
     subtitle_url: Option<&str>,
     cap_bytes: Option<u64>,
     token: &Arc<CancelToken>,
+    choice: &crate::hlsdl::DownloadChoice,
 ) -> Result<(), String> {
     if let Some(entry) = mgr.items.lock().await.get_mut(id) {
         entry.status = DownloadStatus::Downloading;
@@ -577,19 +615,41 @@ async fn run_offline_download(
         }
     }
 
-    // Download optional subtitle alongside first.
-    if let Some(sub_raw) = subtitle_url.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Ok(sub_url) = Url::parse(sub_raw) {
-            if let Ok((_, sub_text)) = fetch_text(&sub_url, referer).await {
-                let vtt = srt_to_vtt(&sub_text);
-                let sub_path = dl_dir.join(format!("{safe_id}.vtt"));
-                if tokio::fs::write(&sub_path, vtt).await.is_ok() {
-                    if let Some(entry) = mgr.items.lock().await.get_mut(id) {
-                        entry.subtitle_path = Some(sub_path.display().to_string());
-                    }
-                }
-            }
+    // Subtitles first (small): every chosen one, or the stream's default.
+    let mut subs: Vec<crate::hlsdl::TrackChoice> = choice.subtitles.clone();
+    if subs.is_empty() {
+        if let Some(raw) = subtitle_url.map(str::trim).filter(|s| !s.is_empty()) {
+            subs.push(crate::hlsdl::TrackChoice {
+                url: raw.to_string(),
+                name: "Altyazı".into(),
+                language: String::new(),
+            });
         }
+    }
+    let mut saved = Vec::new();
+    for (i, sub) in subs.iter().enumerate() {
+        let Ok(sub_url) = Url::parse(sub.url.trim()) else {
+            continue;
+        };
+        let sub_path = dl_dir.join(format!("{safe_id}.sub{i}.vtt"));
+        if crate::hlsdl::fetch_subtitle(&sub_url, referer, &sub_path, &token.cancelled)
+            .await
+            .is_ok()
+        {
+            saved.push(SavedSubtitle {
+                path: sub_path.display().to_string(),
+                label: if sub.name.trim().is_empty() {
+                    format!("Altyazı {}", i + 1)
+                } else {
+                    sub.name.clone()
+                },
+                language: sub.language.clone(),
+            });
+        }
+    }
+    if let Some(entry) = mgr.items.lock().await.get_mut(id) {
+        entry.subtitle_path = saved.first().map(|s| s.path.clone());
+        entry.subtitles = saved;
     }
 
     // Probe initial response to distinguish HLS playlist from direct MP4.
@@ -624,78 +684,12 @@ async fn run_offline_download(
             .starts_with("#EXTM3U");
 
     if looks_hls {
-        let mut buf = first_chunk.to_vec();
-        while let Ok(Some(c)) = resp.chunk().await {
-            buf.extend_from_slice(&c);
-            if buf.len() > 8 * 1024 * 1024 {
-                break;
-            }
-        }
-        let mut playlist_text = String::from_utf8_lossy(&buf).into_owned();
-        let mut media_base = final_url;
-        if playlist_text.contains("#EXT-X-STREAM-INF") {
-            let (u2, b2) = resolve_media_playlist(&media_base, referer).await?;
-            media_base = u2;
-            playlist_text = b2;
-        }
-        let segments = parse_media_segments(&playlist_text, &media_base);
-        if segments.is_empty() {
-            return Err("HLS listesinde parça bulunamadı".into());
-        }
-
-        let out_path = dl_dir.join(format!("{safe_id}.ts"));
-        let mut file = tokio::fs::File::create(&out_path)
-            .await
-            .map_err(|e| format!("dosya oluşturulamadı: {e}"))?;
-
-        let total = segments.len() as u32;
-        if let Some(entry) = mgr.items.lock().await.get_mut(id) {
-            entry.file_path = out_path.display().to_string();
-            entry.total_segments = total;
-        }
-
-        let mut written: u64 = 0;
-        for (idx, seg_url) in segments.into_iter().enumerate() {
-            if token.is_cancelled() {
-                drop(file);
-                let _ = tokio::fs::remove_file(&out_path).await;
-                return Ok(());
-            }
-            let seg_resp = with_referer(net::client().get(seg_url), referer)
-                .timeout(DOWNLOAD_TIMEOUT)
-                .send()
-                .await
-                .map_err(|e| format!("parça indirilemedi: {e}"))?;
-            if !seg_resp.status().is_success() {
-                return Err(format!("parça HTTP {}", seg_resp.status()));
-            }
-            let bytes = seg_resp
-                .bytes()
-                .await
-                .map_err(|e| format!("parça okunamadı: {e}"))?;
-            written = written.saturating_add(bytes.len() as u64);
-            if let Some(cap) = cap_bytes {
-                if existing_bytes.saturating_add(written) > cap {
-                    drop(file);
-                    let _ = tokio::fs::remove_file(&out_path).await;
-                    return Err("Depolama sınırı aşıldı".into());
-                }
-            }
-            file.write_all(&bytes)
-                .await
-                .map_err(|e| format!("diske yazılamadı: {e}"))?;
-
-            let done = (idx + 1) as u32;
-            if let Some(entry) = mgr.items.lock().await.get_mut(id) {
-                entry.completed_segments = done;
-                entry.bytes_downloaded = written;
-                entry.progress = (done as f32 / total.max(1) as f32) * 100.0;
-            }
-        }
-        file.flush()
-            .await
-            .map_err(|e| format!("dosya kapatılamadı: {e}"))?;
-        Ok(())
+        drop(resp);
+        let remaining = cap_bytes.map(|cap| cap.saturating_sub(existing_bytes));
+        return run_hls_download(
+            mgr, dl_dir, id, safe_id, &final_url, referer, remaining, token, choice,
+        )
+        .await;
     } else {
         // Direct progressive MP4 download.
         let out_path = dl_dir.join(format!("{safe_id}.mp4"));
@@ -720,11 +714,41 @@ async fn run_offline_download(
                 .await
                 .map_err(|e| format!("diske yazılamadı: {e}"))?;
         }
-        while let Some(chunk) = resp
-            .chunk()
-            .await
-            .map_err(|e| format!("indirme kesildi: {e}"))?
-        {
+        let mut resumes = 0u32;
+        loop {
+            let chunk = match resp.chunk().await {
+                Ok(Some(c)) => c,
+                Ok(None) => break,
+                Err(e) => {
+                    // Bağlantı koptu: kalınan bayttan (Range) devam et.
+                    resumes += 1;
+                    if resumes > 6 || token.is_cancelled() {
+                        return Err(format!("indirme kesildi: {e}"));
+                    }
+                    tokio::time::sleep(Duration::from_millis(800 * resumes as u64)).await;
+                    let retry = with_referer(net::client().get(start_url.clone()), referer)
+                        .header(reqwest::header::RANGE, format!("bytes={written}-"))
+                        .timeout(DOWNLOAD_TIMEOUT)
+                        .send()
+                        .await;
+                    match retry {
+                        Ok(r) if r.status() == reqwest::StatusCode::PARTIAL_CONTENT => {
+                            resp = r;
+                            continue;
+                        }
+                        Ok(r) if r.status().is_success() => {
+                            // Sunucu Range desteklemiyor: baştan yaz.
+                            file = tokio::fs::File::create(&out_path)
+                                .await
+                                .map_err(|e| format!("dosya oluşturulamadı: {e}"))?;
+                            written = 0;
+                            resp = r;
+                            continue;
+                        }
+                        _ => continue,
+                    }
+                }
+            };
             if token.is_cancelled() {
                 drop(file);
                 let _ = tokio::fs::remove_file(&out_path).await;
@@ -868,6 +892,195 @@ async fn run_iptv_recording(
 
     let _ = file.flush().await;
     Ok(written)
+}
+
+/// HLS: chosen quality + audio renditions → `.ts` parts → `.mp4` (remux).
+#[allow(clippy::too_many_arguments)]
+async fn run_hls_download(
+    mgr: &DownloadManager,
+    dl_dir: &Path,
+    id: &str,
+    safe_id: &str,
+    url: &Url,
+    referer: &str,
+    max_bytes: Option<u64>,
+    token: &Arc<CancelToken>,
+    choice: &crate::hlsdl::DownloadChoice,
+) -> Result<(), String> {
+    use crate::hlsdl;
+    let cancelled = &token.cancelled;
+    let (_, main) =
+        hlsdl::resolve_media(url, referer, choice.variant_url.as_deref(), cancelled).await?;
+    if main.segments.is_empty() {
+        return Err("HLS listesinde parça bulunamadı".into());
+    }
+    let quality = choice.quality.clone();
+
+    // Audio renditions (dubs), each as its own media playlist.
+    let mut audio_lists = Vec::new();
+    for track in &choice.audio {
+        let Ok(u) = Url::parse(track.url.trim()) else {
+            continue;
+        };
+        let (_, pl) = hlsdl::resolve_media(&u, referer, None, cancelled).await?;
+        if !pl.segments.is_empty() {
+            audio_lists.push((track.clone(), pl));
+        }
+    }
+    let fmp4 = main.is_fmp4();
+    if fmp4 && !audio_lists.is_empty() {
+        audio_lists.clear();
+        if let Some(entry) = mgr.items.lock().await.get_mut(id) {
+            entry.note = Some(
+                "Bu yayında ayrı ses parçaları birleştirilemedi; yalnızca ana ses indirildi."
+                    .into(),
+            );
+        }
+    }
+
+    let total = main.segments.len()
+        + audio_lists
+            .iter()
+            .map(|(_, pl)| pl.segments.len())
+            .sum::<usize>();
+    if let Some(entry) = mgr.items.lock().await.get_mut(id) {
+        entry.total_segments = total as u32;
+        entry.quality = quality;
+    }
+
+    // Progress reporter.
+    let progress = Arc::new(hlsdl::Progress::default());
+    let finished = Arc::new(AtomicBool::new(false));
+    {
+        let (mgr, id, progress, finished) = (
+            mgr.clone(),
+            id.to_string(),
+            Arc::clone(&progress),
+            Arc::clone(&finished),
+        );
+        tokio::spawn(async move {
+            while !finished.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                if finished.load(Ordering::Relaxed) {
+                    break;
+                }
+                if let Some(entry) = mgr.items.lock().await.get_mut(&id) {
+                    let done = progress.done.load(Ordering::Relaxed) as u32;
+                    entry.completed_segments = done;
+                    entry.bytes_downloaded = progress.bytes.load(Ordering::Relaxed);
+                    entry.progress = (done as f32 / total.max(1) as f32 * 100.0).min(99.0);
+                }
+            }
+        });
+    }
+
+    let main_part = dl_dir.join(format!(
+        "{safe_id}.part.{}",
+        if fmp4 { "mp4" } else { "ts" }
+    ));
+    let mut parts = vec![main_part.clone()];
+    let result: Result<(), String> = async {
+        hlsdl::fetch_track(&main, referer, &main_part, &progress, max_bytes, cancelled).await?;
+        for (i, (_, pl)) in audio_lists.iter().enumerate() {
+            let part = dl_dir.join(format!("{safe_id}.audio{i}.part"));
+            parts.push(part.clone());
+            hlsdl::fetch_track(pl, referer, &part, &progress, max_bytes, cancelled).await?;
+        }
+        Ok(())
+    }
+    .await;
+    finished.store(true, Ordering::Relaxed);
+    if let Some(entry) = mgr.items.lock().await.get_mut(id) {
+        entry.completed_segments = progress.done.load(Ordering::Relaxed) as u32;
+        entry.bytes_downloaded = progress.bytes.load(Ordering::Relaxed);
+    }
+    if let Err(e) = result {
+        for p in &parts {
+            let _ = tokio::fs::remove_file(p).await;
+        }
+        return Err(e);
+    }
+
+    let final_mp4 = dl_dir.join(format!("{safe_id}.mp4"));
+    if fmp4 {
+        tokio::fs::rename(&main_part, &final_mp4)
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Some(entry) = mgr.items.lock().await.get_mut(id) {
+            entry.file_path = final_mp4.display().to_string();
+            entry.audio_labels = vec!["Orijinal".into()];
+        }
+        return Ok(());
+    }
+
+    // TS → MP4 (stream copy, no re-encoding).
+    if let Some(entry) = mgr.items.lock().await.get_mut(id) {
+        entry.status = DownloadStatus::Converting;
+        entry.progress = 99.0;
+    }
+    let extra: Vec<crate::remux::AudioInput> = audio_lists
+        .iter()
+        .enumerate()
+        .map(|(i, (track, _))| crate::remux::AudioInput {
+            path: dl_dir.join(format!("{safe_id}.audio{i}.part")),
+            language: crate::remux::mp4_language(if track.language.is_empty() {
+                &track.name
+            } else {
+                &track.language
+            }),
+        })
+        .collect();
+    let labels: Vec<String> = std::iter::once("Orijinal".to_string())
+        .chain(audio_lists.iter().map(|(t, _)| {
+            if t.name.is_empty() {
+                t.language.clone()
+            } else {
+                t.name.clone()
+            }
+        }))
+        .collect();
+    let (src, out) = (main_part.clone(), final_mp4.clone());
+    let remuxed =
+        tokio::task::spawn_blocking(move || crate::remux::remux_to_mp4(&src, "und", &extra, &out))
+            .await
+            .map_err(|e| e.to_string())?;
+    match remuxed {
+        Ok(info) => {
+            for p in &parts {
+                let _ = tokio::fs::remove_file(p).await;
+            }
+            if let Some(entry) = mgr.items.lock().await.get_mut(id) {
+                entry.file_path = final_mp4.display().to_string();
+                entry.quality = entry
+                    .quality
+                    .clone()
+                    .or_else(|| (info.height > 0).then(|| format!("{}p", info.height)));
+                let tracks = info.audio_tracks as usize;
+                entry.audio_labels = labels
+                    .into_iter()
+                    .skip(usize::from(tracks <= audio_lists.len()))
+                    .take(tracks)
+                    .collect();
+            }
+        }
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&final_mp4).await;
+            let ts = dl_dir.join(format!("{safe_id}.ts"));
+            tokio::fs::rename(&main_part, &ts)
+                .await
+                .map_err(|e| e.to_string())?;
+            for p in parts.iter().skip(1) {
+                let _ = tokio::fs::remove_file(p).await;
+            }
+            if let Some(entry) = mgr.items.lock().await.get_mut(id) {
+                entry.file_path = ts.display().to_string();
+                entry.note = Some(format!(
+                    "MP4'e çevrilemedi ({e}); .ts olarak kaydedildi, uygulamada oynatılabilir."
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

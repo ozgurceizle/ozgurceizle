@@ -1,3 +1,4 @@
+import type {ReactNode} from 'react';
 import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {AppShell} from '@astryxdesign/core/AppShell';
 import {TopNav, TopNavHeading, TopNavItem} from '@astryxdesign/core/TopNav';
@@ -44,6 +45,9 @@ import {
 } from '@phosphor-icons/react';
 
 import type {MediaItem} from './api';
+import {errorText} from './api';
+import {playDownload} from './downloads';
+import type {DownloadItem} from './downloads';
 import {isLocal} from './local';
 import {RandomDialog} from './RandomDialog';
 import {ensureTmdbLanguage} from './artwork';
@@ -517,6 +521,38 @@ export function App() {
     {id: 'refresh', label: t('action.refresh'), icon: <Icon icon={ArrowsClockwise} />, onClick: refresh},
   ];
 
+  /** İndirilenlerden oynat: dosya yerel vekilden (Range destekli) açılır, internet gerekmez. */
+  const playOffline = async (item: DownloadItem) => {
+    try {
+      const {videoUrl, subtitles} = await playDownload(item.id);
+      const subs = subtitles.map((s, i) => ({
+        file: s.url,
+        label: s.label,
+        language: s.language,
+        default: i === subtitles.findIndex(x => /^tr|türk/i.test(`${x.language} ${x.label}`)),
+      }));
+      const variant = {label: 'İndirilen dosya', streamUrl: videoUrl, referer: '', quality: item.quality ?? '', isHls: false, subtitles: subs};
+      setIsDownloadsOpen(false);
+      setIsSettingsOpen(false);
+      setPlayer({title: item.title, mediaUrl: videoUrl, stream: {...variant, sources: [variant]}, item: null, series: null, episode: null, startIndex: 0});
+    } catch (err) {
+      showToast({body: `Oynatılamadı: ${errorText(err)}`, type: 'error', uniqueID: 'offline-play'});
+    }
+  };
+
+  // Eski dişli menüsündeki araçlar artık Ayarlar sayfasında ("Araçlar").
+  const settingsTools = settingsItems.flatMap(item =>
+    'id' in item && item.id !== 'settings' && 'onClick' in item && item.onClick
+      ? [{
+          id: String(item.id),
+          label: String(item.label),
+          icon: item.icon as ReactNode,
+          endContent: typeof item.endContent === 'string' ? item.endContent : undefined,
+          onClick: item.onClick as () => void,
+        }]
+      : [],
+  );
+
   return (
     <AppShell
       contentPadding={isNarrow ? 3 : 6}
@@ -603,12 +639,13 @@ export function App() {
                   onClick={() => setIsRandomOpen(true)}
                 />
               )}
-              <DropdownMenu
-                button={{label: t('action.settings'), variant: 'ghost', isIconOnly: true, icon: <Icon icon={GearSix} />}}
-                hasChevron={false}
-                alignment="end"
-                menuWidth={260}
-                items={settingsItems}
+              <Button
+                label={t('action.settings')}
+                tooltip={t('action.settings')}
+                variant="ghost"
+                isIconOnly
+                icon={<Icon icon={GearSix} />}
+                onClick={() => setIsSettingsOpen(true)}
               />
               <ProfileSwitcher />
             </HStack>
@@ -919,8 +956,17 @@ export function App() {
         />
       )}
       {isShortcutsOpen && <ShortcutsDialog onClose={() => setIsShortcutsOpen(false)} />}
-        {isSettingsOpen && <SettingsDialog providers={zs.providers} catalog={catalog} onClose={() => setIsSettingsOpen(false)} />}
-        {isDownloadsOpen && <DownloadsDialog onClose={() => setIsDownloadsOpen(false)} />}
+        {isSettingsOpen && (
+          <SettingsDialog
+            providers={zs.providers}
+            catalog={catalog}
+            tools={settingsTools}
+            onClose={() => setIsSettingsOpen(false)}
+          />
+        )}
+        {isDownloadsOpen && (
+          <DownloadsDialog onClose={() => setIsDownloadsOpen(false)} onPlay={item => void playOffline(item)} />
+        )}
         {isRemoteOpen && <RemoteControlDialog onClose={() => setIsRemoteOpen(false)} />}
         {isWizardOpen && !player && !topPage && (
           <WizardDialog catalog={catalog} busyUrl={busyUrl} onOpen={openDetail} onClose={() => setIsWizardOpen(false)} />

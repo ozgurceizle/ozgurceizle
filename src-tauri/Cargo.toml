@@ -39,6 +39,9 @@ flate2 = "1"
 mdns-sd = "0.13"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 tauri-plugin-notification = "2"
+mp4 = "0.14.0"
+bytes = "1"
+tokio-util = { version = "0.7", features = ["io"] }
 
 # Self-update on Windows, macOS and Linux (Android updates through the APK, see MainActivity).
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

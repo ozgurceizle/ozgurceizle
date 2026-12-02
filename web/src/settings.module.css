@@ -1,0 +1,5 @@
+/* Ayarlar sayfası tam ekran: arkadaki ana sayfa görünmesin. */
+.page {
+  height: 100dvh;
+  background: var(--color-background-body);
+}
