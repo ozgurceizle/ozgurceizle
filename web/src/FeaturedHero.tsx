@@ -87,7 +87,7 @@ export function FeaturedHero({
               <img src={item.poster} alt={item.title} />
             </div>
           )}
-          <VStack gap={2.5}>
+          <VStack gap={2}>
             {logo ? (
               <img
                 key={logo}
@@ -98,7 +98,7 @@ export function FeaturedHero({
                 onError={() => setFailed(f => ({...f, logo}))}
               />
             ) : (
-              <Heading level={1} type="heading-1" maxLines={2}>
+              <Heading level={1} type="display-3" maxLines={2}>
                 {item.title}
               </Heading>
             )}
