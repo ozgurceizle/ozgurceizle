@@ -9,6 +9,7 @@ import {useSyncExternalStore} from 'react';
 import type {MediaItem} from './api';
 import {resolveTmdbRef, tmdbKey} from './artwork';
 import {historyKey} from './history';
+import {backgroundTurn} from './background';
 import {metaOf} from './meta';
 import {activeProfile} from './profiles';
 import {todaySeconds} from './stats';
@@ -120,6 +121,7 @@ export async function crawlCertifications(catalog: MediaItem[]) {
   try {
     const todo = catalog.filter(item => store[historyKey(item)] === undefined).slice(0, MAX_CRAWL_PER_RUN);
     for (const item of todo) {
+      await backgroundTurn();
       try {
         const ref = await resolveTmdbRef(item);
         rememberCertification(item, ref ? (await fetchDetails(ref)).certification : null);

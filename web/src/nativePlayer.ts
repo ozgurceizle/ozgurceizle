@@ -3,6 +3,21 @@ import type {EpisodeItem, MediaItem, StreamResult} from './api';
 import {recordProgress, resumePosition} from './history';
 import {maxVideoHeight} from './quality';
 import {addWatchTime} from './stats';
+import {setBackgroundPaused} from './background';
+
+/** Yerel oynatıcı açıkken izleme geçmişi en çok bu aralıkla yazılır. */
+const HISTORY_EVERY_MS = 30_000;
+/** Bu kadar süre ilerleme bildirimi gelmezse oynatıcı kapanmış sayılır. */
+const PLAYER_GONE_MS = 9_000;
+
+/** Bekleyen ilerlemeyi yazar ve arka plan işlerini serbest bırakır (oynatıcı kapanınca). */
+let releaseNative: (() => void) | null = null;
+if (typeof document !== 'undefined') {
+  // Oynatıcı kapanıp sayfa yeniden göründüğünde beklemeden yaz.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') releaseNative?.();
+  });
+}
 
 /** Native side of the Android build (MainActivity.PlayerBridge → PlayerActivity). */
 interface PlayerBridge {
@@ -90,13 +105,40 @@ export function playNatively(
   const target = history?.item ? {item: history.item, episode: history.episode} : null;
   // Reports come every 5 s; the gap between two of them is time actually watched (a seek makes a jump that is skipped).
   let last = startAt;
+  /*
+   * Geçmişe her yazış bütün ana sayfayı (şeritler, kartlardaki ilerleme çubukları)
+   * yeniden çizdirir ve geçmişin tamamını depoya yazar. Bildirimler 5 saniyede bir
+   * geldiği için zayıf TV kutularında bu, video oynarken düzenli takılma demekti.
+   * Son konum bellekte tutulur; yarım dakikada bir ve oynatıcı kapanınca yazılır.
+   */
+  let pending: {position: number; duration: number} | null = null;
+  let savedAt = Date.now();
+  let goneTimer: number | undefined;
+  const flush = () => {
+    if (pending && target) recordProgress(target.item, target.episode, pending.position, pending.duration);
+    pending = null;
+    savedAt = Date.now();
+  };
+  releaseNative?.();
+  releaseNative = () => {
+    window.clearTimeout(goneTimer);
+    flush();
+    setBackgroundPaused(false);
+    releaseNative = null;
+  };
+  const release = releaseNative;
   (window as unknown as {__ozNativeProgress?: (position: number, duration: number) => void}).__ozNativeProgress =
     target
       ? (position, duration) => {
-          recordProgress(target.item, target.episode, position, duration);
           const delta = position - last;
           last = position;
           if (delta > 0 && delta <= 15) addWatchTime(delta, target.episode ? 'series' : 'movie', target.item.title);
+          pending = {position, duration};
+          if (Date.now() - savedAt >= HISTORY_EVERY_MS) flush();
+          // Bildirimler kesilince (oynatıcı kapandı) son konum yazılır, taramalar sürer.
+          setBackgroundPaused(true);
+          window.clearTimeout(goneTimer);
+          goneTimer = window.setTimeout(release, PLAYER_GONE_MS);
         }
       : undefined;
   const sources = playableSources(stream).map(s => ({
@@ -111,6 +153,10 @@ export function playNatively(
     })),
   }));
   if (sources.length === 0) return false;
+  // Video oynarken arkadaki taramalar bekler. Süresi bilinmeyen içerikte ilerleme bildirimi
+  // gelmez; o durumda sayfa yeniden görününce (ya da en geç bir dakika sonra) serbest kalır.
+  setBackgroundPaused(true);
+  goneTimer = window.setTimeout(release, 60_000);
   return native.play(JSON.stringify({
       title,
       startIndex,
