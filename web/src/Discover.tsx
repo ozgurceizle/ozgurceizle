@@ -14,6 +14,7 @@ import {continueEpisode, forgetEntry, historyKey, remainingLabel, useContinueWat
 import {listItems, removeFromList, useLists} from './lists';
 import {metaOf, useGenreGroups, useMetaVersion} from './meta';
 import {isLocal} from './local';
+import cardStyles from './card.module.css';
 import {useTmdbLookupVersion} from './artwork';
 import {useCardSizes} from './settings';
 import {useNewEpisodeSeries} from './follow';
@@ -355,6 +356,8 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
       {featured && <FeaturedHero item={featured} isBusy={busyUrl === featured.url} onOpen={onPlay ?? onOpen} onInfo={onOpen} />}
       {rails.map((rail, index) => (
         <Fragment key={rail.id}>
+        {/* Ekran dışındaki raflar çizilmez (content-visibility): kaydırma hafifler. */}
+        <div className={cardStyles.rail}>
         <VStack gap={3}>
           <HStack gap={3} vAlign="end">
             <StackItem size="fill">
@@ -410,6 +413,7 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
             )}
           </Carousel>
         </VStack>
+        </div>
         {index === robotAfter && robot && (
           <Card padding={0} height={560}>
             {robot}

@@ -1,4 +1,4 @@
-/* Yatay içerik kartı: arka plan görseli, üstünde logo (yoksa içerik adı).
+/* Yatay içerik kartı: arka plan görseli, üstünde içerik adı.
    Renkler ve boşluklar Astryx token'larından. */
 .frame {
   position: relative;
@@ -15,16 +15,11 @@
   height: 100%;
   object-fit: cover;
   z-index: -2;
-  transition: transform 300ms ease;
 }
 
 /* Backdrop bulunamadığında dikey afiş: yüzler genelde üst kısımda. */
 .poster {
   object-position: center 22%;
-}
-
-.frame:hover .image {
-  transform: scale(1.04);
 }
 
 .shade {
@@ -42,15 +37,6 @@
   display: flex;
   align-items: flex-end;
   min-height: 0;
-}
-
-.logo {
-  display: block;
-  max-width: 62%;
-  max-height: 44px;
-  object-fit: contain;
-  object-position: left bottom;
-  filter: drop-shadow(0 2px 6px rgb(0 0 0 / 0.6));
 }
 
 .title {
@@ -86,7 +72,9 @@
   bottom: 0;
 }
 
-/* Koyu logo: koyu zeminde okunmadığı için beyaza çevrilir. */
-.logoLight {
-  filter: brightness(0) invert(1) drop-shadow(0 2px 10px rgb(0 0 0 / 0.6));
+
+/* Bir raf: ekran dışındayken tarayıcı içini çizmez, kaydırma hafifler. */
+.rail {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
 }

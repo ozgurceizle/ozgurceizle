@@ -20,9 +20,9 @@ import {continueEpisode, progressRatio, useHistoryEntry} from './history';
 import {dragItemProps} from './dnd';
 import {newEpisodeCount, useFollowState} from './follow';
 import type {HistoryEntry, Progress} from './history';
-import {isUpcomingItem, tmdbImage, useArtwork, useIsDarkLogo, useNearViewport} from './artwork';
+import {isUpcomingItem, tmdbImage, useArtwork, useNearViewport} from './artwork';
 import {useEpisodeStill} from './tmdbData';
-import {metaOf, useMetaVersion} from './meta';
+import {useMetaGenres} from './meta';
 import {useCardSizes} from './settings';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
 import styles from './card.module.css';
@@ -240,14 +240,11 @@ export const BackdropCard = memo(function BackdropCard({
   const [frameRef, isNear] = useNearViewport<HTMLDivElement>();
   const art = useArtwork(item, isNear);
   const still = tmdbImage(useEpisodeStill(episode ? item : null, episode?.season ?? null, episode?.episode ?? null, isNear), 'w780');
-  const [failed, setFailed] = useState<{backdrop?: string; logo?: string}>({});
+  const [failedBackdrop, setFailedBackdrop] = useState<string | null>(null);
   const wantedBackdrop = still ?? art?.backdrop ?? null;
-  const backdrop = wantedBackdrop && failed.backdrop !== wantedBackdrop ? wantedBackdrop : null;
-  const logo = art && failed.logo !== art.logo ? art.logo : null;
-  const isDarkLogo = useIsDarkLogo(logo);
+  const backdrop = wantedBackdrop && failedBackdrop !== wantedBackdrop ? wantedBackdrop : null;
   // Tür etiketi: sitelerin sayfalarından okunan türlerin ilk ikisi (okundukça gelir).
-  useMetaVersion();
-  const genres = metaOf(item)?.genres.slice(0, 2).join(', ');
+  const genres = useMetaGenres(item);
   const watch = watchState(useHistoryEntry(item));
   const newEpisodes = newEpisodeCount(useFollowState(item.mediaType === 'series' ? item : null));
   const meta = caption ?? [item.year, item.mediaType === 'series' ? 'Dizi' : 'Film', genres].filter(Boolean).join(' • ');
@@ -271,7 +268,7 @@ export const BackdropCard = memo(function BackdropCard({
               alt=""
               loading="lazy"
               decoding="async"
-              onError={() => setFailed(f => ({...f, backdrop}))}
+              onError={() => setFailedBackdrop(backdrop)}
             />
           ) : item.poster ? (
             <img className={`${styles.image} ${styles.poster}`} src={item.poster} alt="" loading="lazy" decoding="async" />
@@ -282,18 +279,7 @@ export const BackdropCard = memo(function BackdropCard({
           )}
           <div className={styles.shade} />
           <div className={styles.brand}>
-            {logo ? (
-              <img
-                className={`${styles.logo} ${isDarkLogo ? styles.logoLight : ''}`}
-                src={logo}
-                alt={item.title}
-                loading="lazy"
-                decoding="async"
-                onError={() => setFailed(f => ({...f, logo}))}
-              />
-            ) : (
-              <span className={styles.title}>{item.title}</span>
-            )}
+            <span className={styles.title}>{item.title}</span>
           </div>
           {isBusy && (
             <div className={styles.busy}>

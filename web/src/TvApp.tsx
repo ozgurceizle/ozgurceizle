@@ -49,6 +49,7 @@ reloadSettings();
 
 /** OK basılı tutulunca açılan sayfalar: içerik, kataloğda olmayan yapım, kişi. */
 type TvPage = {kind: 'item'; item: MediaItem} | {kind: 'title'; ref: TmdbRef; title: string} | {kind: 'person'; id: number};
+import cardStyles from './card.module.css';
 import {buildRails, isAnime, isAnimeOnly, useContinueRail, useGenreRails, useNewEpisodesRail} from './Discover';
 import {SeriesDialog} from './SeriesDialog';
 import {Player} from './Player';
@@ -178,6 +179,7 @@ function TvRow({
   onFocusItem: (item: MediaItem) => void;
 }) {
   return (
+    <div className={cardStyles.rail}>
     <VStack gap={3}>
       <VStack gap={0.5}>
         <Heading level={2}>{title}</Heading>
@@ -201,8 +203,12 @@ function TvRow({
         ))}
       </Carousel>
     </VStack>
+    </div>
   );
 }
+
+const GRID_STEP = 36;
+const FOCUS_SETTLE_MS = 220;
 
 function TvGrid({
   items,
@@ -215,10 +221,18 @@ function TvGrid({
   onOpen: (item: MediaItem) => void;
   onFocusItem: (item: MediaItem) => void;
 }) {
+  // Yüzlerce kart birden TV'yi yorar: önce bir kısmı, imleç sona yaklaştıkça devamı.
+  const [limit, setLimit] = useState(GRID_STEP);
+  useEffect(() => setLimit(GRID_STEP), [items]);
+  const visible = items.slice(0, limit);
+  const onFocus = (item: MediaItem) => {
+    onFocusItem(item);
+    if (visible.indexOf(item) >= visible.length - 12 && limit < items.length) setLimit(l => l + GRID_STEP);
+  };
   return (
     <Grid columns={{minWidth: CARD_WIDTH, max: 6}} gap={4}>
-      {items.map(item => (
-        <BackdropCard key={item.url} item={item} isBusy={busyUrl === item.url} onOpen={onOpen} onFocusItem={onFocusItem} />
+      {visible.map(item => (
+        <BackdropCard key={item.url} item={item} isBusy={busyUrl === item.url} onOpen={onOpen} onFocusItem={onFocus} />
       ))}
     </Grid>
   );
@@ -246,7 +260,15 @@ export function TvApp() {
 
   const [view, setView] = useState<View>('home');
   const [query, setQuery] = useState('');
-  const [focused, setFocused] = useState<MediaItem | null>(null);
+  const [focused, setFocusedNow] = useState<MediaItem | null>(null);
+  // Kumanda her kartta durdukça bütün ekran yeniden çizilmesin: vitrin, imleç
+  // durunca güncellenir (zayıf TV işlemcilerinde gezinme akıcı kalır).
+  const focusTimer = useRef<number | undefined>(undefined);
+  const setFocused = useCallback((item: MediaItem | null) => {
+    window.clearTimeout(focusTimer.current);
+    focusTimer.current = window.setTimeout(() => setFocusedNow(item), FOCUS_SETTLE_MS);
+  }, []);
+  useEffect(() => () => window.clearTimeout(focusTimer.current), []);
   const [isTransferOpen, setIsTransferOpen] = useState(false);
   const lists = useLists();
   const filledLists = useMemo(
@@ -463,10 +485,7 @@ export function TvApp() {
           <LayoutHeader hasDivider padding={6}>
             <VStack gap={5}>
               <HStack gap={8} vAlign="center">
-                <HStack gap={3} vAlign="center">
-                  <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" width={40} height={40} />
-                  <Heading level={2}>Özgürce İzle</Heading>
-                </HStack>
+                <Heading level={2}>Özgürce İzle</Heading>
                 <StackItem size="fill">
                   <TabList value={view} onChange={changeView} size="lg">
                     <Tab value="home" label="Ana sayfa" icon={<Icon icon={House} />} />
@@ -474,7 +493,6 @@ export function TvApp() {
                     <Tab value="series" label="Diziler" icon={<Icon icon={Television} />} />
                     <Tab value="anime" label="Anime" icon={<Icon icon={Sparkle} />} />
                     <Tab value="live" label="Canlı TV" icon={<Icon icon={Broadcast} />} />
-                    <Tab value="search" label="Ara" icon={<Icon icon={MagnifyingGlass} />} />
                   </TabList>
                 </StackItem>
                 <Button

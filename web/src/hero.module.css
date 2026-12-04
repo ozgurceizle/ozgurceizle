@@ -67,9 +67,8 @@
   z-index: -2;
   background-size: cover;
   background-position: center 25%;
-  filter: blur(28px) saturate(1.3) brightness(0.55);
-  transform: scale(1.1);
-  transition: background-image 300ms ease;
+  /* Bulanıklaştırma yerine soluk görsel: büyük blur zayıf cihazlarda kaydırmayı yavaşlatıyordu. */
+  opacity: 0.3;
 }
 
 .shade {

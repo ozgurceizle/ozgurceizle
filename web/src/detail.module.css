@@ -46,7 +46,8 @@
   z-index: -2;
   background-size: cover;
   background-position: center 25%;
-  filter: blur(28px) saturate(1.2) brightness(0.5);
+  /* Bulanıklaştırma yerine soluk görsel: büyük blur zayıf cihazlarda kaydırmayı yavaşlatıyordu. */
+  opacity: 0.3;
 }
 
 @keyframes fadeIn {

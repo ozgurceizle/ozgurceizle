@@ -598,10 +598,7 @@ export function App() {
         content: (
           <MobileNav
             header={
-              <TopNavHeading
-                logo={<img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" width={24} height={24} />}
-                heading="Özgürce İzle"
-              />
+              <TopNavHeading heading="Özgürce İzle" />
             }
             label={t('nav.menu')}
           >
@@ -714,10 +711,7 @@ export function App() {
         <TopNav
           label={t('nav.menu')}
           heading={
-            <TopNavHeading
-              logo={<img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" width={28} height={28} />}
-              heading={isNarrow ? undefined : 'Özgürce İzle'}
-            />
+            <TopNavHeading heading={isNarrow ? undefined : 'Özgürce İzle'} />
           }
           centerContent={
             <HStack gap={1} vAlign="center">

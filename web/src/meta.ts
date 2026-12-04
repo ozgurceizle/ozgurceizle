@@ -50,7 +50,43 @@ let store: Record<string, Stored> = readStorage<Record<string, Stored>>(
 const listeners = new Set<() => void>();
 let saveTimer: number | null = null;
 
-function publish() {
+/** Arrivals are announced at most this often: every announcement re-renders the catalog. */
+const PUBLISH_EVERY_MS = 2500;
+/** While the user scrolls, announcements wait until scrolling stops. */
+const SCROLL_QUIET_MS = 800;
+let lastScrollAt = 0;
+if (typeof window !== 'undefined') {
+  window.addEventListener(
+    'scroll',
+    () => {
+      lastScrollAt = Date.now();
+    },
+    {capture: true, passive: true},
+  );
+}
+let publishTimer: number | null = null;
+
+function publish(now = false) {
+  if (now) {
+    if (publishTimer !== null) window.clearTimeout(publishTimer);
+    publishTimer = null;
+    flush();
+    return;
+  }
+  if (publishTimer === null) publishTimer = window.setTimeout(flushWhenQuiet, PUBLISH_EVERY_MS);
+}
+
+function flushWhenQuiet() {
+  const sinceScroll = Date.now() - lastScrollAt;
+  if (sinceScroll < SCROLL_QUIET_MS) {
+    publishTimer = window.setTimeout(flushWhenQuiet, SCROLL_QUIET_MS - sinceScroll);
+    return;
+  }
+  publishTimer = null;
+  flush();
+}
+
+function flush() {
   store = {...store};
   listeners.forEach(fn => fn());
   // Writing ~1 MB on every batch would stall the page; write once things settle.
@@ -81,7 +117,7 @@ function needsFetch(item: MediaItem): boolean {
 
 const inFlight = new Set<string>();
 
-async function fetchBatch(items: MediaItem[]) {
+async function fetchBatch(items: MediaItem[], isUrgent = false) {
   const requests = items
     .filter(i => !inFlight.has(historyKey(i)))
     .map(i => ({key: historyKey(i), urls: [i.url, ...i.alternateMatches.map(a => a.url)]}));
@@ -97,7 +133,7 @@ async function fetchBatch(items: MediaItem[]) {
         ? {...m, at: now}
         : {genres: [], cast: [], directors: [], durationMin: null, description: null, rating: null, at: now};
     }
-    publish();
+    publish(isUrgent);
   } catch {
     /* outside Tauri or a network hiccup: tried again next start */
   } finally {
@@ -123,7 +159,7 @@ export async function crawlCatalog(catalog: MediaItem[]) {
 
 /** For the title the user just opened: read it now, ahead of the crawl. */
 export function ensureMeta(item: MediaItem | null) {
-  if (item && needsFetch(item)) void fetchBatch([item]);
+  if (item && needsFetch(item)) void fetchBatch([item], true);
 }
 
 export function useMeta(item: MediaItem | null): MediaMeta | null {
@@ -162,4 +198,10 @@ export function durationLabel(min: number | null): string | null {
   const h = Math.floor(min / 60);
   const m = min % 60;
   return h ? `${h} sa ${m ? `${m} dk` : ''}`.trim() : `${m} dk`;
+}
+
+/** A card's genre line: re-renders only when this title's genres change. */
+export function useMetaGenres(item: MediaItem, count = 2): string {
+  const key = historyKey(item);
+  return useSyncExternalStore(subscribe, () => store[key]?.genres.slice(0, count).join(', ') ?? '');
 }
