@@ -79,7 +79,7 @@ altında. Yeni sağlayıcı yazma adımları [CONTRIBUTING.md](CONTRIBUTING.md#y
   (`sha256("{N}|{salt}|{gate.n}")`). Arama: `POST /api/mj` (`Origin` ve `Sec-Fetch-Site:
   same-origin` başlıkları gerekli).
 - [ ] 🔴 **AnimeciX** (`animecix.tv`) — istekler imzalı başlık istiyor.
-- [ ] ⛔ **TRAnimeİzle** (`tranimeizle.live`) — oynatıcı API'si belirsiz, Turnstile arkasında.
+- [x] **TRAnimeİzle** (`tranimeizle.live`) — açık JSON API; kendi HLS sunucusu (1080p/720p/480p, `wid` çerezi), sezonlar tek dizide. Uygulamada ayrı **Anime** bölümü (v1.12.0).
 - [ ] ⛔ **Yabancı Dizi** (`yabancidizi.news`) — arama çalışıyor (`POST /search?qr=`),
   oynatıcı uç noktası `/ajax/service` Cloudflare 520 dönüyor; ana sayfa da artık (02.12.2026)
   Cloudflare doğrulama sayfası gösteriyor.
@@ -567,3 +567,4 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
 - [x] 🟢 **Uygulama boyutu:** büyük JS paketlerini bölme (`TransferDialog` ~700 KB, ana paket ~1,3 MB),
   kullanılmayan avatar stillerini ayıklama.
   *Yapıldı:* kütüphaneler ayrı parçalarda; oynatıcı ve canlı TV gerektiğinde yükleniyor; avatar kütüphanesi (~590 KB) artık açılışta yüklenmiyor, üretilen profil resimleri cihazda saklanıyor.
+- [x] Hafif arayüz (v1.12.0): kaydırmada donma giderildi (içerik bilgisi toplu yayın), ekran dışı raflar çizilmiyor, blur ve kart logoları kaldırıldı, TV'de imleç akıcı.
