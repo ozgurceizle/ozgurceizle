@@ -8,6 +8,7 @@ import {TextInput} from '@astryxdesign/core/TextInput';
 import {useToast} from '@astryxdesign/core/Toast';
 
 import {hasBuiltInTmdbKey, setTmdbKey, testTmdbKey} from './artwork';
+import {setYoutubeKey, testYoutubeKey, youtubeKey} from './youtube';
 
 function readStoredKey(): string {
   try {
@@ -23,6 +24,8 @@ export function TmdbSettings({onClose}: {onClose: () => void}) {
   const [key, setKey] = useState(readStoredKey);
   const [isChecking, setIsChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [ytKey, setYtKey] = useState(youtubeKey);
+  const [ytError, setYtError] = useState<string | null>(null);
 
   const save = async () => {
     const trimmed = key.trim();
@@ -34,6 +37,24 @@ export function TmdbSettings({onClose}: {onClose: () => void}) {
         setError('TMDB bu anahtarı kabul etmedi. v3 “API Key” ya da v4 “API Read Access Token” olmalı.');
         return;
       }
+    }
+    const ytTrimmed = ytKey.trim();
+    if (ytTrimmed !== youtubeKey()) {
+      if (ytTrimmed) {
+        setIsChecking(true);
+        const isValid = await testYoutubeKey(ytTrimmed);
+        setIsChecking(false);
+        if (!isValid) {
+          setYtError('YouTube bu anahtarı kabul etmedi. Google Cloud’da “YouTube Data API v3” açık olmalı.');
+          return;
+        }
+      }
+      await setYoutubeKey(ytTrimmed);
+      showToast({body: 'YouTube anahtarı kaydedildi; liste yenilenince geçerli olur', uniqueID: 'youtube-key'});
+    }
+    if (trimmed === readStoredKey()) {
+      onClose();
+      return;
     }
     setTmdbKey(trimmed);
     showToast({body: trimmed ? 'TMDB anahtarı kaydedildi' : 'Uygulamanın kendi anahtarına dönüldü', uniqueID: 'tmdb-key'});
@@ -65,6 +86,23 @@ export function TmdbSettings({onClose}: {onClose: () => void}) {
                 onEnter={() => void save()}
                 hasClear
                 status={error ? {type: 'error', message: error} : undefined}
+              />
+              <Text color="secondary">
+                Resmî YouTube kanallarından (Arzu Film, TRT Arşiv…) anahtarsız yalnızca en çok izlenen ve en son yüklenen
+                15’er video gelir. Google Cloud’dan alınan ücretsiz bir “YouTube Data API v3” anahtarıyla kanal başına
+                yüzlerce video listelenir.
+              </Text>
+              <TextInput
+                label="YouTube Data API anahtarı (isteğe bağlı)"
+                placeholder="AIza…"
+                value={ytKey}
+                onChange={v => {
+                  setYtKey(v);
+                  setYtError(null);
+                }}
+                onEnter={() => void save()}
+                hasClear
+                status={ytError ? {type: 'error', message: ytError} : undefined}
               />
             </VStack>
           </LayoutContent>

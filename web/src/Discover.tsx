@@ -129,7 +129,7 @@ function isAwardedOrMasterpiece(item: MediaItem): boolean {
   return AWARD_PATTERN.test(text);
 }
 
-const ARCHIVE_PROVIDER_PATTERN = /\b(nasa|belgesel|archive|legal)\b/i;
+const ARCHIVE_PROVIDER_PATTERN = /\b(nasa|belgesel|archive|legal|youtube)\b/i;
 
 export function isArchiveItem(item: MediaItem): boolean {
   return ARCHIVE_PROVIDER_PATTERN.test(`${item.providerId} ${item.providerName} ${item.url}`);

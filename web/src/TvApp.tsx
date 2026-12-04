@@ -56,6 +56,7 @@ import {Player} from './Player';
 import {SourcePicker} from './SourcePicker';
 import {CastBar} from './CastDialog';
 import {resumePosition} from './history';
+import {YoutubeDialog} from './YoutubeDialog';
 import {useOzgurceizle} from './useOzgurceizle';
 import {remoteNavigated} from './tv';
 import {listItems, useLists} from './lists';
@@ -595,6 +596,8 @@ export function TvApp() {
           onResolved={resolved => zs.setSeries(resolved)}
         />
       )}
+
+      {zs.youtube && <YoutubeDialog video={zs.youtube} onClose={zs.closeYoutube} />}
 
       {zs.picker && (
         <SourcePicker

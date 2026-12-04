@@ -22,6 +22,7 @@ const STREAMS = [
 const PROVIDERS = [
   {id: 'ornek', name: 'Örnek Kaynak', supportsSeries: true},
   {id: 'yedek', name: 'Yedek Kaynak', supportsSeries: true},
+  {id: 'youtube', name: 'YouTube (resmî kanallar)', supportsSeries: false},
 ];
 
 function item(
@@ -52,6 +53,14 @@ function item(
 }
 
 const CATALOG: MediaItem[] = [
+  item('Şaban Oğlu Şaban | FULL HD', '1977', 'movie', '', {
+    url: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ',
+    poster: 'https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg',
+    description: 'Arzu Film · YouTube',
+    providerId: 'youtube',
+    providerName: 'YouTube (resmî kanallar)',
+    alternateMatches: [],
+  }),
   item('Big Buck Bunny', '2008', 'movie', '6.4'),
   item('Sintel', '2010', 'movie', '7.4'),
   item('Tears of Steel', '2012', 'movie', '5.5'),
@@ -312,6 +321,8 @@ export function installDevMock() {
     async (cmd, payload) => {
       const args = (payload ?? {}) as Args;
       switch (cmd) {
+        case 'set_youtube_key':
+          return null;
         case 'get_providers':
           return PROVIDERS;
         case 'get_popular':

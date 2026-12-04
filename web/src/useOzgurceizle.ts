@@ -18,6 +18,11 @@ import {notifyNewEpisodes} from './notify';
 import {rememberSearch} from './recentSearches';
 import {cachedCatalog, saveCatalog} from './catalogCache';
 import {useLiveKeys} from './useLiveKeys';
+import {syncYoutubeKey, youtubeVideoOf} from './youtube';
+import type {YoutubeVideo} from './youtube';
+
+// Katalog istenmeden önce: anahtar varsa kanalların tam listesi gelir.
+void syncYoutubeKey();
 
 export interface PlayerState {
   title: string;
@@ -70,6 +75,7 @@ export function useOzgurceizle() {
   const [loadingEpisodeUrl, setLoadingEpisodeUrl] = useState<string | null>(null);
   const [player, setPlayer] = useState<PlayerState | null>(null);
   const [picker, setPicker] = useState<PickerState | null>(null);
+  const [youtube, setYoutube] = useState<YoutubeVideo | null>(null);
 
   const requestId = useRef(0);
   const extractId = useRef(0);
@@ -219,9 +225,21 @@ export function useOzgurceizle() {
     [showToast],
   );
 
+  /** Resmî YouTube kanalı başlığıysa YouTube'un oynatıcısını açar. */
+  const openYoutube = useCallback(
+    (item: MediaItem) => {
+      const video = youtubeVideoOf(item);
+      if (!video) return false;
+      if (!isLimitReached(showToast)) setYoutube(video);
+      return true;
+    },
+    [showToast],
+  );
+
   const openMovie = useCallback(
     async (item: MediaItem) => {
       if (blockUpcoming(item)) return;
+      if (openYoutube(item)) return;
       const id = ++extractId.current;
       setBusyUrl(item.url);
       setStatus(`${item.title} için kaynaklar çözümleniyor…`);
@@ -239,13 +257,14 @@ export function useOzgurceizle() {
         if (id === extractId.current) setBusyUrl(null);
       }
     },
-    [showToast, blockUpcoming],
+    [showToast, blockUpcoming, openYoutube],
   );
 
   /** Kaynak seçmeden ilk çalışan kaynakla oynatır (Birlikte İzle'de karşı taraf açınca). */
   const playMovieDirect = useCallback(
     async (item: MediaItem) => {
       if (blockUpcoming(item)) return false;
+      if (openYoutube(item)) return true;
       const id = ++extractId.current;
       setBusyUrl(item.url);
       setStatus(`${item.title} açılıyor…`);
@@ -260,7 +279,7 @@ export function useOzgurceizle() {
         if (id === extractId.current) setBusyUrl(null);
       }
     },
-    [showToast, blockUpcoming, startPlayer],
+    [showToast, blockUpcoming, startPlayer, openYoutube],
   );
 
   const openItem = useCallback(
@@ -309,6 +328,7 @@ export function useOzgurceizle() {
   const playDirect = useCallback(
     async (item: MediaItem) => {
       if (blockUpcoming(item)) return;
+      if (openYoutube(item)) return;
       const id = ++extractId.current;
       setBusyUrl(item.url);
       try {
@@ -531,6 +551,8 @@ export function useOzgurceizle() {
     player,
     setPlayer,
     picker,
+    youtube,
+    closeYoutube: () => setYoutube(null),
     chooseSource,
     playMovieDirect,
     closePicker,
