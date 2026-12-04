@@ -479,11 +479,15 @@ export function tmdbImage(path: string | null | undefined, size: 'w92' | 'w185' 
   return path ? `${IMAGES}/${size}${path}` : null;
 }
 
-function toArtwork(entry: CacheEntry | null | undefined, size: 'card' | 'hero'): Artwork | null {
+type ArtworkSize = 'small' | 'card' | 'hero';
+const BACKDROP_SIZES: Record<ArtworkSize, string> = {small: 'w300', card: 'w780', hero: 'w1280'};
+const LOGO_SIZES: Record<ArtworkSize, string> = {small: 'w185', card: 'w300', hero: 'w500'};
+
+function toArtwork(entry: CacheEntry | null | undefined, size: ArtworkSize): Artwork | null {
   if (!entry || 'miss' in entry) return null;
   return {
-    backdrop: entry.b ? `${IMAGES}/${size === 'hero' ? 'w1280' : 'w780'}${entry.b}` : null,
-    logo: entry.l ? `${IMAGES}/${size === 'hero' ? 'w500' : 'w300'}${entry.l}` : null,
+    backdrop: entry.b ? `${IMAGES}/${BACKDROP_SIZES[size]}${entry.b}` : null,
+    logo: entry.l ? `${IMAGES}/${LOGO_SIZES[size]}${entry.l}` : null,
     isUpcoming: Boolean(entry.r && /^\d{4}-\d{2}-\d{2}$/.test(entry.r) && new Date(`${entry.r}T00:00:00`) > new Date()),
   };
 }
@@ -492,7 +496,7 @@ function toArtwork(entry: CacheEntry | null | undefined, size: 'card' | 'hero'):
  * İçeriğin arka plan görseli ve logosu. `isEnabled` yanlışken istek atılmaz
  * (ekranda görünmeyen kartlar için). Bulunamazsa ya da anahtar yoksa null.
  */
-export function useArtwork(item: MediaItem | null, isEnabled = true, size: 'card' | 'hero' = 'card'): Artwork | null {
+export function useArtwork(item: MediaItem | null, isEnabled = true, size: ArtworkSize = 'card'): Artwork | null {
   const key = useTmdbKey();
   const version = useMatchVersion();
   const [entry, setEntry] = useState<CacheEntry | null | undefined>(() => (item ? cached(item) : undefined));

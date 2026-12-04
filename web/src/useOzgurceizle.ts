@@ -5,7 +5,7 @@ import {api, errorText, episodeTitle, liveStream, playableSources} from './api';
 import type {EpisodeItem, LiveChannel, MediaItem, ProviderInfo, StreamResult} from './api';
 import {continueEpisode, episodeKey, historyEntryFor, resumePosition} from './history';
 import {isUpcomingItem} from './artwork';
-import {crawlCertifications, isAgeBlocked, limitMessage, useAgeVersion, watchLimit} from './parental';
+import {ageLimit, crawlCertifications, isAgeBlocked, limitMessage, useAgeVersion, watchLimit} from './parental';
 import {useMetaVersion} from './meta';
 import {getLiveChannels} from './liveChannels';
 import {playNatively} from './nativePlayer';
@@ -212,6 +212,10 @@ export function useOzgurceizle() {
    */
   const blockUpcoming = useCallback(
     (item: MediaItem) => {
+      if (isAgeBlocked(item)) {
+        showToast({body: `${item.title} bu profilin yaş sınırının üstünde.`, type: 'error', uniqueID: 'age-limit'});
+        return true;
+      }
       if (item.mediaType !== 'movie' || !isUpcomingItem(item)) return false;
       showToast({body: `${item.title} henüz vizyona girmedi; çıkış tarihinden sonra açılır.`, uniqueID: 'upcoming'});
       return true;
@@ -277,6 +281,10 @@ export function useOzgurceizle() {
    */
   const playEpisode = useCallback(
     async (show: MediaItem, ep: EpisodeItem, direct = false) => {
+      if (isAgeBlocked(show)) {
+        showToast({body: `${show.title} bu profilin yaş sınırının üstünde.`, type: 'error', uniqueID: 'age-limit'});
+        return false;
+      }
       const id = ++extractId.current;
       const label = `${show.title} • ${episodeTitle(ep)}`;
       setLoadingEpisodeUrl(ep.url);
@@ -495,18 +503,33 @@ export function useOzgurceizle() {
   // Ayarlarda gizlenen siteler hiçbir listede görünmez.
   const {hiddenProviders} = useSettings();
   // Çocuk profili: yaş sınırını aşan içerik de (yaş işaretleri ve türler okundukça) düşer.
+  // Yaş sınırı olmayan profilde süzecek bir şey yok: liste, bilgi geldikçe yeniden kurulmaz
+  // (yeni bir dizi, altındaki bütün şeritleri ve kartları yeniden çizdirir).
+  const limit = ageLimit();
   const ageVersion = useAgeVersion();
   const metaVersionForAge = useMetaVersion();
-  const visibleCatalog = useMemo(
-    () => withoutHiddenProviders(catalog, hiddenProviders).filter(item => !isAgeBlocked(item)),
+  const ageKey = limit ? ageVersion : 0;
+  const metaKey = limit ? metaVersionForAge : null;
+  const filteredCatalog = useMemo(
+    () => {
+      const shown = withoutHiddenProviders(catalog, hiddenProviders);
+      return limit ? shown.filter(item => !isAgeBlocked(item, limit)) : shown;
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [catalog, hiddenProviders, ageVersion, metaVersionForAge],
+    [catalog, hiddenProviders, limit, ageKey, metaKey],
   );
-  const visibleResults = useMemo(
-    () => withoutHiddenProviders(results, hiddenProviders).filter(item => !isAgeBlocked(item)),
+  const filteredResults = useMemo(
+    () => {
+      const shown = withoutHiddenProviders(results, hiddenProviders);
+      return limit ? shown.filter(item => !isAgeBlocked(item, limit)) : shown;
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [results, hiddenProviders, ageVersion, metaVersionForAge],
+    [results, hiddenProviders, limit, ageKey, metaKey],
   );
+  // Yaş sınırlı profilde süzgeç her bilgi kümesinde yeniden çalışır ama çoğunda sonuç aynıdır:
+  // aynıysa önceki dizi verilir ki altındaki şeritler ve kartlar boşuna yeniden çizilmesin.
+  const visibleCatalog = useStableList(filteredCatalog);
+  const visibleResults = useStableList(filteredResults);
   useEffect(() => {
     if (catalog.length > 0) void crawlCertifications(catalog);
   }, [catalog]);
@@ -549,6 +572,16 @@ export function useOzgurceizle() {
       playLive(next, list);
     },
   };
+}
+
+/** Öğeleri aynı (aynı sırada) kaldıkça aynı dizi nesnesini döndürür. */
+function useStableList(list: MediaItem[]): MediaItem[] {
+  const previous = useRef(list);
+  const last = previous.current;
+  if (last !== list && (last.length !== list.length || last.some((item, index) => item !== list[index]))) {
+    previous.current = list;
+  }
+  return previous.current;
 }
 
 /**
