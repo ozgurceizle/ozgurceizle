@@ -93,10 +93,7 @@ fn anime_url(slug: &str) -> String {
 
 fn slug_of(url: &str) -> Option<String> {
     let parsed = Url::parse(url).ok()?;
-    let slug = parsed
-        .path_segments()?
-        .filter(|s| !s.is_empty())
-        .next_back()?;
+    let slug = parsed.path_segments()?.rfind(|s| !s.is_empty())?;
     Some(slug.to_string())
 }
 
