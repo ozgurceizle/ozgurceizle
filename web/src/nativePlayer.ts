@@ -119,14 +119,22 @@ export function playNatively(
     pending = null;
     savedAt = Date.now();
   };
+  // Bu oturum kapandı mı: kapandıktan sonra gelen bildirim (oynatıcının kapanırken yolladığı
+  // son konum, sayfa göründükten sonra da gelebilir) bekletilmez ve zamanlayıcı kurmaz.
+  let isClosed = false;
   releaseNative?.();
-  releaseNative = () => {
+  const release = () => {
+    if (isClosed) return;
+    isClosed = true;
     window.clearTimeout(goneTimer);
     flush();
-    setBackgroundPaused(false);
-    releaseNative = null;
+    // Araya yeni bir oynatma girdiyse duraklatma ve kapanış onundur; dokunulmaz.
+    if (releaseNative === release) {
+      setBackgroundPaused(false);
+      releaseNative = null;
+    }
   };
-  const release = releaseNative;
+  releaseNative = release;
   (window as unknown as {__ozNativeProgress?: (position: number, duration: number) => void}).__ozNativeProgress =
     target
       ? (position, duration) => {
@@ -134,6 +142,11 @@ export function playNatively(
           last = position;
           if (delta > 0 && delta <= 15) addWatchTime(delta, target.episode ? 'series' : 'movie', target.item.title);
           pending = {position, duration};
+          if (isClosed) {
+            // Kapanış konumu: hemen yazılır ki "kaldığın yerden devam et" eski konumu okumasın.
+            flush();
+            return;
+          }
           if (Date.now() - savedAt >= HISTORY_EVERY_MS) flush();
           // Bildirimler kesilince (oynatıcı kapandı) son konum yazılır, taramalar sürer.
           setBackgroundPaused(true);
