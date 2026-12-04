@@ -38,6 +38,7 @@ static HTTP_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
         .redirect(reqwest::redirect::Policy::limited(8))
         .pool_max_idle_per_host(16)
         .dns_resolver(std::sync::Arc::new(crate::dns::DohResolver))
+        .cookie_provider(std::sync::Arc::new(ScopedCookies::default()))
         .build()
         .expect("failed to build shared reqwest client")
 });
@@ -52,6 +53,68 @@ static AD_TRACKER_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)(?:doubleclick|googlesyndication|googletagmanager|facebook\.com|mc\.yandex)")
         .unwrap()
 });
+
+/// Sites whose cookies the shared client keeps. Everything else stays
+/// cookieless, as before: a site's session cookie must not change what other
+/// providers see.
+///
+/// TRAnimeİzle ties its stream handles (`/w/…`) to the `wid` cookie that
+/// `/api/watch/{id}` sets, so the playlist requests (player proxy,
+/// downloads, source checks) must send it back.
+const COOKIE_SITES: &[&str] = &["tranimeizle.live"];
+
+#[derive(Default)]
+struct ScopedCookies {
+    /// host → (name → value)
+    jar: std::sync::Mutex<std::collections::HashMap<String, Vec<(String, String)>>>,
+}
+
+fn cookie_site(url: &Url) -> Option<&'static str> {
+    let host = url.host_str()?.to_ascii_lowercase();
+    COOKIE_SITES
+        .iter()
+        .copied()
+        .find(|site| host == *site || host.ends_with(&format!(".{site}")))
+}
+
+impl reqwest::cookie::CookieStore for ScopedCookies {
+    fn set_cookies(&self, headers: &mut dyn Iterator<Item = &HeaderValue>, url: &Url) {
+        let Some(site) = cookie_site(url) else {
+            return;
+        };
+        let Ok(mut jar) = self.jar.lock() else {
+            return;
+        };
+        let cookies = jar.entry(site.to_string()).or_default();
+        for header in headers {
+            let Ok(raw) = header.to_str() else { continue };
+            let pair = raw.split(';').next().unwrap_or_default();
+            let Some((name, value)) = pair.split_once('=') else {
+                continue;
+            };
+            let (name, value) = (name.trim().to_string(), value.trim().to_string());
+            if name.is_empty() {
+                continue;
+            }
+            cookies.retain(|(n, _)| *n != name);
+            if !value.is_empty() {
+                cookies.push((name, value));
+            }
+        }
+    }
+
+    fn cookies(&self, url: &Url) -> Option<HeaderValue> {
+        let site = cookie_site(url)?;
+        let jar = self.jar.lock().ok()?;
+        let cookies = jar.get(site).filter(|c| !c.is_empty())?;
+        let line = cookies
+            .iter()
+            .map(|(n, v)| format!("{n}={v}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        HeaderValue::from_str(&line).ok()
+    }
+}
 
 pub fn client() -> &'static reqwest::Client {
     &HTTP_CLIENT

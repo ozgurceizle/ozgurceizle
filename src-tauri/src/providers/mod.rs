@@ -21,3 +21,4 @@ pub mod izlemovie;
 pub mod jetfilm;
 pub mod kultfilmler;
 pub mod legal;
+pub mod tranimeizle;

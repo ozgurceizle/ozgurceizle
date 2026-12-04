@@ -27,6 +27,7 @@ import {
   MagnifyingGlass,
   Play,
   Star,
+  Sparkle,
   Television,
 } from '@phosphor-icons/react';
 
@@ -48,7 +49,7 @@ reloadSettings();
 
 /** OK basılı tutulunca açılan sayfalar: içerik, kataloğda olmayan yapım, kişi. */
 type TvPage = {kind: 'item'; item: MediaItem} | {kind: 'title'; ref: TmdbRef; title: string} | {kind: 'person'; id: number};
-import {buildRails, useContinueRail, useGenreRails, useNewEpisodesRail} from './Discover';
+import {buildRails, isAnime, isAnimeOnly, useContinueRail, useGenreRails, useNewEpisodesRail} from './Discover';
 import {SeriesDialog} from './SeriesDialog';
 import {Player} from './Player';
 import {SourcePicker} from './SourcePicker';
@@ -63,7 +64,7 @@ import {FeaturedHero} from './FeaturedHero';
 import {ProfileSwitcher} from './ProfileSwitcher';
 
 /** Listeler ve robotun seçkisi ana sayfada şerit; ayrı sekmeleri yok. */
-type View = 'home' | 'movie' | 'series' | 'live' | 'search';
+type View = 'home' | 'movie' | 'series' | 'anime' | 'live' | 'search';
 
 /** Yatay (arka plan görselli) kart genişliği. */
 const CARD_WIDTH = 280;
@@ -359,8 +360,9 @@ export function TvApp() {
       document.removeEventListener('focusin', onFocusIn);
     };
   }, [catalog]);
-  const movies = useMemo(() => catalog.filter(i => i.mediaType === 'movie'), [catalog]);
-  const series = useMemo(() => catalog.filter(i => i.mediaType === 'series'), [catalog]);
+  const movies = useMemo(() => catalog.filter(i => i.mediaType === 'movie' && !isAnimeOnly(i)), [catalog]);
+  const series = useMemo(() => catalog.filter(i => i.mediaType === 'series' && !isAnimeOnly(i)), [catalog]);
+  const anime = useMemo(() => catalog.filter(isAnime), [catalog]);
 
   // Search as the user types on the TV keyboard.
   useEffect(() => {
@@ -375,6 +377,8 @@ export function TvApp() {
       ? movies[0]
       : view === 'series'
         ? series[0]
+        : view === 'anime'
+          ? anime[0]
         : view === 'search'
           ? results[0]
           : rails[0]?.items[0]) ??
@@ -411,9 +415,14 @@ export function TvApp() {
         ))}
       </VStack>
     );
-  } else if (view === 'movie' || view === 'series') {
+  } else if (view === 'movie' || view === 'series' || view === 'anime') {
     body = (
-      <TvGrid items={view === 'movie' ? movies : series} busyUrl={busyUrl} onOpen={play} onFocusItem={setFocused} />
+      <TvGrid
+        items={view === 'movie' ? movies : view === 'series' ? series : anime}
+        busyUrl={busyUrl}
+        onOpen={play}
+        onFocusItem={setFocused}
+      />
     );
   } else if (view === 'live') {
     body = <LiveTvRows onPlay={zs.playLive} cardWidth={CARD_WIDTH + 60} />;
@@ -463,6 +472,7 @@ export function TvApp() {
                     <Tab value="home" label="Ana sayfa" icon={<Icon icon={House} />} />
                     <Tab value="movie" label="Filmler" icon={<Icon icon={FilmSlate} />} />
                     <Tab value="series" label="Diziler" icon={<Icon icon={Television} />} />
+                    <Tab value="anime" label="Anime" icon={<Icon icon={Sparkle} />} />
                     <Tab value="live" label="Canlı TV" icon={<Icon icon={Broadcast} />} />
                     <Tab value="search" label="Ara" icon={<Icon icon={MagnifyingGlass} />} />
                   </TabList>

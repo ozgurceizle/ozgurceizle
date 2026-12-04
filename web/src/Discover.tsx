@@ -27,7 +27,7 @@ export interface Rail {
   subtitle: string;
   items: MediaItem[];
   /** Sidebar section the "Tümü" button jumps to. */
-  target?: 'movie' | 'series';
+  target?: RailTarget;
   /** Per-card caption by item URL (replaces the year/type line). */
   captions?: Record<string, string>;
   /** "Devam et": kalınan bölüm (kartta o bölümün görseli gösterilir). */
@@ -115,7 +115,7 @@ interface DiscoverProps {
   /** Vitrindeki Oynat düğmesi; verilmezse onOpen. */
   onPlay?: (item: MediaItem) => void;
   onRetry: () => void;
-  onShowAll: (target: 'movie' | 'series') => void;
+  onShowAll: (target: RailTarget) => void;
 }
 
 const AWARD_PATTERN = /\b(oscar|akademi ödül|altın palmiye|palme d'or|cannes|emmy|bafta|altın küre|golden globe|venedik|berlinale|ödüllü|award)\b/i;
@@ -132,6 +132,22 @@ const ARCHIVE_PROVIDER_PATTERN = /\b(nasa|belgesel|archive|legal)\b/i;
 
 export function isArchiveItem(item: MediaItem): boolean {
   return ARCHIVE_PROVIDER_PATTERN.test(`${item.providerId} ${item.providerName} ${item.url}`);
+}
+
+export type RailTarget = 'movie' | 'series' | 'anime';
+
+const ANIME_PROVIDERS = new Set(['tranimeizle']);
+
+/** Anime: from an anime site, or tagged so by its metadata. */
+export function isAnime(item: MediaItem): boolean {
+  if (ANIME_PROVIDERS.has(item.providerId)) return true;
+  if (item.alternateMatches.some(m => ANIME_PROVIDERS.has(m.providerId))) return true;
+  return (metaOf(item)?.genres ?? []).some(g => /^anime$/i.test(g));
+}
+
+/** Found only on anime sites: kept to the Anime section, out of the general rails. */
+export function isAnimeOnly(item: MediaItem): boolean {
+  return ANIME_PROVIDERS.has(item.providerId) && item.alternateMatches.every(m => ANIME_PROVIDERS.has(m.providerId));
 }
 
 export function isDocumentaryOrArchive(item: MediaItem): boolean {
@@ -158,7 +174,9 @@ function popularityScore(item: MediaItem, currentYear: number): number {
 export function buildRails(items: MediaItem[]): Rail[] {
   {
     const currentYear = new Date().getFullYear();
-    const mainCatalog = items.some(i => !isArchiveItem(i)) ? items.filter(i => !isArchiveItem(i)) : items;
+    const general = items.filter(i => !isAnimeOnly(i));
+    const mainCatalog = general.some(i => !isArchiveItem(i)) ? general.filter(i => !isArchiveItem(i)) : general;
+    const anime = items.filter(isAnime);
     const popularSorted = mainCatalog
       .slice()
       .sort((a, b) => popularityScore(b, currentYear) - popularityScore(a, currentYear));
@@ -200,6 +218,7 @@ export function buildRails(items: MediaItem[]): Rail[] {
       },
       {id: 'series', title: 'Popüler diziler', subtitle: `${series.length} dizi`, items: series.slice(0, RAIL_SIZE), target: 'series'},
       {id: 'movies', title: 'Popüler filmler', subtitle: `${movies.length} film`, items: movies.slice(0, RAIL_SIZE), target: 'movie'},
+      {id: 'anime', title: 'Anime', subtitle: 'Türkçe altyazılı, TRAnimeİzle', items: anime.slice(0, RAIL_SIZE), target: 'anime'},
       // Hazır listeler: puan, ödül, yıl ve (sitelerin sayfalarından okunan) süreye göre.
       {
         id: 'masterpieces',
@@ -355,7 +374,7 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
               />
             )}
             {rail.target && (
-              <Button label="Tümü" variant="ghost" size="sm" onClick={() => onShowAll(rail.target as 'movie' | 'series')} />
+              <Button label="Tümü" variant="ghost" size="sm" onClick={() => onShowAll(rail.target as RailTarget)} />
             )}
           </HStack>
           <Carousel gap={3} aria-label={rail.title}>

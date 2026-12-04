@@ -34,6 +34,7 @@ import {
   ChartBar,
   Broadcast,
   Planet,
+  Sparkle,
   Shuffle,
   EyeSlash,
   FilmReel,
@@ -66,7 +67,7 @@ import {useT} from './i18n';
 import {fold, ratingOf, yearOf} from './robot';
 import {GENRES, metaOf, useMetaVersion} from './meta';
 import {MediaGrid} from './MediaGrid';
-import {Discover, isArchiveItem, isDocumentaryOrArchive} from './Discover';
+import {Discover, isAnime, isAnimeOnly, isArchiveItem, isDocumentaryOrArchive} from './Discover';
 import {ProfileSwitcher} from './ProfileSwitcher';
 import {ContentRobot} from './ContentRobot';
 import {SeriesDialog} from './SeriesDialog';
@@ -111,7 +112,7 @@ import {hasNativePlayer} from './nativePlayer';
 import {initPanicShortcut, usePanicShortcut} from './panic';
 import {FAVORITES_ID, WATCH_LATER_ID, addToList, createList, deleteList, isBuiltInList, listItems, removeFromList, renameList, useLists} from './lists';
 
-type BrowseSection = 'discover' | 'all' | 'movie' | 'series' | 'docs' | 'live';
+type BrowseSection = 'discover' | 'all' | 'movie' | 'series' | 'anime' | 'docs' | 'live';
 /** A browse section, or one of the user's lists (`list:<id>`). */
 type Section = BrowseSection | `list:${string}`;
 
@@ -377,8 +378,9 @@ export function App() {
     const source = isSearchView ? results : catalog;
     const filtered = source.filter(item => {
       if (!isSearchView && section === 'docs') return isDocumentaryOrArchive(item) && byProvider(item) && byFilters(item);
+      if (!isSearchView && section === 'anime') return isAnime(item) && byProvider(item) && byFilters(item);
       if (!isSearchView && (section === 'movie' || section === 'series')) {
-        if (item.mediaType !== section || isArchiveItem(item)) return false;
+        if (item.mediaType !== section || isArchiveItem(item) || isAnimeOnly(item)) return false;
       }
       return byProvider(item) && byFilters(item);
     });
@@ -470,6 +472,7 @@ export function App() {
     all: t('nav.allTitles'),
     movie: t('nav.movies'),
     series: t('nav.series'),
+    anime: 'Anime',
     docs: 'Belgesel & NASA',
     live: t('nav.live'),
   };
@@ -622,6 +625,7 @@ export function App() {
                 {mobileNavItem('discover', t('nav.home'), House)}
                 {mobileNavItem('series', t('nav.series'), Television)}
                 {mobileNavItem('movie', t('nav.movies'), FilmSlate)}
+                {mobileNavItem('anime', 'Anime', Sparkle)}
                 {mobileNavItem('docs', 'Belgesel & NASA', Planet)}
                 {mobileNavItem('live', t('nav.live'), Broadcast)}
                 {mobileNavItem('all', t('nav.all'), SquaresFour)}
@@ -749,6 +753,7 @@ export function App() {
               {!isPhone && navItem('discover', t('nav.home'), House)}
               {!isPhone && navItem('series', t('nav.series'), Television)}
               {!isPhone && navItem('movie', t('nav.movies'), FilmSlate)}
+              {!isPhone && navItem('anime', 'Anime', Sparkle)}
               {!isPhone && navItem('docs', 'Belgesel & NASA', Planet)}
               {!isPhone && navItem('live', t('nav.live'), Broadcast)}
               {!isNarrow && !isPhone && navItem('all', t('nav.all'), SquaresFour)}

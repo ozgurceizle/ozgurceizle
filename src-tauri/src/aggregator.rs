@@ -24,6 +24,7 @@ use crate::providers::{
     drfilm::DrfilmProvider, filmizle::FilmizleProvider, filmkovasi::FilmkovasiProvider,
     filmmodu::FilmmoduProvider, hdfilmvip::HdfilmVipProvider, izlemovie::IzleMovieProvider,
     jetfilm::JetfilmProvider, kultfilmler::KultfilmlerProvider, legal::LegalArchiveProvider,
+    tranimeizle::TranimeizleProvider,
 };
 
 const POPULAR_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
@@ -73,6 +74,7 @@ impl Aggregator {
             Arc::new(IzleMovieProvider),
             Arc::new(DizirellaProvider),
             Arc::new(CizgimaxProvider),
+            Arc::new(TranimeizleProvider),
             Arc::new(ArchiveProvider),
             Arc::new(LegalArchiveProvider),
         ];
