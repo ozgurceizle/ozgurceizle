@@ -230,6 +230,11 @@ export function useOzgurceizle() {
     (item: MediaItem) => {
       const video = youtubeVideoOf(item);
       if (!video) return false;
+      // Süren bir akış araması varsa geçersiz kalsın: bittiğinde arkada o film başlamasın.
+      extractId.current += 1;
+      setBusyUrl(null);
+      setLoadingEpisodeUrl(null);
+      setPicker(null);
       if (!isLimitReached(showToast)) setYoutube(video);
       return true;
     },

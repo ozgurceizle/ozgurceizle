@@ -19,6 +19,7 @@ import {useTmdbLookupVersion} from './artwork';
 import {useCardSizes} from './settings';
 import {useNewEpisodeSeries} from './follow';
 import {useForYou} from './tastes';
+import {YOUTUBE_PROVIDER} from './youtube';
 
 const RAIL_SIZE = 16;
 
@@ -129,10 +130,18 @@ function isAwardedOrMasterpiece(item: MediaItem): boolean {
   return AWARD_PATTERN.test(text);
 }
 
-const ARCHIVE_PROVIDER_PATTERN = /\b(nasa|belgesel|archive|legal|youtube)\b/i;
+const ARCHIVE_PROVIDER_PATTERN = /\b(nasa|belgesel|archive|legal)\b/i;
 
 export function isArchiveItem(item: MediaItem): boolean {
   return ARCHIVE_PROVIDER_PATTERN.test(`${item.providerId} ${item.providerName} ${item.url}`);
+}
+
+/**
+ * Vitrine ve "popüler" şeridine girmeyen yan kataloglar: arşiv klipleri ve resmî YouTube
+ * kanalları. YouTube filmleri arşiv sayılmaz; Filmler bölümünde kalır.
+ */
+function isSideCatalogItem(item: MediaItem): boolean {
+  return isArchiveItem(item) || item.providerId === YOUTUBE_PROVIDER;
 }
 
 export type RailTarget = 'movie' | 'series' | 'anime';
@@ -158,7 +167,7 @@ export function isDocumentaryOrArchive(item: MediaItem): boolean {
 }
 
 function popularityScore(item: MediaItem, currentYear: number): number {
-  let score = isArchiveItem(item) ? 0 : 1000;
+  let score = isSideCatalogItem(item) ? 0 : 1000;
   const altCount = item.alternateMatches?.length ?? 0;
   if (altCount > 0) score += altCount * 160;
   const rating = ratingOf(item);
@@ -176,7 +185,7 @@ export function buildRails(items: MediaItem[]): Rail[] {
   {
     const currentYear = new Date().getFullYear();
     const general = items.filter(i => !isAnimeOnly(i));
-    const mainCatalog = general.some(i => !isArchiveItem(i)) ? general.filter(i => !isArchiveItem(i)) : general;
+    const mainCatalog = general.some(i => !isSideCatalogItem(i)) ? general.filter(i => !isSideCatalogItem(i)) : general;
     const anime = items.filter(isAnime);
     const popularSorted = mainCatalog
       .slice()
@@ -340,7 +349,7 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
   // Vitrin: popüler film ve dizilerden (NASA/arşiv klipleri hariç) afişi olan en popüler 12'den gün boyu sabit seçim.
   const featured = useMemo(() => {
     const popular = catalogRails.find(r => r.id === 'popular')?.items ?? items;
-    const candidates = popular.filter(i => i.poster && !isArchiveItem(i));
+    const candidates = popular.filter(i => i.poster && !isSideCatalogItem(i));
     const pool = candidates.length > 0 ? candidates : popular.filter(i => i.poster);
     if (pool.length === 0) return null;
     const top = pool.slice(0, 12);

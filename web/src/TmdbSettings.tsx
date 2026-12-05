@@ -29,7 +29,9 @@ export function TmdbSettings({onClose}: {onClose: () => void}) {
 
   const save = async () => {
     const trimmed = key.trim();
-    if (trimmed) {
+    // Değişmeyen anahtar yeniden sorulmaz: geçersizleşmiş bir TMDB anahtarı YouTube ayarını kilitlemesin.
+    const isTmdbChanged = trimmed !== readStoredKey();
+    if (trimmed && isTmdbChanged) {
       setIsChecking(true);
       const isValid = await testTmdbKey(trimmed);
       setIsChecking(false);
@@ -52,7 +54,7 @@ export function TmdbSettings({onClose}: {onClose: () => void}) {
       await setYoutubeKey(ytTrimmed);
       showToast({body: 'YouTube anahtarı kaydedildi; liste yenilenince geçerli olur', uniqueID: 'youtube-key'});
     }
-    if (trimmed === readStoredKey()) {
+    if (!isTmdbChanged) {
       onClose();
       return;
     }

@@ -5,7 +5,8 @@
 //! latest long videos (YouTube's own `UULP…` and `UULF…` playlists, which leave Shorts out).
 //! - without a key: the Atom feed of each list (`/feeds/videos.xml`), 15 videos each;
 //! - with a YouTube Data API v3 key (entered in settings, or `YOUTUBE_API_KEY` at build time):
-//!   `playlistItems` on the same lists, several pages deep.
+//!   `playlistItems` on the same lists. The first page of each list is shown at once; the
+//!   remaining pages are read in the background and replace the list when they are in.
 //!
 //! Nothing is extracted or downloaded: `extract_stream` returns nothing and the app plays the
 //! video in YouTube's own embedded player.
@@ -27,7 +28,12 @@ use crate::providers::trait_def::MediaProvider;
 pub struct YoutubeProvider;
 
 const NAME: &str = "YouTube (resmî kanallar)";
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
+/// The first collection has to fit in the aggregator's search deadline (8 s) even when an API
+/// request fails and its feed is read instead: 3 s + 4 s.
+const API_TIMEOUT: Duration = Duration::from_secs(3);
+const FEED_TIMEOUT: Duration = Duration::from_secs(4);
+/// The background read of the remaining pages is not on anyone's deadline.
+const DEEP_TIMEOUT: Duration = Duration::from_secs(10);
 const CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 /// Data API pages read per channel for the latest videos (50 videos each).
 const API_PAGES: usize = 6;
@@ -53,19 +59,53 @@ static TITLE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?s)<title>(.*?)</title
 static DESCRIPTION_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?s)<media:description>(.*?)</media:description>").unwrap());
 
-type Cache = Mutex<Option<(Instant, Vec<MediaItem>)>>;
-static CACHE: Lazy<Cache> = Lazy::new(|| Mutex::new(None));
+#[derive(Default)]
+struct CacheState {
+    /// Grows when the key changes; a collection started before that is not stored.
+    generation: u64,
+    list: Option<(Instant, Vec<MediaItem>)>,
+    /// Generation whose remaining pages are being read in the background.
+    deepening: Option<u64>,
+}
+
+static CACHE: Lazy<Mutex<CacheState>> = Lazy::new(|| Mutex::new(CacheState::default()));
+
+/// How far a collection reads the latest videos, and how long it waits for the API.
+#[derive(Clone, Copy)]
+struct Reach {
+    latest_pages: usize,
+    api_timeout: Duration,
+}
+
+const QUICK: Reach = Reach {
+    latest_pages: 1,
+    api_timeout: API_TIMEOUT,
+};
+const FULL: Reach = Reach {
+    latest_pages: API_PAGES,
+    api_timeout: DEEP_TIMEOUT,
+};
 
 /// Key the user entered in settings; empty means the built-in one (if any).
 static USER_KEY: Lazy<Mutex<String>> = Lazy::new(|| Mutex::new(String::new()));
 
 /// Sets the Data API key entered in settings and forgets the cached list.
 pub fn set_api_key(key: &str) {
-    if let Ok(mut guard) = USER_KEY.lock() {
-        *guard = key.trim().to_string();
+    let key = key.trim();
+    let is_changed = match USER_KEY.lock() {
+        Ok(mut guard) => {
+            let is_changed = guard.as_str() != key;
+            *guard = key.to_string();
+            is_changed
+        }
+        Err(_) => false,
+    };
+    if !is_changed {
+        return;
     }
-    if let Ok(mut guard) = CACHE.lock() {
-        *guard = None;
+    if let Ok(mut state) = CACHE.lock() {
+        state.generation += 1;
+        state.list = None;
     }
 }
 
@@ -199,10 +239,10 @@ pub fn parse_playlist(json: &Value, channel: &str) -> Vec<MediaItem> {
         .unwrap_or_default()
 }
 
-async fn get_text(url: &str) -> Option<String> {
+async fn get_text(url: &str, timeout: Duration) -> Option<String> {
     let res = net::client()
         .get(url)
-        .timeout(REQUEST_TIMEOUT)
+        .timeout(timeout)
         .send()
         .await
         .ok()?;
@@ -212,10 +252,17 @@ async fn get_text(url: &str) -> Option<String> {
     res.text().await.ok()
 }
 
-async fn api_videos(playlist: &str, channel: &str, key: &str, pages: usize) -> Vec<MediaItem> {
+/// Reads a list through the Data API; `None` when even its first page could not be read.
+async fn api_videos(
+    playlist: &str,
+    channel: &str,
+    key: &str,
+    pages: usize,
+    timeout: Duration,
+) -> Option<Vec<MediaItem>> {
     let mut out = Vec::new();
     let mut page = String::new();
-    for _ in 0..pages {
+    for index in 0..pages {
         let mut url = format!(
             "https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&maxResults=50&playlistId={playlist}&key={key}"
         );
@@ -223,10 +270,13 @@ async fn api_videos(playlist: &str, channel: &str, key: &str, pages: usize) -> V
             url.push_str("&pageToken=");
             url.push_str(&page);
         }
-        let Some(text) = get_text(&url).await else {
-            break;
-        };
-        let Ok(json) = serde_json::from_str::<Value>(&text) else {
+        let json = get_text(&url, timeout)
+            .await
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        let Some(json) = json else {
+            if index == 0 {
+                return None;
+            }
             break;
         };
         out.extend(parse_playlist(&json, channel));
@@ -235,15 +285,32 @@ async fn api_videos(playlist: &str, channel: &str, key: &str, pages: usize) -> V
             _ => break,
         }
     }
-    out
+    Some(out)
 }
 
 async fn feed_videos(playlist: &str, channel: &str) -> Vec<MediaItem> {
     let url = format!("https://www.youtube.com/feeds/videos.xml?playlist_id={playlist}");
-    get_text(&url)
+    get_text(&url, FEED_TIMEOUT)
         .await
         .map(|xml| parse_feed(&xml, channel))
         .unwrap_or_default()
+}
+
+/// One list of a channel: through the API when there is a key, and through the feed when
+/// there is none or the API request failed. Each list falls back on its own.
+async fn list_videos(
+    playlist: &str,
+    channel: &str,
+    key: &str,
+    pages: usize,
+    timeout: Duration,
+) -> Vec<MediaItem> {
+    if !key.is_empty() {
+        if let Some(items) = api_videos(playlist, channel, key, pages, timeout).await {
+            return items;
+        }
+    }
+    feed_videos(playlist, channel).await
 }
 
 /// Most watched first, then the latest; a video in both lists appears once.
@@ -256,37 +323,57 @@ fn merge_lists(popular: Vec<MediaItem>, latest: Vec<MediaItem>) -> Vec<MediaItem
         .collect()
 }
 
-async fn channel_videos(channel_id: &str, channel: &str) -> Vec<MediaItem> {
+async fn channel_videos(
+    channel_id: &str,
+    channel: &str,
+    key: &str,
+    reach: Reach,
+) -> Vec<MediaItem> {
     // A channel's lists carry the channel's id with another prefix in place of "UC".
     let Some(rest) = channel_id.strip_prefix("UC") else {
         return Vec::new();
     };
     let popular_list = format!("{POPULAR_LIST}{rest}");
     let latest_list = format!("{LATEST_LIST}{rest}");
-    let key = api_key();
-    if !key.is_empty() {
-        let (popular, latest) = join(
-            api_videos(&popular_list, channel, &key, 1),
-            api_videos(&latest_list, channel, &key, API_PAGES),
-        )
-        .await;
-        let items = merge_lists(popular, latest);
-        if !items.is_empty() {
-            return items;
-        }
-    }
+    let pages = reach.latest_pages;
+    let timeout = reach.api_timeout;
     let (popular, latest) = join(
-        feed_videos(&popular_list, channel),
-        feed_videos(&latest_list, channel),
+        list_videos(&popular_list, channel, key, 1, timeout),
+        list_videos(&latest_list, channel, key, pages, timeout),
     )
     .await;
     merge_lists(popular, latest)
 }
 
 fn cached() -> Option<Vec<MediaItem>> {
-    let guard = CACHE.lock().ok()?;
-    let (at, items) = guard.as_ref()?;
+    let state = CACHE.lock().ok()?;
+    let (at, items) = state.list.as_ref()?;
     (at.elapsed() < CACHE_TTL).then(|| items.clone())
+}
+
+fn generation() -> u64 {
+    CACHE.lock().map(|state| state.generation).unwrap_or(0)
+}
+
+/// Stores a finished collection, unless the key changed while it was being read or a longer
+/// list is already there (a quick read finishing after the full one, or failed pages).
+fn publish(generation: u64, items: &[MediaItem]) {
+    if items.is_empty() {
+        return;
+    }
+    let Ok(mut state) = CACHE.lock() else {
+        return;
+    };
+    if state.generation != generation {
+        return;
+    }
+    let has_longer = state
+        .list
+        .as_ref()
+        .is_some_and(|(at, current)| at.elapsed() < CACHE_TTL && current.len() > items.len());
+    if !has_longer {
+        state.list = Some((Instant::now(), items.to_vec()));
+    }
 }
 
 /// Takes one video from each channel in turn, so no single channel fills the front of the list.
@@ -299,16 +386,46 @@ fn interleave(lists: &[Vec<MediaItem>]) -> Vec<MediaItem> {
     out
 }
 
+async fn collect(key: &str, reach: Reach) -> Vec<MediaItem> {
+    let channels = CHANNELS
+        .iter()
+        .map(|(id, name)| channel_videos(id, name, key, reach));
+    let lists = join_all(channels).await;
+    interleave(&lists)
+}
+
+/// Reads the remaining pages in the background; the quick list is already on screen.
+fn deepen(generation: u64, key: String) {
+    {
+        let Ok(mut state) = CACHE.lock() else {
+            return;
+        };
+        if state.generation != generation || state.deepening == Some(generation) {
+            return;
+        }
+        state.deepening = Some(generation);
+    }
+    tokio::spawn(async move {
+        let items = collect(&key, FULL).await;
+        publish(generation, &items);
+        if let Ok(mut state) = CACHE.lock() {
+            if state.deepening == Some(generation) {
+                state.deepening = None;
+            }
+        }
+    });
+}
+
 async fn all_videos() -> Vec<MediaItem> {
     if let Some(items) = cached() {
         return items;
     }
-    let lists = join_all(CHANNELS.iter().map(|(id, name)| channel_videos(id, name))).await;
-    let out = interleave(&lists);
-    if !out.is_empty() {
-        if let Ok(mut guard) = CACHE.lock() {
-            *guard = Some((Instant::now(), out.clone()));
-        }
+    let generation = generation();
+    let key = api_key();
+    let out = collect(&key, QUICK).await;
+    publish(generation, &out);
+    if !key.is_empty() {
+        deepen(generation, key);
     }
     out
 }
@@ -457,6 +574,22 @@ mod tests {
             .map(|item| item.title)
             .collect();
         assert_eq!(titles, ["p1", "x", "n1"]);
+    }
+
+    #[test]
+    fn key_change_discards_a_collection_in_flight() {
+        fn one(id: &str) -> Vec<MediaItem> {
+            video_item(id, id, "", "A").into_iter().collect()
+        }
+        set_api_key("first");
+        let started = generation();
+        set_api_key("second");
+        publish(started, &one("old"));
+        assert!(cached().is_none());
+        publish(generation(), &one("new"));
+        assert_eq!(cached().map(|items| items.len()), Some(1));
+        set_api_key("");
+        assert!(cached().is_none());
     }
 
     #[test]

@@ -28,7 +28,11 @@ export function youtubeVideoOf(item: MediaItem): YoutubeVideo | null {
   }
 }
 
+/** Depoya yazılamayan anahtar bu oturumda buradan okunur. */
+let sessionKey: string | null = null;
+
 export function youtubeKey(): string {
+  if (sessionKey !== null) return sessionKey;
   try {
     return localStorage.getItem(KEY_STORAGE) ?? '';
   } catch {
@@ -50,8 +54,10 @@ export async function setYoutubeKey(key: string): Promise<void> {
   try {
     if (key) localStorage.setItem(KEY_STORAGE, key);
     else localStorage.removeItem(KEY_STORAGE);
+    sessionKey = null;
   } catch {
-    /* depo kapalı: anahtar bu oturumda geçerli olur */
+    // Depo kapalı ya da dolu: girilen anahtar bu oturumda geçerli olur.
+    sessionKey = key;
   }
   await syncYoutubeKey();
 }
