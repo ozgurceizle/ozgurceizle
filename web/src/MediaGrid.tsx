@@ -12,7 +12,7 @@ import {Spinner} from '@astryxdesign/core/Spinner';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {Button} from '@astryxdesign/core/Button';
 import {ProgressBar} from '@astryxdesign/core/ProgressBar';
-import {CheckCircle, FilmSlate, MagnifyingGlass, Star, Television} from '@phosphor-icons/react';
+import {CheckCircle, MagnifyingGlass, Star} from '@phosphor-icons/react';
 
 import type {MediaItem} from './api';
 import {providerSummary} from './api';
@@ -25,6 +25,7 @@ import {useEpisodeStill} from './tmdbData';
 import {useMetaGenres} from './meta';
 import {useCardSizes} from './settings';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
+import {CardFallback} from './CardFallback';
 import styles from './card.module.css';
 
 const SKELETON_COUNT = 18;
@@ -130,6 +131,8 @@ export const MediaCard = memo(function MediaCard({
   const meta = caption ?? [item.year, item.mediaType === 'series' ? 'Dizi' : 'Film'].filter(Boolean).join(' • ');
   const watch = watchState(useHistoryEntry(item));
   const newEpisodes = newEpisodeCount(useFollowState(item.mediaType === 'series' ? item : null));
+  const [failedPoster, setFailedPoster] = useState<string | null>(null);
+  const poster = item.poster && failedPoster !== item.poster ? item.poster : null;
 
   return (
     <ClickableCard
@@ -145,12 +148,16 @@ export const MediaCard = memo(function MediaCard({
         {/* No Overlay here: it registers as a nested pressable container,
             and ClickableCard ignores clicks that land inside one. */}
         <AspectRatio ratio={2 / 3} fit="cover">
-          {item.poster ? (
-            <img src={item.poster} alt={item.title} loading="lazy" decoding="async" />
+          {poster ? (
+            <img
+              src={poster}
+              alt={item.title}
+              loading="lazy"
+              decoding="async"
+              onError={() => setFailedPoster(poster)}
+            />
           ) : (
-            <Center>
-              <Icon icon={item.mediaType === 'series' ? Television : FilmSlate} size="lg" color="tertiary" />
-            </Center>
+            <CardFallback title={item.title} isFilling />
           )}
         </AspectRatio>
         {watch.progress && (
@@ -243,6 +250,8 @@ export const BackdropCard = memo(function BackdropCard({
   const [failedBackdrop, setFailedBackdrop] = useState<string | null>(null);
   const wantedBackdrop = still ?? art?.backdrop ?? null;
   const backdrop = wantedBackdrop && failedBackdrop !== wantedBackdrop ? wantedBackdrop : null;
+  const [failedPoster, setFailedPoster] = useState<string | null>(null);
+  const poster = item.poster && failedPoster !== item.poster ? item.poster : null;
   // Tür etiketi: sitelerin sayfalarından okunan türlerin ilk ikisi (okundukça gelir).
   const genres = useMetaGenres(item);
   const watch = watchState(useHistoryEntry(item));
@@ -270,12 +279,17 @@ export const BackdropCard = memo(function BackdropCard({
               decoding="async"
               onError={() => setFailedBackdrop(backdrop)}
             />
-          ) : item.poster ? (
-            <img className={`${styles.image} ${styles.poster}`} src={item.poster} alt="" loading="lazy" decoding="async" />
+          ) : poster ? (
+            <img
+              className={`${styles.image} ${styles.poster}`}
+              src={poster}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              onError={() => setFailedPoster(poster)}
+            />
           ) : (
-            <Center>
-              <Icon icon={item.mediaType === 'series' ? Television : FilmSlate} size="lg" color="tertiary" />
-            </Center>
+            <CardFallback title={item.title} />
           )}
           <div className={styles.shade} />
           <div className={styles.brand}>

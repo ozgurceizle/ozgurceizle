@@ -1,15 +1,16 @@
-import {memo} from 'react';
+import {memo, useState} from 'react';
 import {ClickableCard} from '@astryxdesign/core/ClickableCard';
 import {Center} from '@astryxdesign/core/Center';
 import {HStack, VStack} from '@astryxdesign/core/Stack';
 import {Text} from '@astryxdesign/core/Text';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Token} from '@astryxdesign/core/Token';
-import {FilmSlate, Star, Television, User} from '@phosphor-icons/react';
+import {Star, User} from '@phosphor-icons/react';
 
 import type {MediaItem} from './api';
 import {tmdbImage} from './artwork';
 import type {TmdbType} from './artwork';
+import {CardFallback} from './CardFallback';
 import cardStyles from './card.module.css';
 import styles from './detail.module.css';
 
@@ -67,7 +68,9 @@ export const TmdbTitleCard = memo(function TmdbTitleCard({
   width?: number;
   onOpen: (title: TmdbTitle) => void;
 }) {
-  const image = tmdbImage(title.backdropPath, 'w780') ?? tmdbImage(title.posterPath, 'w500');
+  const wantedImage = tmdbImage(title.backdropPath, 'w780') ?? tmdbImage(title.posterPath, 'w500');
+  const [failedImage, setFailedImage] = useState<string | null>(null);
+  const image = wantedImage && failedImage !== wantedImage ? wantedImage : null;
   return (
     <ClickableCard label={title.title} padding={0} width={width} onClick={() => onOpen(title)}>
       <VStack gap={0}>
@@ -79,11 +82,10 @@ export const TmdbTitleCard = memo(function TmdbTitleCard({
               alt=""
               loading="lazy"
               decoding="async"
+              onError={() => setFailedImage(image)}
             />
           ) : (
-            <Center>
-              <Icon icon={title.type === 'tv' ? Television : FilmSlate} size="lg" color="tertiary" />
-            </Center>
+            <CardFallback title={title.title} />
           )}
           <div className={cardStyles.shade} />
           <div className={cardStyles.brand}>
