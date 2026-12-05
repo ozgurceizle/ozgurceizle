@@ -57,7 +57,6 @@ const recent = listStore<string>(LIVE_RECENT_KEY, isString);
 
 /** En son izlenen sonda. */
 export const useRecentChannelIds = recent.use;
-export const recentChannelIds = recent.get;
 export function recordRecentChannel(id: string) {
   const ids = recent.get();
   if (ids[ids.length - 1] === id) return;

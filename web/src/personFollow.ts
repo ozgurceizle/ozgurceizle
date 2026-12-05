@@ -70,11 +70,6 @@ export function useIsFollowingPerson(id: number): boolean {
   return useSyncExternalStore(subscribe, () => Boolean(store[String(id)]));
 }
 
-export function useFollowedPeople(): FollowedPerson[] {
-  const snapshot = useSyncExternalStore(subscribe, () => store);
-  return Object.values(snapshot);
-}
-
 /** Takibi açar / kapatır. Açarken o an katalogda olanlar "bilinen" sayılır. */
 export function toggleFollowPerson(person: TmdbPerson, catalog: MediaItem[]): boolean {
   const key = String(person.id);
