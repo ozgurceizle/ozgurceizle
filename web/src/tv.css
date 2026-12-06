@@ -10,10 +10,18 @@ html[data-tv] :focus-visible {
 
 html[data-tv] [data-card]:focus-within,
 html[data-tv] [data-profile-tile]:focus-within {
-  transform: scale(1.06);
+  transform: scale(1.03);
   transition: transform 120ms ease-out;
   position: relative;
   z-index: 1;
+}
+
+html[data-tv] [data-tv-row] [data-card] {
+  margin: 10px;
+}
+
+html[data-tv] [data-tv-row] {
+  scroll-margin-block: 10px;
 }
 
 @media (prefers-reduced-motion: reduce) {

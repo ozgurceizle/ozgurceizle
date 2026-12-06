@@ -69,7 +69,7 @@ import {ProfileSwitcher} from './ProfileSwitcher';
 type View = 'home' | 'movie' | 'series' | 'anime' | 'live' | 'search';
 
 /** Yatay (arka plan görselli) kart genişliği. */
-const CARD_WIDTH = 280;
+const CARD_WIDTH = 220;
 const HERO_POSTER_WIDTH = 92;
 const SEARCH_DEBOUNCE_MS = 600;
 /** Bu süreden uzun basılan OK, oynatmak yerine seçenekleri açar. */
@@ -180,7 +180,7 @@ function TvRow({
   onFocusItem: (item: MediaItem) => void;
 }) {
   return (
-    <div className={cardStyles.rail}>
+    <div className={cardStyles.rail} data-tv-row="">
     <VStack gap={3}>
       <VStack gap={0.5}>
         <Heading level={2}>{title}</Heading>
@@ -486,12 +486,12 @@ export function TvApp() {
     <AppShell>
       <Layout
         header={
-          <LayoutHeader hasDivider padding={6}>
-            <VStack gap={5}>
-              <HStack gap={8} vAlign="center">
-                <Heading level={2}>Özgürce İzle</Heading>
+          <LayoutHeader hasDivider padding={3}>
+            <VStack gap={2}>
+              <HStack gap={2} vAlign="center">
+                <Heading level={2} maxLines={1}>Özgürce İzle</Heading>
                 <StackItem size="fill">
-                  <TabList value={view} onChange={changeView} size="lg">
+                  <TabList value={view} onChange={changeView} size="md">
                     <Tab value="home" label="Ana sayfa" icon={<Icon icon={House} />} />
                     <Tab value="movie" label="Filmler" icon={<Icon icon={FilmSlate} />} />
                     <Tab value="series" label="Diziler" icon={<Icon icon={Television} />} />
@@ -502,7 +502,7 @@ export function TvApp() {
                 <Button
                   label="Rastgele"
                   variant="secondary"
-                  size="lg"
+                  size="md"
                   icon={<Icon icon={Shuffle} />}
                   isLoading={zs.isRandomLoading}
                   isDisabled={catalog.length === 0}
@@ -511,12 +511,12 @@ export function TvApp() {
                 <Button
                   label="Taşı"
                   variant="ghost"
-                  size="lg"
+                  size="md"
                   icon={<Icon icon={ArrowsLeftRight} />}
                   onClick={() => setIsTransferOpen(true)}
                 />
-                <ProfileSwitcher size="lg" />
-                <Text type="large" color="secondary" hasTabularNumbers>
+                <ProfileSwitcher size="md" />
+                <Text type="body" color="secondary" hasTabularNumbers>
                   {clock}
                 </Text>
               </HStack>

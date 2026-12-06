@@ -163,7 +163,13 @@ function moveFocus(dir: Direction): boolean {
   // `focusVisible` keeps the focus ring on for remote navigation (Chromium/WebView).
   target.focus({preventScroll: true, focusVisible: true} as FocusOptions);
   const visual = target.closest('[data-pressable-container]') ?? target;
-  visual.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'smooth'});
+  const isTvLayout = document.documentElement.hasAttribute('data-tv');
+  const scrollTarget = isTvLayout ? visual.closest('[data-tv-row]') ?? visual : visual;
+  scrollTarget.scrollIntoView({
+    block: isTvLayout ? 'center' : 'nearest',
+    inline: 'nearest',
+    behavior: 'smooth',
+  });
   return true;
 }
 
