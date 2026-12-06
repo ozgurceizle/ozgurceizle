@@ -107,9 +107,14 @@ eklendiğinde uygulama, korsan sitelerin kapanmasından etkilenmeyen bir temel k
 
 - [x] **Internet Archive** (`archive.org`, `feature_films` ve `classic_tv` koleksiyonları):
   kamu malı filmler ve diziler; resmî arama API'si (`advancedsearch.php`) ve doğrudan MP4.
-- [ ] 🟡 **YouTube'daki resmî ücretsiz yayınlar:** kanal sahiplerinin kendi yüklediği tam
+- [x] 🟡 **YouTube'daki resmî ücretsiz yayınlar:** kanal sahiplerinin kendi yüklediği tam
   diziler ve filmler (TRT, yapım şirketlerinin resmî kanalları). YouTube Data API ile kanal
   listesi; oynatma gömülü YouTube oynatıcısıyla.
+  *Yapıldı:* yedi resmî kanal (Arzu Film, Erler Film, Full Yeşilçam Filmleri, Avşar Film,
+  Türk Filmleri, TRT Arşiv, Unutulmayan Diziler). Anahtarsız: kanalın en çok izlenen ve en son
+  yüklenen 15'er videosu (açık Atom beslemeleri). Ayarlardan ya da derlemede `YOUTUBE_API_KEY`
+  ile YouTube Data API anahtarı verilirse kanal başına yüzlerce video. Kalan: bölümlerin dizi
+  olarak gruplanması, Android/TV'de kumandayla oynatıcı denetimi.
 - [x] 🟢 **Ücretsiz yayın (FAST) kanalları:** canlı TV listesine, yayıncıların herkese açık
   yayınladığı reklamlı kanallar (iptv-org'daki `isGeoBlocked` olmayan, lisanslı FAST yayınları).
   *Yapıldı:* `live.rs` (`public_fast_channels` / `merge_public_fast`) coğrafi kısıtlamasız yasal FAST yayınlarını `PAY_BRANDS` filtresi ve canlılık denetimiyle canlı TV listesine ekler.

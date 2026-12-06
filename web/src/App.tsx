@@ -82,6 +82,7 @@ const PanicSettings = lazy(() => import('./PanicSettings').then(m => ({default: 
 const QualitySettings = lazy(() => import('./QualitySettings').then(m => ({default: m.QualitySettings})));
 const StatsDialog = lazy(() => import('./StatsDialog').then(m => ({default: m.StatsDialog})));
 const TransferDialog = lazy(() => import('./TransferDialog').then(m => ({default: m.TransferDialog})));
+const YoutubeDialog = lazy(() => import('./YoutubeDialog').then(m => ({default: m.YoutubeDialog})));
 const TmdbSettings = lazy(() => import('./TmdbSettings').then(m => ({default: m.TmdbSettings})));
 const DetailPage = lazy(() => import('./DetailPage').then(m => ({default: m.DetailPage})));
 const PersonPage = lazy(() => import('./PersonPage').then(m => ({default: m.PersonPage})));
@@ -1171,6 +1172,8 @@ export function App() {
           onResolved={resolved => setSeries(resolved)}
         />
       )}
+
+      {zs.youtube && <YoutubeDialog video={zs.youtube} onClose={zs.closeYoutube} />}
 
       {zs.picker && (
         <SourcePicker

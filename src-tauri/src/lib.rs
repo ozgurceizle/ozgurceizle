@@ -522,6 +522,13 @@ async fn latest_release() -> Result<LatestRelease, String> {
 #[derive(Default)]
 pub struct PanicShortcut(std::sync::Mutex<Option<String>>);
 
+/// YouTube Data API key from settings; empty goes back to the built-in one. With a key the
+/// official channels list far more than the 30 videos their public feeds give.
+#[tauri::command]
+fn set_youtube_key(key: String) {
+    providers::youtube::set_api_key(&key);
+}
+
 #[tauri::command]
 fn panic_shortcut(state: State<'_, PanicShortcut>) -> Option<String> {
     state.0.lock().ok().and_then(|s| s.clone())
@@ -912,6 +919,7 @@ pub fn run() {
             extract_episode_stream,
             latest_release,
             panic_shortcut,
+            set_youtube_key,
             set_panic_shortcut,
             set_discord_presence,
             clear_discord_presence,

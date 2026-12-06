@@ -24,7 +24,7 @@ use crate::providers::{
     drfilm::DrfilmProvider, filmizle::FilmizleProvider, filmkovasi::FilmkovasiProvider,
     filmmodu::FilmmoduProvider, hdfilmvip::HdfilmVipProvider, izlemovie::IzleMovieProvider,
     jetfilm::JetfilmProvider, kultfilmler::KultfilmlerProvider, legal::LegalArchiveProvider,
-    tranimeizle::TranimeizleProvider,
+    tranimeizle::TranimeizleProvider, youtube::YoutubeProvider,
 };
 
 const POPULAR_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
@@ -77,6 +77,7 @@ impl Aggregator {
             Arc::new(TranimeizleProvider),
             Arc::new(ArchiveProvider),
             Arc::new(LegalArchiveProvider),
+            Arc::new(YoutubeProvider),
         ];
         // Stable sort keeps the declared order inside each priority tier.
         providers.sort_by_key(|p| p.priority());
@@ -775,6 +776,11 @@ fn rank_by_query(items: &mut [MediaItem], query: &str) {
     items.sort_by_cached_key(|i| relevance(i, &q));
 }
 
+/// Sources whose titles open in the site's own embedded player (no stream is extracted).
+fn is_embed_only(provider_id: &str) -> bool {
+    provider_id == "youtube"
+}
+
 /// Interleaves provider lists round-robin and folds duplicate titles into the
 /// first card's `alternate_matches`.
 fn merge_lists(lists: Vec<Vec<MediaItem>>) -> Vec<MediaItem> {
@@ -815,6 +821,11 @@ fn merge_lists(lists: Vec<Vec<MediaItem>>) -> Vec<MediaItem> {
             // A provider listing two titles under one key (sequels, remakes) keeps both.
             let merge_into = candidate_positions.iter().copied().find(|&pos| {
                 let existing = &out[pos];
+                // Played in an embedded player, never extracted: as an alternate of another
+                // card it could not be played, and another source could not stand in for it.
+                if is_embed_only(&existing.provider_id) || is_embed_only(&item.provider_id) {
+                    return false;
+                }
                 let dup_provider = existing.provider_id == item.provider_id
                     || existing
                         .alternate_matches
