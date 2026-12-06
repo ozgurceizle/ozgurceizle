@@ -357,7 +357,8 @@ export function TransferDialog({onClose, defaultTab = 'receive'}: {onClose: () =
   const t = useT();
   // Alçak ekran (TV, yatay telefon): pencere sığmaz ve kumandayla kaydırılamaz. Kod kesilmesin
   // diye karekod ile kod yan yana dizilir, açıklama yazıları gizlenir.
-  const isShort = useMediaQuery('(max-height: 640px)', false);
+  // Genişlik koşulu: dar dikey telefon (320×568) da alçaktır ama yan yana dizilim oraya sığmaz.
+  const isShort = useMediaQuery('(max-height: 640px) and (min-width: 600px)', false);
   const [tab, setTab] = useState<TransferTab>(defaultTab);
   const [receive, setReceive] = useState<{code: string; address: string} | null>(null);
   const [received, setReceived] = useState<{titles: number; lists: number} | null>(null);

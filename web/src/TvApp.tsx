@@ -33,6 +33,7 @@ import type {TmdbRef} from './artwork';
 import {reloadSettings, updateSettings, useSettings} from './settings';
 import {useMetaVersion} from './meta';
 import {useTmdbLookupVersion} from './artwork';
+import {useT} from './i18n';
 
 const DetailPage = lazy(() => import('./DetailPage').then(m => ({default: m.DetailPage})));
 const PersonPage = lazy(() => import('./PersonPage').then(m => ({default: m.PersonPage})));
@@ -51,7 +52,7 @@ import {CastBar} from './CastDialog';
 import {resumePosition} from './history';
 import {YoutubeDialog} from './YoutubeDialog';
 import {useOzgurceizle} from './useOzgurceizle';
-import {remoteNavigated} from './tv';
+import {isTvForced, remoteNavigated, resetRemoteNavigated} from './tv';
 import {listItems, useLists} from './lists';
 import {LiveTvRows} from './LiveTv';
 import {TransferDialog} from './TransferDialog';
@@ -157,6 +158,10 @@ export function TvApp() {
   /** Kartta OK: kaynak seçici olmadan doğrudan oynat (kaldığı yerden / sıradaki bölüm). */
   const play = useCallback((item: MediaItem) => void playDirect(item), [playDirect]);
   const {tvLayout} = useSettings();
+  const translate = useT();
+  // Olağan düzende ok tuşlarıyla gezilmişse bayrak açık kalır ve aşağıdaki ilk karta odaklama
+  // atlanır; masaüstünde odaksız ekranda ok tuşları da çalışmaz. Düzen her açıldığında sıfırlanır.
+  useEffect(() => resetRemoteNavigated(), []);
 
   const [view, setView] = useState<View>('home');
   const [query, setQuery] = useState('');
@@ -384,9 +389,9 @@ export function TvApp() {
                 icon={<Icon icon={ArrowsLeftRight} />}
                 onClick={() => setIsTransferOpen(true)}
               />
-              {tvLayout && (
+              {tvLayout && !isTvForced && (
                 <Button
-                  label="Normal görünüm"
+                  label={translate('settings.tvLayoutExit')}
                   variant="ghost"
                   size="md"
                   icon={<Icon icon={Desktop} />}
