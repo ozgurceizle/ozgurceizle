@@ -403,6 +403,13 @@ export function App() {
   );
 
   const searchBox = useRef<HTMLElement | null>(null);
+  // Telefonda üst çubuğun ortası menüye katlanır; arama kutusu menünün içindedir.
+  const mobileSearchBox = useRef<HTMLElement | null>(null);
+  const openMobileSearch = useCallback(() => {
+    setIsMobileNavOpen(true);
+    // Menü açılıp kutu yerleşince imleç kutuya girer.
+    window.setTimeout(() => mobileSearchBox.current?.querySelector('input')?.focus(), 150);
+  }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (player || series) return;
@@ -603,21 +610,23 @@ export function App() {
             label={t('nav.menu')}
           >
             <VStack gap={3}>
-              <TextInput
-                label={t('search.label')}
-                isLabelHidden
-                type="search"
-                placeholder={t('search.placeholder')}
-                value={query}
-                onChange={setQuery}
-                onEnter={() => {
-                  setIsMobileNavOpen(false);
-                  void runSearch(query);
-                }}
-                startIcon="search"
-                hasClear
-                width="100%"
-              />
+              <StackItem ref={mobileSearchBox}>
+                <TextInput
+                  label={t('search.label')}
+                  isLabelHidden
+                  type="search"
+                  placeholder={t('search.placeholder')}
+                  value={query}
+                  onChange={setQuery}
+                  onEnter={() => {
+                    setIsMobileNavOpen(false);
+                    void runSearch(query);
+                  }}
+                  startIcon="search"
+                  hasClear
+                  width="100%"
+                />
+              </StackItem>
               <SideNavSection title={t('nav.menu')} isHeaderHidden>
                 {mobileNavItem('discover', t('nav.home'), House)}
                 {mobileNavItem('series', t('nav.series'), Television)}
@@ -766,6 +775,15 @@ export function App() {
           }
           endContent={
             <HStack gap={1} vAlign="center">
+              {isPhone && (
+                <IconButton
+                  label={t('search.label')}
+                  aria-label={t('search.label')}
+                  variant="ghost"
+                  icon={<Icon icon={MagnifyingGlass} />}
+                  onClick={openMobileSearch}
+                />
+              )}
               {!isPhone && (
                 <IconButton
                   label={t('action.wizard')}
