@@ -380,6 +380,11 @@ export function installDevMock() {
         case 'panic_shortcut':
         case 'set_panic_shortcut':
           return null;
+        case 'transfer_receive_start':
+          return {code: '23-07-4821', address: '192.168.1.20'};
+        case 'transfer_receive_poll':
+        case 'transfer_receive_stop':
+          return null;
         case 'cast_status':
         case 'tv_page_session':
           return {active: false};

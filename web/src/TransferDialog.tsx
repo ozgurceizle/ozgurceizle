@@ -10,6 +10,7 @@ import {TabList, Tab} from '@astryxdesign/core/TabList';
 import {Banner} from '@astryxdesign/core/Banner';
 import {Spinner} from '@astryxdesign/core/Spinner';
 import {Card} from '@astryxdesign/core/Card';
+import {useMediaQuery} from '@astryxdesign/core/hooks';
 
 import {errorText} from './api';
 import {useT} from './i18n';
@@ -308,7 +309,7 @@ function generateQrMatrix(text: string): boolean[][] | null {
   return bestGrid;
 }
 
-function QrCodeSvg({value, label}: {value: string; label: string}) {
+function QrCodeSvg({value, label, size: side = 176}: {value: string; label: string; size?: number}) {
   const {path, size} = useMemo(() => {
     const matrix = generateQrMatrix(value);
     if (!matrix) return {path: '', size: 0};
@@ -335,8 +336,8 @@ function QrCodeSvg({value, label}: {value: string; label: string}) {
       }}>
       <svg
         viewBox={`0 0 ${size} ${size}`}
-        width={176}
-        height={176}
+        width={side}
+        height={side}
         role="img"
         aria-label={label}
         shapeRendering="crispEdges">
@@ -354,6 +355,9 @@ function QrCodeSvg({value, label}: {value: string; label: string}) {
  */
 export function TransferDialog({onClose, defaultTab = 'receive'}: {onClose: () => void; defaultTab?: TransferTab}) {
   const t = useT();
+  // Alçak ekran (TV, yatay telefon): pencere sığmaz ve kumandayla kaydırılamaz. Kod kesilmesin
+  // diye karekod ile kod yan yana dizilir, açıklama yazıları gizlenir.
+  const isShort = useMediaQuery('(max-height: 640px)', false);
   const [tab, setTab] = useState<TransferTab>(defaultTab);
   const [receive, setReceive] = useState<{code: string; address: string} | null>(null);
   const [received, setReceived] = useState<{titles: number; lists: number} | null>(null);
@@ -484,7 +488,30 @@ export function TransferDialog({onClose, defaultTab = 'receive'}: {onClose: () =
       );
     } else if (receive) {
       const url = buildTransferUrl(receive);
-      body = (
+      body = isShort ? (
+        <Card padding={4}>
+          <HStack gap={5} vAlign="center">
+            <QrCodeSvg value={url} size={148} label={`${t('transfer.qrLabel')}: ${receive.code}`} />
+            <VStack gap={2}>
+              <Text type="supporting" color="secondary">
+                {t('transfer.scanQr')}
+              </Text>
+              <Heading level={1} type="display-3">
+                {receive.code}
+              </Heading>
+              <Text type="supporting" color="secondary">
+                {url}
+              </Text>
+              <HStack gap={2} vAlign="center">
+                <Spinner size="sm" />
+                <Text type="supporting" color="secondary">
+                  {`Bekleniyor… (bu cihaz: ${receive.address}, kod 10 dakika geçerli)`}
+                </Text>
+              </HStack>
+            </VStack>
+          </HStack>
+        </Card>
+      ) : (
         <Card padding={5}>
           <VStack gap={3} hAlign="center">
             <Text type="supporting" color="secondary">
@@ -528,16 +555,18 @@ export function TransferDialog({onClose, defaultTab = 'receive'}: {onClose: () =
   }
 
   return (
-    <Dialog isOpen onOpenChange={open => !open && onClose()} width={520}>
+    <Dialog isOpen onOpenChange={open => !open && onClose()} width={isShort ? 640 : 520}>
       <Layout
         header={<DialogHeader title="Cihazlar arası taşı" onOpenChange={open => !open && onClose()} />}
         content={
           <LayoutContent>
-            <VStack gap={5}>
-              <Text color="secondary">
-                Listeler, izleme geçmişi, takip edilen diziler ve favori kanallar başka bir cihaza (telefon, TV,
-                bilgisayar) taşınır: aynı Wi-Fi ağında kodla ya da bir yedek dosyasıyla. Alan cihazdaki veriler silinmez, birleştirilir.
-              </Text>
+            <VStack gap={isShort ? 3 : 5}>
+              {!isShort && (
+                <Text color="secondary">
+                  Listeler, izleme geçmişi, takip edilen diziler ve favori kanallar başka bir cihaza (telefon, TV,
+                  bilgisayar) taşınır: aynı Wi-Fi ağında kodla ya da bir yedek dosyasıyla. Alan cihazdaki veriler silinmez, birleştirilir.
+                </Text>
+              )}
               <TabList value={tab} onChange={v => setTab(v as TransferTab)} hasDivider>
                 <Tab value="receive" label="Bu cihaza al" />
                 <Tab value="send" label="Başka cihaza gönder" />
@@ -555,7 +584,7 @@ export function TransferDialog({onClose, defaultTab = 'receive'}: {onClose: () =
                 }}
               />
               {error && <Banner status="error" title="Olmadı" description={error} collapsible={false} />}
-              {tab === 'receive' && !received && (
+              {tab === 'receive' && !received && !isShort && (
                 <Text type="supporting" color="secondary">
                   Bilgisayarda Windows güvenlik duvarı izin sorabilir; “Özel ağlar” için izin vermen yeterli.
                 </Text>

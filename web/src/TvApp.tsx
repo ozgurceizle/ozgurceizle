@@ -497,6 +497,7 @@ export function TvApp() {
                     <Tab value="series" label="Diziler" icon={<Icon icon={Television} />} />
                     <Tab value="anime" label="Anime" icon={<Icon icon={Sparkle} />} />
                     <Tab value="live" label="Canlı TV" icon={<Icon icon={Broadcast} />} />
+                    <Tab value="search" label="Ara" icon={<Icon icon={MagnifyingGlass} />} />
                   </TabList>
                 </StackItem>
                 <Button
