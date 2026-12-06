@@ -21,6 +21,8 @@ export default defineConfig({
           if (id.includes('@dicebear')) return 'avatars';
           if (id.includes('@phosphor-icons')) return 'icons';
           if (id.includes('/react-dom/') || id.includes('/react/') || id.includes('/scheduler/')) return 'react';
+          // Seçmeli görünümler (looks.ts) yalnızca seçilince insin: ortak parçaya girmezler.
+          if (id.includes('@astryxdesign/theme-') && !id.includes('theme-neutral')) return undefined;
           if (id.includes('@astryxdesign') || id.includes('@stylexjs')) return 'astryx';
           return undefined;
         },

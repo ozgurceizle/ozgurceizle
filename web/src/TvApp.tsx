@@ -29,6 +29,7 @@ import {
   Star,
   Sparkle,
   Television,
+  Desktop,
 } from '@phosphor-icons/react';
 
 import type {MediaItem} from './api';
@@ -37,7 +38,7 @@ import {BackdropCard} from './MediaGrid';
 import {matchCatalog} from './TmdbCards';
 import type {TmdbTitle} from './TmdbCards';
 import type {TmdbRef} from './artwork';
-import {reloadSettings} from './settings';
+import {reloadSettings, updateSettings, useSettings} from './settings';
 import {useMetaVersion} from './meta';
 import {useTmdbLookupVersion} from './artwork';
 
@@ -261,6 +262,8 @@ export function TvApp() {
   /** Kartta OK: kaynak seçici olmadan doğrudan oynat (kaldığı yerden / sıradaki bölüm). */
   const play = useCallback((item: MediaItem) => void playDirect(item), [playDirect]);
   const clock = useClock();
+  // Ayardan açılan TV düzeninden çıkış; gerçek TV'de ayar hiç açılmadığı için görünmez.
+  const {tvLayout} = useSettings();
 
   const [view, setView] = useState<View>('home');
   const [query, setQuery] = useState('');
@@ -516,6 +519,15 @@ export function TvApp() {
                   icon={<Icon icon={ArrowsLeftRight} />}
                   onClick={() => setIsTransferOpen(true)}
                 />
+                {tvLayout && (
+                  <Button
+                    label="Normal görünüm"
+                    variant="ghost"
+                    size="lg"
+                    icon={<Icon icon={Desktop} />}
+                    onClick={() => updateSettings({tvLayout: false})}
+                  />
+                )}
                 <ProfileSwitcher size="lg" />
                 <Text type="large" color="secondary" hasTabularNumbers>
                   {clock}

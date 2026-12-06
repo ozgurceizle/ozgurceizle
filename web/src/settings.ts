@@ -11,12 +11,20 @@ import {scopedKey} from './profiles';
 import type {MediaItem} from './api';
 
 export type ThemeChoice = 'dark' | 'light' | 'system';
+/** Görünüm: renkleri, yazı tipini ve köşeleri belirleyen Astryx teması. */
+export const LOOKS = ['neutral', 'butter', 'stone', 'gothic', 'y2k', 'matcha'] as const;
+export type Look = (typeof LOOKS)[number];
+/** Açık hali olmayan görünümler; seçiliyken tema ayarı ne olursa olsun koyu çizilir. */
+const DARK_ONLY_LOOKS: readonly Look[] = ['gothic'];
 export type AudioChoice = 'any' | 'dub' | 'sub';
 export type Density = 'compact' | 'normal' | 'roomy';
 export type Language = 'tr' | 'en';
 
 export interface Settings {
   theme: ThemeChoice;
+  look: Look;
+  /** Telefonda ve masaüstünde de kumandayla gezilen TV düzenini kullan. */
+  tvLayout: boolean;
   /** Arayüz dili: Türkçe veya İngilizce. */
   language: Language;
   /** Kaynak listesinde önce gelen ses türü. */
@@ -67,6 +75,8 @@ type ProfileSettings = Pick<Settings, (typeof PROFILE_FIELDS)[number]>;
 
 const DEFAULTS: Settings = {
   theme: 'dark',
+  look: 'neutral',
+  tvLayout: false,
   language: 'tr',
   audio: 'any',
   hiddenProviders: [],
@@ -103,6 +113,8 @@ function load(): Settings {
     return {
       ...DEFAULTS,
       ...saved,
+      look: LOOKS.includes(saved.look as Look) ? (saved.look as Look) : 'neutral',
+      tvLayout: saved.tvLayout === true,
       language: saved.language === 'en' ? 'en' : 'tr',
       hiddenProviders: Array.isArray(saved.hiddenProviders) ? saved.hiddenProviders : [],
       discordPresence: typeof saved.discordPresence === 'boolean' ? saved.discordPresence : true,
@@ -172,8 +184,9 @@ function subscribeScheme(fn: () => void) {
 }
 
 export function useThemeMode(): 'dark' | 'light' {
-  const {theme} = useSettings();
+  const {theme, look} = useSettings();
   const prefersLight = useSyncExternalStore(subscribeScheme, () => window.matchMedia('(prefers-color-scheme: light)').matches);
+  if (DARK_ONLY_LOOKS.includes(look)) return 'dark';
   if (theme === 'system') return prefersLight ? 'light' : 'dark';
   return theme;
 }
