@@ -2,17 +2,17 @@ import '@astryxdesign/core/reset.css';
 import '@astryxdesign/core/astryx.css';
 import './tv.css';
 
-import {StrictMode, Suspense, lazy} from 'react';
+import {StrictMode, Suspense, lazy, useEffect, useState} from 'react';
 import type {ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Theme} from '@astryxdesign/core/theme';
 import {Center} from '@astryxdesign/core/Center';
 import {Spinner} from '@astryxdesign/core/Spinner';
-import {themes, defaultThemeSlug} from './astryx-themes';
+import {DEFAULT_THEME, loadLook, loadedLook} from './looks';
 import {UpdateNotice} from './UpdateNotice';
 import {ProfileGate} from './ProfileGate';
 import {installTvNavigation, isTv} from './tv';
-import {useThemeMode} from './settings';
+import {getSettings, useSettings, useThemeMode} from './settings';
 import {installErrorLog} from './errorLog';
 
 installErrorLog();
@@ -30,18 +30,43 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
 installTvNavigation();
 
 // TVs get the remote-driven layout, phones and desktops the regular one;
-// `?tv` previews the TV layout on desktop.
-const useTvLayout = isTv || new URLSearchParams(window.location.search).has('tv');
-if (useTvLayout) document.documentElement.dataset.tv = '';
+// `?tv` previews the TV layout on desktop, and a setting turns it on anywhere.
+const isTvForced = isTv || new URLSearchParams(window.location.search).has('tv');
+if (isTvForced || getSettings().tvLayout) document.documentElement.dataset.tv = '';
 
-/** Ayarlardaki temayı (açık / koyu / sistem) uygular. */
+// Seçili görünüm ilk çizimden önce hazır olsun; yoksa açılışta varsayılan tema bir an görünür.
+await loadLook(getSettings().look);
+
+/** Ayarlardaki görünümü ve temayı (açık / koyu / sistem) uygular. */
 function ThemedRoot({children}: {children: ReactNode}) {
   const mode = useThemeMode();
+  const {look, tvLayout} = useSettings();
+  const [theme, setTheme] = useState(() => loadedLook(look) ?? DEFAULT_THEME);
+  useEffect(() => {
+    let isCurrent = true;
+    void loadLook(look).then(next => {
+      if (isCurrent) setTheme(next);
+    });
+    return () => {
+      isCurrent = false;
+    };
+  }, [look]);
+  const useTvLayout = isTvForced || tvLayout;
+  useEffect(() => {
+    if (useTvLayout) document.documentElement.dataset.tv = '';
+    else delete document.documentElement.dataset.tv;
+  }, [useTvLayout]);
   return (
-    <Theme theme={themes[defaultThemeSlug]} mode={mode}>
+    <Theme theme={theme} mode={mode}>
       {children}
     </Theme>
   );
+}
+
+/** TV düzeni ya da olağan düzen; ayar değişince anında geçer. */
+function Screen() {
+  const {tvLayout} = useSettings();
+  return isTvForced || tvLayout ? <TvApp /> : <App />;
 }
 
 const root = document.getElementById('root');
@@ -57,7 +82,7 @@ if (root) {
                   <Spinner size="xl" label="Açılıyor…" />
                 </Center>
               }>
-              {useTvLayout ? <TvApp /> : <App />}
+              <Screen />
             </Suspense>
           )}
         </ProfileGate>
