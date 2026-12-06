@@ -23,6 +23,7 @@ import type {HistoryEntry, Progress} from './history';
 import {isUpcomingItem, tmdbImage, useArtwork, useNearViewport} from './artwork';
 import {useEpisodeStill} from './tmdbData';
 import {useMetaGenres} from './meta';
+import {isTv} from './tv';
 import {useCardSizes} from './settings';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
 import styles from './card.module.css';
@@ -238,8 +239,12 @@ export const BackdropCard = memo(function BackdropCard({
   onFocusItem?: (item: MediaItem) => void;
 }) {
   const [frameRef, isNear] = useNearViewport<HTMLDivElement>();
-  const art = useArtwork(item, isNear);
-  const still = tmdbImage(useEpisodeStill(episode ? item : null, episode?.season ?? null, episode?.episode ?? null, isNear), 'w780');
+  // TV kutularında bellek dar: kart ~280 px, küçük görsel yeter (780 px'lik görselin sekizde biri).
+  const art = useArtwork(item, isNear, isTv ? 'small' : 'card');
+  const still = tmdbImage(
+    useEpisodeStill(episode ? item : null, episode?.season ?? null, episode?.episode ?? null, isNear),
+    isTv ? 'w300' : 'w780',
+  );
   const [failedBackdrop, setFailedBackdrop] = useState<string | null>(null);
   const wantedBackdrop = still ?? art?.backdrop ?? null;
   const backdrop = wantedBackdrop && failedBackdrop !== wantedBackdrop ? wantedBackdrop : null;

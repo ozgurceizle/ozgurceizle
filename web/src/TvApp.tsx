@@ -223,7 +223,10 @@ function TvGrid({
 }) {
   // Yüzlerce kart birden TV'yi yorar: önce bir kısmı, imleç sona yaklaştıkça devamı.
   const [limit, setLimit] = useState(GRID_STEP);
-  useEffect(() => setLimit(GRID_STEP), [items]);
+  // Aynı başlıklar yeni bir dizi nesnesiyle gelebilir (yaş süzgeci, yenileme); o zaman
+  // sayfa ve kumanda odağı korunur.
+  const itemsKey = useMemo(() => items.map(item => item.url).join('\n'), [items]);
+  useEffect(() => setLimit(GRID_STEP), [itemsKey]);
   const visible = items.slice(0, limit);
   const onFocus = (item: MediaItem) => {
     onFocusItem(item);

@@ -285,6 +285,18 @@ function fakeTmdb(path: string, params: Record<string, string>): unknown {
   throw new Error(`Uydurma TMDB'de yok: ${path}`);
 }
 
+const MOCK_GENRES = ['Aksiyon', 'Komedi', 'Dram', 'Korku', 'Gerilim', 'Bilim Kurgu', 'Macera', 'Animasyon'];
+
+/** `?n=1500`: performans denemeleri için o kadar başlıklı örnek katalog. */
+function bigCatalog(): MediaItem[] {
+  const wanted = Number(new URLSearchParams(window.location.search).get('n')) || 0;
+  if (wanted <= CATALOG.length) return CATALOG;
+  const extra = Array.from({length: wanted - CATALOG.length}, (_, i) =>
+    item(`Örnek ${i % 3 === 0 ? 'Dizi' : 'Film'} ${i + 1}`, String(1970 + (i % 56)), i % 3 === 0 ? 'series' : 'movie', (5 + (i % 45) / 10).toFixed(1)),
+  );
+  return [...CATALOG, ...extra];
+}
+
 async function tmdbRequest(key: string, path: string, params: Record<string, string>): Promise<unknown> {
   if (!key) throw new Error('TMDB anahtarı yok (Ayarlar → Görseller).');
   if (key === 'dev') return fakeTmdb(path, params);
@@ -315,7 +327,7 @@ export function installDevMock() {
         case 'get_providers':
           return PROVIDERS;
         case 'get_popular':
-          return CATALOG;
+          return bigCatalog();
         case 'search_media': {
           const query = fold(String(args.query ?? ''));
           return CATALOG.filter(i => fold(`${i.title} ${i.originalTitle ?? ''}`).includes(query));
@@ -328,8 +340,24 @@ export function installDevMock() {
           return streamFor((args.item as MediaItem).url);
         case 'extract_episode_stream':
           return streamFor((args.episode as EpisodeItem).url);
-        case 'media_meta':
-          return {};
+        case 'media_meta': {
+          // Gerçek taramadaki gibi: her istek biraz sürer, her başlığa tür ve süre döner.
+          await new Promise(resolve => window.setTimeout(resolve, 120));
+          const out: Record<string, unknown> = {};
+          for (const request of (args.requests ?? []) as Array<{key: string}>) {
+            let hash = 0;
+            for (const ch of request.key) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+            out[request.key] = {
+              genres: [MOCK_GENRES[hash % MOCK_GENRES.length], MOCK_GENRES[(hash >>> 3) % MOCK_GENRES.length]],
+              cast: [],
+              directors: [],
+              durationMin: 70 + (hash % 90),
+              description: null,
+              rating: null,
+            };
+          }
+          return out;
+        }
         case 'tmdb_request':
           return tmdbRequest(String(args.key ?? ''), String(args.path), (args.params ?? {}) as Record<string, string>);
         case 'live_channels':

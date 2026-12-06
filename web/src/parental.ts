@@ -56,9 +56,19 @@ let version = 0;
 const listeners = new Set<() => void>();
 let saveTimer: number | undefined;
 
+let notifyTimer: number | undefined;
+
 function publish() {
-  version++;
-  listeners.forEach(fn => fn());
+  // Tarama yüzlerce başlığı art arda işaretler; her birinde bütün listeyi yeniden süzmek
+  // arayüzü kilitliyordu. Duyurular saniyede bire toplanır. Oynatma anındaki denetim
+  // (isAgeBlocked) depoyu doğrudan okur, bu gecikmeden etkilenmez.
+  if (notifyTimer === undefined) {
+    notifyTimer = window.setTimeout(() => {
+      notifyTimer = undefined;
+      version++;
+      listeners.forEach(fn => fn());
+    }, 1000);
+  }
   window.clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
     try {
