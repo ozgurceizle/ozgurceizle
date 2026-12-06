@@ -415,6 +415,9 @@ export function useOzgurceizle() {
    * replaced by another, a few times at most.
    */
   const [isRandomLoading, setIsRandomLoading] = useState(false);
+  // Rastgele aramanın kendi sayacı: başka bir başlık açılıp arama geçersiz kalsa da
+  // (extractId değişir) düğmenin "yükleniyor" hali en son rastgele aramayla birlikte biter.
+  const randomRun = useRef(0);
   const playRandom = useCallback(
     async (excludeUrl?: string) => {
       const filters = getRandomFilters();
@@ -434,6 +437,7 @@ export function useOzgurceizle() {
         return;
       }
       const id = ++extractId.current;
+      const run = ++randomRun.current;
       setIsRandomLoading(true);
       const tried = new Set<string>();
       try {
@@ -472,10 +476,8 @@ export function useOzgurceizle() {
           type: 'error',
         });
       } finally {
-        if (id === extractId.current) {
-          setBusyUrl(null);
-          setIsRandomLoading(false);
-        }
+        if (id === extractId.current) setBusyUrl(null);
+        if (run === randomRun.current) setIsRandomLoading(false);
       }
     },
     [catalog, showToast],
