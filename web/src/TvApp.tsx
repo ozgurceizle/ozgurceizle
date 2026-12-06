@@ -355,34 +355,34 @@ export function TvApp() {
         header={
           <LayoutHeader hasDivider padding={3}>
             <HStack gap={2} vAlign="center">
-                <Heading level={2} maxLines={1}>Özgürce İzle</Heading>
-                <StackItem size="fill">
-                  <TabList value={view} onChange={changeView} size="md">
-                    <Tab value="home" label="Ana sayfa" icon={<Icon icon={House} />} />
-                    <Tab value="movie" label="Filmler" icon={<Icon icon={FilmSlate} />} />
-                    <Tab value="series" label="Diziler" icon={<Icon icon={Television} />} />
-                    <Tab value="anime" label="Anime" icon={<Icon icon={Sparkle} />} />
-                    <Tab value="live" label="Canlı TV" icon={<Icon icon={Broadcast} />} />
-                    <Tab value="search" label="Ara" icon={<Icon icon={MagnifyingGlass} />} />
-                  </TabList>
-                </StackItem>
-                <Button
-                  label="Rastgele"
-                  variant="secondary"
-                  size="md"
-                  icon={<Icon icon={Shuffle} />}
-                  isLoading={zs.isRandomLoading}
-                  isDisabled={catalog.length === 0}
-                  onClick={() => void zs.playRandom()}
-                />
-                <Button
-                  label="Taşı"
-                  variant="ghost"
-                  size="md"
-                  icon={<Icon icon={ArrowsLeftRight} />}
-                  onClick={() => setIsTransferOpen(true)}
-                />
-                <ProfileSwitcher size="md" />
+              <Heading level={2} maxLines={1}>Özgürce İzle</Heading>
+              <StackItem size="fill">
+                <TabList value={view} onChange={changeView} size="md">
+                  <Tab value="home" label="Ana sayfa" icon={<Icon icon={House} />} />
+                  <Tab value="movie" label="Filmler" icon={<Icon icon={FilmSlate} />} />
+                  <Tab value="series" label="Diziler" icon={<Icon icon={Television} />} />
+                  <Tab value="anime" label="Anime" icon={<Icon icon={Sparkle} />} />
+                  <Tab value="live" label="Canlı TV" icon={<Icon icon={Broadcast} />} />
+                  <Tab value="search" label="Ara" icon={<Icon icon={MagnifyingGlass} />} />
+                </TabList>
+              </StackItem>
+              <Button
+                label="Rastgele"
+                variant="secondary"
+                size="md"
+                icon={<Icon icon={Shuffle} />}
+                isLoading={zs.isRandomLoading}
+                isDisabled={catalog.length === 0}
+                onClick={() => void zs.playRandom()}
+              />
+              <Button
+                label="Taşı"
+                variant="ghost"
+                size="md"
+                icon={<Icon icon={ArrowsLeftRight} />}
+                onClick={() => setIsTransferOpen(true)}
+              />
+              <ProfileSwitcher size="md" />
             </HStack>
           </LayoutHeader>
         }
