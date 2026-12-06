@@ -32,7 +32,12 @@
   },
   "dependencies": {
     "@astryxdesign/core": "^0.7.17",
+    "@astryxdesign/theme-butter": "^0.7.17",
+    "@astryxdesign/theme-gothic": "^0.7.17",
+    "@astryxdesign/theme-matcha": "^0.7.17",
     "@astryxdesign/theme-neutral": "^0.7.17",
+    "@astryxdesign/theme-stone": "^0.7.17",
+    "@astryxdesign/theme-y2k": "^0.7.17",
     "@dicebear/collection": "9.4.3",
     "@dicebear/core": "9.4.3",
     "@phosphor-icons/react": "^2.1.10",

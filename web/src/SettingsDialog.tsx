@@ -23,7 +23,7 @@ import {useT} from './i18n';
 import {alwaysAskProfile, setAlwaysAskProfile} from './profiles';
 import {updateSettings, useSettings} from './settings';
 import {clearErrorLog, errorLogCount, saveErrorLog} from './errorLog';
-import type {AudioChoice, Density, Language, ThemeChoice} from './settings';
+import type {AudioChoice, Density, Language, Look, ThemeChoice} from './settings';
 import {
   disconnectTrakt,
   importTraktLibrary,
@@ -159,6 +159,15 @@ export function SettingsDialog({
     {value: 'system', label: t('settings.themeSystem')},
   ];
 
+  const looks: {value: Look; label: string}[] = [
+    {value: 'neutral', label: t('settings.lookNeutral')},
+    {value: 'butter', label: t('settings.lookButter')},
+    {value: 'stone', label: t('settings.lookStone')},
+    {value: 'gothic', label: t('settings.lookGothic')},
+    {value: 'y2k', label: t('settings.lookY2k')},
+    {value: 'matcha', label: t('settings.lookMatcha')},
+  ];
+
   const audioOptions: {value: AudioChoice; label: string}[] = [
     {value: 'any', label: t('settings.audioAny')},
     {value: 'dub', label: t('settings.audioDub')},
@@ -189,6 +198,13 @@ export function SettingsDialog({
             onChange={v => updateSettings({theme: (v as ThemeChoice | null) ?? 'dark'})}
           />
           <Selector
+            label={t('settings.look')}
+            description={t('settings.lookDesc')}
+            options={looks}
+            value={settings.look}
+            onChange={v => updateSettings({look: (v as Look | null) ?? 'neutral'})}
+          />
+          <Selector
             label={t('settings.density')}
             description={t('settings.densityDesc')}
             options={[
@@ -198,6 +214,12 @@ export function SettingsDialog({
             ]}
             value={settings.density}
             onChange={v => updateSettings({density: (v as Density | null) ?? 'normal'})}
+          />
+          <Switch
+            label={t('settings.tvLayout')}
+            description={t('settings.tvLayoutDesc')}
+            value={settings.tvLayout}
+            onChange={v => updateSettings({tvLayout: v})}
           />
         </VStack>
   );
