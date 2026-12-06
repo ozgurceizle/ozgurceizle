@@ -1,6 +1,7 @@
 package com.ozgurceizle.app
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.AlertDialog
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
@@ -42,6 +43,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -408,15 +410,31 @@ class PlayerActivity : Activity() {
   }
 
   private fun createPlayer() {
-    // Generous buffer: the proxy reads ahead too, so playback rides out slow CDN moments.
+    // The buffer lives in the app's Java heap, next to the proxy's own read-ahead. Two minutes
+    // of 1080p is over 100 MB: TV boxes and sticks (128–256 MB heap) spent their time in
+    // garbage collection, which shows as a picture that freezes while the sound goes on.
+    val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+    val smallHeap = activityManager == null || activityManager.isLowRamDevice || activityManager.memoryClass <= SMALL_HEAP_MB ||
+      packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
     val loadControl = DefaultLoadControl.Builder()
-      .setBufferDurationsMs(30_000, 120_000, 1_500, 3_000)
+      .setBufferDurationsMs(
+        if (smallHeap) 15_000 else 30_000,
+        if (smallHeap) 50_000 else 120_000,
+        // Start a little later and, after a stall, wait for a real cushion: a short buffer
+        // on a slow connection meant play two seconds, stall, play two seconds, stall.
+        2_500,
+        8_000,
+      )
+      .setTargetBufferBytes(if (smallHeap) SMALL_HEAP_BUFFER_BYTES else C.LENGTH_UNSET)
+      .setPrioritizeTimeOverSizeThresholds(false)
       .build()
+    // A hardware decoder that fails to start hands over to the next one instead of ending playback.
+    val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
     val http = DefaultHttpDataSource.Factory()
       .setAllowCrossProtocolRedirects(true)
       .setConnectTimeoutMs(15_000)
       .setReadTimeoutMs(30_000)
-    val exo = ExoPlayer.Builder(this)
+    val exo = ExoPlayer.Builder(this, renderers)
       .setLoadControl(loadControl)
       .setMediaSourceFactory(DefaultMediaSourceFactory(http))
       .setSeekBackIncrementMs(10_000)
@@ -616,6 +634,9 @@ class PlayerActivity : Activity() {
 
   companion object {
     const val EXTRA_PAYLOAD = "payload"
+    /** Heap limit (MB) at or under which the player keeps a small buffer. */
+    private const val SMALL_HEAP_MB = 192
+    private const val SMALL_HEAP_BUFFER_BYTES = 48 * 1024 * 1024
     private const val ACTION_PIP_TOGGLE = "com.ozgurceizle.app.PIP_TOGGLE"
     private const val REPORT_INTERVAL_MS = 5_000L
     private const val REFRESH_AFTER_MS = 60_000L

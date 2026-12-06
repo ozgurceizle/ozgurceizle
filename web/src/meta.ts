@@ -9,6 +9,7 @@ import {invoke} from '@tauri-apps/api/core';
 
 import type {MediaItem} from './api';
 import {historyKey} from './history';
+import {backgroundTurn} from './background';
 import {readStorage, writeStorage} from './player/playerUtils';
 
 export interface MediaMeta {
@@ -149,6 +150,7 @@ export async function crawlCatalog(catalog: MediaItem[]) {
   try {
     const todo = catalog.filter(needsFetch);
     for (let i = 0; i < todo.length; i += BATCH) {
+      await backgroundTurn();
       await fetchBatch(todo.slice(i, i + BATCH));
       await new Promise(r => window.setTimeout(r, 300));
     }
