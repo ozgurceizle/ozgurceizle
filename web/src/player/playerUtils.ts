@@ -130,15 +130,6 @@ export function languageLabel(value: string | undefined): string {
   return raw || 'Bilinmeyen';
 }
 
-const YT_QUALITY: Record<string, string> = {
-  highres: '4K+', hd2160: '2160p 4K', hd1440: '1440p', hd1080: '1080p HD', hd720: '720p HD',
-  large: '480p', medium: '360p', small: '240p', tiny: '144p', auto: 'Otomatik',
-};
-
-export function youtubeQualityLabel(quality: string): string {
-  return YT_QUALITY[quality] ?? quality;
-}
-
 export function rateLabel(rate: number): string {
   return rate === 1 ? 'Normal' : `${String(rate).replace('.', ',')}×`;
 }

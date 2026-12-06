@@ -27,7 +27,7 @@ export function certAge(cert: string | null | undefined): number | null {
   if (!value) return null;
   // Harfli işaretler; sayılı olanlar ("7+", "10", "13A", "16") olduğu gibi okunur.
   const named: Record<string, number> = {
-    G: 0, 'TV-G': 0, 'TV-Y': 0, U: 0, AL: 0, 'GENEL İZLEYİCİ': 0,
+    G: 0, 'TV-G': 0, 'TV-Y': 0, U: 0, AL: 0,
     'TV-Y7': 7,
     PG: 8, 'TV-PG': 8,
     'PG-13': 13,
@@ -36,6 +36,9 @@ export function certAge(cert: string | null | undefined): number | null {
     'NC-17': 18, X: 18,
   };
   if (value in named) return named[value]!;
+  // Türkiye: "Genel İzleyici", "Genel İzleyici Kitlesi". Harf çevrimi "i"yi "I" yaptığı için
+  // tam eşleşme aranmaz.
+  if (value.startsWith('GENEL')) return 0;
   const number = parseInt(value, 10);
   return Number.isFinite(number) ? number : null;
 }
