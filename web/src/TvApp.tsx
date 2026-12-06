@@ -2,18 +2,14 @@ import {Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState} from 
 import {AppShell} from '@astryxdesign/core/AppShell';
 import {Layout, LayoutContent, LayoutHeader} from '@astryxdesign/core/Layout';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
-import {Card} from '@astryxdesign/core/Card';
-import {AspectRatio} from '@astryxdesign/core/AspectRatio';
 import {Center} from '@astryxdesign/core/Center';
 import {Carousel} from '@astryxdesign/core/Carousel';
 import {Grid} from '@astryxdesign/core/Grid';
 import {Heading, Text} from '@astryxdesign/core/Text';
-import {Token} from '@astryxdesign/core/Token';
 import {TabList, Tab} from '@astryxdesign/core/TabList';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Spinner} from '@astryxdesign/core/Spinner';
-import {Skeleton} from '@astryxdesign/core/Skeleton';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
@@ -23,17 +19,13 @@ import {
   FilmSlate,
   House,
   Shuffle,
-  ListBullets,
   MagnifyingGlass,
-  Play,
-  Star,
   Sparkle,
   Television,
   Desktop,
 } from '@phosphor-icons/react';
 
 import type {MediaItem} from './api';
-import {providerSummary} from './api';
 import {BackdropCard} from './MediaGrid';
 import {matchCatalog} from './TmdbCards';
 import type {TmdbTitle} from './TmdbCards';
@@ -63,105 +55,16 @@ import {remoteNavigated} from './tv';
 import {listItems, useLists} from './lists';
 import {LiveTvRows} from './LiveTv';
 import {TransferDialog} from './TransferDialog';
-import {FeaturedHero} from './FeaturedHero';
 import {ProfileSwitcher} from './ProfileSwitcher';
 
 /** Listeler ve robotun seçkisi ana sayfada şerit; ayrı sekmeleri yok. */
 type View = 'home' | 'movie' | 'series' | 'anime' | 'live' | 'search';
 
 /** Yatay (arka plan görselli) kart genişliği. */
-const CARD_WIDTH = 280;
-const HERO_POSTER_WIDTH = 92;
+const CARD_WIDTH = 220;
 const SEARCH_DEBOUNCE_MS = 600;
 /** Bu süreden uzun basılan OK, oynatmak yerine seçenekleri açar. */
 const LONG_PRESS_MS = 550;
-
-function useClock(): string {
-  const format = () => new Date().toLocaleTimeString('tr-TR', {hour: '2-digit', minute: '2-digit'});
-  const [time, setTime] = useState(format);
-  useEffect(() => {
-    const t = window.setInterval(() => setTime(format()), 15_000);
-    return () => window.clearInterval(t);
-  }, []);
-  return time;
-}
-
-/**
- * The "now selected" strip pinned above the rows, like a TV launcher: it
- * follows the focused card, so OK on that card is the only action needed.
- */
-function TvHero({item, isBusy}: {item: MediaItem | null; isBusy: boolean}) {
-  if (!item) {
-    return (
-      <HStack gap={6} vAlign="center">
-        <VStack width={HERO_POSTER_WIDTH}>
-          <AspectRatio ratio={2 / 3}>
-            <Skeleton radius={3} />
-          </AspectRatio>
-        </VStack>
-        <StackItem size="fill">
-          <VStack gap={3}>
-            <Skeleton height={40} width="50%" />
-            <Skeleton height={20} width="35%" />
-            <Skeleton height={20} width="70%" />
-          </VStack>
-        </StackItem>
-      </HStack>
-    );
-  }
-
-  const isSeries = item.mediaType === 'series';
-  return (
-    <HStack gap={6} vAlign="center">
-      <VStack width={HERO_POSTER_WIDTH}>
-        <Card padding={0} elevation="med">
-          <AspectRatio ratio={2 / 3} fit="cover">
-            {item.poster ? (
-              <img src={item.poster} alt={item.title} />
-            ) : (
-              <Center>
-                <Icon icon={isSeries ? Television : FilmSlate} size="lg" color="tertiary" />
-              </Center>
-            )}
-          </AspectRatio>
-        </Card>
-      </VStack>
-      <StackItem size="fill">
-        <VStack gap={3}>
-          <Heading level={1} type="display-3" maxLines={1}>
-            {item.title}
-          </Heading>
-          <HStack gap={2} wrap="wrap" vAlign="center">
-            <Token label={isSeries ? 'Dizi' : 'Film'} color={isSeries ? 'purple' : 'blue'} />
-            {item.year && <Token label={item.year} />}
-            {item.rating && <Token label={item.rating} color="yellow" icon={<Icon icon={Star} />} />}
-            <Token label={providerSummary(item)} />
-          </HStack>
-          {isBusy ? (
-            <HStack gap={2} vAlign="center">
-              <Spinner size="md" />
-              <Text type="large" color="secondary">
-                Kaynaklar hazırlanıyor…
-              </Text>
-            </HStack>
-          ) : (
-            <HStack gap={2} vAlign="center">
-              <Icon icon={isSeries ? ListBullets : Play} color="secondary" />
-              <Text type="large" color="secondary" maxLines={1}>
-                {item.description ||
-                  (isSeries
-                    ? 'OK: bölümleri aç'
-                    : item.alternateMatches.length > 0
-                      ? `OK: oynat • ${item.alternateMatches.length + 1} kaynak, dublaj/altyazı seçenekli`
-                      : 'OK: oynat')}
-              </Text>
-            </HStack>
-          )}
-        </VStack>
-      </StackItem>
-    </HStack>
-  );
-}
 
 function TvRow({
   title,
@@ -170,7 +73,6 @@ function TvRow({
   captions,
   busyUrl,
   onOpen,
-  onFocusItem,
 }: {
   title: string;
   subtitle?: string;
@@ -178,10 +80,9 @@ function TvRow({
   captions?: Record<string, string>;
   busyUrl: string | null;
   onOpen: (item: MediaItem) => void;
-  onFocusItem: (item: MediaItem) => void;
 }) {
   return (
-    <div className={cardStyles.rail}>
+    <div className={cardStyles.rail} data-tv-row="">
     <VStack gap={3}>
       <VStack gap={0.5}>
         <Heading level={2}>{title}</Heading>
@@ -199,7 +100,6 @@ function TvRow({
             width={CARD_WIDTH}
             isBusy={busyUrl === item.url}
             onOpen={onOpen}
-            onFocusItem={onFocusItem}
             caption={captions?.[item.url]}
           />
         ))}
@@ -210,18 +110,15 @@ function TvRow({
 }
 
 const GRID_STEP = 36;
-const FOCUS_SETTLE_MS = 220;
 
 function TvGrid({
   items,
   busyUrl,
   onOpen,
-  onFocusItem,
 }: {
   items: MediaItem[];
   busyUrl: string | null;
   onOpen: (item: MediaItem) => void;
-  onFocusItem: (item: MediaItem) => void;
 }) {
   // Yüzlerce kart birden TV'yi yorar: önce bir kısmı, imleç sona yaklaştıkça devamı.
   const [limit, setLimit] = useState(GRID_STEP);
@@ -231,7 +128,6 @@ function TvGrid({
   useEffect(() => setLimit(GRID_STEP), [itemsKey]);
   const visible = items.slice(0, limit);
   const onFocus = (item: MediaItem) => {
-    onFocusItem(item);
     if (visible.indexOf(item) >= visible.length - 12 && limit < items.length) setLimit(l => l + GRID_STEP);
   };
   return (
@@ -244,8 +140,7 @@ function TvGrid({
 }
 
 /**
- * Android TV layout: top tabs, a large hero for the focused title and
- * horizontally scrolling rows, all driven by the remote's D-pad (see tv.ts).
+ * Android TV layout: simple top navigation and content rows, driven by D-pad.
  */
 export function TvApp() {
   const zs = useOzgurceizle();
@@ -261,21 +156,10 @@ export function TvApp() {
   };
   /** Kartta OK: kaynak seçici olmadan doğrudan oynat (kaldığı yerden / sıradaki bölüm). */
   const play = useCallback((item: MediaItem) => void playDirect(item), [playDirect]);
-  const clock = useClock();
-  // Ayardan açılan TV düzeninden çıkış; gerçek TV'de ayar hiç açılmadığı için görünmez.
   const {tvLayout} = useSettings();
 
   const [view, setView] = useState<View>('home');
   const [query, setQuery] = useState('');
-  const [focused, setFocusedNow] = useState<MediaItem | null>(null);
-  // Kumanda her kartta durdukça bütün ekran yeniden çizilmesin: vitrin, imleç
-  // durunca güncellenir (zayıf TV işlemcilerinde gezinme akıcı kalır).
-  const focusTimer = useRef<number | undefined>(undefined);
-  const setFocused = useCallback((item: MediaItem | null) => {
-    window.clearTimeout(focusTimer.current);
-    focusTimer.current = window.setTimeout(() => setFocusedNow(item), FOCUS_SETTLE_MS);
-  }, []);
-  useEffect(() => () => window.clearTimeout(focusTimer.current), []);
   const [isTransferOpen, setIsTransferOpen] = useState(false);
   const lists = useLists();
   const filledLists = useMemo(
@@ -400,25 +284,9 @@ export function TvApp() {
     return () => window.clearTimeout(t);
   }, [view, query, activeQuery, zs]);
 
-  const heroItem =
-    focused ??
-    (view === 'movie'
-      ? movies[0]
-      : view === 'series'
-        ? series[0]
-        : view === 'anime'
-          ? anime[0]
-        : view === 'search'
-          ? results[0]
-          : rails[0]?.items[0]) ??
-    null;
-
   const changeView = (next: string) => {
     setView(next as View);
-    setFocused(null);
   };
-
-  const showHero = view !== 'live' && !(view === 'search' && results.length === 0);
 
   let body;
   if (isLoading && catalog.length === 0) {
@@ -439,7 +307,6 @@ export function TvApp() {
             captions={rail.captions}
             busyUrl={busyUrl}
             onOpen={play}
-            onFocusItem={setFocused}
           />
         ))}
       </VStack>
@@ -450,7 +317,6 @@ export function TvApp() {
         items={view === 'movie' ? movies : view === 'series' ? series : anime}
         busyUrl={busyUrl}
         onOpen={play}
-        onFocusItem={setFocused}
       />
     );
   } else if (view === 'live') {
@@ -478,68 +344,57 @@ export function TvApp() {
             description={`“${activeQuery}” için hiçbir kaynakta eşleşme yok.`}
           />
         ) : (
-          <TvGrid items={results} busyUrl={busyUrl} onOpen={play} onFocusItem={setFocused} />
+          <TvGrid items={results} busyUrl={busyUrl} onOpen={play} />
         )}
       </VStack>
     );
   }
 
-  // AppShell fills the screen, so only the rows scroll and the header + hero stay put.
+  // AppShell fills the screen; the header stays put while content scrolls.
   return (
     <AppShell>
       <Layout
         header={
-          <LayoutHeader hasDivider padding={6}>
-            <VStack gap={5}>
-              <HStack gap={8} vAlign="center">
-                <Heading level={2}>Özgürce İzle</Heading>
-                <StackItem size="fill">
-                  <TabList value={view} onChange={changeView} size="lg">
-                    <Tab value="home" label="Ana sayfa" icon={<Icon icon={House} />} />
-                    <Tab value="movie" label="Filmler" icon={<Icon icon={FilmSlate} />} />
-                    <Tab value="series" label="Diziler" icon={<Icon icon={Television} />} />
-                    <Tab value="anime" label="Anime" icon={<Icon icon={Sparkle} />} />
-                    <Tab value="live" label="Canlı TV" icon={<Icon icon={Broadcast} />} />
-                    <Tab value="search" label="Ara" icon={<Icon icon={MagnifyingGlass} />} />
-                  </TabList>
-                </StackItem>
+          <LayoutHeader hasDivider padding={3}>
+            <HStack gap={2} vAlign="center">
+              <Heading level={2} maxLines={1}>Özgürce İzle</Heading>
+              <StackItem size="fill">
+                <TabList value={view} onChange={changeView} size="md">
+                  <Tab value="home" label="Ana sayfa" icon={<Icon icon={House} />} />
+                  <Tab value="movie" label="Filmler" icon={<Icon icon={FilmSlate} />} />
+                  <Tab value="series" label="Diziler" icon={<Icon icon={Television} />} />
+                  <Tab value="anime" label="Anime" icon={<Icon icon={Sparkle} />} />
+                  <Tab value="live" label="Canlı TV" icon={<Icon icon={Broadcast} />} />
+                  <Tab value="search" label="Ara" icon={<Icon icon={MagnifyingGlass} />} />
+                </TabList>
+              </StackItem>
+              <Button
+                label="Rastgele"
+                variant="secondary"
+                size="md"
+                icon={<Icon icon={Shuffle} />}
+                isLoading={zs.isRandomLoading}
+                isDisabled={catalog.length === 0}
+                onClick={() => void zs.playRandom()}
+              />
+              <Button
+                label="Taşı"
+                variant="ghost"
+                size="md"
+                icon={<Icon icon={ArrowsLeftRight} />}
+                onClick={() => setIsTransferOpen(true)}
+              />
+              {tvLayout && (
                 <Button
-                  label="Rastgele"
-                  variant="secondary"
-                  size="lg"
-                  icon={<Icon icon={Shuffle} />}
-                  isLoading={zs.isRandomLoading}
-                  isDisabled={catalog.length === 0}
-                  onClick={() => void zs.playRandom()}
-                />
-                <Button
-                  label="Taşı"
+                  label="Normal görünüm"
                   variant="ghost"
-                  size="lg"
-                  icon={<Icon icon={ArrowsLeftRight} />}
-                  onClick={() => setIsTransferOpen(true)}
+                  size="md"
+                  icon={<Icon icon={Desktop} />}
+                  onClick={() => updateSettings({tvLayout: false})}
                 />
-                {tvLayout && (
-                  <Button
-                    label="Normal görünüm"
-                    variant="ghost"
-                    size="lg"
-                    icon={<Icon icon={Desktop} />}
-                    onClick={() => updateSettings({tvLayout: false})}
-                  />
-                )}
-                <ProfileSwitcher size="lg" />
-                <Text type="large" color="secondary" hasTabularNumbers>
-                  {clock}
-                </Text>
-              </HStack>
-              {showHero &&
-                (heroItem ? (
-                  <FeaturedHero item={heroItem} isBusy={busyUrl === heroItem.url} variant="tv" />
-                ) : (
-                  <TvHero item={null} isBusy={false} />
-                ))}
-            </VStack>
+              )}
+              <ProfileSwitcher size="md" />
+            </HStack>
           </LayoutHeader>
         }
         content={

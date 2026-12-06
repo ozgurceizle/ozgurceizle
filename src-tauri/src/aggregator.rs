@@ -18,12 +18,12 @@ use crate::models::{
 use crate::net;
 use crate::providers::trait_def::MediaProvider;
 use crate::providers::{
-    archive::ArchiveProvider, cizgimax::CizgimaxProvider, dizifilmizle::DizifilmizleProvider,
-    dizifon::DizifonProvider, dizilla::DizillaProvider, dizipal::DizipalProvider,
-    dizipub::DizipubProvider, dizirella::DizirellaProvider, diziyou::DiziyouProvider,
-    drfilm::DrfilmProvider, filmizle::FilmizleProvider, filmkovasi::FilmkovasiProvider,
-    filmmodu::FilmmoduProvider, hdfilmvip::HdfilmVipProvider, izlemovie::IzleMovieProvider,
-    jetfilm::JetfilmProvider, kultfilmler::KultfilmlerProvider, legal::LegalArchiveProvider,
+    archive::ArchiveProvider, dizifilmizle::DizifilmizleProvider, dizifon::DizifonProvider,
+    dizilla::DizillaProvider, dizipal::DizipalProvider, dizipub::DizipubProvider,
+    dizirella::DizirellaProvider, diziyou::DiziyouProvider, drfilm::DrfilmProvider,
+    filmizle::FilmizleProvider, filmkovasi::FilmkovasiProvider, filmmodu::FilmmoduProvider,
+    hdfilmvip::HdfilmVipProvider, izlemovie::IzleMovieProvider, jetfilm::JetfilmProvider,
+    kultfilmler::KultfilmlerProvider, legal::LegalArchiveProvider,
     tranimeizle::TranimeizleProvider, youtube::YoutubeProvider,
 };
 
@@ -73,7 +73,6 @@ impl Aggregator {
             Arc::new(DizifilmizleProvider),
             Arc::new(IzleMovieProvider),
             Arc::new(DizirellaProvider),
-            Arc::new(CizgimaxProvider),
             Arc::new(TranimeizleProvider),
             Arc::new(ArchiveProvider),
             Arc::new(LegalArchiveProvider),
@@ -1101,6 +1100,23 @@ mod filler_tests {
         let mut list = vec![item("Baba")];
         drop_unrelated(&mut list, &q);
         assert_eq!(list.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod registry_tests {
+    use super::*;
+
+    #[test]
+    fn unavailable_providers_are_not_advertised() {
+        let provider_ids: Vec<_> = Aggregator::new()
+            .provider_infos()
+            .into_iter()
+            .map(|provider| provider.id)
+            .collect();
+        assert!(!provider_ids.iter().any(|id| id == "cizgimax"));
+        assert!(!provider_ids.iter().any(|id| id == "fullhdfilm"));
+        assert!(!provider_ids.iter().any(|id| id == "hdfilmizle"));
     }
 }
 

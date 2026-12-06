@@ -11,7 +11,9 @@
 }
 
 .tv {
-  /* TV'de vitrin sabit başlığın içinde: satırlara yer kalsın diye kompakt. */
+  /* TV'de vitrin sabit başlığın içinde; görsel durumundan bağımsız sabit kalır. */
+  box-sizing: border-box;
+  height: min(40vh, 220px);
   min-height: 0;
   border-radius: var(--radius-container, 12px);
 }
@@ -58,7 +60,7 @@
 }
 
 .tv.hasBackdrop {
-  min-height: 260px;
+  min-height: 0;
 }
 
 .backdrop {

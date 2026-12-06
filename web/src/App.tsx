@@ -824,6 +824,14 @@ export function App() {
                 icon={<Icon icon={GearSix} />}
                 onClick={() => setIsSettingsOpen(true)}
               />
+              <IconButton
+                label="İndirilenler"
+                aria-label="İndirilenler"
+                tooltip="İndirilenler"
+                variant="ghost"
+                icon={<Icon icon={DownloadSimple} />}
+                onClick={() => setIsDownloadsOpen(true)}
+              />
               <ProfileSwitcher />
             </HStack>
           }
