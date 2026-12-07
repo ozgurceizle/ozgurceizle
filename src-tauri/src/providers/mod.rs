@@ -22,6 +22,7 @@ pub mod hdfilmizle;
 pub mod hdfilmvip;
 pub mod izlemovie;
 pub mod jetfilm;
+pub mod kanald;
 pub mod kultfilmler;
 pub mod legal;
 pub mod puhutv;
