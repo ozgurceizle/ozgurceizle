@@ -19,13 +19,14 @@ use crate::models::{
 use crate::net;
 use crate::providers::trait_def::MediaProvider;
 use crate::providers::{
-    animecix::AnimecixProvider, archive::ArchiveProvider, dizifilmizle::DizifilmizleProvider,
-    dizifon::DizifonProvider, dizilla::DizillaProvider, dizipal::DizipalProvider,
-    dizipub::DizipubProvider, dizirella::DizirellaProvider, diziyou::DiziyouProvider,
-    drfilm::DrfilmProvider, filmekseni::FilmekseniProvider, filmizle::FilmizleProvider,
-    filmkovasi::FilmkovasiProvider, filmmodu::FilmmoduProvider, hdfilmvip::HdfilmVipProvider,
-    izlemovie::IzleMovieProvider, jetfilm::JetfilmProvider, kultfilmler::KultfilmlerProvider,
-    legal::LegalArchiveProvider, tranimeizle::TranimeizleProvider, youtube::YoutubeProvider,
+    animecix::AnimecixProvider, archive::ArchiveProvider, belgeselx::BelgeselxProvider,
+    dizifilmizle::DizifilmizleProvider, dizifon::DizifonProvider, dizilla::DizillaProvider,
+    dizipal::DizipalProvider, dizipub::DizipubProvider, dizirella::DizirellaProvider,
+    diziyou::DiziyouProvider, drfilm::DrfilmProvider, filmekseni::FilmekseniProvider,
+    filmizle::FilmizleProvider, filmkovasi::FilmkovasiProvider, filmmodu::FilmmoduProvider,
+    hdfilmvip::HdfilmVipProvider, izlemovie::IzleMovieProvider, jetfilm::JetfilmProvider,
+    kultfilmler::KultfilmlerProvider, legal::LegalArchiveProvider,
+    tranimeizle::TranimeizleProvider, youtube::YoutubeProvider,
 };
 use crate::sites::SendSite;
 
@@ -81,6 +82,7 @@ impl Aggregator {
             Arc::new(DizirellaProvider),
             Arc::new(TranimeizleProvider),
             Arc::new(AnimecixProvider),
+            Arc::new(BelgeselxProvider),
             Arc::new(ArchiveProvider),
             Arc::new(LegalArchiveProvider),
             Arc::new(YoutubeProvider),

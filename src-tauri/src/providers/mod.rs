@@ -3,6 +3,7 @@ pub mod trait_def;
 
 pub mod animecix;
 pub mod archive;
+pub mod belgeselx;
 pub mod cizgimax;
 pub mod dizifilmizle;
 pub mod dizifon;
