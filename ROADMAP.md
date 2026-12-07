@@ -119,6 +119,9 @@ eklendiğinde uygulama, korsan sitelerin kapanmasından etkilenmeyen bir temel k
 - [x] 🟡 **Kısa film ve belgesel arşivleri:** NASA, Kültür Bakanlığı ve benzeri kurumların
   herkese açık video arşivleri.
   *Yapıldı:* `providers/legal.rs` (`LegalArchiveProvider`, `"NASA & Belgesel"`) resmî ve anahtarsız NASA Images & Video API (`images-api.nasa.gov`) üzerinden doğrudan MP4 ve altyazı sunar.
+- [x] **Show TV** (`showtv.com.tr`) — *Eklendi (07.12.2026):* yasal ve ücretsiz yerli diziler; katalog/arama (`/diziler`, `/diziler/arsivdeki-diziler`, `/arama?ara=`), JSON-LD bölüm listesi ve `data-hope-video` üzerinden DRM'siz HLS/MP4 + Türkçe VTT altyazı (`providers/showtv.rs`).
+- [x] **Kanal D** (`kanald.com.tr`) — *Eklendi (07.12.2026):* yasal ve ücretsiz yerli diziler; dizi/arşiv katalogları (`/diziler`, `/diziler/arsiv`), sezon sayfalı bölüm listesi ve `contentUrl` üzerinden DRM'siz HLS akışları (`providers/kanald.rs`).
+- [x] **ATV** (`atv.com.tr`) — *Eklendi (07.12.2026):* yasal ve ücretsiz yerli diziler; güncel ve eski diziler (`/diziler`, `/eski-diziler`), bölüm listesi ve `videojs.tmgrup.com.tr/getvideo` üzerinden DRM'siz HLS/MP4 + Türkçe SRT altyazı (`providers/atv.rs`).
 
 ## 3. TMDB entegrasyonu ve yeni arayüz
 
