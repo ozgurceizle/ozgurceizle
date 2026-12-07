@@ -10,6 +10,7 @@ import {ProgressBar} from '@astryxdesign/core/ProgressBar';
 import {Icon} from '@astryxdesign/core/Icon';
 import {ArrowClockwise, DownloadSimple} from '@phosphor-icons/react';
 
+import {ReleaseNotesView} from './ReleaseNotesView';
 import {isAndroid} from './tv';
 
 /** Native side of the Android build (MainActivity.UpdateBridge). */
@@ -75,7 +76,7 @@ function pickApk(assets: ReleaseAsset[], abi: string): ReleaseAsset | undefined 
 }
 
 function shortNotes(notes: string): string {
-  return notes.replace(/\r/g, '').trim().slice(0, 600);
+  return notes.replace(/\r/g, '').trim();
 }
 
 /**
@@ -229,11 +230,7 @@ export function UpdateNotice() {
       />
       <Section variant="transparent" paddingInline={6} paddingBlockStart={4} paddingBlockEnd={6}>
         <VStack gap={4}>
-          {state.notes && (
-            <Text color="secondary" maxLines={6}>
-              {state.notes}
-            </Text>
-          )}
+          {state.notes && <ReleaseNotesView notes={state.notes} compact />}
           <Text>{status[phase]}</Text>
           {(phase === 'downloading' || phase === 'available') && (
             <ProgressBar label="İndirme" value={state.progress} max={100} hasValueLabel />

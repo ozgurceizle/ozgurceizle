@@ -30,6 +30,11 @@ jobs:
         with:
           # Full history and tags: the notes list what changed since the previous tag.
           fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
       - name: Create release
         id: release
         env:
@@ -37,11 +42,24 @@ jobs:
         run: |
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           tag="v${version}"
-          # What changed since the previous tag; shown on the release page and in
-          # the apps' update window (latest.json "notes").
-          node .github/scripts/release-notes.mjs "$tag" > notes.md
+          # Yalnızca UI özelliği/değişikliği varsa gerçek ekran görüntülerini yakala ve yayınla.
+          node .github/scripts/capture-ui-shots.mjs \
+            --out-dir ui-shots \
+            --manifest ui-shots/manifest.json \
+            --tag "$tag"
+          node .github/scripts/publish-assets.mjs \
+            --manifest ui-shots/manifest.json \
+            --tag "$tag"
+          # Doğal Türkçe (ve UI değişikliği varsa ekran görüntülü) sürüm notları.
+          node .github/scripts/release-notes.mjs "$tag" --screenshots ui-shots/manifest.json > notes.md
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
+
+          # Önceden aynı etiketle veya her-push taslağı olarak açılmış bir draft varsa güncelle.
           id=$(gh release view "$tag" --json databaseId --jq .databaseId 2>/dev/null || true)
+          if [ -z "$id" ]; then
+            id=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=20" \
+              --jq '.[] | select(.draft == true) | .id' | head -n1 || true)
+          fi
           if [ -z "$id" ]; then
             id=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases" \
               -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -F draft=true \
@@ -49,7 +67,10 @@ jobs:
               -F body=@notes.md \
               --jq .id)
           else
-            gh release edit "$tag" --notes-file notes.md
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${id}" \
+              -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -F draft=true \
+              -f name="Özgürce İzle ${tag}" \
+              -F body=@notes.md >/dev/null
           fi
           test -n "$id"
           echo "release_id=$id" >> "$GITHUB_OUTPUT"

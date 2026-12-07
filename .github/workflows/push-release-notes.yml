@@ -1,0 +1,108 @@
+name: Sürüm notları (Her push)
+
+# `main` dalına her push yapıldığında bir önceki `v*` etiketinden bu yana
+# biriken değişiklikleri doğal Türkçe sürüm notlarına dönüştürür.
+# Yalnızca gerçek bir arayüz (UI) özelliği/değişikliği varsa uygulamanın
+# ilgili ekranında özelliğin yerini işaretleyen ekran görüntüleri yakalar ve
+# GitHub'daki taslak sürümü (draft release) günceller.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: push-release-notes
+  cancel-in-progress: true
+
+jobs:
+  update-notes:
+    # Sürüm yükseltme commit'inde zaten Release iş akışı çalışır; tekrar etme.
+    if: ${{ github.event_name == 'workflow_dispatch' || !startsWith(github.event.head_commit.message, 'Sürüm ') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Değişiklikleri analiz et
+        id: analyze
+        run: |
+          node .github/scripts/release-notes.mjs --json > release-data.json
+          has_changes=$(node -p "JSON.parse(require('fs').readFileSync('release-data.json','utf8')).hasChanges")
+          has_ui=$(node -p "JSON.parse(require('fs').readFileSync('release-data.json','utf8')).hasUiChanges")
+          target_tag=$(node -p "JSON.parse(require('fs').readFileSync('release-data.json','utf8')).targetTag")
+          bump=$(node -p "JSON.parse(require('fs').readFileSync('release-data.json','utf8')).bump")
+          reason=$(node -p "JSON.parse(require('fs').readFileSync('release-data.json','utf8')).bumpReason")
+          echo "has_changes=$has_changes" >> "$GITHUB_OUTPUT"
+          echo "has_ui=$has_ui" >> "$GITHUB_OUTPUT"
+          echo "target_tag=$target_tag" >> "$GITHUB_OUTPUT"
+          echo "bump=$bump" >> "$GITHUB_OUTPUT"
+          echo "reason=$reason" >> "$GITHUB_OUTPUT"
+          if [ "$has_changes" != "true" ]; then
+            echo "Uygulamayı etkileyen yeni değişiklik yok; sürüm notu güncellemesi atlandı." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Bağımlılıkları kur (UI görselleri için)
+        if: steps.analyze.outputs.has_changes == 'true' && steps.analyze.outputs.has_ui == 'true'
+        run: npm ci --ignore-scripts
+
+      - name: UI özellik görsellerini yakala
+        if: steps.analyze.outputs.has_changes == 'true' && steps.analyze.outputs.has_ui == 'true'
+        env:
+          TARGET_TAG: ${{ steps.analyze.outputs.target_tag }}
+        run: |
+          node .github/scripts/capture-ui-shots.mjs \
+            --out-dir ui-shots \
+            --manifest ui-shots/manifest.json \
+            --tag "$TARGET_TAG"
+          node .github/scripts/publish-assets.mjs \
+            --manifest ui-shots/manifest.json \
+            --tag "$TARGET_TAG"
+
+      - name: Doğal sürüm notlarını üret ve taslağı güncelle
+        if: steps.analyze.outputs.has_changes == 'true'
+        env:
+          TARGET_TAG: ${{ steps.analyze.outputs.target_tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -f ui-shots/manifest.json ]; then
+            node .github/scripts/release-notes.mjs "$TARGET_TAG" --screenshots ui-shots/manifest.json > notes.md
+          else
+            node .github/scripts/release-notes.mjs "$TARGET_TAG" > notes.md
+          fi
+
+          {
+            echo "## Sürüm Notu Taslağı — $TARGET_TAG (${{ steps.analyze.outputs.bump }})"
+            echo ""
+            echo "_${{ steps.analyze.outputs.reason }}_"
+            echo ""
+            cat notes.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # Varsa mevcut taslak sürümü güncelle, yoksa yeni taslak aç.
+          draft_id=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=20" \
+            --jq '.[] | select(.draft == true) | .id' | head -n1 || true)
+          if [ -n "$draft_id" ]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${draft_id}" \
+              -f tag_name="$TARGET_TAG" \
+              -f target_commitish="main" \
+              -f name="Özgürce İzle ${TARGET_TAG}" \
+              -F body=@notes.md \
+              -F draft=true >/dev/null
+          else
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/releases" \
+              -f tag_name="$TARGET_TAG" \
+              -f target_commitish="main" \
+              -f name="Özgürce İzle ${TARGET_TAG}" \
+              -F body=@notes.md \
+              -F draft=true >/dev/null
+          fi

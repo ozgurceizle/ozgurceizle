@@ -1,20 +1,26 @@
-name: Yeni sürüm çıkar
+name: Yeni sürüm çıkar (Gece otomatik)
 
-# Actions → "Yeni sürüm çıkar" → Run workflow. Sürüm numarasını bütün
-# dosyalarda yükseltir (package.json, package-lock.json, tauri.conf.json,
-# Cargo.toml, Cargo.lock), main'e commit eder, `v*` etiketini oluşturur ve
-# Release iş akışını başlatır. PR'ları merge ettikten sonra tek tıkla sürüm.
+# Her gece Türkiye saati 03:00'te (UTC 00:00) çalışır:
+# - Bir önceki `v*` etiketinden bu yana uygulamayı etkileyen yeni push varsa
+#   eklenen özelliğin büyüklüğüne göre sürümü yükseltir (patch veya minor;
+#   otomatik olarak asla major atlatmaz), etiketler ve Release derlemesini başlatır.
+# - Yeni push yoksa hiçbir şey yapmadan atlar (skip).
+#
+# Elle çalıştırmak için: Actions → "Yeni sürüm çıkar (Gece otomatik)" → Run workflow.
 
 on:
+  schedule:
+    # Her gece 00:00 UTC (03:00 TSİ)
+    - cron: '0 0 * * *'
   workflow_dispatch:
     inputs:
       bump:
-        description: 'Sürüm artışı (patch: 1.4.0 → 1.4.1 · minor: 1.4.0 → 1.5.0 · major: 1.4.0 → 2.0.0)'
+        description: 'Sürüm artışı (auto: özelliğe göre patch/minor · patch · minor · major)'
         type: choice
-        options: [patch, minor, major]
-        default: patch
+        options: [auto, patch, minor, major]
+        default: auto
       version:
-        description: 'Ya da tam sürüm numarası (ör. 1.6.0). Doluysa yukarıdaki seçim yok sayılır.'
+        description: 'Ya da tam sürüm numarası (ör. 1.14.0). Doluysa yukarıdaki seçim yok sayılır.'
         type: string
         required: false
 
@@ -33,29 +39,53 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: main
+          fetch-depth: 0
 
       - uses: actions/setup-node@v5
         with:
           node-version: 22
 
-      - name: Yeni sürüm numarasını hesapla
+      - name: Değişiklikleri ve yeni sürüm numarasını hesapla
         id: version
         env:
-          BUMP: ${{ inputs.bump }}
+          EVENT_NAME: ${{ github.event_name }}
+          BUMP: ${{ inputs.bump || 'auto' }}
           EXPLICIT: ${{ inputs.version }}
         run: |
           current=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          node .github/scripts/release-notes.mjs --json > release-data.json
+          has_changes=$(node -p "JSON.parse(require('fs').readFileSync('release-data.json','utf8')).hasChanges")
+          auto_bump=$(node -p "JSON.parse(require('fs').readFileSync('release-data.json','utf8')).bump")
+          auto_next=$(node -p "JSON.parse(require('fs').readFileSync('release-data.json','utf8')).nextVersion")
+          reason=$(node -p "JSON.parse(require('fs').readFileSync('release-data.json','utf8')).bumpReason")
+
+          # Gece zamanlanmış çalışmada veya auto modunda yeni değişiklik yoksa derlemeyi atla.
+          if [ -z "$EXPLICIT" ] && [ "$has_changes" != "true" ]; then
+            if [ "$EVENT_NAME" = "schedule" ] || [ "$BUMP" = "auto" ]; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "### Gece sürümü atlandı (skip)" >> "$GITHUB_STEP_SUMMARY"
+              echo "Son sürümden (\`v$current\`) bu yana uygulamayı etkileyen yeni push bulunamadı." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+
           if [ -n "$EXPLICIT" ]; then
             next="${EXPLICIT#v}"
+            chosen="manual"
+          elif [ "$BUMP" = "auto" ]; then
+            next="$auto_next"
+            chosen="$auto_bump"
           else
-            next=$(CURRENT="$current" node -e '
+            chosen="$BUMP"
+            next=$(CURRENT="$current" BUMP_MODE="$BUMP" node -e '
               const [ma, mi, pa] = process.env.CURRENT.split(".").map(Number);
-              const b = process.env.BUMP;
+              const b = process.env.BUMP_MODE;
               console.log(b === "major" ? `${ma + 1}.0.0` : b === "minor" ? `${ma}.${mi + 1}.0` : `${ma}.${mi}.${pa + 1}`);
             ')
           fi
+
           if ! echo "$next" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::Geçersiz sürüm numarası: $next (örnek: 1.4.1)"; exit 1
+            echo "::error::Geçersiz sürüm numarası: $next (örnek: 1.14.0)"; exit 1
           fi
           if [ "$(printf '%s\n%s\n' "$current" "$next" | sort -V | tail -1)" != "$next" ] || [ "$current" = "$next" ]; then
             echo "::error::Yeni sürüm ($next) mevcut sürümden ($current) büyük olmalı; yoksa uygulamalar güncellemeyi görmez."; exit 1
@@ -63,11 +93,15 @@ jobs:
           if git ls-remote --exit-code --tags origin "refs/tags/v$next" >/dev/null 2>&1; then
             echo "::error::v$next etiketi zaten var."; exit 1
           fi
+
+          echo "skip=false" >> "$GITHUB_OUTPUT"
           echo "current=$current" >> "$GITHUB_OUTPUT"
           echo "next=$next" >> "$GITHUB_OUTPUT"
-          echo "### $current → $next" >> "$GITHUB_STEP_SUMMARY"
+          echo "### $current → $next ($chosen)" >> "$GITHUB_STEP_SUMMARY"
+          echo "$reason" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Dosyalardaki sürümü yükselt
+        if: steps.version.outputs.skip != 'true'
         env:
           NEXT: ${{ steps.version.outputs.next }}
         run: |
@@ -89,6 +123,7 @@ jobs:
           git diff --stat
 
       - name: Commit, etiket ve sürüm derlemesi
+        if: steps.version.outputs.skip != 'true'
         env:
           NEXT: ${{ steps.version.outputs.next }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -37,6 +37,7 @@ import {followedSeries} from './follow';
 import {isWatched} from './history';
 import {BackdropCard} from './MediaGrid';
 import {metaOf, useMetaVersion} from './meta';
+import {ReleaseNotesView} from './ReleaseNotesView';
 import {remoteStart, remoteStatus, remoteStop} from './remoteControl';
 import type {RemoteInfo} from './remoteControl';
 import {ratingOf} from './robot';
@@ -372,10 +373,7 @@ export function WhatsNew() {
         content={
           <LayoutContent>
             <VStack gap={3}>
-              <Text color="secondary">Uygulama güncellendi. Bu sürümde değişenler:</Text>
-              <Text>
-                <span style={{whiteSpace: 'pre-line'}}>{release.notes.replace(/\r/g, '').trim()}</span>
-              </Text>
+              <ReleaseNotesView notes={release.notes} />
               {release.pageUrl && (
                 <Text type="supporting">
                   <Link href={release.pageUrl} isExternalLink target="_blank">
