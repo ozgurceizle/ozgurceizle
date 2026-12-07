@@ -19,15 +19,15 @@ use crate::models::{
 use crate::net;
 use crate::providers::trait_def::MediaProvider;
 use crate::providers::{
-    animecix::AnimecixProvider, archive::ArchiveProvider, belgeselx::BelgeselxProvider,
-    dizifilmizle::DizifilmizleProvider, dizifon::DizifonProvider, dizilla::DizillaProvider,
-    dizipal::DizipalProvider, dizipub::DizipubProvider, dizirella::DizirellaProvider,
-    diziyou::DiziyouProvider, drfilm::DrfilmProvider, filmekseni::FilmekseniProvider,
-    filmizle::FilmizleProvider, filmkovasi::FilmkovasiProvider, filmmodu::FilmmoduProvider,
-    hdfilmvip::HdfilmVipProvider, izlemovie::IzleMovieProvider, jetfilm::JetfilmProvider,
-    kanald::KanaldProvider, kultfilmler::KultfilmlerProvider, legal::LegalArchiveProvider,
-    puhutv::PuhutvProvider, showtv::ShowtvProvider, sinemaizle::SinemaizleProvider,
-    tranimeizle::TranimeizleProvider, youtube::YoutubeProvider,
+    animecix::AnimecixProvider, archive::ArchiveProvider, atv::AtvProvider,
+    belgeselx::BelgeselxProvider, dizifilmizle::DizifilmizleProvider, dizifon::DizifonProvider,
+    dizilla::DizillaProvider, dizipal::DizipalProvider, dizipub::DizipubProvider,
+    dizirella::DizirellaProvider, diziyou::DiziyouProvider, drfilm::DrfilmProvider,
+    filmekseni::FilmekseniProvider, filmizle::FilmizleProvider, filmkovasi::FilmkovasiProvider,
+    filmmodu::FilmmoduProvider, hdfilmvip::HdfilmVipProvider, izlemovie::IzleMovieProvider,
+    jetfilm::JetfilmProvider, kanald::KanaldProvider, kultfilmler::KultfilmlerProvider,
+    legal::LegalArchiveProvider, puhutv::PuhutvProvider, showtv::ShowtvProvider,
+    sinemaizle::SinemaizleProvider, tranimeizle::TranimeizleProvider, youtube::YoutubeProvider,
 };
 use crate::sites::SendSite;
 
@@ -78,6 +78,7 @@ impl Aggregator {
             Arc::new(PuhutvProvider),
             Arc::new(ShowtvProvider),
             Arc::new(KanaldProvider),
+            Arc::new(AtvProvider),
             Arc::new(DizifonProvider),
             Arc::new(DizipubProvider),
             Arc::new(DizillaProvider),
