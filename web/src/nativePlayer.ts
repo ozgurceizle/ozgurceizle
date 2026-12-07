@@ -4,6 +4,7 @@ import {recordProgress, resumePosition} from './history';
 import {maxVideoHeight} from './quality';
 import {addWatchTime} from './stats';
 import {setBackgroundPaused} from './background';
+import {getSettings} from './settings';
 
 /** Yerel oynatıcı açıkken izleme geçmişi en çok bu aralıkla yazılır. */
 const HISTORY_EVERY_MS = 30_000;
@@ -176,6 +177,8 @@ export function playNatively(
       startAt,
       sources,
       maxHeight: maxVideoHeight(),
+      // Gece modu: yüksek sesler kısılır, konuşmalar duyulur (Android'de DynamicsProcessing).
+      night: getSettings().nightMode,
       canRefresh,
       next: next ? episodeTitle(next) : null,
     }));

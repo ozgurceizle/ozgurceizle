@@ -15,6 +15,8 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.Icon
 import android.net.Uri
+import android.media.AudioManager
+import android.media.audiofx.DynamicsProcessing
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -168,6 +170,7 @@ class PlayerActivity : Activity() {
     }
     title = payload.optString("title")
     maxHeight = payload.optInt("maxHeight", 0).coerceAtLeast(0)
+    nightMode = payload.optBoolean("night", false)
     sources = parseSources(payload.optJSONArray("sources"))
     index = payload.optInt("startIndex", 0).coerceIn(0, (sources.size - 1).coerceAtLeast(0))
     startIndexForRefresh = index
@@ -409,6 +412,30 @@ class PlayerActivity : Activity() {
     }
   }
 
+  private var nightMode = false
+  private var nightFx: DynamicsProcessing? = null
+
+  /**
+   * Gece modu: tek bantlı sıkıştırıcı yüksek sesleri kısar, kazanç konuşmaları
+   * öne çıkarır, sınırlayıcı patlamaları keser (web oynatıcısındaki gibi).
+   * Android 9 öncesinde yok; bir cihaz desteklemezse sessizce atlanır.
+   */
+  private fun attachNightMode(sessionId: Int) {
+    if (!nightMode || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+    nightFx = runCatching {
+      val config = DynamicsProcessing.Config.Builder(
+        DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+        2, false, 0, true, 1, false, 0, true,
+      ).build()
+      // inUse, cutoff Hz, attack ms, release ms, ratio, threshold dB, knee dB,
+      // noise gate dB, expander ratio, pre gain dB, post gain dB
+      config.setMbcBandAllChannelsTo(0, DynamicsProcessing.MbcBand(true, 20_000f, 5f, 250f, 4f, -30f, 6f, -90f, 1f, 0f, 9f))
+      // inUse, enabled, link group, attack ms, release ms, ratio, threshold dB, post gain dB
+      config.setLimiterAllChannelsTo(DynamicsProcessing.Limiter(true, true, 0, 1f, 60f, 10f, -3f, 0f))
+      DynamicsProcessing(0, sessionId, config).apply { enabled = true }
+    }.getOrNull()
+  }
+
   private fun createPlayer() {
     // The buffer lives in the app's Java heap, next to the proxy's own read-ahead. Two minutes
     // of 1080p is over 100 MB: TV boxes and sticks (128–256 MB heap) spent their time in
@@ -447,6 +474,14 @@ class PlayerActivity : Activity() {
       .setPreferredTextLanguages("tr")
     if (maxHeight > 0) params.setMaxVideoSize(Int.MAX_VALUE, maxHeight)
     exo.trackSelectionParameters = params.build()
+    if (nightMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      // Our own session id, so the effect is attached before the first sound.
+      val session = (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.generateAudioSessionId()
+      if (session != null && session > 0) {
+        exo.setAudioSessionId(session)
+        attachNightMode(session)
+      }
+    }
     exo.addListener(object : Player.Listener {
       override fun onPlayerError(error: PlaybackException) = recover(error)
       override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = updatePip()
@@ -622,6 +657,8 @@ class PlayerActivity : Activity() {
     }
     player?.release()
     player = null
+    nightFx?.release()
+    nightFx = null
   }
 
   private fun hideSystemBars() {
