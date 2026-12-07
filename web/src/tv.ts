@@ -39,6 +39,11 @@ export const isAndroid = /android/i.test(navigator.userAgent);
 /** True once the remote has moved focus; until then the TV start screen may re-seat it. */
 export let remoteNavigated = false;
 
+/** TV düzeni yeniden açıldığında çağrılır: açılış ekranı odağı yine ilk karta oturtabilsin. */
+export function resetRemoteNavigated(): void {
+  remoteNavigated = false;
+}
+
 /**
  * The Android activity tags its user agent with `OzgurceizleTV` or
  * `OzgurceizleMobile`. On a TV remote navigation is always on (touch keeps
@@ -48,6 +53,9 @@ export let remoteNavigated = false;
 const ua = navigator.userAgent;
 export const isTv =
   isAndroid && (/OzgurceizleTV/.test(ua) || (!/OzgurceizleMobile/.test(ua) && !/Mobile/i.test(ua)));
+
+/** TV düzeni ayardan bağımsız olarak zorunlu: gerçek TV ya da masaüstünde `?tv` önizlemesi. */
+export const isTvForced = isTv || new URLSearchParams(window.location.search).has('tv');
 
 /**
  * Astryx cards (ClickableCard) focus a visually hidden 1×1 button; the card

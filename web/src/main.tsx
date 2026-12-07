@@ -11,7 +11,7 @@ import {Spinner} from '@astryxdesign/core/Spinner';
 import {DEFAULT_THEME, loadLook, loadedLook} from './looks';
 import {UpdateNotice} from './UpdateNotice';
 import {ProfileGate} from './ProfileGate';
-import {installTvNavigation, isTv} from './tv';
+import {installTvNavigation, isTvForced} from './tv';
 import {getSettings, useSettings, useThemeMode} from './settings';
 import {installErrorLog} from './errorLog';
 
@@ -31,7 +31,6 @@ installTvNavigation();
 
 // TVs get the remote-driven layout, phones and desktops the regular one;
 // `?tv` previews the TV layout on desktop, and a setting turns it on anywhere.
-const isTvForced = isTv || new URLSearchParams(window.location.search).has('tv');
 if (isTvForced || getSettings().tvLayout) document.documentElement.dataset.tv = '';
 
 // Seçili görünüm ilk çizimden önce hazır olsun; yoksa açılışta varsayılan tema bir an görünür.
