@@ -1,0 +1,24 @@
+{
+  "name": "kum",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "accent",
+      "value": "#D6A461",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#746d63",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    }
+  ],
+  "palette": "cb40e36a8fa9fdfffb70a43d2a833b3d5d5afee145c6009f42d5a7c2e92e40d3",
+  "lifted": []
+}

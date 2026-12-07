@@ -1,0 +1,24 @@
+{
+  "name": "indigo",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "accent",
+      "value": "#6366F1",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#676a80",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    }
+  ],
+  "palette": "ef105bbbae74cfe9c9d40a5527faf2c6869b7d776017df97d6f52a6ac3d96a58",
+  "lifted": []
+}

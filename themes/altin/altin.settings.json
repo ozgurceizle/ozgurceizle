@@ -1,0 +1,24 @@
+{
+  "name": "altin",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "accent",
+      "value": "#EAB308",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#706c5c",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    }
+  ],
+  "palette": "154ac939873656359b7339c350e31b25ec1ec5b14acf6784b26d217f3b3451cf",
+  "lifted": []
+}

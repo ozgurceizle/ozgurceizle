@@ -1,0 +1,29 @@
+{
+  "name": "neon",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "accent",
+      "value": "#A3E635",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#60685a",
+      "source": "dial"
+    },
+    {
+      "thing": "vibrancy",
+      "value": "70",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    }
+  ],
+  "palette": "4267b6d295a608bd3f1e5d496db534cc6aed055a44b1d970deb9890abc7c067e",
+  "lifted": []
+}

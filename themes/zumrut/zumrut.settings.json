@@ -1,0 +1,24 @@
+{
+  "name": "zumrut",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "accent",
+      "value": "#10B981",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#5f6f69",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    }
+  ],
+  "palette": "424d5f2c23b94c5a5effd8c97434e128951e0e0ae91a71bcb15a2d4275c3c2b3",
+  "lifted": []
+}

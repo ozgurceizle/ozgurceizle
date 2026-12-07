@@ -1,0 +1,29 @@
+{
+  "name": "gece-yarisi",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "accent",
+      "value": "#4F7BFF",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#4b5578",
+      "source": "dial"
+    },
+    {
+      "thing": "vibrancy",
+      "value": "65",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    }
+  ],
+  "palette": "3aad369e63455225a326a2b628c368da819d13e71b10f049d0d03ec5270ad37d",
+  "lifted": []
+}

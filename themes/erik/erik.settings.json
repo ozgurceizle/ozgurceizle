@@ -1,0 +1,24 @@
+{
+  "name": "erik",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "accent",
+      "value": "#C026D3",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#706276",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    }
+  ],
+  "palette": "90154e814b45ecffd9578c3e2380880eee73e9472f2ddeda399b24ef766d6b75",
+  "lifted": []
+}

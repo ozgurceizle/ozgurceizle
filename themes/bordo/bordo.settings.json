@@ -1,0 +1,24 @@
+{
+  "name": "bordo",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "accent",
+      "value": "#BE123C",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#6d5f63",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    }
+  ],
+  "palette": "187d3b7af19ad70fbbbe8f211fd43a0a8e40f5b4fd48f12ff49f46ac6c276b10",
+  "lifted": []
+}

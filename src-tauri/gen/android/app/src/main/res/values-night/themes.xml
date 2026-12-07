@@ -1,6 +1,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Base application theme. -->
     <style name="Theme.ozgurceizle" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- Customize your theme here. -->
+        <!-- Açılışta splash ile aynı zemin: beyaz parlama olmaz. -->
+        <item name="android:windowBackground">@color/brand_night</item>
+        <item name="android:windowSplashScreenBackground" tools:targetApi="31">@color/brand_night</item>
     </style>
 </resources>

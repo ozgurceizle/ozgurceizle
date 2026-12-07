@@ -1,0 +1,24 @@
+{
+  "name": "gunbatimi",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "accent",
+      "value": "#F97316",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#75685f",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    }
+  ],
+  "palette": "a3888744250e49b3890dacb5e360cda3508e36de06262d721a1231370f0bfeeb",
+  "lifted": []
+}

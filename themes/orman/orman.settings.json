@@ -1,0 +1,24 @@
+{
+  "name": "orman",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "accent",
+      "value": "#22C55E",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#5d6b5f",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    }
+  ],
+  "palette": "2cefec9bf3211534d4194f2eb0f44215ef42fce37b7629a4e447a2ead770300b",
+  "lifted": []
+}

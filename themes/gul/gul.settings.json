@@ -1,0 +1,24 @@
+{
+  "name": "gul",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "accent",
+      "value": "#EC4899",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#776470",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    }
+  ],
+  "palette": "efbaaa57bd2c046d4a8ed6e171dbb95e56bd343c759d0b1c0154cdd29926c99d",
+  "lifted": []
+}

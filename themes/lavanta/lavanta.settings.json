@@ -1,0 +1,29 @@
+{
+  "name": "lavanta",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "corners",
+      "value": "large",
+      "source": "dial"
+    },
+    {
+      "thing": "accent",
+      "value": "#A78BFA",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#6d6a7d",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    }
+  ],
+  "palette": "02a894452c304bd4151b18821a2575116d492d4ca53a7bfc5164907160b3807f",
+  "lifted": []
+}

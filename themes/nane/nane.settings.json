@@ -1,0 +1,24 @@
+{
+  "name": "nane",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "accent",
+      "value": "#2DD4BF",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#5e706d",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    }
+  ],
+  "palette": "7877f41bf35d87a1cad19495dec50ae922df1733a22245282c1c55b74b609c3a",
+  "lifted": []
+}

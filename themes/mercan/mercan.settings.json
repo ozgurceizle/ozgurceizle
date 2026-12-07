@@ -1,0 +1,24 @@
+{
+  "name": "mercan",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "accent",
+      "value": "#FF6B6B",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#766866",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    }
+  ],
+  "palette": "6533dfd7718f9c50c2ef13f65de4fc99853b9cf154165f5db9c69bf9ca5c69fa",
+  "lifted": []
+}

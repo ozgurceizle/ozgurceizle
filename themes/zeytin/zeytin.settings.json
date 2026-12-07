@@ -1,0 +1,24 @@
+{
+  "name": "zeytin",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "accent",
+      "value": "#84A23A",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#6a6c5e",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    }
+  ],
+  "palette": "9d99aa15c6eed471181f18731f6f2236777ad8c26d0a887c8b053006987d4e8a",
+  "lifted": []
+}

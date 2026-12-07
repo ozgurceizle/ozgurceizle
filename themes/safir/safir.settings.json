@@ -1,0 +1,24 @@
+{
+  "name": "safir",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "accent",
+      "value": "#2563EB",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#5f6880",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    }
+  ],
+  "palette": "f6c5e62eff99761edc4f4bf666a972fe84f591194c65041da44dd0417296c45b",
+  "lifted": []
+}
