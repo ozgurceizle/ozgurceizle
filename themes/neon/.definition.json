@@ -1,1 +1,1 @@
-{"accent":"#A3E635","neutral":"#60685a","font":"Host Grotesk Variable","extra":{"vibrancy":70}}
+{"accent":"#A3E635","neutral":"#60685a","font":"Host Grotesk Variable","flags":{"corners":"square","surfaces":"outlined","buttons":"caps","type":"display","headings":"heavy","vibrancy":70},"after":[["headings","wide"]]}

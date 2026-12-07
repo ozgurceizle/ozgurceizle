@@ -20,59 +20,59 @@ export const gunbatimiTheme = {
   __built: true,
   tokens: {
     "--font-size-4xs": "0.375rem",
-    "--font-size-3xs": "0.4375rem",
-    "--font-size-2xs": "0.5rem",
-    "--font-size-xs": "0.625rem",
-    "--font-size-sm": "0.75rem",
-    "--font-size-base": "0.875rem",
-    "--font-size-lg": "1.0625rem",
-    "--font-size-xl": "1.25rem",
-    "--font-size-2xl": "1.5rem",
-    "--font-size-3xl": "1.8125rem",
-    "--font-size-4xl": "2.1875rem",
-    "--font-size-5xl": "2.625rem",
+    "--font-size-3xs": "0.5rem",
+    "--font-size-2xs": "0.5625rem",
+    "--font-size-xs": "0.6875rem",
+    "--font-size-sm": "0.8125rem",
+    "--font-size-base": "1rem",
+    "--font-size-lg": "1.1875rem",
+    "--font-size-xl": "1.4375rem",
+    "--font-size-2xl": "1.75rem",
+    "--font-size-3xl": "2.0625rem",
+    "--font-size-4xl": "2.5rem",
+    "--font-size-5xl": "3rem",
     "--text-heading-1-size": "var(--font-size-2xl)",
     "--text-heading-1-weight": "var(--font-weight-semibold)",
-    "--text-heading-1-leading": "1.3333",
+    "--text-heading-1-leading": "1.4286",
     "--text-heading-2-size": "var(--font-size-xl)",
     "--text-heading-2-weight": "var(--font-weight-semibold)",
-    "--text-heading-2-leading": "1.4",
+    "--text-heading-2-leading": "1.3913",
     "--text-heading-3-size": "var(--font-size-lg)",
     "--text-heading-3-weight": "var(--font-weight-bold)",
-    "--text-heading-3-leading": "1.4118",
+    "--text-heading-3-leading": "1.4737",
     "--text-heading-4-size": "var(--font-size-base)",
     "--text-heading-4-weight": "var(--font-weight-bold)",
-    "--text-heading-4-leading": "1.4286",
+    "--text-heading-4-leading": "1.5",
     "--text-heading-5-size": "var(--font-size-sm)",
     "--text-heading-5-weight": "var(--font-weight-semibold)",
-    "--text-heading-5-leading": "1.6667",
+    "--text-heading-5-leading": "1.5385",
     "--text-heading-6-size": "var(--font-size-xs)",
     "--text-heading-6-weight": "var(--font-weight-semibold)",
-    "--text-heading-6-leading": "1.6",
+    "--text-heading-6-leading": "1.4545",
     "--text-body-size": "var(--font-size-base)",
     "--text-body-weight": "var(--font-weight-normal)",
-    "--text-body-leading": "1.4286",
+    "--text-body-leading": "1.5",
     "--text-large-size": "var(--font-size-lg)",
     "--text-large-weight": "var(--font-weight-semibold)",
-    "--text-large-leading": "1.4118",
+    "--text-large-leading": "1.4737",
     "--text-label-size": "var(--font-size-base)",
     "--text-label-weight": "var(--font-weight-medium)",
-    "--text-label-leading": "1.4286",
+    "--text-label-leading": "1.5",
     "--text-code-size": "var(--font-size-base)",
     "--text-code-weight": "var(--font-weight-normal)",
-    "--text-code-leading": "1.4286",
+    "--text-code-leading": "1.5",
     "--text-supporting-size": "var(--font-size-sm)",
     "--text-supporting-weight": "var(--font-weight-normal)",
-    "--text-supporting-leading": "1.6667",
+    "--text-supporting-leading": "1.5385",
     "--text-display-1-size": "var(--font-size-5xl)",
     "--text-display-1-weight": "var(--font-weight-normal)",
-    "--text-display-1-leading": "1.2381",
+    "--text-display-1-leading": "1.25",
     "--text-display-2-size": "var(--font-size-4xl)",
     "--text-display-2-weight": "var(--font-weight-normal)",
-    "--text-display-2-leading": "1.2571",
+    "--text-display-2-leading": "1.3",
     "--text-display-3-size": "var(--font-size-3xl)",
     "--text-display-3-weight": "var(--font-weight-normal)",
-    "--text-display-3-leading": "1.3793",
+    "--text-display-3-leading": "1.2121",
     "--duration-fast-min": "95ms",
     "--duration-fast": "125ms",
     "--duration-fast-max": "165ms",
@@ -202,11 +202,11 @@ export const gunbatimiTheme = {
     "--color-icon-gray": "light-dark(#474747, #9e9e9e)",
     "--color-text-gray": "light-dark(#1b1b1b, #d4d4d4)",
     "--radius-none": "0px",
-    "--radius-inner": "0.375rem",
-    "--radius-element": "0.625rem",
-    "--radius-container": "0.75rem",
-    "--radius-page": "1.75rem",
-    "--radius-chat": "28px",
+    "--radius-inner": "7px",
+    "--radius-element": "12px",
+    "--radius-container": "14px",
+    "--radius-page": "34px",
+    "--radius-chat": "var(--radius-container)",
     "--radius-full": "9999px",
     "--shadow-low": "0 2px 4px light-dark(oklch(0 0 0 / 5%), oklch(0 0 0 / 25%)), 0 4px 8px light-dark(oklch(0 0 0 / 10%), oklch(0 0 0 / 40%)), inset 0 0 0 1px light-dark(transparent, oklch(1 0 0 / 8%))",
     "--shadow-med": "0 2px 4px light-dark(oklch(0 0 0 / 5%), oklch(0 0 0 / 35%)), 0 4px 12px light-dark(oklch(0 0 0 / 10%), oklch(0 0 0 / 50%)), inset 0 0 0 1px light-dark(transparent, oklch(1 0 0 / 12%))",
@@ -217,7 +217,25 @@ export const gunbatimiTheme = {
     "--shadow-inset-warning": "inset 0px 0px 0px 2px #f8d36a4D",
     "--shadow-inset-error": "inset 0px 0px 0px 2px #de47454D",
     "--color-background-inverted": "light-dark(#211a16, #f2f0ef)",
-    "--focus-outline-color": "light-dark(#d45d00, #f97316)"
+    "--focus-outline-color": "light-dark(#d45d00, #f97316)",
+    "--spacing-0": "0rem",
+    "--spacing-0-5": "0.156rem",
+    "--spacing-1": "0.313rem",
+    "--spacing-1-5": "0.469rem",
+    "--spacing-2": "0.625rem",
+    "--spacing-3": "0.938rem",
+    "--spacing-4": "1.25rem",
+    "--spacing-5": "1.563rem",
+    "--spacing-6": "1.875rem",
+    "--spacing-7": "2.188rem",
+    "--spacing-8": "2.5rem",
+    "--spacing-9": "2.813rem",
+    "--spacing-10": "3.125rem",
+    "--spacing-11": "3.438rem",
+    "--spacing-12": "3.75rem",
+    "--size-element-sm": "35px",
+    "--size-element-md": "40px",
+    "--size-element-lg": "45px"
   },
   localTokens: {
     "--astryx-theme-neutral-color-status-fill-accent": "light-dark(#0074e2, #6d9cfe)"
@@ -346,7 +364,8 @@ export const gunbatimiTheme = {
       "variant:destructive": {
         "backgroundColor": "var(--color-error-muted)",
         "color": "var(--color-on-error-muted)"
-      }
+      },
+      "variant:primary": {}
     },
     "badge": {
       "variant:neutral": {
@@ -436,7 +455,9 @@ export const gunbatimiTheme = {
     },
     "card": {
       "base": {
-        "padding": "var(--spacing-3)"
+        "padding": "var(--spacing-3)",
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
       },
       "variant:blue": {
         "--color-text-secondary": "light-dark(#50443d, #bfb7b1)"
@@ -469,6 +490,48 @@ export const gunbatimiTheme = {
     "section": {
       "base": {
         "padding": "var(--spacing-3)"
+      }
+    },
+    "dialog": {
+      "base": {
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
+      }
+    },
+    "popover": {
+      "base": {
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
+      }
+    },
+    "drawer": {
+      "base": {
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
+      }
+    },
+    "hover-card": {
+      "base": {
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
+      }
+    },
+    "dropdown-menu": {
+      "base": {
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
+      }
+    },
+    "selector-popup": {
+      "base": {
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
+      }
+    },
+    "banner": {
+      "base": {
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
       }
     }
   },
@@ -518,7 +581,7 @@ export const gunbatimiTheme = {
   __axes: {
     "typography": {
       "scale": {
-        "base": 14,
+        "base": 16,
         "ratio": 1.2
       },
       "body": {
@@ -529,8 +592,12 @@ export const gunbatimiTheme = {
         "family": "Host Grotesk Variable",
         "fallbacks": "system-ui, sans-serif",
         "weights": {
-          "3": "bold",
-          "4": "bold"
+          "1": "var(--font-weight-semibold)",
+          "2": "var(--font-weight-semibold)",
+          "3": "var(--font-weight-bold)",
+          "4": "var(--font-weight-bold)",
+          "5": "var(--font-weight-semibold)",
+          "6": "var(--font-weight-semibold)"
         }
       },
       "code": {

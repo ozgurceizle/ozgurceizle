@@ -290,6 +290,9 @@ function splashHtml() {
   const css = `
       #boot-splash{position:fixed;inset:0;z-index:2147483000;margin:0;display:grid;place-items:center;background:${C.night};transition:opacity .45s ease,visibility .45s}
       #boot-splash.is-done{opacity:0;visibility:hidden;pointer-events:none}
+      /* Arkadaki uygulama açılış bitene kadar gizli: Astryx'in top layer'da (popover) çizdiği
+         kaydırma okları gibi öğeler hiçbir z-index ile örtülemez. */
+      #boot-splash:not(.is-done)~#root{visibility:hidden}
       #boot-splash svg{width:min(78vw,150vh,780px);height:auto;overflow:visible}
       #boot-splash .bs-mark{transform-box:view-box;transform-origin:${MC.x}px ${MC.y}px;animation:bs-fade 250ms linear ${ms(T.popAt)} both,bs-pop ${ms(T.popDur)} cubic-bezier(.34,1.56,.64,1) ${ms(T.popAt)} both,bs-move ${ms(T.moveDur)} cubic-bezier(.65,0,.35,1) ${ms(T.moveAt)} forwards}
       #boot-splash .bs-l{animation:bs-rise ${ms(T.letterDur)} cubic-bezier(.22,1,.36,1) calc(${ms(T.lettersAt)} + var(--i) * ${ms(T.letterStep)}) both}

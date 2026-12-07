@@ -32,22 +32,22 @@ export const gulTheme = {
     "--font-size-4xl": "2.1875rem",
     "--font-size-5xl": "2.625rem",
     "--text-heading-1-size": "var(--font-size-2xl)",
-    "--text-heading-1-weight": "var(--font-weight-semibold)",
+    "--text-heading-1-weight": "500",
     "--text-heading-1-leading": "1.3333",
     "--text-heading-2-size": "var(--font-size-xl)",
-    "--text-heading-2-weight": "var(--font-weight-semibold)",
+    "--text-heading-2-weight": "500",
     "--text-heading-2-leading": "1.4",
     "--text-heading-3-size": "var(--font-size-lg)",
-    "--text-heading-3-weight": "var(--font-weight-bold)",
+    "--text-heading-3-weight": "500",
     "--text-heading-3-leading": "1.4118",
     "--text-heading-4-size": "var(--font-size-base)",
-    "--text-heading-4-weight": "var(--font-weight-bold)",
+    "--text-heading-4-weight": "500",
     "--text-heading-4-leading": "1.4286",
     "--text-heading-5-size": "var(--font-size-sm)",
-    "--text-heading-5-weight": "var(--font-weight-semibold)",
+    "--text-heading-5-weight": "500",
     "--text-heading-5-leading": "1.6667",
     "--text-heading-6-size": "var(--font-size-xs)",
-    "--text-heading-6-weight": "var(--font-weight-semibold)",
+    "--text-heading-6-weight": "500",
     "--text-heading-6-leading": "1.6",
     "--text-body-size": "var(--font-size-base)",
     "--text-body-weight": "var(--font-weight-normal)",
@@ -65,13 +65,13 @@ export const gulTheme = {
     "--text-supporting-weight": "var(--font-weight-normal)",
     "--text-supporting-leading": "1.6667",
     "--text-display-1-size": "var(--font-size-5xl)",
-    "--text-display-1-weight": "var(--font-weight-normal)",
+    "--text-display-1-weight": "500",
     "--text-display-1-leading": "1.2381",
     "--text-display-2-size": "var(--font-size-4xl)",
-    "--text-display-2-weight": "var(--font-weight-normal)",
+    "--text-display-2-weight": "500",
     "--text-display-2-leading": "1.2571",
     "--text-display-3-size": "var(--font-size-3xl)",
-    "--text-display-3-weight": "var(--font-weight-normal)",
+    "--text-display-3-weight": "500",
     "--text-display-3-leading": "1.3793",
     "--duration-fast-min": "95ms",
     "--duration-fast": "125ms",
@@ -202,11 +202,11 @@ export const gulTheme = {
     "--color-icon-gray": "light-dark(#474747, #9e9e9e)",
     "--color-text-gray": "light-dark(#1b1b1b, #d4d4d4)",
     "--radius-none": "0px",
-    "--radius-inner": "0.375rem",
-    "--radius-element": "0.625rem",
-    "--radius-container": "0.75rem",
-    "--radius-page": "1.75rem",
-    "--radius-chat": "28px",
+    "--radius-inner": "10px",
+    "--radius-element": "9999px",
+    "--radius-container": "29px",
+    "--radius-page": "67px",
+    "--radius-chat": "var(--radius-container)",
     "--radius-full": "9999px",
     "--shadow-low": "0 2px 4px light-dark(oklch(0 0 0 / 5%), oklch(0 0 0 / 25%)), 0 4px 8px light-dark(oklch(0 0 0 / 10%), oklch(0 0 0 / 40%)), inset 0 0 0 1px light-dark(transparent, oklch(1 0 0 / 8%))",
     "--shadow-med": "0 2px 4px light-dark(oklch(0 0 0 / 5%), oklch(0 0 0 / 35%)), 0 4px 12px light-dark(oklch(0 0 0 / 10%), oklch(0 0 0 / 50%)), inset 0 0 0 1px light-dark(transparent, oklch(1 0 0 / 12%))",
@@ -217,7 +217,25 @@ export const gulTheme = {
     "--shadow-inset-warning": "inset 0px 0px 0px 2px #f8d36a4D",
     "--shadow-inset-error": "inset 0px 0px 0px 2px #de47454D",
     "--color-background-inverted": "light-dark(#21181e, #f2f0f1)",
-    "--focus-outline-color": "light-dark(#ec4899, #ec4899)"
+    "--focus-outline-color": "light-dark(#ec4899, #ec4899)",
+    "--spacing-0": "0rem",
+    "--spacing-0-5": "0.141rem",
+    "--spacing-1": "0.281rem",
+    "--spacing-1-5": "0.422rem",
+    "--spacing-2": "0.563rem",
+    "--spacing-3": "0.844rem",
+    "--spacing-4": "1.125rem",
+    "--spacing-5": "1.406rem",
+    "--spacing-6": "1.688rem",
+    "--spacing-7": "1.969rem",
+    "--spacing-8": "2.25rem",
+    "--spacing-9": "2.531rem",
+    "--spacing-10": "2.813rem",
+    "--spacing-11": "3.094rem",
+    "--spacing-12": "3.375rem",
+    "--size-element-sm": "32px",
+    "--size-element-md": "36px",
+    "--size-element-lg": "41px"
   },
   localTokens: {
     "--astryx-theme-neutral-color-status-fill-accent": "light-dark(#0074e2, #6d9cfe)"
@@ -346,6 +364,10 @@ export const gulTheme = {
       "variant:destructive": {
         "backgroundColor": "var(--color-error-muted)",
         "color": "var(--color-on-error-muted)"
+      },
+      "variant:primary": {
+        "backgroundColor": "var(--color-accent-muted)",
+        "color": "var(--color-text-accent)"
       }
     },
     "badge": {
@@ -436,7 +458,9 @@ export const gulTheme = {
     },
     "card": {
       "base": {
-        "padding": "var(--spacing-3)"
+        "padding": "var(--spacing-3)",
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
       },
       "variant:blue": {
         "--color-text-secondary": "light-dark(#50424b, #c0b5bc)"
@@ -469,6 +493,48 @@ export const gulTheme = {
     "section": {
       "base": {
         "padding": "var(--spacing-3)"
+      }
+    },
+    "dialog": {
+      "base": {
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
+      }
+    },
+    "popover": {
+      "base": {
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
+      }
+    },
+    "drawer": {
+      "base": {
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
+      }
+    },
+    "hover-card": {
+      "base": {
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
+      }
+    },
+    "dropdown-menu": {
+      "base": {
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
+      }
+    },
+    "selector-popup": {
+      "base": {
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
+      }
+    },
+    "banner": {
+      "base": {
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
       }
     }
   },
@@ -512,6 +578,27 @@ export const gulTheme = {
             }
           }
         }
+      },
+      {
+        "when": {
+          "pointer": "coarse",
+          "width": {
+            "below": "lg"
+          }
+        },
+        "value": {
+          "tokens": {
+            "--text-heading-1-weight": "500",
+            "--text-heading-2-weight": "500",
+            "--text-heading-3-weight": "500",
+            "--text-heading-4-weight": "500",
+            "--text-heading-5-weight": "500",
+            "--text-heading-6-weight": "500",
+            "--text-display-1-weight": "500",
+            "--text-display-2-weight": "500",
+            "--text-display-3-weight": "500"
+          }
+        }
       }
     ]
   },
@@ -529,8 +616,12 @@ export const gulTheme = {
         "family": "Host Grotesk Variable",
         "fallbacks": "system-ui, sans-serif",
         "weights": {
-          "3": "bold",
-          "4": "bold"
+          "1": "500",
+          "2": "500",
+          "3": "500",
+          "4": "500",
+          "5": "500",
+          "6": "500"
         }
       },
       "code": {

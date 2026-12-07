@@ -4,6 +4,16 @@
   "mode": "both",
   "settings": [
     {
+      "thing": "corners",
+      "value": "pill",
+      "source": "dial"
+    },
+    {
+      "thing": "spacing",
+      "value": "roomy",
+      "source": "dial"
+    },
+    {
       "thing": "accent",
       "value": "#2DD4BF",
       "source": "dial"
@@ -16,6 +26,27 @@
     {
       "thing": "font",
       "value": "Host Grotesk Variable",
+      "source": "dial"
+    },
+    {
+      "thing": "headings",
+      "value": "medium",
+      "source": "dial",
+      "axis": "weight"
+    },
+    {
+      "thing": "surfaces",
+      "value": "raised",
+      "source": "dial"
+    },
+    {
+      "thing": "buttons",
+      "value": "soft",
+      "source": "dial"
+    },
+    {
+      "thing": "type",
+      "value": "standard",
       "source": "dial"
     }
   ],

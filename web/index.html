@@ -5,10 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="./logo.svg" type="image/svg+xml" />
     <title>Özgürce İzle</title>
-      <!-- splash:start (scripts/brand/build.mjs üretir, elle düzenleme) -->
+    <!-- splash:start (scripts/brand/build.mjs üretir, elle düzenleme) -->
     <style>
       #boot-splash{position:fixed;inset:0;z-index:2147483000;margin:0;display:grid;place-items:center;background:#0E0E14;transition:opacity .45s ease,visibility .45s}
       #boot-splash.is-done{opacity:0;visibility:hidden;pointer-events:none}
+      /* Arkadaki uygulama açılış bitene kadar gizli: Astryx'in top layer'da (popover) çizdiği
+         kaydırma okları gibi öğeler hiçbir z-index ile örtülemez. */
+      #boot-splash:not(.is-done)~#root{visibility:hidden}
       #boot-splash svg{width:min(78vw,150vh,780px);height:auto;overflow:visible}
       #boot-splash .bs-mark{transform-box:view-box;transform-origin:685px 650px;animation:bs-fade 250ms linear 200ms both,bs-pop 550ms cubic-bezier(.34,1.56,.64,1) 200ms both,bs-move 700ms cubic-bezier(.65,0,.35,1) 1050ms forwards}
       #boot-splash .bs-l{animation:bs-rise 450ms cubic-bezier(.22,1,.36,1) calc(1480ms + var(--i) * 45ms) both}

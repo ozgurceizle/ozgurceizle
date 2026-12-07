@@ -51,6 +51,27 @@ Marka gradyanı: `linear-gradient(45deg, #5200D6 0%, #2A4BFF 36%, #00CFFF 100%)`
 hem uygulamanın bütün temaları bu yazı tipini kullanır. Logo yazısı Host Grotesk **Bold (700)**,
 harf aralığı %-2. Başlıklar 600–700, metin 400–500.
 
+## Görünümler (temalar)
+
+Ayarlar → Görünüm'de uygulamanın kendi 30 görünümü var (hepsi Host Grotesk). Her biri bir
+renk ile bir **arayüz karakterini** birleştirir; karakter panelleri, düğmeleri, başlıkları,
+köşeleri ve boşlukları değiştirir:
+
+| Karakter | Nasıl |
+| --- | --- |
+| marka | büyük köşe, gölgeli paneller, iri ve sıkı başlıklar |
+| sinematik | küçük köşe, düz paneller, büyük harf düğmeler, çok kalın başlıklar |
+| cam | yuvarlak köşe, saydam (cam) paneller, yumuşak düğmeler |
+| çizgi | çizgili paneller, çerçeve düğmeler, dergi tipografisi |
+| yumuşak | hap köşeler, gölgeli paneller, yumuşak düğmeler, geniş aralık |
+| sıkı | küçük köşe, çizgili paneller, sıkışık aralık, küçük yazı |
+| dergi | düz paneller, ince ve sıkı başlıklar, geniş aralık |
+| retro | köşesiz, çizgili paneller, büyük harf düğmeler, aralıklı kalın başlıklar |
+| ferah | büyük köşe, çok geniş aralık, büyük yazı |
+
+Liste ve karakterler `scripts/themes/themes.mjs` içinde; `node scripts/themes/build.mjs` üretir.
+Varsayılan "Özgür" uygulamayla gelir, ötekiler seçilince indirilir.
+
 ## Ses tonu
 
 Sade, samimi, Türkçe. Slogan: **"Reklamsız. Açık kaynak. Her ekranda."**

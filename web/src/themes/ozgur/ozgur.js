@@ -25,36 +25,36 @@ export const ozgurTheme = {
     "--font-size-xs": "0.625rem",
     "--font-size-sm": "0.75rem",
     "--font-size-base": "0.875rem",
-    "--font-size-lg": "1.0625rem",
-    "--font-size-xl": "1.25rem",
-    "--font-size-2xl": "1.5rem",
-    "--font-size-3xl": "1.8125rem",
-    "--font-size-4xl": "2.1875rem",
-    "--font-size-5xl": "2.625rem",
+    "--font-size-lg": "1.25rem",
+    "--font-size-xl": "1.6875rem",
+    "--font-size-2xl": "2.375rem",
+    "--font-size-3xl": "3.375rem",
+    "--font-size-4xl": "4.6875rem",
+    "--font-size-5xl": "6.5625rem",
     "--text-heading-1-size": "var(--font-size-2xl)",
-    "--text-heading-1-weight": "var(--font-weight-semibold)",
-    "--text-heading-1-leading": "1.3333",
+    "--text-heading-1-weight": "700",
+    "--text-heading-1-leading": "1.2632",
     "--text-heading-2-size": "var(--font-size-xl)",
-    "--text-heading-2-weight": "var(--font-weight-semibold)",
-    "--text-heading-2-leading": "1.4",
+    "--text-heading-2-weight": "700",
+    "--text-heading-2-leading": "1.3333",
     "--text-heading-3-size": "var(--font-size-lg)",
-    "--text-heading-3-weight": "var(--font-weight-bold)",
-    "--text-heading-3-leading": "1.4118",
+    "--text-heading-3-weight": "700",
+    "--text-heading-3-leading": "1.4",
     "--text-heading-4-size": "var(--font-size-base)",
-    "--text-heading-4-weight": "var(--font-weight-bold)",
+    "--text-heading-4-weight": "700",
     "--text-heading-4-leading": "1.4286",
     "--text-heading-5-size": "var(--font-size-sm)",
-    "--text-heading-5-weight": "var(--font-weight-semibold)",
-    "--text-heading-5-leading": "1.6667",
+    "--text-heading-5-weight": "700",
+    "--text-heading-5-leading": "1.6",
     "--text-heading-6-size": "var(--font-size-xs)",
-    "--text-heading-6-weight": "var(--font-weight-semibold)",
-    "--text-heading-6-leading": "1.6",
+    "--text-heading-6-weight": "700",
+    "--text-heading-6-leading": "1.7143",
     "--text-body-size": "var(--font-size-base)",
     "--text-body-weight": "var(--font-weight-normal)",
     "--text-body-leading": "1.4286",
     "--text-large-size": "var(--font-size-lg)",
     "--text-large-weight": "var(--font-weight-semibold)",
-    "--text-large-leading": "1.4118",
+    "--text-large-leading": "1.4",
     "--text-label-size": "var(--font-size-base)",
     "--text-label-weight": "var(--font-weight-medium)",
     "--text-label-leading": "1.4286",
@@ -63,16 +63,16 @@ export const ozgurTheme = {
     "--text-code-leading": "1.4286",
     "--text-supporting-size": "var(--font-size-sm)",
     "--text-supporting-weight": "var(--font-weight-normal)",
-    "--text-supporting-leading": "1.6667",
+    "--text-supporting-leading": "1.6",
     "--text-display-1-size": "var(--font-size-5xl)",
-    "--text-display-1-weight": "var(--font-weight-normal)",
-    "--text-display-1-leading": "1.2381",
+    "--text-display-1-weight": "700",
+    "--text-display-1-leading": "1.2571",
     "--text-display-2-size": "var(--font-size-4xl)",
-    "--text-display-2-weight": "var(--font-weight-normal)",
-    "--text-display-2-leading": "1.2571",
+    "--text-display-2-weight": "700",
+    "--text-display-2-leading": "1.2267",
     "--text-display-3-size": "var(--font-size-3xl)",
-    "--text-display-3-weight": "var(--font-weight-normal)",
-    "--text-display-3-leading": "1.3793",
+    "--text-display-3-weight": "700",
+    "--text-display-3-leading": "1.2593",
     "--duration-fast-min": "95ms",
     "--duration-fast": "125ms",
     "--duration-fast-max": "165ms",
@@ -202,11 +202,11 @@ export const ozgurTheme = {
     "--color-icon-gray": "light-dark(#474747, #9e9e9e)",
     "--color-text-gray": "light-dark(#1b1b1b, #d4d4d4)",
     "--radius-none": "0px",
-    "--radius-inner": "0.375rem",
-    "--radius-element": "0.625rem",
-    "--radius-container": "0.75rem",
-    "--radius-page": "1.75rem",
-    "--radius-chat": "28px",
+    "--radius-inner": "7px",
+    "--radius-element": "12px",
+    "--radius-container": "14px",
+    "--radius-page": "34px",
+    "--radius-chat": "var(--radius-container)",
     "--radius-full": "9999px",
     "--shadow-low": "0 2px 4px light-dark(oklch(0 0 0 / 5%), oklch(0 0 0 / 25%)), 0 4px 8px light-dark(oklch(0 0 0 / 10%), oklch(0 0 0 / 40%)), inset 0 0 0 1px light-dark(transparent, oklch(1 0 0 / 8%))",
     "--shadow-med": "0 2px 4px light-dark(oklch(0 0 0 / 5%), oklch(0 0 0 / 35%)), 0 4px 12px light-dark(oklch(0 0 0 / 10%), oklch(0 0 0 / 50%)), inset 0 0 0 1px light-dark(transparent, oklch(1 0 0 / 12%))",
@@ -278,6 +278,9 @@ export const ozgurTheme = {
         "fontFamily": "var(--font-family-heading)",
         "fontSize": "var(--text-display-3-size)",
         "lineHeight": "var(--text-display-3-leading)"
+      },
+      "base": {
+        "letterSpacing": "-0.02em"
       }
     },
     "text": {
@@ -346,7 +349,8 @@ export const ozgurTheme = {
       "variant:destructive": {
         "backgroundColor": "var(--color-error-muted)",
         "color": "var(--color-on-error-muted)"
-      }
+      },
+      "variant:primary": {}
     },
     "badge": {
       "variant:neutral": {
@@ -436,7 +440,9 @@ export const ozgurTheme = {
     },
     "card": {
       "base": {
-        "padding": "var(--spacing-3)"
+        "padding": "var(--spacing-3)",
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
       },
       "variant:blue": {
         "--color-text-secondary": "light-dark(#45475b, #b6b8c7)"
@@ -469,6 +475,48 @@ export const ozgurTheme = {
     "section": {
       "base": {
         "padding": "var(--spacing-3)"
+      }
+    },
+    "dialog": {
+      "base": {
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
+      }
+    },
+    "popover": {
+      "base": {
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
+      }
+    },
+    "drawer": {
+      "base": {
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
+      }
+    },
+    "hover-card": {
+      "base": {
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
+      }
+    },
+    "dropdown-menu": {
+      "base": {
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
+      }
+    },
+    "selector-popup": {
+      "base": {
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
+      }
+    },
+    "banner": {
+      "base": {
+        "borderStyle": "none",
+        "boxShadow": "var(--shadow-med)"
       }
     }
   },
@@ -512,6 +560,27 @@ export const ozgurTheme = {
             }
           }
         }
+      },
+      {
+        "when": {
+          "pointer": "coarse",
+          "width": {
+            "below": "lg"
+          }
+        },
+        "value": {
+          "tokens": {
+            "--text-heading-1-weight": "700",
+            "--text-heading-2-weight": "700",
+            "--text-heading-3-weight": "700",
+            "--text-heading-4-weight": "700",
+            "--text-heading-5-weight": "700",
+            "--text-heading-6-weight": "700",
+            "--text-display-1-weight": "700",
+            "--text-display-2-weight": "700",
+            "--text-display-3-weight": "700"
+          }
+        }
       }
     ]
   },
@@ -519,7 +588,7 @@ export const ozgurTheme = {
     "typography": {
       "scale": {
         "base": 14,
-        "ratio": 1.2
+        "ratio": 1.4
       },
       "body": {
         "family": "Host Grotesk Variable",
@@ -529,8 +598,12 @@ export const ozgurTheme = {
         "family": "Host Grotesk Variable",
         "fallbacks": "system-ui, sans-serif",
         "weights": {
-          "3": "bold",
-          "4": "bold"
+          "1": "700",
+          "2": "700",
+          "3": "700",
+          "4": "700",
+          "5": "700",
+          "6": "700"
         }
       },
       "code": {

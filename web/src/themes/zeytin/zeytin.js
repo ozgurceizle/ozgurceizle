@@ -25,36 +25,36 @@ export const zeytinTheme = {
     "--font-size-xs": "0.625rem",
     "--font-size-sm": "0.75rem",
     "--font-size-base": "0.875rem",
-    "--font-size-lg": "1.0625rem",
-    "--font-size-xl": "1.25rem",
-    "--font-size-2xl": "1.5rem",
-    "--font-size-3xl": "1.8125rem",
-    "--font-size-4xl": "2.1875rem",
-    "--font-size-5xl": "2.625rem",
+    "--font-size-lg": "1.125rem",
+    "--font-size-xl": "1.5rem",
+    "--font-size-2xl": "1.9375rem",
+    "--font-size-3xl": "2.5rem",
+    "--font-size-4xl": "3.25rem",
+    "--font-size-5xl": "4.25rem",
     "--text-heading-1-size": "var(--font-size-2xl)",
-    "--text-heading-1-weight": "var(--font-weight-semibold)",
-    "--text-heading-1-leading": "1.3333",
+    "--text-heading-1-weight": "600",
+    "--text-heading-1-leading": "1.4194",
     "--text-heading-2-size": "var(--font-size-xl)",
-    "--text-heading-2-weight": "var(--font-weight-semibold)",
-    "--text-heading-2-leading": "1.4",
+    "--text-heading-2-weight": "600",
+    "--text-heading-2-leading": "1.3333",
     "--text-heading-3-size": "var(--font-size-lg)",
-    "--text-heading-3-weight": "var(--font-weight-bold)",
-    "--text-heading-3-leading": "1.4118",
+    "--text-heading-3-weight": "600",
+    "--text-heading-3-leading": "1.5556",
     "--text-heading-4-size": "var(--font-size-base)",
-    "--text-heading-4-weight": "var(--font-weight-bold)",
+    "--text-heading-4-weight": "600",
     "--text-heading-4-leading": "1.4286",
     "--text-heading-5-size": "var(--font-size-sm)",
-    "--text-heading-5-weight": "var(--font-weight-semibold)",
-    "--text-heading-5-leading": "1.6667",
+    "--text-heading-5-weight": "600",
+    "--text-heading-5-leading": "1.4545",
     "--text-heading-6-size": "var(--font-size-xs)",
-    "--text-heading-6-weight": "var(--font-weight-semibold)",
-    "--text-heading-6-leading": "1.6",
+    "--text-heading-6-weight": "600",
+    "--text-heading-6-leading": "1.5",
     "--text-body-size": "var(--font-size-base)",
     "--text-body-weight": "var(--font-weight-normal)",
     "--text-body-leading": "1.4286",
     "--text-large-size": "var(--font-size-lg)",
     "--text-large-weight": "var(--font-weight-semibold)",
-    "--text-large-leading": "1.4118",
+    "--text-large-leading": "1.5556",
     "--text-label-size": "var(--font-size-base)",
     "--text-label-weight": "var(--font-weight-medium)",
     "--text-label-leading": "1.4286",
@@ -63,16 +63,16 @@ export const zeytinTheme = {
     "--text-code-leading": "1.4286",
     "--text-supporting-size": "var(--font-size-sm)",
     "--text-supporting-weight": "var(--font-weight-normal)",
-    "--text-supporting-leading": "1.6667",
+    "--text-supporting-leading": "1.4545",
     "--text-display-1-size": "var(--font-size-5xl)",
-    "--text-display-1-weight": "var(--font-weight-normal)",
-    "--text-display-1-leading": "1.2381",
+    "--text-display-1-weight": "600",
+    "--text-display-1-leading": "1.2353",
     "--text-display-2-size": "var(--font-size-4xl)",
-    "--text-display-2-weight": "var(--font-weight-normal)",
-    "--text-display-2-leading": "1.2571",
+    "--text-display-2-weight": "600",
+    "--text-display-2-leading": "1.2308",
     "--text-display-3-size": "var(--font-size-3xl)",
-    "--text-display-3-weight": "var(--font-weight-normal)",
-    "--text-display-3-leading": "1.3793",
+    "--text-display-3-weight": "600",
+    "--text-display-3-leading": "1.3",
     "--duration-fast-min": "95ms",
     "--duration-fast": "125ms",
     "--duration-fast-max": "165ms",
@@ -202,11 +202,11 @@ export const zeytinTheme = {
     "--color-icon-gray": "light-dark(#474747, #9e9e9e)",
     "--color-text-gray": "light-dark(#1b1b1b, #d4d4d4)",
     "--radius-none": "0px",
-    "--radius-inner": "0.375rem",
-    "--radius-element": "0.625rem",
-    "--radius-container": "0.75rem",
-    "--radius-page": "1.75rem",
-    "--radius-chat": "28px",
+    "--radius-inner": "6px",
+    "--radius-element": "10px",
+    "--radius-container": "12px",
+    "--radius-page": "28px",
+    "--radius-chat": "var(--radius-container)",
     "--radius-full": "9999px",
     "--shadow-low": "0 2px 4px light-dark(oklch(0 0 0 / 5%), oklch(0 0 0 / 25%)), 0 4px 8px light-dark(oklch(0 0 0 / 10%), oklch(0 0 0 / 40%)), inset 0 0 0 1px light-dark(transparent, oklch(1 0 0 / 8%))",
     "--shadow-med": "0 2px 4px light-dark(oklch(0 0 0 / 5%), oklch(0 0 0 / 35%)), 0 4px 12px light-dark(oklch(0 0 0 / 10%), oklch(0 0 0 / 50%)), inset 0 0 0 1px light-dark(transparent, oklch(1 0 0 / 12%))",
@@ -278,6 +278,9 @@ export const zeytinTheme = {
         "fontFamily": "var(--font-family-heading)",
         "fontSize": "var(--text-display-3-size)",
         "lineHeight": "var(--text-display-3-leading)"
+      },
+      "base": {
+        "letterSpacing": "-0.02em"
       }
     },
     "text": {
@@ -346,6 +349,13 @@ export const zeytinTheme = {
       "variant:destructive": {
         "backgroundColor": "var(--color-error-muted)",
         "color": "var(--color-on-error-muted)"
+      },
+      "variant:primary": {
+        "backgroundColor": "transparent",
+        "color": "var(--color-text-accent)",
+        "borderStyle": "solid",
+        "borderWidth": "1px",
+        "borderColor": "var(--color-accent)"
       }
     },
     "badge": {
@@ -436,7 +446,11 @@ export const zeytinTheme = {
     },
     "card": {
       "base": {
-        "padding": "var(--spacing-3)"
+        "padding": "var(--spacing-3)",
+        "borderStyle": "solid",
+        "borderWidth": "1px",
+        "borderColor": "var(--color-border)",
+        "boxShadow": "none"
       },
       "variant:blue": {
         "--color-text-secondary": "light-dark(#46483d, #b8bab1)"
@@ -469,6 +483,62 @@ export const zeytinTheme = {
     "section": {
       "base": {
         "padding": "var(--spacing-3)"
+      }
+    },
+    "dialog": {
+      "base": {
+        "borderStyle": "solid",
+        "borderWidth": "1px",
+        "borderColor": "var(--color-border)",
+        "boxShadow": "none"
+      }
+    },
+    "popover": {
+      "base": {
+        "borderStyle": "solid",
+        "borderWidth": "1px",
+        "borderColor": "var(--color-border)",
+        "boxShadow": "none"
+      }
+    },
+    "drawer": {
+      "base": {
+        "borderStyle": "solid",
+        "borderWidth": "1px",
+        "borderColor": "var(--color-border)",
+        "boxShadow": "none"
+      }
+    },
+    "hover-card": {
+      "base": {
+        "borderStyle": "solid",
+        "borderWidth": "1px",
+        "borderColor": "var(--color-border)",
+        "boxShadow": "none"
+      }
+    },
+    "dropdown-menu": {
+      "base": {
+        "borderStyle": "solid",
+        "borderWidth": "1px",
+        "borderColor": "var(--color-border)",
+        "boxShadow": "none"
+      }
+    },
+    "selector-popup": {
+      "base": {
+        "borderStyle": "solid",
+        "borderWidth": "1px",
+        "borderColor": "var(--color-border)",
+        "boxShadow": "none"
+      }
+    },
+    "banner": {
+      "base": {
+        "borderStyle": "solid",
+        "borderWidth": "1px",
+        "borderColor": "var(--color-border)",
+        "boxShadow": "none"
       }
     }
   },
@@ -512,6 +582,27 @@ export const zeytinTheme = {
             }
           }
         }
+      },
+      {
+        "when": {
+          "pointer": "coarse",
+          "width": {
+            "below": "lg"
+          }
+        },
+        "value": {
+          "tokens": {
+            "--text-heading-1-weight": "600",
+            "--text-heading-2-weight": "600",
+            "--text-heading-3-weight": "600",
+            "--text-heading-4-weight": "600",
+            "--text-heading-5-weight": "600",
+            "--text-heading-6-weight": "600",
+            "--text-display-1-weight": "600",
+            "--text-display-2-weight": "600",
+            "--text-display-3-weight": "600"
+          }
+        }
       }
     ]
   },
@@ -519,7 +610,7 @@ export const zeytinTheme = {
     "typography": {
       "scale": {
         "base": 14,
-        "ratio": 1.2
+        "ratio": 1.3
       },
       "body": {
         "family": "Host Grotesk Variable",
@@ -529,8 +620,12 @@ export const zeytinTheme = {
         "family": "Host Grotesk Variable",
         "fallbacks": "system-ui, sans-serif",
         "weights": {
-          "3": "bold",
-          "4": "bold"
+          "1": "600",
+          "2": "600",
+          "3": "600",
+          "4": "600",
+          "5": "600",
+          "6": "600"
         }
       },
       "code": {

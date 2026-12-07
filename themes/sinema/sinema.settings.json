@@ -4,6 +4,11 @@
   "mode": "both",
   "settings": [
     {
+      "thing": "corners",
+      "value": "small",
+      "source": "dial"
+    },
+    {
       "thing": "accent",
       "value": "#E50914",
       "source": "dial"
@@ -17,6 +22,33 @@
       "thing": "font",
       "value": "Host Grotesk Variable",
       "source": "dial"
+    },
+    {
+      "thing": "headings",
+      "value": "heavy",
+      "source": "dial",
+      "axis": "weight"
+    },
+    {
+      "thing": "surfaces",
+      "value": "flat",
+      "source": "dial"
+    },
+    {
+      "thing": "buttons",
+      "value": "caps",
+      "source": "dial"
+    },
+    {
+      "thing": "type",
+      "value": "display",
+      "source": "dial"
+    },
+    {
+      "thing": "headings",
+      "value": "tighter",
+      "source": "dial",
+      "axis": "tracking"
     }
   ],
   "palette": "0dcf885f72b19149549f82006b0eb59eb8fe1615214b8ee009449ba7a14cc7a0",

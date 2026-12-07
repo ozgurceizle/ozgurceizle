@@ -5,7 +5,12 @@
   "settings": [
     {
       "thing": "corners",
-      "value": "large",
+      "value": "pill",
+      "source": "dial"
+    },
+    {
+      "thing": "spacing",
+      "value": "roomy",
       "source": "dial"
     },
     {
@@ -21,6 +26,27 @@
     {
       "thing": "font",
       "value": "Host Grotesk Variable",
+      "source": "dial"
+    },
+    {
+      "thing": "headings",
+      "value": "medium",
+      "source": "dial",
+      "axis": "weight"
+    },
+    {
+      "thing": "surfaces",
+      "value": "raised",
+      "source": "dial"
+    },
+    {
+      "thing": "buttons",
+      "value": "soft",
+      "source": "dial"
+    },
+    {
+      "thing": "type",
+      "value": "standard",
       "source": "dial"
     }
   ],

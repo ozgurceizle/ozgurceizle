@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {THEMES, FONT, DEFAULT_THEME} from './themes.mjs';
+import {THEMES, STYLES, FONT, DEFAULT_THEME} from './themes.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const CLI = path.join(ROOT, 'node_modules/@astryxdesign/cli/clients/cli/bin/astryx.mjs');
@@ -27,7 +27,13 @@ function astryx(args) {
   return r.stdout;
 }
 
-const desired = t => JSON.stringify({accent: t.accent, neutral: t.neutral, font: FONT, extra: t.extra ?? {}});
+const styleOf = t => {
+  const s = STYLES[t.style];
+  if (!s) throw new Error(`${t.slug}: bilinmeyen arayüz karakteri ${t.style}`);
+  return s;
+};
+const flagsOf = t => ({...styleOf(t).flags, ...(t.extra ?? {})});
+const desired = t => JSON.stringify({accent: t.accent, neutral: t.neutral, font: FONT, flags: flagsOf(t), after: styleOf(t).after ?? []});
 /** Derlenmiş modülün dışa aktardığı ad: mor-kanat → morKanatTheme */
 const exportName = slug => slug.replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase()) + 'Theme';
 
@@ -58,9 +64,12 @@ for (const t of THEMES) {
   }
   fs.rmSync(at('themes', t.slug), {recursive: true, force: true});
   fs.rmSync(at('src/themes', t.slug), {recursive: true, force: true});
-  const extra = Object.entries(t.extra ?? {}).flatMap(([k, v]) => [`--${k}`, String(v)]);
+  const flags = Object.entries(flagsOf(t)).flatMap(([k, v]) => [`--${k}`, String(v)]);
   astryx(['experimental', 'theme', 'editor', 'new', t.slug, '--like', 'neutral',
-    '--accent', t.accent, '--neutral', t.neutral, '--font', FONT, ...extra]);
+    '--accent', t.accent, '--neutral', t.neutral, '--font', FONT, ...flags]);
+  for (const [thing, value] of styleOf(t).after ?? []) {
+    astryx(['experimental', 'theme', 'editor', 'set', t.slug, thing, value]);
+  }
   fs.writeFileSync(stamp, desired(t));
   console.log(`+ ${t.slug}`);
 }
@@ -89,7 +98,7 @@ export type BrandLook = (typeof BRAND_LOOKS)[number];
 export const DEFAULT_BRAND_LOOK = ${q(DEFAULT_THEME)} as const;
 
 export const BRAND_LOOK_NAMES: Record<BrandLook, {tr: string; en: string}> = {
-${THEMES.map(t => `  ${q(t.slug)}: {tr: ${q(t.tr)}, en: ${q(t.en)}},`).join('\n')}
+${THEMES.map(t => `  ${q(t.slug)}: {tr: ${q(`${t.tr} · ${styleOf(t).tr}`)}, en: ${q(`${t.en} · ${styleOf(t).en}`)}},`).join('\n')}
 };
 
 /** Öteki görünümler yalnızca seçildiklerinde indirilir. */
