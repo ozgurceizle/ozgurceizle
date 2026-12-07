@@ -55,6 +55,7 @@ import {isTauriRuntime} from './webApi';
 import {DownloadChoiceDialog} from './DownloadChoiceDialog';
 import {usePartySync} from './party/usePartySync';
 import type {DownloadChoice} from './downloads';
+import {sourceDisplayName} from './sourceLabel';
 
 interface PlayerProps {
   title: string;
@@ -581,7 +582,10 @@ export function Player({
       if (variant) recordSourceResult(variant.label, false);
       if (variantIndex + 1 < sources.length) {
         const next = sources[variantIndex + 1];
-        showToast({body: `${variant?.label ?? 'Kaynak'} açılamadı, “${next.label}” deneniyor…`, uniqueID: 'player-fallback'});
+        showToast({
+          body: `${sourceDisplayName(variant?.label ?? '', variantIndex)} açılamadı, “${sourceDisplayName(next.label, variantIndex + 1)}” deneniyor…`,
+          uniqueID: 'player-fallback',
+        });
         activateVariant(variantIndex + 1, true);
         return;
       }
@@ -1014,7 +1018,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
               value: String(variantIndex),
               options: sources.map((s, i) => ({
                 value: String(i),
-                label: s.label,
+                label: sourceDisplayName(s.label, i),
                 description: `${s.quality || 'HD'} • ${looksLikeHls(s) ? 'HLS' : 'MP4'}`,
               })),
               onChange: (value: string) => activateVariant(Number(value), true),

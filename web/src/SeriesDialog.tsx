@@ -17,7 +17,8 @@ import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {useToast} from '@astryxdesign/core/Toast';
 import {CheckCircle, PlayCircle, Play, Star, Television} from '@phosphor-icons/react';
 
-import {api, episodeTitle, errorText} from './api';
+import {api, episodeTitle, errorText, providerSummary} from './api';
+import {useSettings} from './settings';
 import type {EpisodeItem, MediaItem} from './api';
 import {continueEpisode, episodeKey, remainingLabel, useHistoryEntry} from './history';
 import {AddToListButton} from './ListMenu';
@@ -42,6 +43,7 @@ export function SeriesDialog({
   onPlayWhole,
 }: SeriesDialogProps) {
   const showToast = useToast();
+  const showSites = useSettings().showSiteNames;
   const [isLoading, setIsLoading] = useState(item.episodes.length === 0);
   const [season, setSeason] = useState<string>('');
   const [pendingUrl, setPendingUrl] = useState<string | null>(null);
@@ -123,7 +125,7 @@ export function SeriesDialog({
 
   const subtitle = isLoading
     ? 'Sezonlar yükleniyor…'
-    : `${seasons.length} sezon • ${episodes.length} bölüm • ${item.providerName}`;
+    : `${seasons.length} sezon • ${episodes.length} bölüm • ${providerSummary(item)}`;
 
   return (
     <Dialog isOpen onOpenChange={open => !open && onClose()} width={960} maxHeight="88dvh">
@@ -150,10 +152,16 @@ export function SeriesDialog({
                   <Token label="Dizi" size="sm" color="purple" />
                   {item.year && <Token label={item.year} size="sm" />}
                   {item.rating && <Token label={item.rating} size="sm" color="yellow" icon={<Icon icon={Star} />} />}
-                  <Token label={item.providerName} size="sm" color="blue" />
-                  {item.alternateMatches.map(m => (
-                    <Token key={m.url} label={`+ ${m.providerName}`} size="sm" />
-                  ))}
+                  {showSites ? (
+                    <>
+                      <Token label={item.providerName} size="sm" color="blue" />
+                      {item.alternateMatches.map(m => (
+                        <Token key={m.url} label={`+ ${m.providerName}`} size="sm" />
+                      ))}
+                    </>
+                  ) : (
+                    <Token label={providerSummary(item)} size="sm" color="blue" />
+                  )}
                 </HStack>
                 {item.description ? (
                   <Text color="secondary" maxLines={5}>

@@ -31,6 +31,8 @@ export interface Settings {
   audio: AudioChoice;
   /** Hiç gösterilmeyecek sağlayıcı kimlikleri. */
   hiddenProviders: string[];
+  /** Kaynak listelerinde ve kartlarda sitelerin adı (kapalıyken hepsi "ÖzgürceStream"). */
+  showSiteNames: boolean;
   /** Takip edilen diziye yeni bölüm gelince sistem bildirimi. */
   notifyNewEpisodes: boolean;
   /** Kaynaklar arasındaki ses seviyesi farkını yumuşatır (web oynatıcı). */
@@ -80,6 +82,7 @@ const DEFAULTS: Settings = {
   language: 'tr',
   audio: 'any',
   hiddenProviders: [],
+  showSiteNames: false,
   notifyNewEpisodes: true,
   normalizeVolume: false,
   nightMode: false,

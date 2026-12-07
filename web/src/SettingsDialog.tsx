@@ -19,7 +19,10 @@ import {useMediaQuery} from '@astryxdesign/core/hooks';
 
 import type {MediaItem, ProviderInfo} from './api';
 import {errorText} from './api';
+import {invoke} from '@tauri-apps/api/core';
 import {useT} from './i18n';
+import type {TranslationKey} from './i18n';
+import {isTauriRuntime} from './webApi';
 import {alwaysAskProfile, setAlwaysAskProfile} from './profiles';
 import {updateSettings, useSettings} from './settings';
 import {clearErrorLog, errorLogCount, saveErrorLog} from './errorLog';
@@ -49,6 +52,37 @@ export interface SettingsTool {
   onClick: () => void;
 }
 
+interface ProviderHealth {
+  id: string;
+  score: number;
+  tries: number;
+  restingSecs: number;
+}
+
+/** Sitelerin sağlık durumu (arka uçtaki health.rs); tarayıcı sürümünde boş. */
+function useProviderHealth(): Record<string, ProviderHealth> {
+  const [map, setMap] = useState<Record<string, ProviderHealth>>({});
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let cancelled = false;
+    void invoke<ProviderHealth[]>('provider_health')
+      .then(list => {
+        if (!cancelled) setMap(Object.fromEntries(list.map(h => [h.id, h])));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return map;
+}
+
+function healthText(h: ProviderHealth | undefined, t: (key: TranslationKey) => string): string | undefined {
+  if (!h || h.tries === 0) return undefined;
+  if (h.restingSecs > 0) return t('settings.siteResting').replace('{min}', String(Math.ceil(h.restingSecs / 60)));
+  return t('settings.siteScore').replace('{score}', String(Math.round(h.score * 100))).replace('{tries}', String(h.tries));
+}
+
 export function SettingsDialog({
   providers,
   catalog = [],
@@ -66,6 +100,7 @@ export function SettingsDialog({
   const settings = useSettings();
   const t = useT();
   const [askProfile, setAskProfile] = useState(alwaysAskProfile);
+  const health = useProviderHealth();
   const [logNote, setLogNote] = useState<string | null>(null);
   const trakt = useTraktState();
   const [traktBusy, setTraktBusy] = useState(false);
@@ -353,10 +388,17 @@ export function SettingsDialog({
           <Text type="supporting" color="secondary">
             {t('settings.sitesDesc')}
           </Text>
+          <Switch
+            label={t('settings.showSiteNames')}
+            description={t('settings.showSiteNamesDesc')}
+            value={settings.showSiteNames}
+            onChange={v => updateSettings({showSiteNames: v})}
+          />
           {providers.map(p => (
             <Switch
               key={p.id}
               label={p.name}
+              description={healthText(health[p.id], t)}
               value={!settings.hiddenProviders.includes(p.id)}
               onChange={v => toggleProvider(p.id, v)}
             />

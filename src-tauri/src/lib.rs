@@ -533,6 +533,12 @@ fn set_youtube_key(key: String) {
     providers::youtube::set_api_key(&key);
 }
 
+/// Sitelerin sağlık durumu (puan, deneme sayısı, dinlenme süresi).
+#[tauri::command]
+fn provider_health() -> Vec<health::HealthInfo> {
+    health::snapshot()
+}
+
 /// İnternetten altyazı arar (OpenSubtitles, kullanıcının anahtarıyla).
 #[tauri::command]
 async fn subtitle_search(
@@ -948,6 +954,7 @@ pub fn run() {
             panic_shortcut,
             set_youtube_key,
             subtitle_search,
+            provider_health,
             subtitle_download,
             set_panic_shortcut,
             set_discord_presence,

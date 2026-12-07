@@ -2,6 +2,8 @@ import {invoke} from '@tauri-apps/api/core';
 import {preferAudio} from './audioPref';
 import {sortByHealth} from './health';
 import {isWebApiEnabled, webApiCall} from './webApi';
+import {getSettings} from './settings';
+import {BRAND} from './sourceLabel';
 
 export type MediaType = 'movie' | 'series';
 
@@ -186,9 +188,13 @@ export function playableSources(stream: StreamResult | null): StreamVariant[] {
   ];
 }
 
+/** Kartta kaynağı: "ÖzgürceStream · 3 kaynak"; site adları açıksa "HDFilm VIP +2". YouTube her zaman adıyla. */
 export function providerSummary(item: MediaItem): string {
   const extra = item.alternateMatches.length;
-  return extra > 0 ? `${item.providerName} +${extra}` : item.providerName;
+  if (getSettings().showSiteNames || item.providerId === 'youtube') {
+    return extra > 0 ? `${item.providerName} +${extra}` : item.providerName;
+  }
+  return extra > 0 ? `${BRAND} · ${extra + 1} kaynak` : BRAND;
 }
 
 export function errorText(err: unknown): string {

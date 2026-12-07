@@ -17,6 +17,7 @@ import type {MediaItem, StreamResult, StreamVariant} from './api';
 import {AddToListButton} from './ListMenu';
 import {MetaInfo} from './MetaInfo';
 import {CastDialog} from './CastDialog';
+import {sourceDisplayName, splitSourceLabel, visibleSite} from './sourceLabel';
 
 interface SourcePickerProps {
   title: string;
@@ -29,12 +30,6 @@ interface SourcePickerProps {
   castStartAt?: number;
   onChoose: (index: number) => void;
   onClose: () => void;
-}
-
-/** "[HDFilm VIP] Türkçe Dublaj" → provider + label. */
-function splitLabel(label: string): {provider: string | null; name: string} {
-  const m = /^\[([^\]]+)\]\s*(.*)$/.exec(label);
-  return m ? {provider: m[1], name: m[2] || 'Kaynak'} : {provider: null, name: label || 'Kaynak'};
 }
 
 function kindOf(v: StreamVariant): string {
@@ -105,13 +100,13 @@ export function SourcePicker({title, stream, isLoading, item, castStartAt = 0, o
             </HStack>
             <List hasDividers density="compact">
               {sources.map((s, i) => {
-                const {provider, name} = splitLabel(s.label);
-                const audio = audioOf(name);
+                const audio = audioOf(splitSourceLabel(s.label).name);
+                const provider = visibleSite(s.label);
                 const subs = s.subtitles.length;
                 return (
                   <ListItem
                     key={s.streamUrl}
-                    label={name}
+                    label={sourceDisplayName(s.label, i)}
                     description={[
                       s.quality || 'HD',
                       (s.quality || '').toUpperCase().includes(kindOf(s)) ? null : kindOf(s),
