@@ -1,0 +1,22 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "cf-fetch",
+  "description": "Minimal remote capability for hidden Cloudflare fetch WebViews: only cf-bridge:allow-cf-result",
+  "platforms": [
+    "linux",
+    "macOS",
+    "windows"
+  ],
+  "windows": [
+    "cf-*"
+  ],
+  "local": false,
+  "remote": {
+    "urls": [
+      "https://*"
+    ]
+  },
+  "permissions": [
+    "cf-bridge:allow-cf-result"
+  ]
+}

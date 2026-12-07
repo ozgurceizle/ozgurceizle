@@ -19,15 +19,36 @@ use crate::models::{
 use crate::net;
 use crate::providers::trait_def::MediaProvider;
 use crate::providers::{
-    animecix::AnimecixProvider, archive::ArchiveProvider, atv::AtvProvider,
-    belgeselx::BelgeselxProvider, dizifilmizle::DizifilmizleProvider, dizifon::DizifonProvider,
-    dizilla::DizillaProvider, dizipal::DizipalProvider, dizipub::DizipubProvider,
-    dizirella::DizirellaProvider, diziyou::DiziyouProvider, drfilm::DrfilmProvider,
-    filmekseni::FilmekseniProvider, filmizle::FilmizleProvider, filmkovasi::FilmkovasiProvider,
-    filmmodu::FilmmoduProvider, hdfilmvip::HdfilmVipProvider, izlemovie::IzleMovieProvider,
-    jetfilm::JetfilmProvider, kanald::KanaldProvider, kultfilmler::KultfilmlerProvider,
-    legal::LegalArchiveProvider, puhutv::PuhutvProvider, showtv::ShowtvProvider,
-    sinemaizle::SinemaizleProvider, tranimeizle::TranimeizleProvider, youtube::YoutubeProvider,
+    animecix::AnimecixProvider,
+    archive::ArchiveProvider,
+    atv::AtvProvider,
+    belgeselx::BelgeselxProvider,
+    dizifilmizle::DizifilmizleProvider,
+    dizifon::DizifonProvider,
+    dizilla::DizillaProvider,
+    dizipal::DizipalProvider,
+    dizipub::DizipubProvider,
+    dizirella::DizirellaProvider,
+    diziyou::DiziyouProvider,
+    drfilm::DrfilmProvider,
+    filmekseni::FilmekseniProvider,
+    filmizle::FilmizleProvider,
+    filmkovasi::FilmkovasiProvider,
+    filmmakinesi::{self, FilmmakinesiProvider},
+    filmmodu::FilmmoduProvider,
+    fullhdfilm::FullhdfilmProvider,
+    hdfilmcehennemi::{self, HdfilmcehennemiProvider},
+    hdfilmvip::HdfilmVipProvider,
+    izlemovie::IzleMovieProvider,
+    jetfilm::JetfilmProvider,
+    kanald::KanaldProvider,
+    kultfilmler::KultfilmlerProvider,
+    legal::LegalArchiveProvider,
+    puhutv::PuhutvProvider,
+    showtv::ShowtvProvider,
+    sinemaizle::SinemaizleProvider,
+    tranimeizle::TranimeizleProvider,
+    youtube::YoutubeProvider,
 };
 use crate::sites::SendSite;
 
@@ -61,13 +82,14 @@ impl Default for Aggregator {
 
 impl Aggregator {
     pub fn new() -> Self {
-        // FullHDFilm (Cloudflare wall), HDFilmizle (video hosts dead/ISP-blocked),
-        // and Çizgimax (mostly Dzen-only / 502 RubyVidHub) are not queried; their
-        // code stays in providers/ in case the sites recover.
+        // HDFilmizle (video hosts dead/ISP-blocked) and Çizgimax (mostly
+        // Dzen-only / 502 RubyVidHub) are not queried; their code stays in
+        // providers/ in case the sites recover.
         let mut providers: Vec<Provider> = vec![
             Arc::new(KultfilmlerProvider),
             Arc::new(JetfilmProvider),
             Arc::new(FilmmoduProvider),
+            Arc::new(FullhdfilmProvider),
             Arc::new(HdfilmVipProvider),
             Arc::new(DrfilmProvider),
             Arc::new(FilmkovasiProvider),
@@ -93,6 +115,14 @@ impl Aggregator {
             Arc::new(LegalArchiveProvider),
             Arc::new(YoutubeProvider),
         ];
+        if crate::cloudflare::is_cf_webview_supported() {
+            crate::cloudflare::register_cf_hosts(&[
+                hdfilmcehennemi::CF_HOST,
+                filmmakinesi::CF_HOST,
+            ]);
+            providers.push(Arc::new(HdfilmcehennemiProvider));
+            providers.push(Arc::new(FilmmakinesiProvider));
+        }
         // Stable sort keeps the declared order inside each priority tier.
         providers.sort_by_key(|p| p.priority());
         Self {
@@ -1175,8 +1205,17 @@ mod registry_tests {
             .map(|provider| provider.id)
             .collect();
         assert!(!provider_ids.iter().any(|id| id == "cizgimax"));
-        assert!(!provider_ids.iter().any(|id| id == "fullhdfilm"));
         assert!(!provider_ids.iter().any(|id| id == "hdfilmizle"));
+        assert!(provider_ids.iter().any(|id| id == "fullhdfilm"));
+        let cf_supported = crate::cloudflare::is_cf_webview_supported();
+        assert_eq!(
+            provider_ids.iter().any(|id| id == "hdfilmcehennemi"),
+            cf_supported
+        );
+        assert_eq!(
+            provider_ids.iter().any(|id| id == "filmmakinesi"),
+            cf_supported
+        );
     }
 }
 

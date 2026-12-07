@@ -1,5 +1,6 @@
 pub mod aggregator;
 pub mod cast;
+pub mod cloudflare;
 pub mod discord;
 pub mod dns;
 pub mod download;
@@ -578,6 +579,780 @@ fn set_panic_shortcut(
     }
 }
 
+/// Persistent hidden WebView fetch engine for Cloudflare-protected sites (`cloudflare.rs`).
+///
+/// Each protected host gets a hidden window (`cf-<slug>`) loaded at its origin.
+/// Requests execute via same-origin `fetch()` inside that WebView so they use
+/// the real browser TLS stack and cookies. Results return over a minimal
+/// inlined Tauri plugin (`cf-bridge`, command `cf_result`) whose capability
+/// (`capabilities/cf-fetch.json`) is scoped strictly to `cf-*` windows and
+/// exposes zero other app or core commands. Every call is authenticated with a
+/// per-request 128-bit random token.
+#[cfg(desktop)]
+mod cf_window {
+    use std::collections::{HashMap, HashSet};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use once_cell::sync::Lazy;
+    use serde::{Deserialize, Serialize};
+    use tauri::{
+        AppHandle, Manager, Runtime, Webview, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    };
+    use tokio::sync::oneshot;
+    use url::Url;
+
+    use crate::cloudflare::{EmbedResolver, FetchRequest, FetchResponse, Fetcher};
+    use crate::models::{StreamResult, SubtitleTrack};
+
+    const SHOW_AFTER: Duration = Duration::from_secs(5);
+    const GIVE_UP: Duration = Duration::from_secs(120);
+    const PROBE_TIMEOUT: Duration = Duration::from_millis(2500);
+    const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
+    const EMBED_TIMEOUT: Duration = Duration::from_secs(12);
+
+    type PendingMap = HashMap<u64, (String, oneshot::Sender<BridgePayload>)>;
+
+    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+    static READY_SITES: Lazy<Mutex<HashSet<String>>> = Lazy::new(Default::default);
+    static PENDING: Lazy<Mutex<PendingMap>> = Lazy::new(Default::default);
+
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct BridgePayload {
+        id: u64,
+        token: String,
+        status: u16,
+        body: String,
+        #[serde(default)]
+        final_url: String,
+        #[serde(default)]
+        error: Option<String>,
+    }
+
+    #[tauri::command]
+    fn cf_result<R: Runtime>(webview: Webview<R>, payload: BridgePayload) {
+        if !webview.label().starts_with("cf-") {
+            return;
+        }
+        let sender = {
+            let Ok(mut map) = PENDING.lock() else {
+                return;
+            };
+            let matches = map
+                .get(&payload.id)
+                .is_some_and(|(tok, _)| tok == &payload.token);
+            if !matches {
+                return;
+            }
+            map.remove(&payload.id).map(|(_, tx)| tx)
+        };
+        if let Some(tx) = sender {
+            let _ = tx.send(payload);
+        }
+    }
+
+    pub fn bridge_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
+        tauri::plugin::Builder::new("cf-bridge")
+            .invoke_handler(tauri::generate_handler![cf_result])
+            .build()
+    }
+
+    pub fn fetcher(app: AppHandle) -> Fetcher {
+        Arc::new(move |req: FetchRequest| {
+            let app = app.clone();
+            Box::pin(async move { execute_fetch(app, req).await })
+        })
+    }
+
+    pub fn embed_resolver(app: AppHandle) -> EmbedResolver {
+        Arc::new(move |embed_url: String, referer_url: String| {
+            let app = app.clone();
+            Box::pin(async move { resolve_embed_via_iframe(app, embed_url, referer_url).await })
+        })
+    }
+
+    pub fn close_all(app: &AppHandle) {
+        if let Ok(mut ready) = READY_SITES.lock() {
+            ready.clear();
+        }
+        for (label, window) in app.webview_windows() {
+            if label.starts_with("cf-") {
+                let _ = window.close();
+            }
+        }
+    }
+
+    fn window_label(site: &str) -> String {
+        let slug: String = site
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        format!("cf-{slug}")
+    }
+
+    fn random_token() -> String {
+        let mut bytes = [0u8; 16];
+        if getrandom::getrandom(&mut bytes).is_err() {
+            let fallback = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            bytes[..8].copy_from_slice(&fallback.to_le_bytes());
+        }
+        hex::encode(bytes)
+    }
+
+    fn register_pending() -> (u64, String, oneshot::Receiver<BridgePayload>) {
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let token = random_token();
+        let (tx, rx) = oneshot::channel();
+        if let Ok(mut map) = PENDING.lock() {
+            map.insert(id, (token.clone(), tx));
+        }
+        (id, token, rx)
+    }
+
+    fn clear_pending(id: u64) {
+        if let Ok(mut map) = PENDING.lock() {
+            map.remove(&id);
+        }
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum ProbeState {
+        Ready,
+        Challenge,
+        Loading,
+    }
+
+    async fn probe_ready(window: &WebviewWindow) -> ProbeState {
+        let (id, token, rx) = register_pending();
+        #[derive(Serialize)]
+        struct ProbeCfg {
+            id: u64,
+            token: String,
+        }
+        let Ok(cfg_json) = serde_json::to_string(&ProbeCfg { id, token }) else {
+            clear_pending(id);
+            return ProbeState::Loading;
+        };
+        let script = format!(
+            r#"(function(cfg){{
+                try {{
+                    if (!window.__TAURI_INTERNALS__ || typeof window.__TAURI_INTERNALS__.invoke !== 'function') return;
+                    const href = String(window.location && window.location.href || '');
+                    const ready = document.readyState === 'complete';
+                    const title = String(document.title || '').toLowerCase();
+                    const html = (document.documentElement ? document.documentElement.innerHTML : '').slice(0, 20000);
+                    const hasText = !!(document.body && document.body.textContent && document.body.textContent.trim().length > 0);
+                    const isCf = title.includes('just a moment')
+                        || title.includes('attention required')
+                        || title.includes('erişim yok')
+                        || html.includes('cf-chl')
+                        || html.includes('cf_chl_opt')
+                        || html.includes('challenges.cloudflare.com')
+                        || !!document.querySelector('#challenge-running, #challenge-stage, iframe[src*="challenges.cloudflare.com"]');
+                    let status = 100;
+                    if (isCf) {{
+                        status = 403;
+                    }} else if (ready && href.startsWith('http') && (html.length > 120 || hasText)) {{
+                        status = 200;
+                    }}
+                    window.__TAURI_INTERNALS__.invoke('plugin:cf-bridge|cf_result', {{
+                        payload: {{
+                            id: cfg.id,
+                            token: cfg.token,
+                            status: status,
+                            body: '',
+                            finalUrl: href,
+                            error: null
+                        }}
+                    }});
+                }} catch (_) {{}}
+            }})({cfg_json});"#
+        );
+
+        if window.eval(&script).is_err() {
+            clear_pending(id);
+            return ProbeState::Loading;
+        }
+
+        match tokio::time::timeout(PROBE_TIMEOUT, rx).await {
+            Ok(Ok(payload)) => match payload.status {
+                200 => ProbeState::Ready,
+                403 => ProbeState::Challenge,
+                _ => ProbeState::Loading,
+            },
+            _ => {
+                clear_pending(id);
+                ProbeState::Loading
+            }
+        }
+    }
+
+    async fn ensure_ready_window(
+        app: &AppHandle,
+        site: &str,
+        origin_url: &Url,
+        force_recreate: bool,
+    ) -> Option<WebviewWindow> {
+        let label = window_label(site);
+
+        if !force_recreate {
+            let is_ready = READY_SITES
+                .lock()
+                .ok()
+                .is_some_and(|set| set.contains(site));
+            if is_ready {
+                if let Some(win) = app.get_webview_window(&label) {
+                    return Some(win);
+                }
+            }
+        }
+
+        let lock = crate::cloudflare::lock_for(site);
+        let _guard = lock.lock().await;
+
+        if crate::cloudflare::is_in_cooldown(site) {
+            return None;
+        }
+
+        if !force_recreate {
+            let is_ready = READY_SITES
+                .lock()
+                .ok()
+                .is_some_and(|set| set.contains(site));
+            if is_ready {
+                if let Some(win) = app.get_webview_window(&label) {
+                    return Some(win);
+                }
+            }
+        }
+
+        if let Ok(mut ready) = READY_SITES.lock() {
+            ready.remove(site);
+        }
+        if let Some(old) = app.get_webview_window(&label) {
+            let _ = old.close();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+
+        let title = format!("{site} — site doğrulaması");
+        let (app2, label2, target) = (app.clone(), label.clone(), origin_url.clone());
+        let window = tauri::async_runtime::spawn_blocking(move || {
+            WebviewWindowBuilder::new(&app2, &label2, WebviewUrl::External(target))
+                .title(title)
+                .inner_size(520.0, 680.0)
+                .center()
+                .visible(false)
+                .user_agent(crate::net::USER_AGENT)
+                .build()
+        })
+        .await
+        .ok()?
+        .ok()?;
+
+        let started = Instant::now();
+        let mut shown = false;
+
+        loop {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            if app.get_webview_window(&label).is_none() {
+                crate::cloudflare::mark_failed(site);
+                return None;
+            }
+
+            match probe_ready(&window).await {
+                ProbeState::Ready => {
+                    if shown {
+                        let _ = window.hide();
+                    }
+                    if let Ok(mut ready) = READY_SITES.lock() {
+                        ready.insert(site.to_string());
+                    }
+                    crate::cloudflare::clear_failed(site);
+                    return Some(window);
+                }
+                ProbeState::Challenge | ProbeState::Loading => {
+                    if !shown && started.elapsed() >= SHOW_AFTER {
+                        shown = true;
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                }
+            }
+
+            if started.elapsed() > GIVE_UP {
+                let _ = window.close();
+                crate::cloudflare::mark_failed(site);
+                return None;
+            }
+        }
+    }
+
+    fn is_forbidden_fetch_header(name: &str) -> bool {
+        let lower = name.trim().to_ascii_lowercase();
+        matches!(
+            lower.as_str(),
+            "referer"
+                | "origin"
+                | "host"
+                | "cookie"
+                | "user-agent"
+                | "content-length"
+                | "connection"
+                | "accept-encoding"
+        ) || lower.starts_with("sec-")
+            || lower.starts_with("proxy-")
+    }
+
+    enum FetchAttempt {
+        Ok(FetchResponse),
+        /// Window is alive, but JS `fetch()` failed (e.g. cross-origin redirect / CORS).
+        /// Must NOT destroy/recreate the shared window while concurrent tasks use it.
+        JsError,
+        /// Window `eval` failed or timed out.
+        WindowLost,
+    }
+
+    async fn run_fetch_in_window(window: &WebviewWindow, req: &FetchRequest) -> FetchAttempt {
+        let (id, token, rx) = register_pending();
+
+        let headers: HashMap<String, String> = req
+            .headers
+            .iter()
+            .filter(|(k, _)| !is_forbidden_fetch_header(k))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+
+        #[derive(Serialize)]
+        struct FetchCfg<'a> {
+            id: u64,
+            token: &'a str,
+            url: &'a str,
+            method: &'a str,
+            headers: HashMap<String, String>,
+            body: Option<&'a str>,
+            referrer: Option<&'a str>,
+        }
+
+        let Ok(cfg_json) = serde_json::to_string(&FetchCfg {
+            id,
+            token: &token,
+            url: &req.url,
+            method: &req.method,
+            headers,
+            body: req.body.as_deref(),
+            referrer: req.referer.as_deref(),
+        }) else {
+            clear_pending(id);
+            return FetchAttempt::JsError;
+        };
+
+        let script = format!(
+            r#"(async function(cfg){{
+                const send = (payload) => {{
+                    try {{
+                        window.__TAURI_INTERNALS__.invoke('plugin:cf-bridge|cf_result', {{ payload }});
+                    }} catch (_) {{}}
+                }};
+                try {{
+                    const stripWww = (h) => String(h || '').toLowerCase().replace(/^www\./, '');
+                    let target = cfg.url;
+                    try {{
+                        const u = new URL(cfg.url);
+                        if (stripWww(u.hostname) === stripWww(window.location.hostname)) {{
+                            target = window.location.origin + u.pathname + u.search + u.hash;
+                        }}
+                    }} catch (_) {{}}
+
+                    const init = {{
+                        method: cfg.method || 'GET',
+                        credentials: 'include',
+                        redirect: 'follow'
+                    }};
+                    if (cfg.headers && Object.keys(cfg.headers).length > 0) {{
+                        init.headers = cfg.headers;
+                    }}
+                    if (cfg.body !== null && cfg.body !== undefined) {{
+                        init.body = cfg.body;
+                    }}
+                    if (cfg.referrer) {{
+                        try {{
+                            const ru = new URL(cfg.referrer);
+                            if (stripWww(ru.hostname) === stripWww(window.location.hostname)) {{
+                                init.referrer = window.location.origin + ru.pathname + ru.search;
+                            }}
+                        }} catch (_) {{}}
+                    }}
+
+                    const resp = await fetch(target, init);
+                    const text = await resp.text();
+                    send({{
+                        id: cfg.id,
+                        token: cfg.token,
+                        status: resp.status,
+                        body: text,
+                        finalUrl: resp.url || target,
+                        error: null
+                    }});
+                }} catch (err) {{
+                    send({{
+                        id: cfg.id,
+                        token: cfg.token,
+                        status: 0,
+                        body: '',
+                        finalUrl: cfg.url,
+                        error: String(err)
+                    }});
+                }}
+            }})({cfg_json});"#
+        );
+
+        if window.eval(&script).is_err() {
+            clear_pending(id);
+            return FetchAttempt::WindowLost;
+        }
+
+        let payload = match tokio::time::timeout(FETCH_TIMEOUT, rx).await {
+            Ok(Ok(p)) => p,
+            _ => {
+                clear_pending(id);
+                return FetchAttempt::WindowLost;
+            }
+        };
+
+        if payload.error.is_some() || payload.status == 0 {
+            return FetchAttempt::JsError;
+        }
+
+        FetchAttempt::Ok(FetchResponse {
+            status: payload.status,
+            body: payload.body,
+            final_url: payload.final_url,
+        })
+    }
+
+    async fn execute_fetch(app: AppHandle, req: FetchRequest) -> Option<FetchResponse> {
+        let parsed = Url::parse(&req.url).ok()?;
+        let site = crate::cloudflare::site_of(&req.url)?;
+        let origin_str = parsed.origin().ascii_serialization();
+        if origin_str == "null" {
+            return None;
+        }
+        let origin_url = Url::parse(&format!("{origin_str}/")).ok()?;
+
+        let window = ensure_ready_window(&app, &site, &origin_url, false).await?;
+        match run_fetch_in_window(&window, &req).await {
+            FetchAttempt::Ok(resp)
+                if !crate::cloudflare::is_challenge(resp.status, false, &resp.body) =>
+            {
+                return Some(resp);
+            }
+            FetchAttempt::JsError => return None,
+            FetchAttempt::WindowLost | FetchAttempt::Ok(_) => {}
+        }
+
+        // Session expired (CF challenge) or window lost — recreate once and retry.
+        let window = ensure_ready_window(&app, &site, &origin_url, true).await?;
+        match run_fetch_in_window(&window, &req).await {
+            FetchAttempt::Ok(resp) => Some(resp),
+            FetchAttempt::JsError | FetchAttempt::WindowLost => None,
+        }
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ExtractedTrack {
+        file: String,
+        #[serde(default)]
+        label: String,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ExtractedEmbed {
+        stream_url: String,
+        #[serde(default)]
+        subtitles: Vec<ExtractedTrack>,
+    }
+
+    async fn resolve_embed_via_iframe(
+        app: AppHandle,
+        embed_url: String,
+        _referer_url: String,
+    ) -> Option<StreamResult> {
+        let parsed = Url::parse(&embed_url).ok()?;
+        let site = crate::cloudflare::site_of(&embed_url)?;
+        let origin_str = parsed.origin().ascii_serialization();
+        if origin_str == "null" {
+            return None;
+        }
+        let origin_url = Url::parse(&format!("{origin_str}/")).ok()?;
+
+        let window = ensure_ready_window(&app, &site, &origin_url, false).await?;
+        let (id, token, rx) = register_pending();
+
+        #[derive(Serialize)]
+        struct EmbedCfg<'a> {
+            id: u64,
+            token: &'a str,
+            url: &'a str,
+        }
+
+        let cfg_json = serde_json::to_string(&EmbedCfg {
+            id,
+            token: &token,
+            url: &embed_url,
+        })
+        .ok()?;
+
+        let script = format!(
+            r#"(function(cfg){{
+                const send = (status, body, finalUrl, error) => {{
+                    try {{
+                        window.__TAURI_INTERNALS__.invoke('plugin:cf-bridge|cf_result', {{
+                            payload: {{
+                                id: cfg.id,
+                                token: cfg.token,
+                                status: status,
+                                body: body || '',
+                                finalUrl: finalUrl || cfg.url,
+                                error: error || null
+                            }}
+                        }});
+                    }} catch (_) {{}}
+                }};
+
+                try {{
+                    const stripWww = (h) => String(h || '').toLowerCase().replace(/^www\./, '');
+                    let target = cfg.url;
+                    try {{
+                        const u = new URL(cfg.url);
+                        if (stripWww(u.hostname) === stripWww(window.location.hostname)) {{
+                            target = window.location.origin + u.pathname + u.search + u.hash;
+                        }}
+                    }} catch (_) {{}}
+
+                    const ifr = document.createElement('iframe');
+                    ifr.setAttribute('style', 'position:fixed;width:320px;height:180px;opacity:0;pointer-events:none;border:0;left:-9999px;top:-9999px;');
+                    ifr.setAttribute('allow', 'autoplay; encrypted-media');
+                    ifr.src = target;
+                    (document.body || document.documentElement).appendChild(ifr);
+
+                    const started = Date.now();
+                    let foundStream = '';
+                    let foundAt = 0;
+                    const trackMap = new Map();
+                    let done = false;
+
+                    const isMediaUrl = (u) => {{
+                        if (!u || typeof u !== 'string') return false;
+                        const s = u.trim();
+                        if (!/^https?:\/\//i.test(s)) return false;
+                        if (/\.(?:js|css|png|jpe?g|webp|gif|svg|ico|woff2?|ttf)(?:[?#]|$)/i.test(s)) return false;
+                        return /(?:\.m3u8|\/master\.txt|\/playlist\.m3u8|\/index\.m3u8|\.mp4)(?:[?#]|$)/i.test(s);
+                    }};
+
+                    const isSubUrl = (u) => {{
+                        if (!u || typeof u !== 'string') return false;
+                        const s = u.trim();
+                        return /^https?:\/\//i.test(s) && /\.(?:vtt|srt)(?:[?#]|$)/i.test(s);
+                    }};
+
+                    const addTrack = (file, label) => {{
+                        if (!isSubUrl(file)) return;
+                        const key = file.trim().toLowerCase();
+                        if (!trackMap.has(key)) {{
+                            trackMap.set(key, {{ file: file.trim(), label: String(label || '') }});
+                        }}
+                    }};
+
+                    const finish = () => {{
+                        if (done) return;
+                        done = true;
+                        clearInterval(timer);
+                        try {{ ifr.remove(); }} catch (_) {{}}
+                        if (foundStream) {{
+                            send(200, JSON.stringify({{
+                                streamUrl: foundStream,
+                                subtitles: Array.from(trackMap.values())
+                            }}), target, null);
+                        }} else {{
+                            send(404, '', target, null);
+                        }}
+                    }};
+
+                    const inspect = () => {{
+                        if (done) return;
+                        try {{
+                            const cw = ifr.contentWindow;
+                            const cd = ifr.contentDocument;
+                            if (cw) {{
+                                // 1. jwplayer playlist (primary for RapidRame / CloseLoad)
+                                if (typeof cw.jwplayer === 'function') {{
+                                    const players = [];
+                                    try {{ const p0 = cw.jwplayer(); if (p0) players.push(p0); }} catch (_) {{}}
+                                    try {{ const p1 = cw.jwplayer('videoplayer'); if (p1) players.push(p1); }} catch (_) {{}}
+                                    if (cd) {{
+                                        try {{
+                                            cd.querySelectorAll('.jwplayer[id]').forEach((el) => {{
+                                                try {{ const p = cw.jwplayer(el.id); if (p) players.push(p); }} catch (_) {{}}
+                                            }});
+                                        }} catch (_) {{}}
+                                    }}
+                                    for (const p of players) {{
+                                        try {{
+                                            const pl = typeof p.getPlaylist === 'function' ? p.getPlaylist() : null;
+                                            if (Array.isArray(pl)) {{
+                                                for (const item of pl) {{
+                                                    if (!item) continue;
+                                                    if (Array.isArray(item.sources)) {{
+                                                        for (const src of item.sources) {{
+                                                            if (src && isMediaUrl(src.file) && !foundStream) {{
+                                                                foundStream = src.file.trim();
+                                                                foundAt = Date.now();
+                                                            }}
+                                                        }}
+                                                    }}
+                                                    if (isMediaUrl(item.file) && !foundStream) {{
+                                                        foundStream = item.file.trim();
+                                                        foundAt = Date.now();
+                                                    }}
+                                                    if (Array.isArray(item.tracks)) {{
+                                                        for (const tr of item.tracks) {{
+                                                            if (tr && tr.file) addTrack(tr.file, tr.label || '');
+                                                        }}
+                                                    }}
+                                                }}
+                                            }}
+                                        }} catch (_) {{}}
+                                    }}
+                                }}
+
+                                // 2. DOM <video> / <source> / <track>
+                                if (cd) {{
+                                    try {{
+                                        cd.querySelectorAll('video, source').forEach((el) => {{
+                                            const src = el.currentSrc || el.getAttribute('src') || '';
+                                            if (isMediaUrl(src) && !foundStream) {{
+                                                foundStream = src.trim();
+                                                foundAt = Date.now();
+                                            }}
+                                        }});
+                                        cd.querySelectorAll('track[src]').forEach((el) => {{
+                                            addTrack(el.getAttribute('src'), el.getAttribute('label') || el.getAttribute('srclang') || '');
+                                        }});
+                                    }} catch (_) {{}}
+                                }}
+
+                                // 3. Performance resource entries
+                                try {{
+                                    const entries = cw.performance && typeof cw.performance.getEntriesByType === 'function'
+                                        ? cw.performance.getEntriesByType('resource')
+                                        : [];
+                                    for (const e of entries) {{
+                                        const name = e && e.name ? String(e.name) : '';
+                                        if (!foundStream && isMediaUrl(name)) {{
+                                            foundStream = name;
+                                            foundAt = Date.now();
+                                        }} else if (isSubUrl(name)) {{
+                                            addTrack(name, '');
+                                        }}
+                                    }}
+                                }} catch (_) {{}}
+                            }}
+                        }} catch (_) {{}}
+
+                        const elapsed = Date.now() - started;
+                        if (foundStream && (trackMap.size > 0 || (Date.now() - foundAt) >= 800)) {{
+                            finish();
+                        }} else if (elapsed >= 7500) {{
+                            finish();
+                        }}
+                    }};
+
+                    const timer = setInterval(inspect, 250);
+                    setTimeout(inspect, 400);
+                }} catch (err) {{
+                    send(0, '', cfg.url, String(err));
+                }}
+            }})({cfg_json});"#
+        );
+
+        if window.eval(&script).is_err() {
+            clear_pending(id);
+            return None;
+        }
+
+        let payload = match tokio::time::timeout(EMBED_TIMEOUT, rx).await {
+            Ok(Ok(p)) => p,
+            _ => {
+                clear_pending(id);
+                return None;
+            }
+        };
+
+        if payload.error.is_some() || payload.status != 200 || payload.body.is_empty() {
+            return None;
+        }
+
+        let extracted: ExtractedEmbed = serde_json::from_str(&payload.body).ok()?;
+        let stream_url = crate::net::absolute_url(&extracted.stream_url, &embed_url);
+        if stream_url.is_empty() {
+            return None;
+        }
+
+        let lower = stream_url.to_ascii_lowercase();
+        let is_mp4 = lower.contains(".mp4") || lower.contains(".webm");
+        let is_hls = !is_mp4;
+
+        let tracks: Vec<SubtitleTrack> = extracted
+            .subtitles
+            .into_iter()
+            .filter_map(|t| {
+                let file = crate::net::absolute_url(&t.file, &embed_url);
+                if file.is_empty() {
+                    return None;
+                }
+                let label = if t.label.trim().is_empty() {
+                    "Altyazı".to_string()
+                } else {
+                    t.label.trim().to_string()
+                };
+                let language = crate::net::guess_language_code(&label);
+                let default = language == "tr";
+                Some(SubtitleTrack {
+                    file,
+                    label,
+                    language,
+                    default,
+                })
+            })
+            .collect();
+
+        let mut res = StreamResult {
+            stream_url,
+            referer: embed_url,
+            quality: if is_hls {
+                "1080p HLS".to_string()
+            } else {
+                "1080p MP4".to_string()
+            },
+            is_hls,
+            subtitles: crate::net::normalize_subtitles(tracks),
+            sources: Vec::new(),
+        };
+        res.ensure_primary_source("WebView");
+        Some(res)
+    }
+}
+
 /// Panic key: hides the whole app at once and brings it back on the next press.
 /// The webview gets a `panic` event first so it can pause and later resume.
 #[cfg(desktop)]
@@ -922,6 +1697,10 @@ pub fn run() {
             use tauri::Manager;
             #[cfg(desktop)]
             panic_key::register(app.handle());
+            #[cfg(desktop)]
+            cloudflare::set_fetcher(cf_window::fetcher(app.handle().clone()));
+            #[cfg(desktop)]
+            cloudflare::set_embed_resolver(cf_window::embed_resolver(app.handle().clone()));
             // Moved sites: the address map from the repository (sites.rs).
             let dir = app.path().app_data_dir().ok();
             // What each site's recent attempts taught (health.rs).
@@ -931,9 +1710,21 @@ pub fn run() {
         });
     #[cfg(desktop)]
     let builder = builder
+        .plugin(cf_window::bridge_plugin())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .plugin(panic_key::plugin());
+        .plugin(panic_key::plugin())
+        .on_window_event(|window, event| {
+            use tauri::Manager;
+            if window.label() == "main"
+                && matches!(
+                    event,
+                    tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
+                )
+            {
+                cf_window::close_all(window.app_handle());
+            }
+        });
 
     builder
         .manage(PanicShortcut::default())

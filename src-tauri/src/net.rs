@@ -19,7 +19,9 @@ use crate::sites::SendSite;
 
 type Aes256CbcDec = cbc::Decryptor<aes::Aes256>;
 
-const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+/// The browser this client claims to be. The hidden Cloudflare WebView window
+/// uses the same User-Agent string for consistency.
+pub const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 static HTTP_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
     let mut headers = HeaderMap::new();
@@ -122,26 +124,203 @@ pub fn client() -> &'static reqwest::Client {
 }
 
 pub async fn get_html(url: &str, referer: Option<&str>) -> Option<String> {
+    get_with_headers(url, &[], referer).await
+}
+
+pub async fn get_with_headers(
+    url: &str,
+    headers: &[(&str, &str)],
+    referer: Option<&str>,
+) -> Option<String> {
+    let rewritten = crate::sites::rewrite(url);
+    let ref_opt = referer
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    if crate::cloudflare::is_cf_webview_supported() && crate::cloudflare::is_cf_host(&rewritten) {
+        return cf_text_fetch("GET", &rewritten, headers, None, ref_opt).await;
+    }
+
+    match reqwest_get_once(url, headers, referer).await? {
+        Ok(text) => Some(text),
+        Err(true) => {
+            crate::cloudflare::register_cf_host(&rewritten);
+            cf_text_fetch("GET", &rewritten, headers, None, ref_opt).await
+        }
+        Err(false) => None,
+    }
+}
+
+pub async fn post_form(url: &str, form: &[(&str, &str)], referer: Option<&str>) -> Option<String> {
+    post_form_with_headers(url, form, &[], referer).await
+}
+
+pub async fn post_form_with_headers(
+    url: &str,
+    form: &[(&str, &str)],
+    headers: &[(&str, &str)],
+    referer: Option<&str>,
+) -> Option<String> {
+    let rewritten = crate::sites::rewrite(url);
+    let ref_opt = referer
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let encoded_form = encode_form_body(form);
+    let mut cf_headers: Vec<(&str, &str)> = Vec::with_capacity(headers.len() + 2);
+    cf_headers.push(("X-Requested-With", "XMLHttpRequest"));
+    cf_headers.push((
+        "Content-Type",
+        "application/x-www-form-urlencoded; charset=UTF-8",
+    ));
+    cf_headers.extend_from_slice(headers);
+
+    if crate::cloudflare::is_cf_webview_supported() && crate::cloudflare::is_cf_host(&rewritten) {
+        return cf_text_fetch("POST", &rewritten, &cf_headers, Some(encoded_form), ref_opt).await;
+    }
+
+    match reqwest_post_form_once(url, form, headers, referer).await? {
+        Ok(text) => Some(text),
+        Err(true) => {
+            crate::cloudflare::register_cf_host(&rewritten);
+            cf_text_fetch("POST", &rewritten, &cf_headers, Some(encoded_form), ref_opt).await
+        }
+        Err(false) => None,
+    }
+}
+
+pub async fn post_json(
+    url: &str,
+    json_body: &str,
+    headers: &[(&str, &str)],
+    referer: Option<&str>,
+) -> Option<String> {
+    let rewritten = crate::sites::rewrite(url);
+    let ref_opt = referer
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let mut cf_headers: Vec<(&str, &str)> = Vec::with_capacity(headers.len() + 1);
+    cf_headers.push(("Content-Type", "application/json"));
+    cf_headers.extend_from_slice(headers);
+
+    if crate::cloudflare::is_cf_webview_supported() && crate::cloudflare::is_cf_host(&rewritten) {
+        return cf_text_fetch(
+            "POST",
+            &rewritten,
+            &cf_headers,
+            Some(json_body.to_string()),
+            ref_opt,
+        )
+        .await;
+    }
+
+    match reqwest_post_json_once(url, json_body, headers, referer).await? {
+        Ok(text) => Some(text),
+        Err(true) => {
+            crate::cloudflare::register_cf_host(&rewritten);
+            cf_text_fetch(
+                "POST",
+                &rewritten,
+                &cf_headers,
+                Some(json_body.to_string()),
+                ref_opt,
+            )
+            .await
+        }
+        Err(false) => None,
+    }
+}
+
+fn encode_form_body(form: &[(&str, &str)]) -> String {
+    let mut ser = url::form_urlencoded::Serializer::new(String::new());
+    for (k, v) in form {
+        ser.append_pair(k, v);
+    }
+    ser.finish()
+}
+
+async fn cf_text_fetch(
+    method: &str,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: Option<String>,
+    referer: Option<String>,
+) -> Option<String> {
+    let req = crate::cloudflare::FetchRequest {
+        url: url.to_string(),
+        method: method.to_string(),
+        headers: headers
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect(),
+        body,
+        referer,
+    };
+    let resp = crate::cloudflare::fetch(req).await?;
+    if !(200..300).contains(&resp.status) {
+        return None;
+    }
+    if crate::cloudflare::is_challenge(resp.status, false, &resp.body) {
+        return None;
+    }
+    Some(resp.body)
+}
+
+async fn inspect_reqwest_response(res: reqwest::Response) -> Result<String, bool> {
+    let status = res.status();
+    if status.is_success() {
+        return res.text().await.map_err(|_| false);
+    }
+    let mitigated = res
+        .headers()
+        .get("cf-mitigated")
+        .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"challenge"));
+    let body = res.text().await.unwrap_or_default();
+    Err(crate::cloudflare::is_challenge(
+        status.as_u16(),
+        mitigated,
+        &body,
+    ))
+}
+
+async fn reqwest_get_once(
+    url: &str,
+    headers: &[(&str, &str)],
+    referer: Option<&str>,
+) -> Option<Result<String, bool>> {
     let parsed = Url::parse(url).ok()?;
     let mut req = client().get(parsed);
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
     if let Some(r) = referer.filter(|s| !s.trim().is_empty()) {
         if let Ok(hv) = HeaderValue::from_str(r) {
             req = req.header(REFERER, hv);
         }
     }
     let res = req.send_site().await.ok()?;
-    if !res.status().is_success() {
-        return None;
-    }
-    res.text().await.ok()
+    Some(inspect_reqwest_response(res).await)
 }
 
-pub async fn post_form(url: &str, form: &[(&str, &str)], referer: Option<&str>) -> Option<String> {
+async fn reqwest_post_form_once(
+    url: &str,
+    form: &[(&str, &str)],
+    headers: &[(&str, &str)],
+    referer: Option<&str>,
+) -> Option<Result<String, bool>> {
     let parsed = Url::parse(url).ok()?;
     let mut req = client()
         .post(parsed)
         .header("X-Requested-With", "XMLHttpRequest")
         .form(form);
+
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
 
     if let Some(r) = referer.filter(|s| !s.trim().is_empty()) {
         if let Ok(hv) = HeaderValue::from_str(r) {
@@ -158,10 +337,41 @@ pub async fn post_form(url: &str, form: &[(&str, &str)], referer: Option<&str>) 
     }
 
     let res = req.send_site().await.ok()?;
-    if !res.status().is_success() {
-        return None;
+    Some(inspect_reqwest_response(res).await)
+}
+
+async fn reqwest_post_json_once(
+    url: &str,
+    json_body: &str,
+    headers: &[(&str, &str)],
+    referer: Option<&str>,
+) -> Option<Result<String, bool>> {
+    let parsed = Url::parse(url).ok()?;
+    let mut req = client()
+        .post(parsed)
+        .header("Content-Type", "application/json")
+        .body(json_body.to_string());
+
+    for (k, v) in headers {
+        req = req.header(*k, *v);
     }
-    res.text().await.ok()
+
+    if let Some(r) = referer.filter(|s| !s.trim().is_empty()) {
+        if let Ok(hv) = HeaderValue::from_str(r) {
+            req = req.header(REFERER, hv);
+        }
+        if let Ok(ref_url) = Url::parse(r) {
+            let origin = ref_url.origin().ascii_serialization();
+            if origin != "null" {
+                if let Ok(ohv) = HeaderValue::from_str(&origin) {
+                    req = req.header(ORIGIN, ohv);
+                }
+            }
+        }
+    }
+
+    let res = req.send_site().await.ok()?;
+    Some(inspect_reqwest_response(res).await)
 }
 
 pub fn decode_entities(raw: &str) -> String {
@@ -896,6 +1106,8 @@ pub fn extract_be_player_from_html(html: &str, embed_url: &str) -> Option<Stream
         Lazy::new(|| Regex::new(r#"="(\{&quot;[^"]+&quot;\})""#).unwrap());
     static RE_AV: Lazy<Regex> =
         Lazy::new(|| Regex::new(r#"\bav\(\s*['"]([^'"]{24,})['"]\s*\)"#).unwrap());
+    static RE_RAPIDVID_P8: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r#"\bwindow\._p8\s*=\s*['"]([^'"]{24,})['"]"#).unwrap());
     static RE_JW_TRACKS: Lazy<Regex> =
         Lazy::new(|| Regex::new(r"jwSetup\.tracks\s*=\s*(\[[\s\S]*?\]);").unwrap());
     static RE_SOURCE_M3U8: Lazy<Regex> = Lazy::new(|| {
@@ -987,7 +1199,38 @@ pub fn extract_be_player_from_html(html: &str, embed_url: &str) -> Option<Stream
             return Some(attach_fallback_subtitles(xor_res, text, embed_url));
         }
 
-        // 6. RapidVid av('...') + jwSetup.tracks
+        // 6a. RapidVid window._p8='...' (decodes to JSON with cm/tm HLS and ct subtitles)
+        if let Some(p8_m) = RE_RAPIDVID_P8.captures(text) {
+            if let Some(decoded) = decode_rapidvid_av(&p8_m[1]) {
+                if let Ok(root) = serde_json::from_str::<Value>(&decoded) {
+                    if let Some(raw_url) = try_get_json_string(&root, &["cm", "tm"]) {
+                        let stream_url = absolute_url(raw_url, embed_url);
+                        if !stream_url.is_empty() {
+                            let mut tracks = Vec::new();
+                            if let Some(ct_arr) = root.get("ct").and_then(|v| v.as_array()) {
+                                if let Ok(ct_json) = serde_json::to_string(ct_arr) {
+                                    tracks.extend(parse_tracks_json_array(&ct_json, embed_url));
+                                }
+                            }
+                            let is_hls = stream_url.to_ascii_lowercase().contains(".m3u8")
+                                || !stream_url.to_ascii_lowercase().contains(".mp4");
+                            let mut res = StreamResult {
+                                stream_url,
+                                referer: embed_url.to_string(),
+                                quality: "1080p (RapidVid)".to_string(),
+                                is_hls,
+                                subtitles: normalize_subtitles(tracks),
+                                sources: Vec::new(),
+                            };
+                            res.ensure_primary_source("RapidVid");
+                            return Some(attach_fallback_subtitles(res, text, embed_url));
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6b. RapidVid av('...') + jwSetup.tracks
         if let Some(av_m) = RE_AV.captures(text) {
             if let Some(decoded) = decode_rapidvid_av(&av_m[1]) {
                 if decoded.to_ascii_lowercase().starts_with("http") {
@@ -1242,6 +1485,18 @@ async fn resolve_embed_internal(
             {
                 if !nested.stream_url.is_empty() {
                     return Some(attach_fallback_subtitles(nested, &embed_html, embed_url));
+                }
+            }
+        }
+
+        // (e) Runtime WebView iframe fallback for embeds using polymorphic JS obfuscation
+        // (e.g. hdfilmcehennemi /rplayer/, closeload.filmmakinesi.to).
+        if crate::cloudflare::is_cf_webview_supported() {
+            if let Some(resolved) =
+                crate::cloudflare::resolve_embed_in_webview(embed_url, referer_url).await
+            {
+                if !resolved.stream_url.is_empty() {
+                    return Some(attach_fallback_subtitles(resolved, &embed_html, embed_url));
                 }
             }
         }
@@ -1691,4 +1946,37 @@ fn extract_url_from_json_config(
     };
     res.ensure_primary_source(quality_label);
     Some(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn encode_rapidvid_av(plain: &str) -> String {
+        let step1 = STANDARD_NO_PAD.encode(plain.as_bytes());
+        const KEY: &[u8] = b"K9L";
+        let shifted: Vec<u8> = step1
+            .bytes()
+            .enumerate()
+            .map(|(i, b)| {
+                let shift = (KEY[i % 3] % 5) + 1;
+                b.wrapping_add(shift)
+            })
+            .collect();
+        let step2 = STANDARD_NO_PAD.encode(&shifted);
+        step2.chars().rev().collect()
+    }
+
+    #[test]
+    fn extracts_rapidvid_p8_json_with_cm_and_subtitles() {
+        let payload = r#"{"cm":"https://cdn.example/mv/master.m3u8","tm":"https://cdn.example/ml/master.m3u8","ct":[{"kind":"captions","file":"https://subs.rapidvid.org/1.vtt","label":"Türkçe Altyazı"}]}"#;
+        let encoded = encode_rapidvid_av(payload);
+        let html = format!("<script>window._p8='{encoded}';</script>");
+        let res = extract_be_player_from_html(&html, "https://rapidvid.org/vx/abc").unwrap();
+        assert_eq!(res.stream_url, "https://cdn.example/mv/master.m3u8");
+        assert!(res.is_hls);
+        assert_eq!(res.subtitles.len(), 1);
+        assert_eq!(res.subtitles[0].file, "https://subs.rapidvid.org/1.vtt");
+        assert_eq!(res.subtitles[0].language, "tr");
+    }
 }

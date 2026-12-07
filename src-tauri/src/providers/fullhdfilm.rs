@@ -223,9 +223,31 @@ impl FullhdfilmProvider {
         let mut seen_embeds: HashSet<String> = HashSet::new();
 
         if let Ok(Value::Object(root_map)) = serde_json::from_str::<Value>(scx_json) {
-            for (key, val) in &root_map {
+            let mut entries: Vec<(&String, &Value)> = root_map.iter().collect();
+            entries
+                .sort_by_key(|(_, v)| v.get("order").and_then(|o| o.as_i64()).unwrap_or(i64::MAX));
+
+            for (key, val) in entries {
                 match val {
                     Value::Object(sub_map) => {
+                        if let Some(Value::Object(sx_map)) = sub_map.get("sx") {
+                            for (sx_key, sx_val) in sx_map {
+                                if let Some(arr) = sx_val.as_array() {
+                                    for (idx, item) in arr.iter().enumerate() {
+                                        if let Some(tok) = item.as_str() {
+                                            Self::push_scx_token(
+                                                tok,
+                                                sx_key,
+                                                idx,
+                                                page_url,
+                                                &mut target,
+                                                &mut seen_embeds,
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         for (sub_key, sub_val) in sub_map {
                             if let Some(arr) = sub_val.as_array() {
                                 for (idx, item) in arr.iter().enumerate() {
@@ -451,5 +473,76 @@ impl MediaProvider for FullhdfilmProvider {
             },
             sources: variants,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine;
+
+    fn encode_rot13_base64(plain: &str) -> String {
+        let b64 = STANDARD.encode(plain.as_bytes());
+        b64.chars()
+            .map(|c| match c {
+                'a'..='m' | 'A'..='M' => ((c as u8) + 13) as char,
+                'n'..='z' | 'N'..='Z' => ((c as u8) - 13) as char,
+                _ => c,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn parses_nested_sx_and_direct_scx_embeds() {
+        let dub_tok = encode_rot13_base64("https://rapidvid.org/vx/abc123");
+        let sub_tok = encode_rot13_base64("https://rapidvid.org/vx/xyz789");
+        let direct_tok = encode_rot13_base64("https://rapidvid.org/vx/direct456");
+
+        let html = format!(
+            r#"<script>var scx = {{
+                "alt": {{"sx": {{"a": ["{sub_tok}"]}}, "order": 2}},
+                "atom": {{"tt": "QXRvbQ==", "sx": {{"p": [], "t": ["{dub_tok}"]}}, "order": 1}},
+                "legacy": {{"d": ["{direct_tok}"]}}
+            }};</script>"#
+        );
+
+        let embeds = FullhdfilmProvider::extract_scx_embeds(
+            &html,
+            "https://www.fullhdfilmizlesene.now/film/test/",
+        );
+        assert_eq!(embeds.len(), 3, "{embeds:?}");
+        assert_eq!(embeds[0].0, "https://rapidvid.org/vx/abc123");
+        assert!(embeds[0].1.contains("Dublaj"));
+        assert_eq!(embeds[1].0, "https://rapidvid.org/vx/xyz789");
+        assert!(embeds[1].1.contains("Altyazılı"));
+        assert_eq!(embeds[2].0, "https://rapidvid.org/vx/direct456");
+        assert!(embeds[2].1.contains("Dual"));
+    }
+
+    #[test]
+    fn parses_film_cards() {
+        let html = r#"
+        <ul>
+            <li class="film">
+                <a href="/film/interstellar-izle-1/">
+                    <img data-src="https://cdn.example/interstellar.jpg" alt="Interstellar Film Afişi">
+                </a>
+                <span class="film-title">Interstellar</span>
+                <span class="film-yil">2014</span>
+                <span class="imdb">8.7</span>
+            </li>
+        </ul>"#;
+
+        let cards = FullhdfilmProvider.parse_cards(html);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].title, "Interstellar");
+        assert_eq!(
+            cards[0].url,
+            "https://www.fullhdfilmizlesene.now/film/interstellar-izle-1/"
+        );
+        assert_eq!(cards[0].year.as_deref(), Some("2014"));
+        assert_eq!(cards[0].rating.as_deref(), Some("8.7"));
+        assert_eq!(cards[0].poster, "https://cdn.example/interstellar.jpg");
     }
 }
