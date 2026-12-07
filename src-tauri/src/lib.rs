@@ -4,6 +4,7 @@ pub mod discord;
 pub mod dns;
 pub mod download;
 pub mod embeds;
+pub mod health;
 pub mod hlsdl;
 pub mod iptv;
 pub mod live;
@@ -917,6 +918,8 @@ pub fn run() {
             panic_key::register(app.handle());
             // Moved sites: the address map from the repository (sites.rs).
             let dir = app.path().app_data_dir().ok();
+            // What each site's recent attempts taught (health.rs).
+            health::load(dir.clone());
             tauri::async_runtime::spawn(sites::refresh(dir));
             Ok(())
         });

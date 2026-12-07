@@ -12,6 +12,7 @@ use reqwest::header::{ORIGIN, RANGE, REFERER};
 use tokio::sync::Mutex;
 use url::Url;
 
+use crate::health::{self, Kind};
 use crate::models::{
     AlternateMatch, EpisodeItem, MediaItem, MediaType, ProviderInfo, StreamResult, StreamVariant,
 };
@@ -118,15 +119,21 @@ impl Aggregator {
         if query.is_empty() {
             return Vec::new();
         }
-        let tasks = self.providers.iter().map(|p| {
-            let p = p.clone();
-            async move {
-                let items = tokio::time::timeout(SEARCH_TIMEOUT, p.search(query))
-                    .await
-                    .unwrap_or_default();
-                tag(items, &p)
-            }
-        });
+        // Sites resting after repeated failures are not asked (health.rs).
+        let tasks = self
+            .providers
+            .iter()
+            .filter(|p| health::allow(p.id()))
+            .map(|p| {
+                let p = p.clone();
+                async move {
+                    let started = Instant::now();
+                    let answer = tokio::time::timeout(SEARCH_TIMEOUT, p.search(query)).await;
+                    // A search may rightly find nothing; only a timeout is a failure.
+                    health::record(p.id(), Kind::Listing, answer.is_ok(), started.elapsed());
+                    tag(answer.unwrap_or_default(), &p)
+                }
+            });
         let query_norm = net::normalize_title(query);
         let lists: Vec<Vec<MediaItem>> = join_all(tasks)
             .await
@@ -159,16 +166,24 @@ impl Aggregator {
                 }
             }
         }
-        let tasks = self.providers.iter().map(|p| {
-            let p = p.clone();
-            async move {
-                let items = tokio::time::timeout(POPULAR_TIMEOUT, p.get_popular())
-                    .await
-                    .unwrap_or_default();
-                tag(items, &p)
-            }
-        });
+        let tasks = self
+            .providers
+            .iter()
+            .filter(|p| health::allow(p.id()))
+            .map(|p| {
+                let p = p.clone();
+                async move {
+                    let started = Instant::now();
+                    let items = tokio::time::timeout(POPULAR_TIMEOUT, p.get_popular())
+                        .await
+                        .unwrap_or_default();
+                    // A front page is never empty: an empty list means the site broke.
+                    health::record(p.id(), Kind::Listing, !items.is_empty(), started.elapsed());
+                    tag(items, &p)
+                }
+            });
         let combined = merge_lists(join_all(tasks).await);
+        health::save_if_due();
         if !combined.is_empty() {
             *self.popular_cache.lock().await = Some((Instant::now(), combined.clone()));
         }
@@ -382,15 +397,18 @@ impl Aggregator {
         if wanted_variants.is_empty() {
             return None;
         }
-        let candidates = self
+        let mut candidates = self
             .providers
             .iter()
             .filter(|p| {
                 !tried.contains(&p.id().to_lowercase()) && !tried.contains(&p.name().to_lowercase())
             })
             .filter(|p| item.media_type != MediaType::Series || p.supports_series())
+            .filter(|p| health::allow(p.id()))
             .cloned()
             .collect::<Vec<_>>();
+        // Best-known sites first: the first hits are the ones kept.
+        candidates.sort_by(|a, b| health::score(b.id()).total_cmp(&health::score(a.id())));
         let searches = candidates.into_iter().map(|p| {
             let wanted_variants = wanted_variants.clone();
             let item_ref = item.clone();
@@ -481,12 +499,26 @@ impl Aggregator {
             .iter()
             .enumerate()
             .map(|(idx, (p, url))| async move {
-                let res = self.extract_with(p, url).await?;
-                Some((idx, p.name(), checked_sources(res).await))
+                let started = Instant::now();
+                let checked = match self.extract_with(p, url).await {
+                    Some(res) => checked_sources(res).await,
+                    None => Vec::new(),
+                };
+                let ok = checked.iter().any(|(v, _)| *v == Verdict::Ok);
+                health::record(p.id(), Kind::Playback, ok, started.elapsed());
+                if checked.is_empty() {
+                    return None;
+                }
+                Some((idx, p.id(), p.name(), checked))
             })
             .collect();
 
-        type Checked = (usize, &'static str, Vec<(Verdict, StreamVariant)>);
+        type Checked = (
+            usize,
+            &'static str,
+            &'static str,
+            Vec<(Verdict, StreamVariant)>,
+        );
         let mut collected: Vec<Checked> = Vec::new();
         let mut deadline: Option<tokio::time::Instant> = None;
         loop {
@@ -498,25 +530,27 @@ impl Aggregator {
                 None => pending.next().await,
             };
             let Some(done) = next else { break };
-            let Some((idx, name, sources)) = done else {
+            let Some((idx, id, name, sources)) = done else {
                 continue;
             };
-            if sources.is_empty() {
-                continue;
-            }
             if deadline.is_none() && sources.iter().any(|(v, _)| *v == Verdict::Ok) {
                 deadline = Some(tokio::time::Instant::now() + RESOLVE_GRACE);
             }
-            collected.push((idx, name, sources));
+            collected.push((idx, id, name, sources));
         }
         drop(pending);
 
-        // Provider order (the clicked card's own site first), verified first.
-        collected.sort_by_key(|(idx, ..)| *idx);
+        health::save_if_due();
+        // Best-scoring site first (health.rs); the clicked card's own site wins ties.
+        collected.sort_by(|a, b| {
+            health::score(b.1)
+                .total_cmp(&health::score(a.1))
+                .then(a.0.cmp(&b.0))
+        });
         let prefix = collected.len() > 1;
         let mut ranked: Vec<(Verdict, StreamVariant)> = Vec::new();
         let mut seen = HashSet::new();
-        for (_, name, sources) in collected {
+        for (_, _, name, sources) in collected {
             for (verdict, mut v) in sources {
                 if prefix {
                     v.label = format!(
