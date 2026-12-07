@@ -38,6 +38,8 @@ import {recordProgress, resumePosition} from './history';
 import {usePanicPause} from './panic';
 import {addWatchTime} from './stats';
 import {recordSourceResult} from './health';
+import {animeSkipTimes, isAnimeSeries} from './aniskip';
+import type {AnimeSkip} from './aniskip';
 import {clearIntro, introFor, markIntro} from './intro';
 import type {IntroMark} from './intro';
 import {FPS, LISTEN_SECONDS, createPrinter, findTemplateStart, forgetTemplate, introTemplate, learnFromEpisode, newPrint} from './introDetect';
@@ -242,7 +244,26 @@ export function Player({
      izi çıkarılır; dizinin şablonu varsa duyulduğu anda "Girişi atla" çıkar,
      yoksa bölüm kapanınca öğrenilir (iki bölüm yeter). */
   const [autoIntro, setAutoIntro] = useState<IntroMark | null>(null);
-  const activeIntro = intro ?? autoIntro;
+  /* Anime: topluluğun işaretlediği jenerikler (AniSkip). Süre belli olunca sorulur;
+     elle işaret her zaman önce gelir, sonra AniSkip, sonra ses izinden bulunan. */
+  const [mediaDuration, setMediaDuration] = useState(0);
+  const [aniSkip, setAniSkip] = useState<AnimeSkip | null>(null);
+  const aniSkipRef = useRef<AnimeSkip | null>(null);
+  aniSkipRef.current = aniSkip;
+  const animeSeries = series && episode && isAnimeSeries(series) ? series : null;
+  const roundedDuration = Math.round(mediaDuration / 10) * 10;
+  useEffect(() => {
+    setAniSkip(null);
+    if (!animeSeries || !episode || roundedDuration < 120) return undefined;
+    const ctrl = new AbortController();
+    void animeSkipTimes(animeSeries.title, episode.season, episode.episode, mediaDuration, ctrl.signal).then(found => {
+      if (!ctrl.signal.aborted) setAniSkip(found);
+    });
+    return () => ctrl.abort();
+    // mediaDuration rounded: a few seconds of drift must not ask again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [animeSeries, episode, roundedDuration]);
+  const activeIntro = intro ?? aniSkip?.intro ?? autoIntro;
   const activeIntroRef = useRef<IntroMark | null>(activeIntro);
   activeIntroRef.current = activeIntro;
   const listenForIntro = Boolean(introKey && episode) && !intro;
@@ -402,9 +423,11 @@ export function Player({
       }
       lastPosition.current.time = time;
       lastPosition.current.duration = duration;
+      if (duration > 0 && Number.isFinite(duration)) setMediaDuration(d => (Math.abs(d - duration) > 5 ? duration : d));
       const mark = activeIntroRef.current;
       setInIntro(Boolean(mark && time >= mark.start && time < mark.end - 1));
-      setInCredits(Boolean(nextEpisode) && duration > 120 && duration - time <= 30 && duration - time > 1);
+      const creditsAt = aniSkipRef.current?.creditsAt ?? duration - 30;
+      setInCredits(Boolean(nextEpisode) && duration > 120 && time >= creditsAt && duration - time > 1);
       if (Date.now() - lastPosition.current.savedAt >= SAVE_INTERVAL_MS) saveProgress();
       pushDiscord(true, time, duration);
     },
@@ -566,9 +589,15 @@ export function Player({
     () => [
       ...(openedAt.current > 30 ? [{kind: 'resume' as const, start: openedAt.current, label: 'Kaldığın yer'}] : []),
       ...(activeIntro ? [{kind: 'intro' as const, start: activeIntro.start, end: activeIntro.end, label: 'Giriş jeneriği'}] : []),
-      ...(nextEpisode ? [{kind: 'credits' as const, fromEnd: 30, label: 'Son jenerik'}] : []),
+      ...(nextEpisode
+        ? [
+            aniSkip?.creditsAt && mediaDuration
+              ? {kind: 'credits' as const, start: aniSkip.creditsAt, end: mediaDuration, label: 'Son jenerik'}
+              : {kind: 'credits' as const, fromEnd: 30, label: 'Son jenerik'},
+          ]
+        : []),
     ],
-    [activeIntro, nextEpisode],
+    [activeIntro, nextEpisode, aniSkip, mediaDuration],
   );
 
   const contentInfo = useMemo<ContentInfo | null>(
