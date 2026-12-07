@@ -1,0 +1,56 @@
+{
+  "name": "ozgur",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "corners",
+      "value": "large",
+      "source": "dial"
+    },
+    {
+      "thing": "accent",
+      "value": "#2A4BFF",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#6b6e86",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    },
+    {
+      "thing": "headings",
+      "value": "bold",
+      "source": "dial",
+      "axis": "weight"
+    },
+    {
+      "thing": "surfaces",
+      "value": "raised",
+      "source": "dial"
+    },
+    {
+      "thing": "buttons",
+      "value": "solid",
+      "source": "dial"
+    },
+    {
+      "thing": "type",
+      "value": "display",
+      "source": "dial"
+    },
+    {
+      "thing": "headings",
+      "value": "tight",
+      "source": "dial",
+      "axis": "tracking"
+    }
+  ],
+  "palette": "27b2ebe1c4c5cfd55b3a6f08dd3b7bf16f1398d2cc571a1d17d189018650338c",
+  "lifted": []
+}

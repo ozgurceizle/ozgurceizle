@@ -1,0 +1,50 @@
+{
+  "name": "buz",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "corners",
+      "value": "round",
+      "source": "dial"
+    },
+    {
+      "thing": "accent",
+      "value": "#38BDF8",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#64707a",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    },
+    {
+      "thing": "headings",
+      "value": "semibold",
+      "source": "dial",
+      "axis": "weight"
+    },
+    {
+      "thing": "surfaces",
+      "value": "glass",
+      "source": "dial"
+    },
+    {
+      "thing": "buttons",
+      "value": "soft",
+      "source": "dial"
+    },
+    {
+      "thing": "type",
+      "value": "standard",
+      "source": "dial"
+    }
+  ],
+  "palette": "2bfdd9dccb9f2536ee52b1cebfce2a111e06d6840bfee0b7dbedd72898570585",
+  "lifted": []
+}

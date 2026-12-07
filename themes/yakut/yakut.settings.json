@@ -1,0 +1,56 @@
+{
+  "name": "yakut",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "corners",
+      "value": "small",
+      "source": "dial"
+    },
+    {
+      "thing": "accent",
+      "value": "#E11D48",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#74646a",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    },
+    {
+      "thing": "headings",
+      "value": "heavy",
+      "source": "dial",
+      "axis": "weight"
+    },
+    {
+      "thing": "surfaces",
+      "value": "flat",
+      "source": "dial"
+    },
+    {
+      "thing": "buttons",
+      "value": "caps",
+      "source": "dial"
+    },
+    {
+      "thing": "type",
+      "value": "display",
+      "source": "dial"
+    },
+    {
+      "thing": "headings",
+      "value": "tighter",
+      "source": "dial",
+      "axis": "tracking"
+    }
+  ],
+  "palette": "e73dba4a414d7484e60444a05994fd1f5f09897beec04b8017efaa37ec5a19cc",
+  "lifted": []
+}

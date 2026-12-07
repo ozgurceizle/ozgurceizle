@@ -7,12 +7,14 @@
 import {useSyncExternalStore} from 'react';
 
 import {scopedKey} from './profiles';
+import {BRAND_LOOKS, DEFAULT_BRAND_LOOK} from './brandLooks';
 
 import type {MediaItem} from './api';
 
 export type ThemeChoice = 'dark' | 'light' | 'system';
 /** Görünüm: renkleri, yazı tipini ve köşeleri belirleyen Astryx teması. */
-export const LOOKS = ['neutral', 'butter', 'stone', 'gothic', 'y2k', 'matcha'] as const;
+/** Uygulamanın kendi görünümleri (Host Grotesk yazı tipiyle), sonra Astryx'in hazır temaları. */
+export const LOOKS = [...BRAND_LOOKS, 'neutral', 'butter', 'stone', 'gothic', 'y2k', 'matcha'] as const;
 export type Look = (typeof LOOKS)[number];
 /** Açık hali olmayan görünümler; seçiliyken tema ayarı ne olursa olsun koyu çizilir. */
 const DARK_ONLY_LOOKS: readonly Look[] = ['gothic'];
@@ -23,6 +25,8 @@ export type Language = 'tr' | 'en';
 export interface Settings {
   theme: ThemeChoice;
   look: Look;
+  /** Görünüm kullanıcı tarafından seçildi mi; seçilmediyse varsayılan görünüm değişince o da değişir. */
+  lookPicked: boolean;
   /** Telefonda ve masaüstünde de kumandayla gezilen TV düzenini kullan. */
   tvLayout: boolean;
   /** Arayüz dili: Türkçe veya İngilizce. */
@@ -77,7 +81,8 @@ type ProfileSettings = Pick<Settings, (typeof PROFILE_FIELDS)[number]>;
 
 const DEFAULTS: Settings = {
   theme: 'dark',
-  look: 'neutral',
+  look: DEFAULT_BRAND_LOOK,
+  lookPicked: false,
   tvLayout: false,
   language: 'tr',
   audio: 'any',
@@ -116,7 +121,13 @@ function load(): Settings {
     return {
       ...DEFAULTS,
       ...saved,
-      look: LOOKS.includes(saved.look as Look) ? (saved.look as Look) : 'neutral',
+      // Eski varsayılanda (Sade) kalmış, görünümü hiç seçmemiş olanlar yeni varsayılana geçer;
+      // başka bir görünümü seçmiş olanınki korunur.
+      look:
+        LOOKS.includes(saved.look as Look) && (saved.lookPicked === true || saved.look !== 'neutral')
+          ? (saved.look as Look)
+          : DEFAULT_BRAND_LOOK,
+      lookPicked: saved.lookPicked === true,
       tvLayout: saved.tvLayout === true,
       language: saved.language === 'en' ? 'en' : 'tr',
       hiddenProviders: Array.isArray(saved.hiddenProviders) ? saved.hiddenProviders : [],

@@ -36,3 +36,10 @@ site/dist/
 # Yerel anahtarlar (ör. VITE_TMDB_API_KEY)
 .env.local
 .env.*.local
+
+# Marka üreticisinin geçici kareleri
+brand/.frames-*/
+# Tema düzenleyicisinin önizlemeleri (scripts/themes/build.mjs yeniden üretir)
+themes/*/preview.html
+themes/*/sheet*.html
+themes/*/*.png

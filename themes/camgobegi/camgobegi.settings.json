@@ -1,0 +1,50 @@
+{
+  "name": "camgobegi",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "corners",
+      "value": "medium",
+      "source": "dial"
+    },
+    {
+      "thing": "accent",
+      "value": "#00B8E6",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#5f7480",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    },
+    {
+      "thing": "headings",
+      "value": "semibold",
+      "source": "dial",
+      "axis": "weight"
+    },
+    {
+      "thing": "surfaces",
+      "value": "outlined",
+      "source": "dial"
+    },
+    {
+      "thing": "buttons",
+      "value": "outline",
+      "source": "dial"
+    },
+    {
+      "thing": "type",
+      "value": "editorial",
+      "source": "dial"
+    }
+  ],
+  "palette": "b7211539451c51e40d03d1909b3c18ad38e03471c5bef454e3e481e17887776b",
+  "lifted": []
+}

@@ -1,0 +1,54 @@
+{
+  "name": "komur",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "corners",
+      "value": "small",
+      "source": "dial"
+    },
+    {
+      "thing": "spacing",
+      "value": "compact",
+      "source": "dial"
+    },
+    {
+      "thing": "accent",
+      "value": "#71717A",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#666666",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    },
+    {
+      "thing": "surfaces",
+      "value": "outlined",
+      "source": "dial"
+    },
+    {
+      "thing": "buttons",
+      "value": "solid",
+      "source": "dial"
+    },
+    {
+      "thing": "type",
+      "value": "compact",
+      "source": "dial"
+    },
+    {
+      "thing": "text-size",
+      "value": "small",
+      "source": "dial"
+    }
+  ],
+  "palette": "30b841b6a742e3fbff4f61b98d931f1ac9a4277eaedd10b7b779405c39d5d000",
+  "lifted": []
+}

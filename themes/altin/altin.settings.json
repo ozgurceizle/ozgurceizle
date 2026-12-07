@@ -1,0 +1,56 @@
+{
+  "name": "altin",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "corners",
+      "value": "small",
+      "source": "dial"
+    },
+    {
+      "thing": "accent",
+      "value": "#EAB308",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#706c5c",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    },
+    {
+      "thing": "headings",
+      "value": "heavy",
+      "source": "dial",
+      "axis": "weight"
+    },
+    {
+      "thing": "surfaces",
+      "value": "flat",
+      "source": "dial"
+    },
+    {
+      "thing": "buttons",
+      "value": "caps",
+      "source": "dial"
+    },
+    {
+      "thing": "type",
+      "value": "display",
+      "source": "dial"
+    },
+    {
+      "thing": "headings",
+      "value": "tighter",
+      "source": "dial",
+      "axis": "tracking"
+    }
+  ],
+  "palette": "154ac939873656359b7339c350e31b25ec1ec5b14acf6784b26d217f3b3451cf",
+  "lifted": []
+}

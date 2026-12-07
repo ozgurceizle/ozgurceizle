@@ -52,6 +52,7 @@ import {CastBar} from './CastDialog';
 import {resumePosition} from './history';
 import {YoutubeDialog} from './YoutubeDialog';
 import {useOzgurceizle} from './useOzgurceizle';
+import {hideSplash} from './splash';
 import {isTvForced, remoteNavigated, resetRemoteNavigated} from './tv';
 import {listItems, useLists} from './lists';
 import {LiveTvRows} from './LiveTv';
@@ -146,6 +147,10 @@ function TvGrid({
 export function TvApp() {
   const zs = useOzgurceizle();
   const {catalog, results, isLoading, isSearching, error, activeQuery, busyUrl, playDirect} = zs;
+  // Vitrinin ilk içerikleri gelince (ya da hata çıkınca) açılış ekranı kalkar.
+  useEffect(() => {
+    if (!isLoading || catalog.length > 0) hideSplash();
+  }, [isLoading, catalog.length]);
   // OK basılı tutulunca: içerik sayfası (arka plan, "Devam et", bölümler, oyuncular).
   const [pages, setPages] = useState<TvPage[]>([]);
   const topPage = pages[pages.length - 1] ?? null;

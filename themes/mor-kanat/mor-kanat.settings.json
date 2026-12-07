@@ -1,0 +1,50 @@
+{
+  "name": "mor-kanat",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "corners",
+      "value": "round",
+      "source": "dial"
+    },
+    {
+      "thing": "accent",
+      "value": "#7B3FF2",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#6e6680",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    },
+    {
+      "thing": "headings",
+      "value": "semibold",
+      "source": "dial",
+      "axis": "weight"
+    },
+    {
+      "thing": "surfaces",
+      "value": "glass",
+      "source": "dial"
+    },
+    {
+      "thing": "buttons",
+      "value": "soft",
+      "source": "dial"
+    },
+    {
+      "thing": "type",
+      "value": "standard",
+      "source": "dial"
+    }
+  ],
+  "palette": "43ed352af77ecbc59dc4f072fa521ae18cf530d403dbac623b10a91e358c5ae1",
+  "lifted": []
+}

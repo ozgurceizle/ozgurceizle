@@ -1,0 +1,50 @@
+{
+  "name": "indigo",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "corners",
+      "value": "medium",
+      "source": "dial"
+    },
+    {
+      "thing": "accent",
+      "value": "#6366F1",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#676a80",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    },
+    {
+      "thing": "headings",
+      "value": "semibold",
+      "source": "dial",
+      "axis": "weight"
+    },
+    {
+      "thing": "surfaces",
+      "value": "outlined",
+      "source": "dial"
+    },
+    {
+      "thing": "buttons",
+      "value": "outline",
+      "source": "dial"
+    },
+    {
+      "thing": "type",
+      "value": "editorial",
+      "source": "dial"
+    }
+  ],
+  "palette": "ef105bbbae74cfe9c9d40a5527faf2c6869b7d776017df97d6f52a6ac3d96a58",
+  "lifted": []
+}

@@ -1,0 +1,50 @@
+{
+  "name": "leylak",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "corners",
+      "value": "round",
+      "source": "dial"
+    },
+    {
+      "thing": "accent",
+      "value": "#C084FC",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#726a7a",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    },
+    {
+      "thing": "headings",
+      "value": "semibold",
+      "source": "dial",
+      "axis": "weight"
+    },
+    {
+      "thing": "surfaces",
+      "value": "glass",
+      "source": "dial"
+    },
+    {
+      "thing": "buttons",
+      "value": "soft",
+      "source": "dial"
+    },
+    {
+      "thing": "type",
+      "value": "standard",
+      "source": "dial"
+    }
+  ],
+  "palette": "9c0ec4d353ae9028a3645c6b210cf23d2c0826b658338a4bfde49e4a8093a104",
+  "lifted": []
+}

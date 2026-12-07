@@ -1,0 +1,50 @@
+{
+  "name": "turkuaz",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "corners",
+      "value": "round",
+      "source": "dial"
+    },
+    {
+      "thing": "accent",
+      "value": "#06B6D4",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#5d7175",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    },
+    {
+      "thing": "headings",
+      "value": "semibold",
+      "source": "dial",
+      "axis": "weight"
+    },
+    {
+      "thing": "surfaces",
+      "value": "glass",
+      "source": "dial"
+    },
+    {
+      "thing": "buttons",
+      "value": "soft",
+      "source": "dial"
+    },
+    {
+      "thing": "type",
+      "value": "standard",
+      "source": "dial"
+    }
+  ],
+  "palette": "7d5b81e86d3b30cc9abbea9ed4b2fec8748e19aac508d093a8d49aa1d0c1808f",
+  "lifted": []
+}

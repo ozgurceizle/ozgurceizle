@@ -13,6 +13,7 @@ import {ArrowsClockwise, Lock, PencilSimple, Plus, Trash} from '@phosphor-icons/
 import {Selector} from '@astryxdesign/core/Selector';
 
 import {avatarChoices, useAvatarUri} from './avatars';
+import {hideSplash} from './splash';
 
 /** Profil resmi; üretilene kadar boş kutu görünür. */
 function AvatarImage({style, seed, alt}: {style: AvatarStyle; seed: string; alt: string}) {
@@ -306,6 +307,10 @@ export function ProfileGate({children}: {children: () => ReactNode}) {
   const [editing, setEditing] = useState<Profile | null | 'new'>(null);
   const [asking, setAsking] = useState<{profile: Profile; reason: string; then: () => void} | null>(null);
   useFocusFirstTile([isManaging, editing, profiles.length, asking]);
+  // Profil seçilmemişse "Kim izliyor?" ekranı hazır demektir.
+  useEffect(() => {
+    if (!active) hideSplash();
+  }, [active]);
 
   if (active) return <>{children()}</>;
 

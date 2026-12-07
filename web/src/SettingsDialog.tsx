@@ -25,6 +25,7 @@ import type {TranslationKey} from './i18n';
 import {isTauriRuntime} from './webApi';
 import {alwaysAskProfile, setAlwaysAskProfile} from './profiles';
 import {updateSettings, useSettings} from './settings';
+import {BRAND_LOOKS, BRAND_LOOK_NAMES, DEFAULT_BRAND_LOOK} from './brandLooks';
 import {clearErrorLog, errorLogCount, saveErrorLog} from './errorLog';
 import type {AudioChoice, Density, Language, Look, ThemeChoice} from './settings';
 import {
@@ -195,6 +196,7 @@ export function SettingsDialog({
   ];
 
   const looks: {value: Look; label: string}[] = [
+    ...BRAND_LOOKS.map(look => ({value: look, label: BRAND_LOOK_NAMES[look][settings.language]})),
     {value: 'neutral', label: t('settings.lookNeutral')},
     {value: 'butter', label: t('settings.lookButter')},
     {value: 'stone', label: t('settings.lookStone')},
@@ -237,7 +239,7 @@ export function SettingsDialog({
             description={t('settings.lookDesc')}
             options={looks}
             value={settings.look}
-            onChange={v => updateSettings({look: (v as Look | null) ?? 'neutral'})}
+            onChange={v => updateSettings({look: (v as Look | null) ?? DEFAULT_BRAND_LOOK, lookPicked: true})}
           />
           <Selector
             label={t('settings.density')}

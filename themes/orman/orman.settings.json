@@ -1,0 +1,54 @@
+{
+  "name": "orman",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "corners",
+      "value": "large",
+      "source": "dial"
+    },
+    {
+      "thing": "spacing",
+      "value": "spacious",
+      "source": "dial"
+    },
+    {
+      "thing": "accent",
+      "value": "#22C55E",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#5d6b5f",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    },
+    {
+      "thing": "surfaces",
+      "value": "raised",
+      "source": "dial"
+    },
+    {
+      "thing": "buttons",
+      "value": "solid",
+      "source": "dial"
+    },
+    {
+      "thing": "type",
+      "value": "standard",
+      "source": "dial"
+    },
+    {
+      "thing": "text-size",
+      "value": "larger",
+      "source": "dial"
+    }
+  ],
+  "palette": "2cefec9bf3211534d4194f2eb0f44215ef42fce37b7629a4e447a2ead770300b",
+  "lifted": []
+}

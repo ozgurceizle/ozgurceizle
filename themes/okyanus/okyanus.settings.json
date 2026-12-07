@@ -1,0 +1,54 @@
+{
+  "name": "okyanus",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "corners",
+      "value": "large",
+      "source": "dial"
+    },
+    {
+      "thing": "spacing",
+      "value": "spacious",
+      "source": "dial"
+    },
+    {
+      "thing": "accent",
+      "value": "#0EA5E9",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#5c6b78",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    },
+    {
+      "thing": "surfaces",
+      "value": "raised",
+      "source": "dial"
+    },
+    {
+      "thing": "buttons",
+      "value": "solid",
+      "source": "dial"
+    },
+    {
+      "thing": "type",
+      "value": "standard",
+      "source": "dial"
+    },
+    {
+      "thing": "text-size",
+      "value": "larger",
+      "source": "dial"
+    }
+  ],
+  "palette": "6d0664501c4d3308ffabab546b6620bdb441b6d977d5eee0c49e0508e5889d93",
+  "lifted": []
+}

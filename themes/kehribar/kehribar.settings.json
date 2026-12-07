@@ -1,0 +1,54 @@
+{
+  "name": "kehribar",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "corners",
+      "value": "small",
+      "source": "dial"
+    },
+    {
+      "thing": "spacing",
+      "value": "compact",
+      "source": "dial"
+    },
+    {
+      "thing": "accent",
+      "value": "#F59E0B",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#6f6a62",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    },
+    {
+      "thing": "surfaces",
+      "value": "outlined",
+      "source": "dial"
+    },
+    {
+      "thing": "buttons",
+      "value": "solid",
+      "source": "dial"
+    },
+    {
+      "thing": "type",
+      "value": "compact",
+      "source": "dial"
+    },
+    {
+      "thing": "text-size",
+      "value": "small",
+      "source": "dial"
+    }
+  ],
+  "palette": "38fabfc9f37950c050b8dbdb4f6be3e13f30daeea5a214bdcab0e38c23eda7b8",
+  "lifted": []
+}

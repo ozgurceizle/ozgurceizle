@@ -62,6 +62,7 @@ import {isLocal} from './local';
 import {RandomDialog} from './RandomDialog';
 import {ensureTmdbLanguage} from './artwork';
 import {useOzgurceizle} from './useOzgurceizle';
+import {hideSplash} from './splash';
 import {reloadSettings} from './settings';
 import {useT} from './i18n';
 import {fold, ratingOf, yearOf} from './robot';
@@ -211,6 +212,10 @@ export function App() {
     loadPopular, runSearch, clearSearch, series, setSeries, busyUrl, loadingEpisodeUrl,
     player, setPlayer, openMovie, playEpisode,
   } = zs;
+  // Vitrinin ilk içerikleri gelince (ya da hata çıkınca) açılış ekranı kalkar.
+  useEffect(() => {
+    if (!isLoading || catalog.length > 0) hideSplash();
+  }, [isLoading, catalog.length]);
 
   const [section, setSection] = useState<Section>('discover');
   const [providerFilter, setProviderFilter] = useState('all');
