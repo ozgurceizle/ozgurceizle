@@ -3,6 +3,7 @@ pub mod cast;
 pub mod discord;
 pub mod dns;
 pub mod download;
+pub mod embeds;
 pub mod hlsdl;
 pub mod iptv;
 pub mod live;

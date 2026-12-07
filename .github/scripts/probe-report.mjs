@@ -7,7 +7,7 @@
 // Bir kaynak iki durumda bozuk sayılır: hiç içerik listeleyemiyorsa ya da
 // denenen içeriklerin hiçbiri oynamıyorsa.
 
-import {readFileSync, writeFileSync} from 'node:fs';
+import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 
 const [input = 'probe.json', output = 'report.md'] = process.argv.slice(2);
 const data = JSON.parse(readFileSync(input, 'utf8'));
@@ -73,6 +73,18 @@ if (broken.some(b => b.results.length)) {
   for (const b of broken) {
     for (const r of b.results) lines.push(`- ${b.provider} · ${r.title ?? '?'} → ${STAGES[r.stage] ?? r.stage} (${r.url ?? ''})`);
   }
+  lines.push('');
+  lines.push('</details>');
+}
+// Embed hosts no resolver opened (massprobe writes `<probe>.embeds.json`):
+// the next resolver to write is the one at the top.
+const embedsFile = `${input}.embeds.json`;
+const unresolved = existsSync(embedsFile) ? JSON.parse(readFileSync(embedsFile, 'utf8')) : [];
+if (unresolved.length) {
+  lines.push('');
+  lines.push('<details><summary>Çözülemeyen oynatıcılar</summary>');
+  lines.push('');
+  for (const u of unresolved.slice(0, 15)) lines.push(`- ${u.host}: ${u.count}`);
   lines.push('');
   lines.push('</details>');
 }

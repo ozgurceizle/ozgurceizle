@@ -370,6 +370,31 @@ async fn user_mode(movies_n: usize, series_n: usize, out_path: &str, queries: &[
         "\nUSER playable {ok}/{} (first source ok {first}) -> {out_path}",
         results.len()
     );
+    report_unresolved(out_path);
+}
+
+/// Embed hosts no resolver could open: written next to the report as
+/// `<out>.embeds.json` and printed, most failures first.
+fn report_unresolved(out_path: &str) {
+    let hosts = ozgurceizle_lib::net::unresolved_hosts();
+    if hosts.is_empty() {
+        return;
+    }
+    println!(
+        "
+UNRESOLVED embed hosts:"
+    );
+    for (host, n) in hosts.iter().take(15) {
+        println!("  {n:>4}  {host}");
+    }
+    let json: Vec<_> = hosts
+        .iter()
+        .map(|(host, n)| serde_json::json!({"host": host, "count": n}))
+        .collect();
+    let _ = std::fs::write(
+        format!("{out_path}.embeds.json"),
+        serde_json::to_string_pretty(&json).unwrap(),
+    );
 }
 
 #[tokio::main]
@@ -465,4 +490,5 @@ async fn main() {
         .filter(|r| r["stage"] == "ok")
         .count();
     println!("\nTOTAL playable {ok}/{total}  -> {out_path}");
+    report_unresolved(&out_path);
 }

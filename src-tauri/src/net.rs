@@ -45,7 +45,7 @@ static HTTP_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
 });
 
 static FIREPLAYER_HASH_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?i)/video/([a-f0-9]{24,40})").unwrap());
+    Lazy::new(|| Regex::new(r"(?i)(?:/video/|[?&]data=)([a-f0-9]{24,40})").unwrap());
 static STATIC_ASSET_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)\.(?:jpe?g|png|webp|gif|svg|ico|vtt|srt|ass|css|js|woff2?|ttf)(?:$|\?)")
         .unwrap()
@@ -1102,7 +1102,42 @@ pub fn resolve_embed<'a>(
     embed_url: &'a str,
     referer_url: &'a str,
 ) -> Pin<Box<dyn Future<Output = Option<StreamResult>> + Send + 'a>> {
-    Box::pin(resolve_embed_internal(embed_url, referer_url, 1))
+    Box::pin(async move {
+        let res = resolve_embed_internal(embed_url, referer_url, 1).await;
+        if res.is_none() {
+            note_unresolved(embed_url);
+        }
+        res
+    })
+}
+
+/// Embed hosts no resolver could open, with counts: `massprobe` lists them so
+/// the next resolver to write is the one that fails most.
+static UNRESOLVED: Lazy<std::sync::Mutex<std::collections::HashMap<String, u32>>> =
+    Lazy::new(Default::default);
+
+fn note_unresolved(embed_url: &str) {
+    let Some(host) = Url::parse(embed_url).ok().and_then(|u| {
+        u.host_str()
+            .map(|h| h.trim_start_matches("www.").to_string())
+    }) else {
+        return;
+    };
+    if let Ok(mut map) = UNRESOLVED.lock() {
+        if map.len() < 500 || map.contains_key(&host) {
+            *map.entry(host).or_default() += 1;
+        }
+    }
+}
+
+/// Hosts that failed to resolve in this run, most failures first.
+pub fn unresolved_hosts() -> Vec<(String, u32)> {
+    let mut list: Vec<_> = UNRESOLVED
+        .lock()
+        .map(|m| m.iter().map(|(h, n)| (h.clone(), *n)).collect())
+        .unwrap_or_default();
+    list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    list
 }
 
 async fn resolve_embed_internal(
@@ -1126,6 +1161,11 @@ async fn resolve_embed_internal(
     } else {
         embed_url
     };
+
+    // Players with their own resolver, known from the address (embeds.rs).
+    if let Some(res) = crate::embeds::resolve_by_url(embed_url).await {
+        return Some(res);
+    }
 
     // (a) VideoPark direct worker MP4
     if embed_url.to_ascii_lowercase().contains("videopark.top") {
@@ -1173,6 +1213,9 @@ async fn resolve_embed_internal(
 
     // (c) Fetch embed HTML and extract via universal patterns
     let embed_html = get_html(embed_url, Some(referer_url)).await?;
+    if let Some(res) = crate::embeds::resolve_from_html(embed_url, referer_url, &embed_html).await {
+        return Some(res);
+    }
     if let Some(extracted) = extract_be_player_from_html(&embed_html, embed_url) {
         if !extracted.stream_url.is_empty() {
             return Some(extracted);
@@ -1512,7 +1555,7 @@ fn build_candidate_stream_result(
     Some(res)
 }
 
-fn decode_js_escapes(value: &str) -> String {
+pub(crate) fn decode_js_escapes(value: &str) -> String {
     static RE_ESC: Lazy<Regex> =
         Lazy::new(|| Regex::new(r"\\x([0-9a-fA-F]{2})|\\u([0-9a-fA-F]{4})").unwrap());
     if value.is_empty() {
