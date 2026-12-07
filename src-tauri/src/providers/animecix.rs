@@ -209,7 +209,7 @@ fn parse_tau(json: &str, label: &str) -> Vec<StreamVariant> {
             Some((n, q, url))
         })
         .collect();
-    urls.sort_by(|a, b| b.0.cmp(&a.0));
+    urls.sort_by_key(|a| std::cmp::Reverse(a.0));
     urls.truncate(2);
     urls.into_iter()
         .map(|(_, q, url)| StreamVariant {

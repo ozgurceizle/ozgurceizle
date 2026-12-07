@@ -62,7 +62,7 @@ static AD_TRACKER_RE: Lazy<Regex> = Lazy::new(|| {
 /// TRAnimeİzle ties its stream handles (`/w/…`) to the `wid` cookie that
 /// `/api/watch/{id}` sets, so the playlist requests (player proxy,
 /// downloads, source checks) must send it back.
-const COOKIE_SITES: &[&str] = &["tranimeizle.live"];
+const COOKIE_SITES: &[&str] = &["tranimeizle.live", "sinemaizle.org"];
 
 #[derive(Default)]
 struct ScopedCookies {

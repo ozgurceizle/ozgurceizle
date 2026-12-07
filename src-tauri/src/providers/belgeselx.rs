@@ -46,7 +46,9 @@ static JW_SOURCE: Lazy<Regex> = Lazy::new(|| {
 static IFRAME: Lazy<Regex> =
     Lazy::new(|| Regex::new(r#"(?i)<iframe[^>]*\ssrc\s*=\s*["']([^"']+)["']"#).unwrap());
 
-static SITEMAP: Lazy<Mutex<Option<(Instant, Vec<String>)>>> = Lazy::new(|| Mutex::new(None));
+/// Site haritasındaki dizi adları ve ne zaman okundukları.
+type SlugCache = Option<(Instant, Vec<String>)>;
+static SITEMAP: Lazy<Mutex<SlugCache>> = Lazy::new(|| Mutex::new(None));
 
 pub struct BelgeselxProvider;
 
