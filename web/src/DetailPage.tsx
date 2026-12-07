@@ -63,6 +63,7 @@ import {rememberCertification} from './parental';
 import {PersonCard, TmdbTitleCard, matchCatalog} from './TmdbCards';
 import type {TmdbTitle} from './TmdbCards';
 import styles from './detail.module.css';
+import {isTauriRuntime} from './webApi';
 
 export interface DetailPageProps {
   /** Uygulamadaki içerik; oyuncu sayfasından gelen ve kataloğda olmayan yapımda null. */
@@ -110,6 +111,9 @@ function catalogGenre(tmdbName: string): string | null {
  * sezon seçici ve bölüm görselleri/açıklamalarıyla bölüm listesi; bölümler
  * sağlayıcının bölüm listesiyle sezon/bölüm numarasından eşleşir.
  */
+/** Sayfada bu kadar kalınca kaynaklar önceden çözülür. */
+const PREFETCH_AFTER_MS = 2500;
+
 export function DetailPage(props: DetailPageProps) {
   const {item, tmdbRef, fallbackTitle, onClose} = props;
   const fromItem = useTmdbDetails(tmdbRef ? null : item);
@@ -117,6 +121,16 @@ export function DetailPage(props: DetailPageProps) {
   const details = tmdbRef ? fromRef : fromItem;
   const tmdb = details.status === 'ready' ? details.data : null;
   const title = item?.title ?? tmdb?.title ?? fallbackTitle ?? '';
+
+  // ÖzgürceStream: sayfada birkaç saniye kalınca filmin kaynakları arka planda çözülür;
+  // "Oynat"a basınca arka ucun akış önbelleğinden (8 dk) hemen gelir. Yalnız uygulamada.
+  useEffect(() => {
+    if (!item || item.mediaType !== 'movie' || !isTauriRuntime()) return undefined;
+    const timer = window.setTimeout(() => {
+      void api.movieStream(item).catch(() => undefined);
+    }, PREFETCH_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [item]);
 
   return (
     <Dialog isOpen variant="fullscreen" padding={0} aria-label={title} onOpenChange={open => !open && onClose()}>

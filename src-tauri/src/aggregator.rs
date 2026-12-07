@@ -46,6 +46,9 @@ pub struct Aggregator {
     providers: Vec<Provider>,
     popular_cache: Mutex<Option<(Instant, Vec<MediaItem>)>>,
     stream_cache: Mutex<HashMap<String, (Instant, StreamResult)>>,
+    /// One resolve per stream at a time: a prefetch and a click on "Oynat"
+    /// share the work instead of asking every site twice.
+    stream_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 impl Default for Aggregator {
@@ -86,6 +89,7 @@ impl Aggregator {
             providers,
             popular_cache: Mutex::new(None),
             stream_cache: Mutex::new(HashMap::new()),
+            stream_locks: Mutex::new(HashMap::new()),
         }
     }
 
@@ -323,6 +327,8 @@ impl Aggregator {
     /// host's signed link expired (typically after about an hour).
     pub async fn movie_stream(&self, item: &MediaItem, fresh: bool) -> Option<StreamResult> {
         let key = format!("movie|{}", item.url);
+        let lock = self.stream_lock(&key).await;
+        let _guard = lock.lock().await;
         if !fresh {
             if let Some(hit) = self.cached_stream(&key).await {
                 return Some(hit);
@@ -340,6 +346,8 @@ impl Aggregator {
         fresh: bool,
     ) -> Option<StreamResult> {
         let key = format!("episode|{}", episode.url);
+        let lock = self.stream_lock(&key).await;
+        let _guard = lock.lock().await;
         if !fresh {
             if let Some(hit) = self.cached_stream(&key).await {
                 return Some(hit);
@@ -348,6 +356,13 @@ impl Aggregator {
         let res = self.episode_stream_uncached(series, episode).await?;
         self.store_stream(key, &res).await;
         Some(res)
+    }
+
+    async fn stream_lock(&self, key: &str) -> Arc<Mutex<()>> {
+        let mut locks = self.stream_locks.lock().await;
+        // Locks nobody holds or waits for are dropped as new ones come in.
+        locks.retain(|_, l| Arc::strong_count(l) > 1);
+        locks.entry(key.to_string()).or_default().clone()
     }
 
     async fn cached_stream(&self, key: &str) -> Option<StreamResult> {
