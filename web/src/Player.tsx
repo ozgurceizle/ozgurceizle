@@ -41,6 +41,8 @@ import {recordSourceResult} from './health';
 import {animeSkipTimes, isAnimeSeries} from './aniskip';
 import type {AnimeSkip} from './aniskip';
 import {clearIntro, introFor, markIntro} from './intro';
+import {canSearchSubtitles, downloadSubtitle, hitLabel, searchSubtitles} from './opensubtitles';
+import type {SubtitleHit} from './opensubtitles';
 import type {IntroMark} from './intro';
 import {FPS, LISTEN_SECONDS, createPrinter, findTemplateStart, forgetTemplate, introTemplate, learnFromEpisode, newPrint} from './introDetect';
 import {episodeKey as historyEpisodeKey} from './history';
@@ -321,6 +323,41 @@ export function Player({
   const details = useTmdbDetails(isLive ? null : artItem);
   const tmdb = details.status === 'ready' ? details.data : null;
   const tvId = tmdb && tmdb.ref.type === 'tv' ? tmdb.ref.id : null;
+
+  /* İnternetten altyazı (OpenSubtitles): ilk basışta arar, her basışta sıradaki sonucu indirir. */
+  const subtitleSearch = useRef<{key: string; hits: SubtitleHit[]; next: number} | null>(null);
+  const findSubtitle = useCallback(async () => {
+    if (!artItem) return null;
+    const query = {
+      imdbId: tmdb?.imdbId ?? null,
+      title: artItem.originalTitle || artItem.title,
+      year: artItem.year ?? null,
+      season: episode?.season ?? null,
+      episode: episode?.episode ?? null,
+    };
+    const key = JSON.stringify(query);
+    try {
+      if (subtitleSearch.current?.key !== key) {
+        subtitleSearch.current = {key, hits: await searchSubtitles(query), next: 0};
+      }
+      const state = subtitleSearch.current;
+      const hit = state.hits[state.next];
+      if (!hit) {
+        showToast({
+          body: state.hits.length ? 'Başka altyazı kalmadı' : 'OpenSubtitles’ta altyazı bulunamadı',
+          uniqueID: 'player-subtitle-search',
+        });
+        return null;
+      }
+      state.next += 1;
+      const text = await downloadSubtitle(hit.fileId);
+      showToast({body: `Altyazı eklendi: ${hitLabel(hit)}`, uniqueID: 'player-subtitle-search'});
+      return {label: hitLabel(hit), text, language: hit.language};
+    } catch (e) {
+      showToast({body: String(e), uniqueID: 'player-subtitle-search'});
+      return null;
+    }
+  }, [artItem, tmdb?.imdbId, episode, showToast]);
   const seasonMeta = useTmdbSeason(tvId, episode?.season ?? null);
   const episodeMeta =
     episode && seasonMeta.status === 'ready' ? seasonMeta.data.episodes.find(e => e.episode === episode.episode) ?? null : null;
@@ -1297,6 +1334,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
         key={`${variant.streamUrl}|${mode}|${refreshNonce}`}
         ref={playerRef}
         analyseAudio={listenForIntro}
+        onFindSubtitle={canSearchSubtitles() ? findSubtitle : undefined}
         media={media}
         contentInfo={contentInfo}
         currentSourceUrl={episode?.url}

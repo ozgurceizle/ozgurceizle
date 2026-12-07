@@ -15,6 +15,7 @@ pub mod proxy;
 pub mod remote;
 pub mod remux;
 pub mod sites;
+pub mod subtitles;
 pub mod tmdb;
 pub mod transfer;
 pub mod tvpage;
@@ -531,6 +532,21 @@ fn set_youtube_key(key: String) {
     providers::youtube::set_api_key(&key);
 }
 
+/// İnternetten altyazı arar (OpenSubtitles, kullanıcının anahtarıyla).
+#[tauri::command]
+async fn subtitle_search(
+    key: String,
+    query: subtitles::SubtitleQuery,
+) -> Result<Vec<subtitles::SubtitleHit>, String> {
+    subtitles::search(&key, &query).await
+}
+
+/// Seçilen altyazının metni.
+#[tauri::command]
+async fn subtitle_download(key: String, file_id: u64) -> Result<String, String> {
+    subtitles::download(&key, file_id).await
+}
+
 #[tauri::command]
 fn panic_shortcut(state: State<'_, PanicShortcut>) -> Option<String> {
     state.0.lock().ok().and_then(|s| s.clone())
@@ -928,6 +944,8 @@ pub fn run() {
             latest_release,
             panic_shortcut,
             set_youtube_key,
+            subtitle_search,
+            subtitle_download,
             set_panic_shortcut,
             set_discord_presence,
             clear_discord_presence,

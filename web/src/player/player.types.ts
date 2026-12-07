@@ -116,6 +116,8 @@ export interface HlsPlayerProps extends PlayerEventProps {
   startAtFraction?: number;
   /** Özgürce İzle: videonun üstünde sağ altta gösterilen öğe (ör. "Girişi atla"). */
   overlay?: ReactNode;
+  /** Özgürce İzle: altyazı menüsünde "İnternetten bul"; altyazının metnini verir (yoksa null). */
+  onFindSubtitle?: () => Promise<{ label: string; text: string; language?: string } | null>;
   /** Özgürce İzle: sesi analiz için dinle (giriş jeneriği otomatik bulucu). */
   analyseAudio?: boolean;
   /** Özgürce İzle: zaman çizelgesindeki işaretler (giriş, son jenerik, kalınan yer). */

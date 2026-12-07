@@ -1104,7 +1104,8 @@ pub fn resolve_embed<'a>(
 ) -> Pin<Box<dyn Future<Output = Option<StreamResult>> + Send + 'a>> {
     Box::pin(async move {
         let res = resolve_embed_internal(embed_url, referer_url, 1).await;
-        if res.is_none() {
+        // YouTube is skipped on purpose (it plays in its own player).
+        if res.is_none() && !is_youtube_url(embed_url) {
             note_unresolved(embed_url);
         }
         res

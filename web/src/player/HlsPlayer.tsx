@@ -243,6 +243,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   contentInfo,
   overlay,
   analyseAudio = false,
+  onFindSubtitle,
   currentSourceUrl,
   onEpisodeSelect,
   loadingEpisode,
@@ -555,23 +556,32 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   const [localTracks, setLocalTracks] = useState<SubtitleTrack[]>([]);
   const subtitleFile = useRef<HTMLInputElement | null>(null);
   const subtitleTracks = useMemo(() => [...(media.tracks || []), ...localTracks], [media.tracks, localTracks]);
-  const loadSubtitleFile = useCallback((file: File | undefined) => {
-    if (!file) return;
-    void file.text().then((raw) => {
-      const text = raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-      const vtt = text.trimStart().startsWith('WEBVTT')
-        ? text
-        : `WEBVTT\n\n${text.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2')}`;
-      const url = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }));
-      const label = file.name.replace(/\.(srt|vtt)$/i, '');
-      setLocalTracks((list) => {
-        const next = [...list, { file: url, label, language: 'tr' }];
-        const index = (media.tracks?.length ?? 0) + next.length - 1;
-        window.setTimeout(() => selectSubtitle(index), 50);
-        return next;
-      });
+  const addSubtitleText = useCallback((raw: string, label: string, language = 'tr') => {
+    const text = raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    const vtt = text.trimStart().startsWith('WEBVTT')
+      ? text
+      : `WEBVTT\n\n${text.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2')}`;
+    const url = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }));
+    setLocalTracks((list) => {
+      const next = [...list, { file: url, label, language }];
+      const index = (media.tracks?.length ?? 0) + next.length - 1;
+      window.setTimeout(() => selectSubtitle(index), 50);
+      return next;
     });
   }, [media.tracks, selectSubtitle]);
+  const loadSubtitleFile = useCallback((file: File | undefined) => {
+    if (!file) return;
+    void file.text().then((raw) => addSubtitleText(raw, file.name.replace(/\.(srt|vtt)$/i, '')));
+  }, [addSubtitleText]);
+  /* \u0130nternetten altyaz\u0131: \u00FCst katman bulup metnini verir (her bas\u0131\u015Fta s\u0131radaki sonu\u00E7). */
+  const [isFindingSubtitle, setIsFindingSubtitle] = useState(false);
+  const findOnlineSubtitle = useCallback(() => {
+    if (!onFindSubtitle || isFindingSubtitle) return;
+    setIsFindingSubtitle(true);
+    void onFindSubtitle()
+      .then((found) => { if (found) addSubtitleText(found.text, found.label, found.language); })
+      .finally(() => setIsFindingSubtitle(false));
+  }, [onFindSubtitle, isFindingSubtitle, addSubtitleText]);
   const toggleSubtitles = useCallback(() => {
     if (!subtitleTracks.length) return;
     selectSubtitle(selectedSubtitle >= 0 ? -1 : Math.min(lastSubtitleRef.current, subtitleTracks.length - 1));
@@ -1151,9 +1161,16 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       { value: '-1', label: 'Kapalı' },
       ...subtitleTracks.map((track, index) => ({ value: String(index), label: languageLabel(track.label) })),
       { value: 'file', label: 'Dosyadan yükle…', description: '.srt ya da .vtt' },
+      ...(onFindSubtitle
+        ? [{ value: 'online', label: isFindingSubtitle ? 'Aranıyor…' : 'İnternetten bul…', description: 'OpenSubtitles, önce Türkçe' }]
+        : []),
     ],
-    onChange: (value) => (value === 'file' ? subtitleFile.current?.click() : selectSubtitle(Number(value))),
-  }), [selectSubtitle, selectedSubtitle, subtitleTracks]);
+    onChange: (value) => {
+      if (value === 'file') subtitleFile.current?.click();
+      else if (value === 'online') findOnlineSubtitle();
+      else selectSubtitle(Number(value));
+    },
+  }), [selectSubtitle, selectedSubtitle, subtitleTracks, onFindSubtitle, isFindingSubtitle, findOnlineSubtitle]);
   const audioSection = useMemo<SettingsSection | null>(() => (audioTracks.length > 1 ? {
     id: 'audio', label: 'Ses / dublaj', value: String(selectedAudio),
     options: audioTracks.map((track, index) => ({ value: String(index), label: languageLabel(track.label || track.name || track.lang) })),

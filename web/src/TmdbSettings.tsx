@@ -8,6 +8,8 @@ import {TextInput} from '@astryxdesign/core/TextInput';
 import {useToast} from '@astryxdesign/core/Toast';
 
 import {hasBuiltInTmdbKey, setTmdbKey, testTmdbKey} from './artwork';
+import {openSubtitlesKey, setOpenSubtitlesKey, testOpenSubtitlesKey} from './opensubtitles';
+import {isTauriRuntime} from './webApi';
 import {setYoutubeKey, testYoutubeKey, youtubeKey} from './youtube';
 
 function readStoredKey(): string {
@@ -18,7 +20,7 @@ function readStoredKey(): string {
   }
 }
 
-/** TMDB anahtarı: kartlardaki arka plan görselleri ve logolar için. */
+/** API anahtarları: TMDB (görseller), YouTube (kanal listeleri), OpenSubtitles (altyazı). */
 export function TmdbSettings({onClose}: {onClose: () => void}) {
   const showToast = useToast();
   const [key, setKey] = useState(readStoredKey);
@@ -26,6 +28,8 @@ export function TmdbSettings({onClose}: {onClose: () => void}) {
   const [error, setError] = useState<string | null>(null);
   const [ytKey, setYtKey] = useState(youtubeKey);
   const [ytError, setYtError] = useState<string | null>(null);
+  const [osKey, setOsKey] = useState(openSubtitlesKey);
+  const [osError, setOsError] = useState<string | null>(null);
 
   const save = async () => {
     const trimmed = key.trim();
@@ -54,6 +58,23 @@ export function TmdbSettings({onClose}: {onClose: () => void}) {
       await setYoutubeKey(ytTrimmed);
       showToast({body: 'YouTube anahtarı kaydedildi; liste yenilenince geçerli olur', uniqueID: 'youtube-key'});
     }
+    const osTrimmed = osKey.trim();
+    if (osTrimmed !== openSubtitlesKey()) {
+      if (osTrimmed) {
+        setIsChecking(true);
+        const problem = await testOpenSubtitlesKey(osTrimmed);
+        setIsChecking(false);
+        if (problem) {
+          setOsError(problem);
+          return;
+        }
+      }
+      setOpenSubtitlesKey(osTrimmed);
+      showToast({
+        body: osTrimmed ? 'OpenSubtitles anahtarı kaydedildi' : 'OpenSubtitles anahtarı silindi',
+        uniqueID: 'opensubtitles-key',
+      });
+    }
     if (!isTmdbChanged) {
       onClose();
       return;
@@ -66,7 +87,7 @@ export function TmdbSettings({onClose}: {onClose: () => void}) {
   return (
     <Dialog isOpen onOpenChange={open => !open && onClose()} width={520}>
       <Layout
-        header={<DialogHeader title="Görseller (TMDB)" onOpenChange={open => !open && onClose()} />}
+        header={<DialogHeader title="API anahtarları" onOpenChange={open => !open && onClose()} />}
         content={
           <LayoutContent>
             <VStack gap={4}>
@@ -106,6 +127,26 @@ export function TmdbSettings({onClose}: {onClose: () => void}) {
                 hasClear
                 status={ytError ? {type: 'error', message: ytError} : undefined}
               />
+              {isTauriRuntime() && (
+                <>
+                  <Text color="secondary">
+                    Oynatıcının altyazı menüsündeki “İnternetten bul” OpenSubtitles’tan altyazı indirir (önce Türkçe).
+                    opensubtitles.com’da ücretsiz hesap açıp “API Consumers” sayfasından anahtar alabilirsin. Ücretsiz
+                    anahtarla günde birkaç indirme yapılabilir.
+                  </Text>
+                  <TextInput
+                    label="OpenSubtitles API anahtarı (isteğe bağlı)"
+                    value={osKey}
+                    onChange={v => {
+                      setOsKey(v);
+                      setOsError(null);
+                    }}
+                    onEnter={() => void save()}
+                    hasClear
+                    status={osError ? {type: 'error', message: osError} : undefined}
+                  />
+                </>
+              )}
             </VStack>
           </LayoutContent>
         }
