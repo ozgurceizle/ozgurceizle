@@ -10,6 +10,8 @@
 //! - VideoSeyred: `/embed/<id>` → `/playlist/<id>.json` (kaynaklar ve altyazılar).
 //! - TRsTX: sayfadaki `file` bir liste adresidir; her öğe `/playlist/<file>.txt`
 //!   ile akış adresine çözülür.
+//! - JW Player öğesi (PlayerX ve benzerleri): sayfaya gömülü
+//!   `"item":{"sources":[...],"tracks":[...]}` yapılandırması; adresler göreli olabilir.
 
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -234,6 +236,65 @@ async fn trstx(embed_url: &str, referer: &str, html: &str) -> Option<StreamResul
     result(sources, Vec::new())
 }
 
+// ---------- JW Player öğesi (PlayerX…) ----------
+
+/// The `"item": {...}` object embedded in the page, parsed as JSON.
+fn jw_item(html: &str) -> Option<Value> {
+    let start = html.find("\"item\":")? + "\"item\":".len();
+    let rest = html[start..].trim_start();
+    serde_json::Deserializer::from_str(rest)
+        .into_iter::<Value>()
+        .next()?
+        .ok()
+}
+
+pub fn jw_item_result(html: &str, embed_url: &str) -> Option<StreamResult> {
+    let item = jw_item(html)?;
+    let subtitles = normalize_subtitles(
+        item["tracks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| matches!(t["kind"].as_str(), Some("captions") | Some("subtitles")))
+            .filter_map(|t| {
+                let label = t["label"].as_str().unwrap_or("").to_string();
+                Some(SubtitleTrack {
+                    file: absolute_url(t["file"].as_str()?, embed_url),
+                    language: net::guess_language_code(&label),
+                    default: t["default"].as_bool().unwrap_or(false),
+                    label,
+                })
+            })
+            .collect(),
+    );
+    let sources = item["sources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| {
+            let url = absolute_url(s["file"].as_str()?, embed_url);
+            if !is_http(&url) {
+                return None;
+            }
+            let mut v = variant(
+                s["label"].as_str().unwrap_or("JW Player"),
+                url,
+                embed_url,
+                &subtitles,
+            );
+            if s["type"]
+                .as_str()
+                .is_some_and(|t| t.eq_ignore_ascii_case("hls"))
+            {
+                v.is_hls = true;
+                v.quality = "HLS".into();
+            }
+            Some(v)
+        })
+        .collect();
+    result(sources, subtitles)
+}
+
 // ---------- giriş ----------
 
 /// Players that are recognised by their address alone (no page fetch first).
@@ -244,6 +305,9 @@ pub async fn resolve_by_url(embed_url: &str) -> Option<StreamResult> {
 /// Players recognised from the embed page's HTML.
 pub async fn resolve_from_html(embed_url: &str, referer: &str, html: &str) -> Option<StreamResult> {
     if let Some(res) = contentx(embed_url, referer, html).await {
+        return Some(res);
+    }
+    if let Some(res) = jw_item_result(html, embed_url) {
         return Some(res);
     }
     trstx(embed_url, referer, html).await
@@ -301,6 +365,19 @@ mod tests {
         assert_eq!(res.referer, "https://videoseyred.in/");
         assert_eq!(res.subtitles.len(), 1);
         assert_eq!(res.subtitles[0].file, "https://videoseyred.in/sub/tr.vtt");
+    }
+
+    #[test]
+    fn jw_item_page() {
+        let html = r#"<script>var cfg = {"id":"x","attempted_ids":[],"item":{"sources":[{"file":"watch\/23053\/Hq95","type":"hls"}],
+            "tracks":[{"file":"https:\/\/hls.px.example\/s\/tr","label":"Türkçe Altyazı","kind":"captions","default":true},
+                      {"file":"\/thumbs.vtt","kind":"thumbnails"}]},"next":1};</script>"#;
+        let res = jw_item_result(html, "https://px.example/?id=23053").unwrap();
+        assert_eq!(res.stream_url, "https://px.example/watch/23053/Hq95");
+        assert!(res.is_hls);
+        assert_eq!(res.referer, "https://px.example/?id=23053");
+        assert_eq!(res.subtitles.len(), 1);
+        assert!(jw_item_result("<p>yok</p>", "https://px.example/").is_none());
     }
 
     #[test]

@@ -455,4 +455,16 @@ mod fixture_tests {
     fn jetplayer_uses_current_domain() {
         assert_eq!(jetplayer_api_url(), "https://jetfilmizle.eu/jetplayer");
     }
+
+    /// Canlı: JetPlayer'ın PlayerX oynatıcısı (JW Player öğesi) açılıyor.
+    #[tokio::test]
+    #[ignore]
+    async fn live_movie_plays() {
+        let res = JetfilmProvider
+            .extract_stream("https://jetfilmizle.eu/film/ali-g-who-iz-i")
+            .await
+            .expect("akış yok");
+        assert!(!res.sources.is_empty());
+        println!("{:#?}", res.sources);
+    }
 }
