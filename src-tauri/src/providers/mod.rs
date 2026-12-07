@@ -25,6 +25,7 @@ pub mod jetfilm;
 pub mod kultfilmler;
 pub mod legal;
 pub mod puhutv;
+pub mod showtv;
 pub mod sinemaizle;
 pub mod tranimeizle;
 pub mod youtube;

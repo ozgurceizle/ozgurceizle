@@ -26,7 +26,8 @@ use crate::providers::{
     filmizle::FilmizleProvider, filmkovasi::FilmkovasiProvider, filmmodu::FilmmoduProvider,
     hdfilmvip::HdfilmVipProvider, izlemovie::IzleMovieProvider, jetfilm::JetfilmProvider,
     kultfilmler::KultfilmlerProvider, legal::LegalArchiveProvider, puhutv::PuhutvProvider,
-    sinemaizle::SinemaizleProvider, tranimeizle::TranimeizleProvider, youtube::YoutubeProvider,
+    showtv::ShowtvProvider, sinemaizle::SinemaizleProvider, tranimeizle::TranimeizleProvider,
+    youtube::YoutubeProvider,
 };
 use crate::sites::SendSite;
 
@@ -75,6 +76,7 @@ impl Aggregator {
             Arc::new(FilmekseniProvider),
             Arc::new(SinemaizleProvider),
             Arc::new(PuhutvProvider),
+            Arc::new(ShowtvProvider),
             Arc::new(DizifonProvider),
             Arc::new(DizipubProvider),
             Arc::new(DizillaProvider),
