@@ -15,6 +15,7 @@ use serde_json::Value;
 use url::Url;
 
 use crate::models::{StreamResult, SubtitleTrack};
+use crate::sites::SendSite;
 
 type Aes256CbcDec = cbc::Decryptor<aes::Aes256>;
 
@@ -128,7 +129,7 @@ pub async fn get_html(url: &str, referer: Option<&str>) -> Option<String> {
             req = req.header(REFERER, hv);
         }
     }
-    let res = req.send().await.ok()?;
+    let res = req.send_site().await.ok()?;
     if !res.status().is_success() {
         return None;
     }
@@ -156,7 +157,7 @@ pub async fn post_form(url: &str, form: &[(&str, &str)], referer: Option<&str>) 
         }
     }
 
-    let res = req.send().await.ok()?;
+    let res = req.send_site().await.ok()?;
     if !res.status().is_success() {
         return None;
     }

@@ -65,6 +65,19 @@ cargo test                                  # varsa testler
    ```
    PR açıklamasına kaç içeriğin oynadığını yaz.
 
+## Bir site adres değiştirince
+
+Sayfa yapısı aynı kaldıysa kod değişmez, sürüm de gerekmez: depo kökündeki `sites.json`'a
+eski adı ve yenisini yaz, main'e it.
+
+```json
+{ "version": 1, "hosts": { "kultfilmler.net": "kultfilmler.org" } }
+```
+
+Uygulama açılışta bu dosyayı çeker; sağlayıcının bütün istekleri (adres, `Referer`, `Origin`)
+yeni adrese gider. Koddaki adres eski haliyle kalır. `www.` korunur; IP adresi ve yerel adlar
+yok sayılır. Haftalık `massprobe` da aynı dosyayı kullanır.
+
 ## Proje yapısı
 
 ```

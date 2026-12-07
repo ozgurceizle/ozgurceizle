@@ -22,6 +22,7 @@ use tokio::sync::{Mutex, Notify};
 use url::Url;
 
 use crate::net;
+use crate::sites::SendSite;
 
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
 const INDEX_FILE: &str = "index.json";
@@ -266,7 +267,7 @@ pub fn srt_to_vtt(raw: &str) -> String {
 async fn fetch_text(url: &Url, referer: &str) -> Result<(Url, String), String> {
     let resp = with_referer(net::client().get(url.clone()), referer)
         .timeout(DOWNLOAD_TIMEOUT)
-        .send()
+        .send_site()
         .await
         .map_err(|e| format!("istek başarısız: {e}"))?;
     if !resp.status().is_success() {
@@ -665,7 +666,7 @@ async fn run_offline_download(
     // Probe initial response to distinguish HLS playlist from direct MP4.
     let mut resp = with_referer(net::client().get(start_url.clone()), referer)
         .timeout(DOWNLOAD_TIMEOUT)
-        .send()
+        .send_site()
         .await
         .map_err(|e| format!("akış açılamadı: {e}"))?;
     if !resp.status().is_success() {
@@ -739,7 +740,7 @@ async fn run_offline_download(
                     let retry = with_referer(net::client().get(start_url.clone()), referer)
                         .header(reqwest::header::RANGE, format!("bytes={written}-"))
                         .timeout(DOWNLOAD_TIMEOUT)
-                        .send()
+                        .send_site()
                         .await;
                     match retry {
                         Ok(r) if r.status() == reqwest::StatusCode::PARTIAL_CONTENT => {
@@ -850,7 +851,7 @@ async fn run_iptv_recording(
 
             if let Ok(resp) = with_referer(net::client().get(seg_url), referer)
                 .timeout(DOWNLOAD_TIMEOUT)
-                .send()
+                .send_site()
                 .await
             {
                 if resp.status().is_success() {

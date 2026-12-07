@@ -19,6 +19,7 @@ use crate::providers::common::{
     attr, build_result, doc, doc_first, enc, first, iframe_src, sel, text_of, variant_from,
 };
 use crate::providers::trait_def::MediaProvider;
+use crate::sites::SendSite;
 
 pub struct DizipalProvider;
 
@@ -183,7 +184,7 @@ async fn resolve_embed_page(embed: &str, page: &str) -> Option<StreamVariant> {
         .header("Sec-Fetch-Site", "same-origin")
         .header("Sec-Fetch-Mode", "cors")
         .header("Accept", "application/json")
-        .send()
+        .send_site()
         .await
         .ok()?
         .json()

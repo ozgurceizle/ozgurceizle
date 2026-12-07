@@ -12,6 +12,7 @@ use crate::providers::common::{
     attr, build_result, doc, doc_first, enc, first, sel, text_of, variant_from,
 };
 use crate::providers::trait_def::MediaProvider;
+use crate::sites::SendSite;
 
 pub struct IzleMovieProvider;
 
@@ -175,11 +176,11 @@ impl MediaProvider for IzleMovieProvider {
                 let resp = net::client()
                     .get(&go)
                     .header("Referer", &watch)
-                    .send()
+                    .send_site()
                     .await
                     .ok()?;
                 let embed = resp.url().to_string();
-                if embed.starts_with(BASE) {
+                if crate::sites::same_site(&embed, BASE) {
                     return None;
                 }
                 let res = tokio::time::timeout(

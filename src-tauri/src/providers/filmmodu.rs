@@ -17,6 +17,7 @@ use crate::models::{
 };
 use crate::net;
 use crate::providers::trait_def::MediaProvider;
+use crate::sites::SendSite;
 
 pub struct FilmmoduProvider;
 
@@ -173,7 +174,7 @@ async fn get_session(force: bool) -> Option<CachedSession> {
     for base_candidate in candidates {
         let Ok(res) = SESSION_CLIENT
             .get(format!("{base_candidate}/"))
-            .send()
+            .send_site()
             .await
         else {
             continue;
@@ -268,7 +269,7 @@ async fn fetch_page(url: &str, referer: Option<&str>) -> Option<PageFetch> {
             }
         }
 
-        let Ok(res) = req.send().await else {
+        let Ok(res) = req.send_site().await else {
             continue;
         };
         if !res.status().is_success() {
@@ -395,7 +396,7 @@ async fn fetch_px_embed_url(
             }
         }
 
-        let Ok(res) = req.send().await else {
+        let Ok(res) = req.send_site().await else {
             continue;
         };
         let status = res.status().as_u16();
@@ -475,7 +476,7 @@ impl MediaProvider for FilmmoduProvider {
                 }
             }
 
-            let Ok(res) = req.send().await else {
+            let Ok(res) = req.send_site().await else {
                 if attempt == 0 {
                     clear_cached_session().await;
                     continue;

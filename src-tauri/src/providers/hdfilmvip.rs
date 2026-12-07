@@ -16,6 +16,7 @@ use crate::models::{
 };
 use crate::net;
 use crate::providers::trait_def::MediaProvider;
+use crate::sites::SendSite;
 
 pub struct HdfilmVipProvider;
 
@@ -137,7 +138,7 @@ async fn get_with_fallback(
             req = req.header(ACCEPT, "application/json");
         }
 
-        let Ok(res) = req.send().await else {
+        let Ok(res) = req.send_site().await else {
             continue;
         };
         if !res.status().is_success() {

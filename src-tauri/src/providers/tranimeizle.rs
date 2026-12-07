@@ -27,6 +27,7 @@ use crate::models::{EpisodeItem, MediaItem, MediaType, StreamResult, StreamVaria
 use crate::net;
 use crate::providers::common::{build_result, enc, variant_from};
 use crate::providers::trait_def::MediaProvider;
+use crate::sites::SendSite;
 
 pub struct TranimeizleProvider;
 
@@ -165,7 +166,7 @@ async fn get_json(url: &str) -> Option<Value> {
         .get(url)
         .header("Referer", BASE)
         .header("Accept", "application/json")
-        .send()
+        .send_site()
         .await
         .ok()?;
     if !resp.status().is_success() {
@@ -231,7 +232,7 @@ async fn watch_target(video_id: &str, page: &str) -> Option<String> {
     let resp = net::client()
         .get(format!("{BASE}/api/watch/{video_id}"))
         .header("Referer", page)
-        .send()
+        .send_site()
         .await
         .ok()?;
     if !resp.status().is_success() {
@@ -492,7 +493,7 @@ mod tests {
         // The handle only opens with the `wid` cookie the shared client kept.
         let master = net::client()
             .get(&res.stream_url)
-            .send()
+            .send_site()
             .await
             .unwrap()
             .text()
@@ -502,7 +503,7 @@ mod tests {
         let variant = master.lines().find(|l| l.starts_with("/w/")).unwrap();
         let media = net::client()
             .get(net::absolute_url(variant, BASE))
-            .send()
+            .send_site()
             .await
             .unwrap()
             .text()

@@ -22,6 +22,7 @@ use crate::models::{
 use crate::net;
 use crate::providers::common::{build_result, enc};
 use crate::providers::trait_def::MediaProvider;
+use crate::sites::SendSite;
 
 pub struct ArchiveProvider;
 
@@ -53,7 +54,7 @@ async fn get_json(url: &str) -> Option<Value> {
         .get(url)
         .header("Referer", REFERER)
         .timeout(REQUEST_TIMEOUT)
-        .send()
+        .send_site()
         .await
         .ok()?;
     if !res.status().is_success() {

@@ -23,6 +23,7 @@ use tokio::io::AsyncWriteExt;
 use url::Url;
 
 use crate::net;
+use crate::sites::SendSite;
 
 type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
 
@@ -320,7 +321,7 @@ pub async fn get_bytes(url: &Url, referer: &str, cancelled: &AtomicBool) -> Resu
         if attempt > 0 {
             tokio::time::sleep(Duration::from_millis(400 * (1 << attempt.min(4)))).await;
         }
-        match request(url, referer).send().await {
+        match request(url, referer).send_site().await {
             Ok(resp) if resp.status().is_success() => match resp.bytes().await {
                 Ok(b) => return Ok(b),
                 Err(e) => last = format!("okunamadı: {e}"),
@@ -520,7 +521,7 @@ pub async fn fetch_subtitle(
 pub async fn options(url: &Url, referer: &str) -> Result<DownloadOptions, String> {
     let never = AtomicBool::new(false);
     let resp = request(url, referer)
-        .send()
+        .send_site()
         .await
         .map_err(|e| format!("akış açılamadı: {e}"))?;
     if !resp.status().is_success() {

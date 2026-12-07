@@ -17,6 +17,7 @@ use crate::providers::common::{
     attr, build_result, doc, doc_first, enc, sel, text_of, variant_from,
 };
 use crate::providers::trait_def::MediaProvider;
+use crate::sites::SendSite;
 
 pub struct DizifilmizleProvider;
 
@@ -227,7 +228,7 @@ impl MediaProvider for DizifilmizleProvider {
             .get(format!("{BASE}/api/search?q={}", enc(q)))
             .header("Referer", BASE)
             .header("Accept", "application/json")
-            .send()
+            .send_site()
             .await;
         match resp {
             Ok(r) => r

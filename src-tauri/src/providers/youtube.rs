@@ -24,6 +24,7 @@ use url::Url;
 use crate::models::{MediaItem, MediaType, StreamResult};
 use crate::net;
 use crate::providers::trait_def::MediaProvider;
+use crate::sites::SendSite;
 
 pub struct YoutubeProvider;
 
@@ -240,7 +241,12 @@ pub fn parse_playlist(json: &Value, channel: &str) -> Vec<MediaItem> {
 }
 
 async fn get_text(url: &str, timeout: Duration) -> Option<String> {
-    let res = net::client().get(url).timeout(timeout).send().await.ok()?;
+    let res = net::client()
+        .get(url)
+        .timeout(timeout)
+        .send_site()
+        .await
+        .ok()?;
     if !res.status().is_success() {
         return None;
     }

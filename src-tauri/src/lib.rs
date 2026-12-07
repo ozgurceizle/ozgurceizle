@@ -13,6 +13,7 @@ pub mod providers;
 pub mod proxy;
 pub mod remote;
 pub mod remux;
+pub mod sites;
 pub mod tmdb;
 pub mod transfer;
 pub mod tvpage;
@@ -891,16 +892,22 @@ pub fn run() {
     let proxy = tauri::async_runtime::block_on(StreamProxy::start())
         .expect("yerel akış proxy'si başlatılamadı");
 
-    let builder = tauri::Builder::default().plugin(tauri_plugin_notification::init());
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
+        .setup(|app| {
+            use tauri::Manager;
+            #[cfg(desktop)]
+            panic_key::register(app.handle());
+            // Moved sites: the address map from the repository (sites.rs).
+            let dir = app.path().app_data_dir().ok();
+            tauri::async_runtime::spawn(sites::refresh(dir));
+            Ok(())
+        });
     #[cfg(desktop)]
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .plugin(panic_key::plugin())
-        .setup(|app| {
-            panic_key::register(app.handle());
-            Ok(())
-        });
+        .plugin(panic_key::plugin());
 
     builder
         .manage(PanicShortcut::default())

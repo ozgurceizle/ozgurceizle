@@ -374,6 +374,14 @@ async fn user_mode(movies_n: usize, series_n: usize, out_path: &str, queries: &[
 
 #[tokio::main]
 async fn main() {
+    // The repository's site address map, as the app applies it (sites.rs).
+    if let Some(map) =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../sites.json"))
+            .ok()
+            .and_then(|t| ozgurceizle_lib::sites::parse(&t))
+    {
+        ozgurceizle_lib::sites::set(map);
+    }
     let args: Vec<String> = std::env::args().collect();
     let movies_n: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(5);
     let series_n: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(3);

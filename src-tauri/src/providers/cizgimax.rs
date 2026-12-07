@@ -26,6 +26,7 @@ use crate::providers::common::{
     attr, build_result, doc, doc_first, enc, first, sel, text_of, variant_from,
 };
 use crate::providers::trait_def::MediaProvider;
+use crate::sites::SendSite;
 
 pub struct CizgimaxProvider;
 
@@ -202,7 +203,7 @@ async fn tau_captions(video: &Value, id: &str) -> Vec<SubtitleTrack> {
     };
     let url = format!("{CAPTIONS}?titleId={title}&season={season}&episode={episode}");
     let Ok(Ok(resp)) =
-        tokio::time::timeout(Duration::from_secs(8), net::client().get(&url).send()).await
+        tokio::time::timeout(Duration::from_secs(8), net::client().get(&url).send_site()).await
     else {
         return Vec::new();
     };
@@ -243,7 +244,7 @@ async fn resolve_tau(resolve_url: &str, page: &str, label: &str) -> Vec<StreamVa
         if let Some(r) = referer {
             req = req.header("Referer", r);
         }
-        let resp = tokio::time::timeout(Duration::from_secs(8), req.send())
+        let resp = tokio::time::timeout(Duration::from_secs(8), req.send_site())
             .await
             .ok()?
             .ok()?;
@@ -346,7 +347,7 @@ impl MediaProvider for CizgimaxProvider {
                             .get(&url)
                             .header("Referer", page_ref)
                             .header("Range", "bytes=0-0")
-                            .send(),
+                            .send_site(),
                     )
                     .await
                     .ok()
@@ -370,14 +371,14 @@ impl MediaProvider for CizgimaxProvider {
                     let Some(resp) = net::client()
                         .get(&src)
                         .header("Referer", page_ref)
-                        .send()
+                        .send_site()
                         .await
                         .ok()
                     else {
                         return Vec::new();
                     };
                     let embed = resp.url().to_string();
-                    if embed.contains("drive.google") || embed.starts_with(BASE) {
+                    if embed.contains("drive.google") || crate::sites::same_site(&embed, BASE) {
                         return Vec::new();
                     }
                     tokio::time::timeout(

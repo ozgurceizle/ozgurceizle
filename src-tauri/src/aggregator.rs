@@ -26,6 +26,7 @@ use crate::providers::{
     kultfilmler::KultfilmlerProvider, legal::LegalArchiveProvider,
     tranimeizle::TranimeizleProvider, youtube::YoutubeProvider,
 };
+use crate::sites::SendSite;
 
 const POPULAR_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(8);
@@ -949,7 +950,7 @@ fn with_referer(req: reqwest::RequestBuilder, referer: &str) -> reqwest::Request
 
 async fn read_limited(url: &Url, referer: &str, limit: usize) -> Option<(Url, Vec<u8>)> {
     let mut res = with_referer(net::client().get(url.clone()), referer)
-        .send()
+        .send_site()
         .await
         .ok()?;
     if !res.status().is_success() {
@@ -1054,7 +1055,7 @@ async fn probe_stream(stream_url: &str, referer: &str) -> Option<StreamKind> {
                 }
             }
         }
-        let mut res = req.send().await.ok()?;
+        let mut res = req.send_site().await.ok()?;
         if !res.status().is_success() {
             return None;
         }

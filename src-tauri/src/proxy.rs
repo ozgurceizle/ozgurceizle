@@ -20,6 +20,7 @@ use futures::future::{BoxFuture, FutureExt, Shared};
 use futures::StreamExt;
 
 use crate::net;
+use crate::sites::SendSite;
 
 const IMG_CACHE_MAX_ENTRIES: usize = 160;
 const IMG_CACHE_MAX_ITEM_BYTES: usize = 2 * 1024 * 1024;
@@ -614,12 +615,12 @@ async fn handle_stream_proxy(
     // One retry on a connection-level failure (reset, timeout): CDNs drop
     // connections now and then, and a single failed playlist stalls playback.
     let retry = req.try_clone();
-    let first_try = match req.send().await {
+    let first_try = match req.send_site().await {
         Ok(r) => Some(r),
         Err(_) => match retry {
             Some(retry) => {
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-                retry.send().await.ok()
+                retry.send_site().await.ok()
             }
             None => None,
         },
@@ -647,7 +648,7 @@ async fn handle_stream_proxy(
             again = again.header(RANGE, range_val);
         }
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        if let Ok(r) = again.send().await {
+        if let Ok(r) = again.send_site().await {
             if !r.status().is_server_error() {
                 upstream = r;
             }
@@ -903,7 +904,7 @@ async fn whole_file(
         referer,
     );
     let req = apply_user_agent(req, user_agent);
-    let resp = req.send().await.ok()?;
+    let resp = req.send_site().await.ok()?;
     resp.status().is_success().then_some(resp)
 }
 
@@ -1060,7 +1061,7 @@ async fn handle_subtitle_proxy(
         .header(ACCEPT, "text/vtt, text/plain, */*");
     req = apply_referer_and_origin(req, &referer);
 
-    let Ok(upstream) = req.send().await else {
+    let Ok(upstream) = req.send_site().await else {
         return StatusCode::NOT_FOUND.into_response();
     };
     if !upstream.status().is_success() {
@@ -1135,7 +1136,7 @@ async fn handle_image_proxy(
         }
     }
 
-    let Ok(upstream) = req.send().await else {
+    let Ok(upstream) = req.send_site().await else {
         return StatusCode::NOT_FOUND.into_response();
     };
 
@@ -1651,7 +1652,7 @@ async fn fetch_segment(
         }
         let req = apply_referer_and_origin(net::client().get(&url).header(ACCEPT, "*/*"), &referer);
         let req = apply_user_agent(req, user_agent.as_deref());
-        let Ok(Ok(mut resp)) = tokio::time::timeout(SEGMENT_TIMEOUT, req.send()).await else {
+        let Ok(Ok(mut resp)) = tokio::time::timeout(SEGMENT_TIMEOUT, req.send_site()).await else {
             continue;
         };
         if resp.status().is_server_error() {
@@ -1817,7 +1818,7 @@ mod tests {
             let resp = client
                 .get(format!("http://127.0.0.1:{port}{path}"))
                 .header("Origin", "https://evil.example")
-                .send()
+                .send_site()
                 .await
                 .unwrap();
             assert_eq!(resp.status(), reqwest::StatusCode::FORBIDDEN, "{path}");
@@ -1830,7 +1831,7 @@ mod tests {
         let resp = client
             .get(&lan)
             .header("Origin", "http://tauri.localhost")
-            .send()
+            .send_site()
             .await
             .unwrap();
         assert_eq!(resp.status(), reqwest::StatusCode::NOT_FOUND);
@@ -1843,7 +1844,7 @@ mod tests {
         let resp = client
             .get(&lan)
             .header("Origin", "https://evil.example")
-            .send()
+            .send_site()
             .await
             .unwrap();
         assert!(resp.headers().get("access-control-allow-origin").is_none());
@@ -1924,7 +1925,7 @@ mod range_tests {
             let resp = reqwest::Client::new()
                 .get(&url)
                 .header("Range", "bytes=1000-1099")
-                .send()
+                .send_site()
                 .await
                 .unwrap();
             assert_eq!(resp.status().as_u16(), 206, "{path}");
