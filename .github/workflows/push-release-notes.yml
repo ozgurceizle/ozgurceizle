@@ -59,6 +59,7 @@ jobs:
         if: steps.analyze.outputs.has_changes == 'true' && steps.analyze.outputs.has_ui == 'true'
         env:
           TARGET_TAG: ${{ steps.analyze.outputs.target_tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           node .github/scripts/capture-ui-shots.mjs \
             --out-dir ui-shots \

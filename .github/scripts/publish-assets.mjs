@@ -48,6 +48,27 @@ try {
   run('git', ['config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com'], tmp);
   run('git', ['remote', 'add', 'origin', originUrl], tmp);
 
+  let hasExtraHeader = false;
+  try {
+    const lines = run('git', ['config', '--local', '--get-regexp', '^http\\..*\\.extraheader$'], process.cwd())
+      .split('\n')
+      .filter(Boolean);
+    for (const line of lines) {
+      const idx = line.indexOf(' ');
+      if (idx > 0) {
+        run('git', ['config', line.slice(0, idx), line.slice(idx + 1)], tmp);
+        hasExtraHeader = true;
+      }
+    }
+  } catch {
+    // No repo-local extraheader; fall back to env token below.
+  }
+  const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
+  if (!hasExtraHeader && token && originUrl.startsWith('https://github.com/')) {
+    const basic = Buffer.from(`x-access-token:${token}`).toString('base64');
+    run('git', ['config', 'http.https://github.com/.extraheader', `AUTHORIZATION: basic ${basic}`], tmp);
+  }
+
   try {
     run('git', ['fetch', '--depth=1', 'origin', opts.branch], tmp);
     run('git', ['checkout', '-B', opts.branch, 'FETCH_HEAD'], tmp);
