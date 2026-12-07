@@ -11,6 +11,7 @@ pub mod dizipub;
 pub mod dizirella;
 pub mod diziyou;
 pub mod drfilm;
+pub mod filmekseni;
 pub mod filmizle;
 pub mod filmkovasi;
 pub mod filmmodu;
