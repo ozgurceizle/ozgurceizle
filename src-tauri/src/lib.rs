@@ -727,6 +727,9 @@ mod cf_window {
     enum ProbeState {
         Ready,
         Challenge,
+        /// Cloudflare'in kesin engel sayfası ("Sorry, you have been blocked"): çözülecek bir
+        /// doğrulama yoktur, pencereyi göstermek kullanıcıya yalnızca hata sayfası gösterir.
+        Blocked,
         Loading,
     }
 
@@ -757,8 +760,14 @@ mod cf_window {
                         || html.includes('cf_chl_opt')
                         || html.includes('challenges.cloudflare.com')
                         || !!document.querySelector('#challenge-running, #challenge-stage, iframe[src*="challenges.cloudflare.com"]');
+                    const text = String(document.body && document.body.textContent || '').slice(0, 20000).toLowerCase();
+                    const isBlocked = html.includes('block_headline')
+                        || text.includes('you have been blocked')
+                        || (title.includes('access denied') && html.includes('cf-error-details'));
                     let status = 100;
-                    if (isCf) {{
+                    if (isBlocked) {{
+                        status = 451;
+                    }} else if (isCf) {{
                         status = 403;
                     }} else if (ready && href.startsWith('http') && (html.length > 120 || hasText)) {{
                         status = 200;
@@ -786,6 +795,7 @@ mod cf_window {
             Ok(Ok(payload)) => match payload.status {
                 200 => ProbeState::Ready,
                 403 => ProbeState::Challenge,
+                451 => ProbeState::Blocked,
                 _ => ProbeState::Loading,
             },
             _ => {
@@ -877,6 +887,13 @@ mod cf_window {
                     }
                     crate::cloudflare::clear_failed(site);
                     return Some(window);
+                }
+                ProbeState::Blocked => {
+                    // Beklemek ya da pencereyi göstermek işe yaramaz: site bu bağlantıyı
+                    // reddediyor. Hemen vazgeçilir, çağıran sıradaki kaynağa geçer.
+                    let _ = window.close();
+                    crate::cloudflare::mark_failed(site);
+                    return None;
                 }
                 ProbeState::Challenge | ProbeState::Loading => {
                     if !shown && started.elapsed() >= SHOW_AFTER {
