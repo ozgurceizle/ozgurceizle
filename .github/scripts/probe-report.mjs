@@ -18,7 +18,7 @@ const data = JSON.parse(readFileSync(input, 'utf8'));
  * döndürür; bu durumda "bozuk" sayılmaz, ayrı gösterilir. Liste alınıp da
  * içerik oynamıyorsa yine bozuk sayılır.
  */
-const GEO_BLOCKED = new Set(['kultfilmler', 'diziyou', 'dizipub', 'dizipal', 'dizifilmizle', 'dizirella', 'cizgimax']);
+const GEO_BLOCKED = new Set(['kultfilmler', 'diziyou', 'dizipub', 'dizipal', 'dizifilmizle', 'dizirella', 'cizgimax', 'dizilla']);
 
 const STAGES = {
   details: 'bölüm / ayrıntı sayfası okunamadı',

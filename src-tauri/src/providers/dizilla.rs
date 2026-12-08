@@ -1,4 +1,4 @@
-//! DiziGOM (https://www.dizigom.news). The `dizilla` id is kept from the
+//! DiziGOM (https://dizigom2.biz; dizigom.news redirects there). The `dizilla` id is kept from the
 //! original C# provider for compatibility.
 
 use std::collections::HashSet;
@@ -18,7 +18,11 @@ use crate::models::{
 use crate::net;
 
 const NAME: &str = "DiziGOM";
-const MIRRORS: [&str; 2] = ["https://www.dizigom.news", "https://dizigom.news"];
+const MIRRORS: [&str; 3] = [
+    "https://dizigom2.biz",
+    "https://www.dizigom.news",
+    "https://dizigom.news",
+];
 static ACTIVE_MIRROR: AtomicUsize = AtomicUsize::new(0);
 
 static NUM: Lazy<Regex> = Lazy::new(|| Regex::new(r"(\d+(?:\.\d+)?)").unwrap());
