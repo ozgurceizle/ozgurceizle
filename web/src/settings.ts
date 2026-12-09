@@ -35,8 +35,14 @@ export interface Settings {
   audio: AudioChoice;
   /** Hiç gösterilmeyecek sağlayıcı kimlikleri. */
   hiddenProviders: string[];
-  /** Kaynak listelerinde ve kartlarda sitelerin adı (kapalıyken hepsi "ÖzgürceStream"). */
+  /** Kaynak listelerinde ve kartlarda sitelerin gerçek adı (kapalıyken platform adları: Vega, Orion…). */
   showSiteNames: boolean;
+  /**
+   * Gelişmiş mod. Kapalıyken (varsayılan) arayüz sade: üst menüde yalnız Ana sayfa,
+   * Diziler, Filmler ve listeler; vitrinde Oynat ve Daha fazla bilgi. Açıkken
+   * bütün araçlar (canlı TV, robot, rastgele, birlikte izle, ayrıntılı süzgeçler…) görünür.
+   */
+  advancedMode: boolean;
   /** Takip edilen diziye yeni bölüm gelince sistem bildirimi. */
   notifyNewEpisodes: boolean;
   /** Kaynaklar arasındaki ses seviyesi farkını yumuşatır (web oynatıcı). */
@@ -88,6 +94,7 @@ const DEFAULTS: Settings = {
   audio: 'any',
   hiddenProviders: [],
   showSiteNames: false,
+  advancedMode: false,
   notifyNewEpisodes: true,
   normalizeVolume: false,
   nightMode: false,
@@ -126,6 +133,7 @@ function load(): Settings {
       look: LOOKS.includes(saved.look as Look) && saved.lookPicked === true ? (saved.look as Look) : DEFAULT_BRAND_LOOK,
       lookPicked: saved.lookPicked === true,
       tvLayout: saved.tvLayout === true,
+      advancedMode: saved.advancedMode === true,
       language: saved.language === 'en' ? 'en' : 'tr',
       hiddenProviders: Array.isArray(saved.hiddenProviders) ? saved.hiddenProviders : [],
       discordPresence: typeof saved.discordPresence === 'boolean' ? saved.discordPresence : true,

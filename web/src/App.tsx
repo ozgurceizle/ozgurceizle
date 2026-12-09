@@ -63,7 +63,7 @@ import {RandomDialog} from './RandomDialog';
 import {ensureTmdbLanguage} from './artwork';
 import {useOzgurceizle} from './useOzgurceizle';
 import {hideSplash} from './splash';
-import {reloadSettings} from './settings';
+import {reloadSettings, useSettings} from './settings';
 import {useT} from './i18n';
 import {fold, ratingOf, yearOf} from './robot';
 import {GENRES, metaOf, useMetaVersion} from './meta';
@@ -202,6 +202,8 @@ export function App() {
   const t = useT();
   const isNarrow = useMediaQuery(NARROW_QUERY, false);
   const isPhone = useMediaQuery(PHONE_QUERY, false);
+  // Sade mod (varsayılan): akış platformu kadar az düğme. Araçlar Gelişmiş modda.
+  const {advancedMode: advanced} = useSettings();
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [isTmdbOpen, setIsTmdbOpen] = useState(false);
@@ -248,6 +250,17 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [languageFilter, langVersion],
   );
+  // Sade moda dönünce yalnız Gelişmiş modda görünen süzgeçler sıfırlanır; görünmeyen bir süzgeç listeyi daraltmasın.
+  useEffect(() => {
+    if (advanced) return;
+    setProviderFilter('all');
+    setYearFilter('all');
+    setRatingFilter('0');
+    setMultiOnly(false);
+    setOriginFilter('all');
+    setDurationFilter('all');
+    setLanguageFilter('all');
+  }, [advanced]);
   const hasFilters =
     yearFilter !== 'all' ||
     ratingFilter !== '0' ||
@@ -638,10 +651,10 @@ export function App() {
                 {mobileNavItem('discover', t('nav.home'), House)}
                 {mobileNavItem('series', t('nav.series'), Television)}
                 {mobileNavItem('movie', t('nav.movies'), FilmSlate)}
-                {mobileNavItem('anime', 'Anime', Sparkle)}
-                {mobileNavItem('docs', 'Belgesel & NASA', Planet)}
-                {mobileNavItem('live', t('nav.live'), Broadcast)}
-                {mobileNavItem('all', t('nav.all'), SquaresFour)}
+                {advanced && mobileNavItem('anime', 'Anime', Sparkle)}
+                {advanced && mobileNavItem('docs', 'Belgesel & NASA', Planet)}
+                {advanced && mobileNavItem('live', t('nav.live'), Broadcast)}
+                {advanced && mobileNavItem('all', t('nav.all'), SquaresFour)}
               </SideNavSection>
               <Divider />
               <SideNavSection title={t('nav.lists')}>
@@ -671,44 +684,48 @@ export function App() {
               </SideNavSection>
               <Divider />
               <SideNavSection title={t('action.settings')}>
-                <SideNavItem
-                  label={t('action.wizard')}
-                  icon={<Icon icon={MagicWand} />}
-                  isDisabled={catalog.length === 0}
-                  onClick={event => {
-                    event.preventDefault();
-                    setIsMobileNavOpen(false);
-                    setIsWizardOpen(true);
-                  }}
-                />
-                <SideNavItem
-                  label={t('action.random')}
-                  icon={<Icon icon={Shuffle} />}
-                  isDisabled={catalog.length === 0}
-                  onClick={event => {
-                    event.preventDefault();
-                    setIsMobileNavOpen(false);
-                    setIsRandomOpen(true);
-                  }}
-                />
-                <SideNavItem
-                  label={party.status === 'connected' ? party.peerName || 'Birlikte İzle' : 'Birlikte İzle'}
-                  icon={<Icon icon={UsersThree} />}
-                  onClick={event => {
-                    event.preventDefault();
-                    setIsMobileNavOpen(false);
-                    setIsPartyOpen(true);
-                  }}
-                />
-                <SideNavItem
-                  label="İndirilenler"
-                  icon={<Icon icon={DownloadSimple} />}
-                  onClick={event => {
-                    event.preventDefault();
-                    setIsMobileNavOpen(false);
-                    setIsDownloadsOpen(true);
-                  }}
-                />
+                {advanced && (
+                  <>
+                    <SideNavItem
+                      label={t('action.wizard')}
+                      icon={<Icon icon={MagicWand} />}
+                      isDisabled={catalog.length === 0}
+                      onClick={event => {
+                        event.preventDefault();
+                        setIsMobileNavOpen(false);
+                        setIsWizardOpen(true);
+                      }}
+                    />
+                    <SideNavItem
+                      label={t('action.random')}
+                      icon={<Icon icon={Shuffle} />}
+                      isDisabled={catalog.length === 0}
+                      onClick={event => {
+                        event.preventDefault();
+                        setIsMobileNavOpen(false);
+                        setIsRandomOpen(true);
+                      }}
+                    />
+                    <SideNavItem
+                      label={party.status === 'connected' ? party.peerName || 'Birlikte İzle' : 'Birlikte İzle'}
+                      icon={<Icon icon={UsersThree} />}
+                      onClick={event => {
+                        event.preventDefault();
+                        setIsMobileNavOpen(false);
+                        setIsPartyOpen(true);
+                      }}
+                    />
+                    <SideNavItem
+                      label="İndirilenler"
+                      icon={<Icon icon={DownloadSimple} />}
+                      onClick={event => {
+                        event.preventDefault();
+                        setIsMobileNavOpen(false);
+                        setIsDownloadsOpen(true);
+                      }}
+                    />
+                  </>
+                )}
                 <SideNavItem
                   label={t('action.settings')}
                   icon={<Icon icon={GearSix} />}
@@ -766,10 +783,10 @@ export function App() {
               {!isPhone && navItem('discover', t('nav.home'), House)}
               {!isPhone && navItem('series', t('nav.series'), Television)}
               {!isPhone && navItem('movie', t('nav.movies'), FilmSlate)}
-              {!isPhone && navItem('anime', 'Anime', Sparkle)}
-              {!isPhone && navItem('docs', 'Belgesel & NASA', Planet)}
-              {!isPhone && navItem('live', t('nav.live'), Broadcast)}
-              {!isNarrow && !isPhone && navItem('all', t('nav.all'), SquaresFour)}
+              {advanced && !isPhone && navItem('anime', 'Anime', Sparkle)}
+              {advanced && !isPhone && navItem('docs', 'Belgesel & NASA', Planet)}
+              {advanced && !isPhone && navItem('live', t('nav.live'), Broadcast)}
+              {advanced && !isNarrow && !isPhone && navItem('all', t('nav.all'), SquaresFour)}
               <DropdownMenu
                 button={{
                   label: t('nav.lists'),
@@ -794,7 +811,7 @@ export function App() {
                   onClick={openMobileSearch}
                 />
               )}
-              {!isPhone && (
+              {advanced && !isPhone && (
                 <IconButton
                   label={t('action.wizard')}
                   aria-label={t('action.wizard')}
@@ -805,7 +822,7 @@ export function App() {
                   onClick={() => setIsWizardOpen(true)}
                 />
               )}
-              {!isPhone && (
+              {advanced && !isPhone && (
                 <IconButton
                   label={t('action.random')}
                   aria-label={t('action.random')}
@@ -817,6 +834,7 @@ export function App() {
                   onClick={() => setIsRandomOpen(true)}
                 />
               )}
+              {(advanced || party.status === 'connected') && (
               <Button
                 label={party.status === 'connected' ? party.peerName || 'Birlikte İzle' : 'Birlikte İzle'}
                 tooltip="Birlikte İzle (sunucusuz, cihazdan cihaza)"
@@ -825,6 +843,7 @@ export function App() {
                 icon={<Icon icon={UsersThree} />}
                 onClick={() => setIsPartyOpen(true)}
               />
+              )}
               <Button
                 label={t('action.settings')}
                 tooltip={t('action.settings')}
@@ -833,14 +852,16 @@ export function App() {
                 icon={<Icon icon={GearSix} />}
                 onClick={() => setIsSettingsOpen(true)}
               />
-              <IconButton
-                label="İndirilenler"
-                aria-label="İndirilenler"
-                tooltip="İndirilenler"
-                variant="ghost"
-                icon={<Icon icon={DownloadSimple} />}
-                onClick={() => setIsDownloadsOpen(true)}
-              />
+              {advanced && (
+                <IconButton
+                  label="İndirilenler"
+                  aria-label="İndirilenler"
+                  tooltip="İndirilenler"
+                  variant="ghost"
+                  icon={<Icon icon={DownloadSimple} />}
+                  onClick={() => setIsDownloadsOpen(true)}
+                />
+              )}
               <ProfileSwitcher />
             </HStack>
           }
@@ -923,7 +944,7 @@ export function App() {
                   ]}
                 />
               )}
-              {!showLive && (
+              {advanced && !showLive && (
                 <Selector
                   label="Kaynak"
                   isLabelHidden
@@ -936,14 +957,16 @@ export function App() {
             </HStack>
             {!showLive && !showList && (
               <HStack gap={3} vAlign="center" wrap="wrap">
-                <Selector
-                  label="Yıl"
-                  isLabelHidden
-                  width={190}
-                  options={YEAR_FILTERS}
-                  value={yearFilter}
-                  onChange={v => setYearFilter(v ?? 'all')}
-                />
+                {advanced && (
+                  <Selector
+                    label="Yıl"
+                    isLabelHidden
+                    width={190}
+                    options={YEAR_FILTERS}
+                    value={yearFilter}
+                    onChange={v => setYearFilter(v ?? 'all')}
+                  />
+                )}
                 <Selector
                   label="Tür"
                   isLabelHidden
@@ -952,42 +975,50 @@ export function App() {
                   value={genreFilter}
                   onChange={v => setGenreFilter(v ?? 'all')}
                 />
-                <Selector
-                  label="Yapım"
-                  isLabelHidden
-                  width={150}
-                  options={[
-                    {value: 'all', label: 'Yerli ve yabancı'},
-                    {value: 'local', label: 'Yerli'},
-                    {value: 'foreign', label: 'Yabancı'},
-                  ]}
-                  value={originFilter}
-                  onChange={v => setOriginFilter((v as 'all' | 'local' | 'foreign' | null) ?? 'all')}
-                />
-                <Selector
-                  label="Orijinal dil"
-                  isLabelHidden
-                  width={150}
-                  options={LANGUAGE_FILTERS}
-                  value={languageFilter}
-                  onChange={v => setLanguageFilter(v ?? 'all')}
-                />
-                <Selector
-                  label="Süre"
-                  isLabelHidden
-                  width={160}
-                  options={DURATION_FILTERS}
-                  value={durationFilter}
-                  onChange={v => setDurationFilter(v ?? 'all')}
-                />
-                <Selector
-                  label="IMDb puanı"
-                  isLabelHidden
-                  width={150}
-                  options={RATING_FILTERS}
-                  value={ratingFilter}
-                  onChange={v => setRatingFilter(v ?? '0')}
-                />
+                {advanced && (
+                  <Selector
+                    label="Yapım"
+                    isLabelHidden
+                    width={150}
+                    options={[
+                      {value: 'all', label: 'Yerli ve yabancı'},
+                      {value: 'local', label: 'Yerli'},
+                      {value: 'foreign', label: 'Yabancı'},
+                    ]}
+                    value={originFilter}
+                    onChange={v => setOriginFilter((v as 'all' | 'local' | 'foreign' | null) ?? 'all')}
+                  />
+                )}
+                {advanced && (
+                  <Selector
+                    label="Orijinal dil"
+                    isLabelHidden
+                    width={150}
+                    options={LANGUAGE_FILTERS}
+                    value={languageFilter}
+                    onChange={v => setLanguageFilter(v ?? 'all')}
+                  />
+                )}
+                {advanced && (
+                  <Selector
+                    label="Süre"
+                    isLabelHidden
+                    width={160}
+                    options={DURATION_FILTERS}
+                    value={durationFilter}
+                    onChange={v => setDurationFilter(v ?? 'all')}
+                  />
+                )}
+                {advanced && (
+                  <Selector
+                    label="IMDb puanı"
+                    isLabelHidden
+                    width={150}
+                    options={RATING_FILTERS}
+                    value={ratingFilter}
+                    onChange={v => setRatingFilter(v ?? '0')}
+                  />
+                )}
                 <Selector
                   label="Sıralama"
                   isLabelHidden
@@ -996,11 +1027,13 @@ export function App() {
                   value={sortOrder}
                   onChange={v => setSortOrder(v ?? 'default')}
                 />
-                <Switch
-                  label="Dublaj ve altyazı seçenekli"
-                  value={multiOnly}
-                  onChange={setMultiOnly}
-                />
+                {advanced && (
+                  <Switch
+                    label="Dublaj ve altyazı seçenekli"
+                    value={multiOnly}
+                    onChange={setMultiOnly}
+                  />
+                )}
                 {hasFilters && (
                   <Button
                     label={t('action.clearFilters')}
@@ -1044,7 +1077,7 @@ export function App() {
           />
         ) : showDiscover ? (
           <Discover
-            robot={<ContentRobot catalog={catalog} busyUrl={busyUrl} onOpen={openDetail} />}
+            robot={advanced ? <ContentRobot catalog={catalog} busyUrl={busyUrl} onOpen={openDetail} /> : undefined}
             items={discoverItems}
             isLoading={isLoading}
             busyUrl={busyUrl}

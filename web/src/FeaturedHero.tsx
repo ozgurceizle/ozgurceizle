@@ -13,6 +13,7 @@ import {providerSummary} from './api';
 import {continueEpisode, progressRatio, useHistoryEntry} from './history';
 import {FAVORITES_ID, WATCH_LATER_ID, toggleInList, useListIdsFor} from './lists';
 import {useArtwork, useIsDarkLogo} from './artwork';
+import {useSettings} from './settings';
 import styles from './hero.module.css';
 
 /**
@@ -22,13 +23,13 @@ import styles from './hero.module.css';
  *
  * TV'de düğmeler gösterilmez: odaklanan kart vitrini günceller, OK oynatır.
  */
-/** Vitrindeki tek satırlık künye: "Dizi • 2025 • IMDb 8.1 • Vega". */
-function heroMeta(item: MediaItem): string {
+/** Vitrindeki tek satırlık künye: "Dizi • 2025 • IMDb 8.1"; Gelişmiş modda kaynak da ("• Vega +2"). */
+function heroMeta(item: MediaItem, withSource: boolean): string {
   return [
     item.mediaType === 'series' ? 'Dizi' : 'Film',
     item.year,
     item.rating ? `IMDb ${item.rating}` : null,
-    providerSummary(item),
+    withSource ? providerSummary(item) : null,
   ]
     .filter(Boolean)
     .join(' • ');
@@ -49,6 +50,8 @@ export function FeaturedHero({
   variant?: 'desktop' | 'tv';
 }) {
   const showToast = useToast();
+  // Sade modda vitrinde yalnız Oynat ve Daha fazla bilgi; liste ve favori Gelişmiş modda.
+  const {advancedMode: advanced} = useSettings();
   const isCompact = useMediaQuery('(max-width: 720px)', false) && variant !== 'tv';
   const art = useArtwork(item, true, 'hero');
   const [failed, setFailed] = useState<{backdrop?: string | null; logo?: string | null}>({});
@@ -115,7 +118,7 @@ export function FeaturedHero({
               </Heading>
             )}
             <Text type="supporting" weight="semibold" maxLines={1}>
-              {heroMeta(item)}
+              {heroMeta(item, advanced)}
             </Text>
             {item.description && (
               <div className={styles.description}>
@@ -154,6 +157,7 @@ export function FeaturedHero({
                       />
                     </StackItem>
                   )}
+                  {advanced && (
                   <StackItem size="fill">
                     <Button
                       label={inWatchlist ? 'Listende' : 'Listem'}
@@ -164,6 +168,8 @@ export function FeaturedHero({
                       onClick={() => toggle(WATCH_LATER_ID, 'İzlemek istediklerim', inWatchlist)}
                     />
                   </StackItem>
+                  )}
+                  {advanced && (
                   <Button
                     label={inFavorites ? 'Favorilerden çıkar' : 'Favorilere ekle'}
                     variant={inFavorites ? 'primary' : 'secondary'}
@@ -172,6 +178,7 @@ export function FeaturedHero({
                     icon={<Heart weight={inFavorites ? 'fill' : 'regular'} />}
                     onClick={() => toggle(FAVORITES_ID, 'Favorilerim', inFavorites)}
                   />
+                  )}
                 </HStack>
               </VStack>
             )}
@@ -204,7 +211,7 @@ export function FeaturedHero({
                 </Heading>
               )}
               <Text type="body" weight="semibold" maxLines={1}>
-                {heroMeta(item)}
+                {heroMeta(item, advanced)}
               </Text>
               {item.description && (
                 <div className={styles.description}>
@@ -251,6 +258,7 @@ export function FeaturedHero({
                       onClick={() => onInfo(item)}
                     />
                   )}
+                  {advanced && (
                   <Button
                     label={inWatchlist ? 'Listende' : 'İzlemek istiyorum'}
                     variant="secondary"
@@ -258,6 +266,8 @@ export function FeaturedHero({
                     icon={<Icon icon={inWatchlist ? Check : BookmarkSimple} />}
                     onClick={() => toggle(WATCH_LATER_ID, 'İzlemek istediklerim', inWatchlist)}
                   />
+                  )}
+                  {advanced && (
                   <Button
                     label={inFavorites ? 'Favorilerden çıkar' : 'Favorilere ekle'}
                     variant={inFavorites ? 'primary' : 'ghost'}
@@ -266,6 +276,7 @@ export function FeaturedHero({
                     icon={<Heart weight={inFavorites ? 'fill' : 'regular'} />}
                     onClick={() => toggle(FAVORITES_ID, 'Favorilerim', inFavorites)}
                   />
+                  )}
                 </HStack>
               )}
             </VStack>

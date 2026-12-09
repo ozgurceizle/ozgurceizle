@@ -38,6 +38,7 @@ import {
 } from '@phosphor-icons/react';
 
 import {api, episodeTitle, errorText, providerSummary} from './api';
+import {useSettings} from './settings';
 import type {EpisodeItem, MediaItem} from './api';
 import {useT} from './i18n';
 import {currentTmdbId, isManualMatch, searchTmdbCandidates, setTmdbMatch, tmdbImage, useArtwork, useIsDarkLogo} from './artwork';
@@ -160,6 +161,8 @@ function DetailBody({
   hasPlayFocus = false,
 }: DetailPageProps & {tmdb: TmdbDetails | null; isTmdbLoading: boolean; title: string}) {
   const showToast = useToast();
+  // Sade modda yalnız izlemek için gerekenler; eşleşme düzeltme, birlikte izle, izleme durumu ve favori Gelişmiş modda.
+  const {advancedMode: advanced} = useSettings();
   const t = useT();
   const isSeries = item ? item.mediaType === 'series' : tmdb?.ref.type === 'tv';
   const art = useArtwork(item, true, 'hero');
@@ -374,7 +377,7 @@ function DetailBody({
                   isDisabled={isUpcoming || (isSeries && isLoadingEpisodes)}
                   onClick={() => void play()}
                 />
-                {tmdb && (
+                {advanced && tmdb && (
                   <Button
                     label={t('detail.wrongMatch')}
                     aria-label={`${t('detail.wrongMatch')} (${title})`}
@@ -394,7 +397,7 @@ function DetailBody({
                 onClick={() => onSearch(title)}
               />
             )}
-            {title && (
+            {advanced && title && (
               <Button
                 label={t('detail.watchTogether')}
                 aria-label={`${t('detail.watchTogether')}: ${title}`}
@@ -421,9 +424,9 @@ function DetailBody({
               />
             )}
             {item && <AddToListButton item={item} />}
-            {item && <WatchedMenu item={item} />}
+            {advanced && item && <WatchedMenu item={item} />}
             {item && <TasteButtons item={item} />}
-            {item && (
+            {advanced && item && (
               <Button
                 label={inFavorites ? t('detail.removeFavorite') : t('detail.addFavorite')}
                 aria-label={`${inFavorites ? t('detail.removeFavorite') : t('detail.addFavorite')}: ${item.title}`}
@@ -465,7 +468,7 @@ function DetailBody({
                 <PeopleLinks people={people.slice(0, 3)} onOpen={onOpenPerson} />
               </Facts>
             )}
-            {item && (
+            {advanced && item && (
               <Facts title={t('detail.sources')}>
                 <Text color="secondary">{providerSummary(item)}</Text>
               </Facts>
