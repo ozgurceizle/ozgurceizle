@@ -20,9 +20,12 @@ import {cachedCatalog, saveCatalog} from './catalogCache';
 import {useLiveKeys} from './useLiveKeys';
 import {syncYoutubeKey, youtubeVideoOf} from './youtube';
 import type {YoutubeVideo} from './youtube';
+import {syncDebrid} from './debrid';
 
 // Katalog istenmeden önce: anahtar varsa kanalların tam listesi gelir.
 void syncYoutubeKey();
+// Debrid anahtarı ilk akış isteğinden önce arka uca gider.
+void syncDebrid();
 
 export interface PlayerState {
   title: string;

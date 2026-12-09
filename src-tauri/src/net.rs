@@ -1346,7 +1346,14 @@ pub fn resolve_embed<'a>(
     referer_url: &'a str,
 ) -> Pin<Box<dyn Future<Output = Option<StreamResult>> + Send + 'a>> {
     Box::pin(async move {
-        let res = resolve_embed_internal(embed_url, referer_url, 1).await;
+        // Debrid (if the user set one up) opens the same hoster link in parallel:
+        // its direct file is added as an extra source, or is the only one when
+        // no resolver knows the host.
+        let (res, debrid) = tokio::join!(
+            resolve_embed_internal(embed_url, referer_url, 1),
+            crate::debrid::unrestrict(embed_url)
+        );
+        let res = crate::debrid::merge(res, debrid);
         // YouTube is skipped on purpose (it plays in its own player).
         if res.is_none() && !is_youtube_url(embed_url) {
             note_unresolved(embed_url);

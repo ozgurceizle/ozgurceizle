@@ -1,6 +1,7 @@
 pub mod aggregator;
 pub mod cast;
 pub mod cloudflare;
+pub mod debrid;
 pub mod discord;
 pub mod dns;
 pub mod download;
@@ -532,6 +533,18 @@ pub struct PanicShortcut(std::sync::Mutex<Option<String>>);
 #[tauri::command]
 fn set_youtube_key(key: String) {
     providers::youtube::set_api_key(&key);
+}
+
+/// Debrid hizmeti ve anahtarı (ayarlardan); boş anahtar debridi kapatır.
+#[tauri::command]
+fn set_debrid(service: String, token: String) {
+    debrid::configure(&service, &token);
+}
+
+/// Debrid anahtarını dener; hesap adını ve üyelik durumunu verir.
+#[tauri::command]
+async fn debrid_account(service: String, token: String) -> Result<debrid::Account, String> {
+    debrid::account(&service, &token).await
 }
 
 /// Sitelerin sağlık durumu (puan, deneme sayısı, dinlenme süresi).
@@ -1761,6 +1774,8 @@ pub fn run() {
             latest_release,
             panic_shortcut,
             set_youtube_key,
+            set_debrid,
+            debrid_account,
             subtitle_search,
             provider_health,
             subtitle_download,

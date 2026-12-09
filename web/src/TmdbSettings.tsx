@@ -5,10 +5,13 @@ import {HStack, VStack} from '@astryxdesign/core/Stack';
 import {Text} from '@astryxdesign/core/Text';
 import {Button} from '@astryxdesign/core/Button';
 import {TextInput} from '@astryxdesign/core/TextInput';
+import {SegmentedControl, SegmentedControlItem} from '@astryxdesign/core/SegmentedControl';
 import {useToast} from '@astryxdesign/core/Toast';
 
 import {hasBuiltInTmdbKey, setTmdbKey, testTmdbKey} from './artwork';
 import {openSubtitlesKey, setOpenSubtitlesKey, testOpenSubtitlesKey} from './opensubtitles';
+import {DEBRID_SERVICES, debridConfig, setDebrid, testDebrid} from './debrid';
+import type {DebridService} from './debrid';
 import {isTauriRuntime} from './webApi';
 import {setYoutubeKey, testYoutubeKey, youtubeKey} from './youtube';
 
@@ -30,6 +33,8 @@ export function TmdbSettings({onClose}: {onClose: () => void}) {
   const [ytError, setYtError] = useState<string | null>(null);
   const [osKey, setOsKey] = useState(openSubtitlesKey);
   const [osError, setOsError] = useState<string | null>(null);
+  const [debrid, setDebridDraft] = useState(debridConfig);
+  const [debridError, setDebridError] = useState<string | null>(null);
 
   const save = async () => {
     const trimmed = key.trim();
@@ -73,6 +78,30 @@ export function TmdbSettings({onClose}: {onClose: () => void}) {
       showToast({
         body: osTrimmed ? 'OpenSubtitles anahtarı kaydedildi' : 'OpenSubtitles anahtarı silindi',
         uniqueID: 'opensubtitles-key',
+      });
+    }
+    const saved = debridConfig();
+    const debridNext = {service: debrid.service, token: debrid.token.trim()};
+    if (debridNext.token !== saved.token || (debridNext.token && debridNext.service !== saved.service)) {
+      if (debridNext.token) {
+        setIsChecking(true);
+        try {
+          const account = await testDebrid(debridNext);
+          if (!account.isPremium) {
+            setDebridError(`${account.service} hesabında (${account.username}) premium üyelik yok; debrid bağlantıları açılmaz.`);
+            return;
+          }
+        } catch (e) {
+          setDebridError(`Anahtar doğrulanamadı: ${String(e)}`);
+          return;
+        } finally {
+          setIsChecking(false);
+        }
+      }
+      await setDebrid(debridNext);
+      showToast({
+        body: debridNext.token ? 'Debrid bağlandı; yeni açılan bölümlerde ek kaynaklar görünür' : 'Debrid kapatıldı',
+        uniqueID: 'debrid-key',
       });
     }
     if (!isTmdbChanged) {
@@ -129,6 +158,34 @@ export function TmdbSettings({onClose}: {onClose: () => void}) {
               />
               {isTauriRuntime() && (
                 <>
+                  <Text color="secondary">
+                    Debrid hesabın varsa sitelerdeki Streamtape, DoodStream, Voe gibi barındırıcı bağlantıları doğrudan,
+                    hızlı bir dosyaya çevrilir ve kaynak listesine ek seçenek olarak gelir. Anahtar yalnızca seçtiğin
+                    hizmete gönderilir. Anahtarı {DEBRID_SERVICES.find(s => s.value === debrid.service)?.keyUrl} sayfasından alabilirsin.
+                  </Text>
+                  <SegmentedControl
+                    label="Debrid hizmeti"
+                    value={debrid.service}
+                    onChange={v => {
+                      setDebridDraft(d => ({...d, service: v as DebridService}));
+                      setDebridError(null);
+                    }}
+                    layout="fill">
+                    {DEBRID_SERVICES.map(s => (
+                      <SegmentedControlItem key={s.value} value={s.value} label={s.label} />
+                    ))}
+                  </SegmentedControl>
+                  <TextInput
+                    label="Debrid API anahtarı (isteğe bağlı)"
+                    value={debrid.token}
+                    onChange={v => {
+                      setDebridDraft(d => ({...d, token: v}));
+                      setDebridError(null);
+                    }}
+                    onEnter={() => void save()}
+                    hasClear
+                    status={debridError ? {type: 'error', message: debridError} : undefined}
+                  />
                   <Text color="secondary">
                     Oynatıcının altyazı menüsündeki “İnternetten bul” OpenSubtitles’tan altyazı indirir (önce Türkçe).
                     opensubtitles.com’da ücretsiz hesap açıp “API Consumers” sayfasından anahtar alabilirsin. Ücretsiz
