@@ -121,12 +121,9 @@ function load(): Settings {
     return {
       ...DEFAULTS,
       ...saved,
-      // Eski varsayılanda (Sade) kalmış, görünümü hiç seçmemiş olanlar yeni varsayılana geçer;
-      // başka bir görünümü seçmiş olanınki korunur.
-      look:
-        LOOKS.includes(saved.look as Look) && (saved.lookPicked === true || saved.look !== 'neutral')
-          ? (saved.look as Look)
-          : DEFAULT_BRAND_LOOK,
+      // Görünümü kendisi seçmemiş olanlar her zaman güncel varsayılanı (v2: Özgürce) kullanır;
+      // bir görünümü seçmiş olanınki korunur.
+      look: LOOKS.includes(saved.look as Look) && saved.lookPicked === true ? (saved.look as Look) : DEFAULT_BRAND_LOOK,
       lookPicked: saved.lookPicked === true,
       tvLayout: saved.tvLayout === true,
       language: saved.language === 'en' ? 'en' : 'tr',

@@ -1,12 +1,11 @@
 /**
- * ÖzgürceStream: bütün siteler tek bir kaynak gibi görünür. Arka uç her
- * kaynağa "[Site] Türkçe Dublaj" gibi bir etiket verir (sağlık kaydı site adına
- * göre tutulur); arayüz bunu "Kaynak 2 · Türkçe Dublaj" diye gösterir. Ayarlarda
- * "Site adlarını göster" açıksa sitenin adı da görünür.
+ * Arka uç her kaynağa "[Site] Türkçe Dublaj" gibi bir etiket verir (sağlık
+ * kaydı site adına göre tutulur); arayüz siteyi platformdaki adıyla gösterir:
+ * "Vega · Türkçe Dublaj" (bkz. sourceNames.ts). Ayarlarda "Site adlarını göster"
+ * açıksa sitenin gerçek adı da parantez içinde görünür.
  */
 import {getSettings} from './settings';
-
-export const BRAND = 'ÖzgürceStream';
+import {sourceAlias} from './sourceNames';
 
 /** "[HDFilm VIP] Türkçe Dublaj" → site + ad; köşeli parantez yoksa site null. */
 export function splitSourceLabel(label: string): {site: string | null; name: string} {
@@ -22,16 +21,23 @@ function meaningful(name: string, site: string | null): string | null {
   return name;
 }
 
-/** Listede gösterilecek ad: "Kaynak 1 · Türkçe Dublaj" (site adları açıksa sonuna site eklenir). */
+/**
+ * Listede gösterilecek ad: "Vega · Türkçe Dublaj"; anlamlı ad yoksa "Vega · Kaynak 3".
+ * Sitesiz etikette "Kaynak 1 · 1080p". Site adları açıksa sonuna gerçek site eklenir.
+ */
 export function sourceDisplayName(label: string, index: number, showSites = getSettings().showSiteNames): string {
   const {site, name} = splitSourceLabel(label);
-  const base = `Kaynak ${index + 1}`;
   const detail = meaningful(name, site);
-  const text = detail ? `${base} · ${detail}` : base;
-  return showSites && site ? `${text} (${site})` : text;
+  if (!site) {
+    const base = `Kaynak ${index + 1}`;
+    return detail ? `${base} · ${detail}` : base;
+  }
+  const alias = sourceAlias(site);
+  const text = `${alias} · ${detail ?? `Kaynak ${index + 1}`}`;
+  return showSites && alias !== site ? `${text} (${site})` : text;
 }
 
-/** Kaynağın sitesi; site adları kapalıysa null (arayüzde gösterilmez). */
+/** Kaynağın gerçek sitesi; site adları kapalıysa null (platform adı zaten başlıkta). */
 export function visibleSite(label: string, showSites = getSettings().showSiteNames): string | null {
   return showSites ? splitSourceLabel(label).site : null;
 }

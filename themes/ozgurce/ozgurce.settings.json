@@ -1,0 +1,114 @@
+{
+  "name": "ozgurce",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "corners",
+      "value": "medium",
+      "source": "dial"
+    },
+    {
+      "thing": "accent",
+      "value": "#E50914",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#5c5c5c",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Host Grotesk Variable",
+      "source": "dial"
+    },
+    {
+      "thing": "headings",
+      "value": "heavy",
+      "source": "dial",
+      "axis": "weight"
+    },
+    {
+      "thing": "surfaces",
+      "value": "flat",
+      "source": "dial"
+    },
+    {
+      "thing": "buttons",
+      "value": "solid",
+      "source": "dial"
+    },
+    {
+      "thing": "type",
+      "value": "standard",
+      "source": "dial"
+    },
+    {
+      "thing": "headings",
+      "value": "tight",
+      "source": "dial",
+      "axis": "tracking"
+    },
+    {
+      "thing": "--color-background-body",
+      "value": "#000000",
+      "source": "token",
+      "mode": "dark"
+    },
+    {
+      "thing": "background-color",
+      "value": "#000000",
+      "source": "property",
+      "on": "app-shell",
+      "mode": "dark"
+    },
+    {
+      "thing": "background-color",
+      "value": "#000000",
+      "source": "property",
+      "on": "layout-content",
+      "mode": "dark"
+    },
+    {
+      "thing": "corners",
+      "value": "pill",
+      "source": "dial",
+      "on": "top-nav-item"
+    },
+    {
+      "thing": "background-color",
+      "value": "#ffffff",
+      "source": "property",
+      "on": "top-nav-item",
+      "state": "selected",
+      "mode": "dark"
+    },
+    {
+      "thing": "color",
+      "value": "#000000",
+      "source": "property",
+      "on": "top-nav-item",
+      "state": "selected",
+      "mode": "dark"
+    },
+    {
+      "thing": "background-color",
+      "value": "#141414",
+      "source": "property",
+      "on": "top-nav-item",
+      "state": "selected",
+      "mode": "light"
+    },
+    {
+      "thing": "color",
+      "value": "#ffffff",
+      "source": "property",
+      "on": "top-nav-item",
+      "state": "selected",
+      "mode": "light"
+    }
+  ],
+  "palette": "c7ace517c026726abd1f99f20bebe402cf3bb1ded2788f07d21b7938a9712246",
+  "lifted": []
+}

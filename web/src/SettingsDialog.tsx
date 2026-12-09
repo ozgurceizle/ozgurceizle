@@ -38,6 +38,7 @@ import {
   useTraktState,
 } from './trakt';
 import type {TraktDeviceCode} from './trakt';
+import {providerDisplayName} from './sourceNames';
 
 const LANGUAGES: {value: Language; label: string}[] = [
   {value: 'tr', label: 'Türkçe'},
@@ -399,7 +400,7 @@ export function SettingsDialog({
           {providers.map(p => (
             <Switch
               key={p.id}
-              label={p.name}
+              label={providerDisplayName(p, settings.showSiteNames)}
               description={healthText(health[p.id], t)}
               value={!settings.hiddenProviders.includes(p.id)}
               onChange={v => toggleProvider(p.id, v)}

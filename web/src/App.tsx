@@ -76,6 +76,7 @@ import {SourcePicker} from './SourcePicker';
 import {CastBar} from './CastDialog';
 import {resumePosition} from './history';
 import {ListNameDialog} from './ListMenu';
+import {providerDisplayName} from './sourceNames';
 // Oynatıcı ve canlı TV ilk açılışta gerekmez; kullanılınca yüklenir.
 const Player = lazy(() => import('./Player').then(m => ({default: m.Player})));
 const LiveTv = lazy(() => import('./LiveTv').then(m => ({default: m.LiveTv})));
@@ -403,7 +404,7 @@ export function App() {
   const providerOptions = useMemo(
     () => [
       {value: 'all', label: `Tüm kaynaklar (${providers.length})`},
-      ...providers.map(p => ({value: p.id, label: p.name})),
+      ...providers.map(p => ({value: p.id, label: providerDisplayName(p, false)})),
     ],
     [providers],
   );
@@ -726,7 +727,10 @@ export function App() {
         <TopNav
           label={t('nav.menu')}
           heading={
-            <TopNavHeading heading={isNarrow ? undefined : 'Özgürce İzle'} />
+            <TopNavHeading
+              logo={<img src="./logo.svg" alt="" width={28} height={28} />}
+              heading={isNarrow ? undefined : 'Özgürce İzle'}
+            />
           }
           centerContent={
             <HStack gap={1} vAlign="center">

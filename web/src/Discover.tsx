@@ -3,7 +3,7 @@ import type {ReactNode} from 'react';
 import {Card} from '@astryxdesign/core/Card';
 import {Carousel} from '@astryxdesign/core/Carousel';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
-import {Heading, Text} from '@astryxdesign/core/Text';
+import {Heading} from '@astryxdesign/core/Text';
 import {Button} from '@astryxdesign/core/Button';
 
 import type {MediaItem} from './api';
@@ -370,12 +370,8 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
         <VStack gap={3}>
           <HStack gap={3} vAlign="end">
             <StackItem size="fill">
-              <HStack gap={3} vAlign="end" wrap="wrap">
-                <Heading level={3}>{rail.title}</Heading>
-                <Text type="supporting" color="secondary">
-                  {rail.subtitle}
-                </Text>
-              </HStack>
+              {/* v2: akış platformlarındaki gibi raf başlığı tek başına, açıklamasız. */}
+              <Heading level={3}>{rail.title}</Heading>
             </StackItem>
             {rail.onRemove && (
               <Button
@@ -386,7 +382,7 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
               />
             )}
             {rail.target && (
-              <Button label="Tümü" variant="ghost" size="sm" onClick={() => onShowAll(rail.target as RailTarget)} />
+              <Button label="Tümünü gör" variant="ghost" size="sm" onClick={() => onShowAll(rail.target as RailTarget)} />
             )}
           </HStack>
           <Carousel gap={3} aria-label={rail.title}>

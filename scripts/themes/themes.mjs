@@ -4,11 +4,12 @@
 // accent: vurgu rengi (düğmeler, seçili öğe), neutral: yüzeylerin ve yazının grisi.
 // Her tema açık ve koyu modu birlikte taşır; hangisinin çizileceğini Ayarlar → Tema seçer.
 // style: arayüz karakteri (STYLES). extra: karakterin üstüne yazılan ek ayarlar
-// (vibrancy…: `npx astryx experimental theme editor new --help`).
+// (vibrancy…: `npx astryx experimental theme editor new --help`). after: temaya özel `editor set`
+// satırları, [şey, değer, ...bayraklar].
 
 export const FONT = 'Host Grotesk Variable';
 /** Uygulamayla birlikte gelen (hemen yüklenen) görünüm; ötekiler seçilince indirilir. */
-export const DEFAULT_THEME = 'ozgur';
+export const DEFAULT_THEME = 'ozgurce';
 
 /**
  * Arayüz karakterleri: renk dışında panellerin, düğmelerin, başlıkların, köşelerin
@@ -16,6 +17,8 @@ export const DEFAULT_THEME = 'ozgur';
  * after: ardından `editor set` ile verilenler (ör. başlık harf aralığı, ağırlıktan ayrı bir ayar).
  */
 export const STYLES = {
+  // v2 varsayılanı: akış platformu düzeni (düz yüzeyler, dolu düğmeler, kalın başlıklar).
+  akis: {tr: 'akış', en: 'streaming', flags: {corners: 'medium', surfaces: 'flat', buttons: 'solid', type: 'standard', headings: 'heavy'}, after: [['headings', 'tight']]},
   marka: {tr: 'marka', en: 'brand', flags: {corners: 'large', surfaces: 'raised', buttons: 'solid', type: 'display', headings: 'bold'}, after: [['headings', 'tight']]},
   sinematik: {tr: 'sinematik', en: 'cinematic', flags: {corners: 'small', surfaces: 'flat', buttons: 'caps', type: 'display', headings: 'heavy'}, after: [['headings', 'tighter']]},
   cam: {tr: 'cam', en: 'glass', flags: {corners: 'round', surfaces: 'glass', buttons: 'soft', type: 'standard', headings: 'semibold'}},
@@ -28,6 +31,20 @@ export const STYLES = {
 };
 
 export const THEMES = [
+  // v2 varsayılanı: simsiyah zemin, kırmızı vurgu, üst menüde seçili sekme beyaz hap.
+  {
+    slug: 'ozgurce', style: 'akis', tr: 'Özgürce', en: 'Özgürce', accent: '#E50914', neutral: '#5c5c5c',
+    after: [
+      ['--color-background-body', '#000000', '--mode', 'dark'],
+      ['background-color', '#000000', '--on', 'app-shell', '--mode', 'dark'],
+      ['background-color', '#000000', '--on', 'layout-content', '--mode', 'dark'],
+      ['corners', 'pill', '--on', 'top-nav-item'],
+      ['background-color', '#ffffff', '--on', 'top-nav-item', '--state', 'selected', '--mode', 'dark'],
+      ['color', '#000000', '--on', 'top-nav-item', '--state', 'selected', '--mode', 'dark'],
+      ['background-color', '#141414', '--on', 'top-nav-item', '--state', 'selected', '--mode', 'light'],
+      ['color', '#ffffff', '--on', 'top-nav-item', '--state', 'selected', '--mode', 'light'],
+    ],
+  },
   {slug: 'ozgur', style: 'marka', tr: 'Özgür', en: 'Özgür', accent: '#2A4BFF', neutral: '#6b6e86'},
   {slug: 'mor-kanat', style: 'cam', tr: 'Mor Kanat', en: 'Violet Wing', accent: '#7B3FF2', neutral: '#6e6680'},
   {slug: 'camgobegi', style: 'cizgi', tr: 'Camgöbeği', en: 'Cyan', accent: '#00B8E6', neutral: '#5f7480'},

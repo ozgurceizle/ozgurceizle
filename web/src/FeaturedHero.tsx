@@ -1,13 +1,12 @@
 import {useState} from 'react';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
 import {Heading, Text} from '@astryxdesign/core/Text';
-import {Token} from '@astryxdesign/core/Token';
 import {Button} from '@astryxdesign/core/Button';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Spinner} from '@astryxdesign/core/Spinner';
 import {useToast} from '@astryxdesign/core/Toast';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
-import {BookmarkSimple, Check, Heart, Info, ListBullets, Play, Star} from '@phosphor-icons/react';
+import {BookmarkSimple, Check, Heart, Info, ListBullets, Play} from '@phosphor-icons/react';
 
 import type {MediaItem} from './api';
 import {providerSummary} from './api';
@@ -23,6 +22,18 @@ import styles from './hero.module.css';
  *
  * TV'de düğmeler gösterilmez: odaklanan kart vitrini günceller, OK oynatır.
  */
+/** Vitrindeki tek satırlık künye: "Dizi • 2025 • IMDb 8.1 • Vega". */
+function heroMeta(item: MediaItem): string {
+  return [
+    item.mediaType === 'series' ? 'Dizi' : 'Film',
+    item.year,
+    item.rating ? `IMDb ${item.rating}` : null,
+    providerSummary(item),
+  ]
+    .filter(Boolean)
+    .join(' • ');
+}
+
 export function FeaturedHero({
   item,
   isBusy,
@@ -74,6 +85,7 @@ export function FeaturedHero({
           src={backdrop}
           alt=""
           decoding="async"
+          fetchPriority="high"
           onError={() => setFailed(f => ({...f, backdrop}))}
         />
       ) : (
@@ -102,12 +114,9 @@ export function FeaturedHero({
                 {item.title}
               </Heading>
             )}
-            <HStack gap={1.5} wrap="wrap" vAlign="center">
-              <Token label={isSeries ? 'Dizi' : 'Film'} color={isSeries ? 'purple' : 'blue'} size="sm" />
-              {item.year && <Token label={item.year} size="sm" />}
-              {item.rating && <Token label={`IMDb ${item.rating}`} color="yellow" size="sm" icon={<Icon icon={Star} />} />}
-              <Token label={providerSummary(item)} size="sm" />
-            </HStack>
+            <Text type="supporting" weight="semibold" maxLines={1}>
+              {heroMeta(item)}
+            </Text>
             {item.description && (
               <div className={styles.description}>
                 <Text type="body" color="secondary" maxLines={2}>
@@ -177,6 +186,9 @@ export function FeaturedHero({
           )}
           <StackItem size="fill">
             <VStack gap={variant === 'tv' ? 2 : 4}>
+              <Text type="supporting" color="accent" weight="bold">
+                {isSeries ? 'ÖZGÜRCE DİZİ' : 'ÖZGÜRCE FİLM'}
+              </Text>
               {logo ? (
                 <img
                   key={logo}
@@ -191,12 +203,9 @@ export function FeaturedHero({
                   {item.title}
                 </Heading>
               )}
-              <HStack gap={2} wrap="wrap" vAlign="center">
-                <Token label={isSeries ? 'Dizi' : 'Film'} color={isSeries ? 'purple' : 'blue'} />
-                {item.year && <Token label={item.year} />}
-                {item.rating && <Token label={`IMDb ${item.rating}`} color="yellow" icon={<Icon icon={Star} />} />}
-                <Token label={providerSummary(item)} />
-              </HStack>
+              <Text type="body" weight="semibold" maxLines={1}>
+                {heroMeta(item)}
+              </Text>
               {item.description && (
                 <div className={styles.description}>
                   <Text type="large" color="secondary" maxLines={variant === 'tv' ? 2 : 3}>
