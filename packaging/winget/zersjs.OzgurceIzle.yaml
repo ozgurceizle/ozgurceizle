@@ -1,17 +1,17 @@
-# Created for Özgürce İzle (https://github.com/zersjs/ozgurceizle)
+# Created for Özgürce İzle (https://github.com/ozgurceizle/ozgurceizle)
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
 
 PackageIdentifier: zersjs.OzgurceIzle
 PackageVersion: 1.9.0
 PackageLocale: tr-TR
 Publisher: zersjs
-PublisherUrl: https://github.com/zersjs
-PublisherSupportUrl: https://github.com/zersjs/ozgurceizle/issues
+PublisherUrl: https://github.com/ozgurceizle
+PublisherSupportUrl: https://github.com/ozgurceizle/ozgurceizle/issues
 Author: Resul Hazar
 PackageName: Özgürce İzle
-PackageUrl: https://zersjs.github.io/ozgurceizle/
+PackageUrl: https://ozgurceizle.github.io/ozgurceizle/
 License: MIT
-LicenseUrl: https://github.com/zersjs/ozgurceizle/blob/main/LICENSE
+LicenseUrl: https://github.com/ozgurceizle/ozgurceizle/blob/main/LICENSE
 Copyright: Copyright (c) 2026 Özgürce İzle katkıcıları
 ShortDescription: Açık kaynaklı, reklamsız film, dizi ve canlı TV istemcisi.
 Description: >-
@@ -27,12 +27,12 @@ Tags:
   - video
   - tauri
   - open-source
-ReleaseNotesUrl: https://github.com/zersjs/ozgurceizle/releases/tag/v1.9.0
+ReleaseNotesUrl: https://github.com/ozgurceizle/ozgurceizle/releases/tag/v1.9.0
 Installers:
   - Architecture: x64
     InstallerType: nullsoft
     Scope: user
-    InstallerUrl: https://github.com/zersjs/ozgurceizle/releases/download/v1.9.0/Ozgurceizle_1.9.0_x64-setup.exe
+    InstallerUrl: https://github.com/ozgurceizle/ozgurceizle/releases/download/v1.9.0/Ozgurceizle_1.9.0_x64-setup.exe
     # Replace with the actual SHA256 of Ozgurceizle_1.9.0_x64-setup.exe when publishing a release.
     InstallerSha256: 0000000000000000000000000000000000000000000000000000000000000000
     InstallerSwitches:

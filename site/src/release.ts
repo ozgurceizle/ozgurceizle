@@ -1,8 +1,8 @@
 import {useEffect, useState} from 'react';
 
-export const REPO_URL = 'https://github.com/zersjs/ozgurceizle';
+export const REPO_URL = 'https://github.com/ozgurceizle/ozgurceizle';
 export const RELEASES_URL = `${REPO_URL}/releases/latest`;
-const API_URL = 'https://api.github.com/repos/zersjs/ozgurceizle/releases/latest';
+const API_URL = 'https://api.github.com/repos/ozgurceizle/ozgurceizle/releases/latest';
 
 export type Platform = 'windows' | 'mac' | 'linux' | 'android';
 

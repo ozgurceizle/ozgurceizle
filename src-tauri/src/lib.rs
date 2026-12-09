@@ -464,7 +464,7 @@ async fn tv_page_session() -> serde_json::Value {
 }
 
 /// Where releases are published; the update check reads the newest one.
-const RELEASES_API: &str = "https://api.github.com/repos/zersjs/ozgurceizle/releases/latest";
+const RELEASES_API: &str = "https://api.github.com/repos/ozgurceizle/ozgurceizle/releases/latest";
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]

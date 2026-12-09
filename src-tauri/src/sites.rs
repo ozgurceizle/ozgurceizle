@@ -23,7 +23,7 @@ use serde::Deserialize;
 use url::Url;
 
 /// Depodaki eşleme dosyası. Değiştirmek için `sites.json` düzenlenip main'e itilir.
-pub const REMOTE_URL: &str = "https://raw.githubusercontent.com/zersjs/ozgurceizle/main/sites.json";
+pub const REMOTE_URL: &str = "https://raw.githubusercontent.com/ozgurceizle/ozgurceizle/main/sites.json";
 const FETCH_TIMEOUT: Duration = Duration::from_secs(6);
 const CACHE_FILE: &str = "sites.json";
 /// Hatalı ya da kötü niyetli bir dosya sınırsız eşleme getiremez.

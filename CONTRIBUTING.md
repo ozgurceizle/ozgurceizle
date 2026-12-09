@@ -2,12 +2,12 @@
 
 Özgürce İzle'ye katkı vermek istediğin için teşekkürler. Hata bildirmek, yeni bir kaynak (site)
 eklemek, arayüzü iyileştirmek ya da belgeleri düzeltmek; hepsi katkıdır. Birleştirilen her Pull
-Request'in sahibi [Contributors](https://github.com/zersjs/ozgurceizle/graphs/contributors)
+Request'in sahibi [Contributors](https://github.com/ozgurceizle/ozgurceizle/graphs/contributors)
 sayfasında görünür.
 
 ## Kod yazmadan katkı
 
-- **Hata bildir:** [Issues → New issue → Hata bildirimi](https://github.com/zersjs/ozgurceizle/issues/new/choose).
+- **Hata bildir:** [Issues → New issue → Hata bildirimi](https://github.com/ozgurceizle/ozgurceizle/issues/new/choose).
   Hangi film/dizi, hangi kaynak, hangi cihaz (Windows, macOS, Linux, Android telefon, Android TV) ve
   uygulama sürümünü (Güncelleme penceresinde ya da Releases sayfasında) yaz.
 - **Öneri yap:** yeni özellik ya da eklenmesini istediğin bir site için "Öneri" şablonunu kullan.

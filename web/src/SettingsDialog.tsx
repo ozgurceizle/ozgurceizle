@@ -435,7 +435,7 @@ export function SettingsDialog({
           <Link href="https://birlikteizlee.com" target="_blank">
             birlikteizlee.com
           </Link>
-          <Link href="https://github.com/zersjs/ozgurceizle" target="_blank">
+          <Link href="https://github.com/ozgurceizle/ozgurceizle" target="_blank">
             {t('settings.githubRepo')}
           </Link>
           <HStack gap={2} vAlign="center" wrap="wrap">

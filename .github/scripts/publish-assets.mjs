@@ -93,7 +93,7 @@ try {
     run('git', ['push', 'origin', `HEAD:refs/heads/${opts.branch}`], tmp);
   }
 
-  const repo = process.env.GITHUB_REPOSITORY ?? 'zersjs/ozgurceizle';
+  const repo = process.env.GITHUB_REPOSITORY ?? 'ozgurceizle/ozgurceizle';
   const sha = run('git', ['rev-parse', '--short', 'HEAD'], tmp);
   const updated = items.map(item => ({
     ...item,

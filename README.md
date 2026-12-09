@@ -3,8 +3,8 @@
 Açık kaynaklı, reklamsız film ve dizi istemcisi. Windows, macOS, Linux, Android telefon/tablet ve Android TV'de çalışır.
 Rust (Tauri v2) ile yazıldı, arayüzü React ve [Astryx](https://astryx.atmeta.com/) ile yapıldı.
 
-[![Release](https://github.com/zersjs/ozgurceizle/actions/workflows/release.yml/badge.svg)](https://github.com/zersjs/ozgurceizle/actions/workflows/release.yml)
-[![Site](https://img.shields.io/badge/site-zersjs.github.io%2Fozgurceizle-black)](https://zersjs.github.io/ozgurceizle/)
+[![Release](https://github.com/ozgurceizle/ozgurceizle/actions/workflows/release.yml/badge.svg)](https://github.com/ozgurceizle/ozgurceizle/actions/workflows/release.yml)
+[![Site](https://img.shields.io/badge/site-ozgurceizle.github.io%2Fozgurceizle-black)](https://ozgurceizle.github.io/ozgurceizle/)
 [![Lisans: MIT](https://img.shields.io/badge/lisans-MIT-lightgrey.svg)](LICENSE)
 
 <img width="1249" height="753" alt="Ekran Resmi 2026-12-01 11 50 02" src="https://github.com/user-attachments/assets/b6c2bf22-67df-4591-9716-dcb62ef4f46c" />
@@ -16,7 +16,7 @@ Rust (Tauri v2) ile yazıldı, arayüzü React ve [Astryx](https://astryx.atmeta
 
 ## İndir
 
-Son sürüm [Releases](https://github.com/zersjs/ozgurceizle/releases/latest) sayfasında:
+Son sürüm [Releases](https://github.com/ozgurceizle/ozgurceizle/releases/latest) sayfasında:
 
 | Platform | Dosya |
 | --- | --- |
@@ -136,7 +136,7 @@ Bilinen hatalar, eklenmeyi bekleyen kaynaklar (siteler) ve planlanan özellikler
 
 Hata bildirimi, yeni kaynak, arayüz iyileştirmesi; her katkı açık. Fork'la, dal aç, `main`'e Pull
 Request gönder. Ayrıntılar [CONTRIBUTING.md](CONTRIBUTING.md) içinde, yapılacak işler [ROADMAP.md](ROADMAP.md)'de; hata ve öneriler için
-[Issues](https://github.com/zersjs/ozgurceizle/issues/new/choose).
+[Issues](https://github.com/ozgurceizle/ozgurceizle/issues/new/choose).
 
 ## Sorumluluk reddi
 

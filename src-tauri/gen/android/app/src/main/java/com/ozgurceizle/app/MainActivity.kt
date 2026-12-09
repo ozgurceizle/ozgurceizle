@@ -173,7 +173,7 @@ class MainActivity : TauriActivity() {
     /** Starts the download; returns its id, or -1 when the URL is not ours. */
     @JavascriptInterface
     fun download(url: String, name: String): Long {
-      if (!url.startsWith(RELEASE_PREFIX) || name.contains('/') || !name.endsWith(".apk")) return -1
+      if (RELEASE_PREFIXES.none { url.startsWith(it) } || name.contains('/') || !name.endsWith(".apk")) return -1
       File(dir ?: return -1, name).delete()
       val request = DownloadManager.Request(Uri.parse(url))
         .setTitle("Özgürce İzle güncellemesi")
@@ -213,7 +213,16 @@ class MainActivity : TauriActivity() {
   }
 
   companion object {
-    private const val RELEASE_PREFIX = "https://github.com/zersjs/ozgurceizle/releases/download/"
+    /**
+     * Only APKs from this project's GitHub releases are downloaded. The repository moved from
+     * zersjs/ozgurceizle to ozgurceizle/ozgurceizle; GitHub serves asset URLs under the current
+     * owner, so the old prefix alone made every in-app update fail after the move (1.15) and
+     * users had to uninstall and reinstall, losing their history. Both are accepted.
+     */
+    private val RELEASE_PREFIXES = listOf(
+      "https://github.com/ozgurceizle/ozgurceizle/releases/download/",
+      "https://github.com/zersjs/ozgurceizle/releases/download/",
+    )
     private const val REQUEST_VOICE_SEARCH = 4107
 
     private var webViewRef: WeakReference<WebView>? = null
