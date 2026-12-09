@@ -3,7 +3,7 @@
 // Logo animasyonu yarıda kesilmesin diye en az SPLASH_MIN_MS bekler; bir şey
 // takılırsa SPLASH_MAX_MS sonra yine de kalkar.
 
-const SPLASH_MIN_MS = 1800; // scripts/brand/build.mjs: SPLASH_DONE_MS
+const SPLASH_MIN_MS = 2100; // scripts/brand/build.mjs: SPLASH_DONE_MS
 const SPLASH_MAX_MS = 30000;
 const FADE_MS = 450;
 

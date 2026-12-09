@@ -250,96 +250,94 @@ function paletteSvg() {
 svgAndPng('brand/palette', paletteSvg(), [1200]);
 
 // ------------------------------------------------------------ açılış (splash)
-// v2 "sinematik ışık": siyah zeminde işaretin arkasında kırmızı bir ışık parlar,
-// işaret ortada belirip hafifçe yaklaşır, üstünden çapraz bir parıltı geçer;
-// altında yazı harfleri dışarıdan merkeze toplanarak belirir, en altta ince
-// kırmızı çizgi ortadan açılıp nabız gibi atar (yükleniyor).
+// v2 "yuvarlanan işaret": parlak kırmızı işaret ortada sallanarak belirir, sonra
+// küçülerek sağa yuvarlanır; arkasında "Özgürce İzle" harfleri soldan sağa,
+// alttan yükselerek açılır. Sonunda işaret yazının sonunda bir nokta gibi durur
+// ve uygulama yüklenirken hafifçe nefes alır.
 // Zaman çizelgesi (ms). index.html'deki CSS ve GIF aynı değerleri kullanır.
 const T = {
-  markAt: 150, markDur: 750,
-  glowAt: 100, glowDur: 1300,
-  shineAt: 700, shineDur: 700,
-  wordAt: 950, wordStep: 28, wordDur: 650,
-  lineAt: 1650, lineDur: 450,
+  popAt: 100, popDur: 800,
+  moveAt: 950, moveDur: 900,
+  lettersAt: 1050, letterStep: 60, letterDur: 450,
 };
 const SPLASH_GLYPHS = TEXT.wordmark.glyphs.length;
-const WORD_CENTER = (SPLASH_GLYPHS - 1) / 2;
-/** Harfin gecikme sırası: ortadakiler önce, kenarlar sonra. */
-const glyphOrder = i => Math.round(Math.abs(i - WORD_CENTER));
-const MAX_ORDER = glyphOrder(0);
-export const SPLASH_DONE_MS = T.wordAt + MAX_ORDER * T.wordStep + T.wordDur; // ≈1.75 sn
-const SPREAD = 0.55; // harflerin başlangıçta merkezden uzaklığı (son konuma oranla)
-const MARK_FROM = 0.84; // işaretin başlangıç ölçeği
-const MARK_TO = 1;
-const GLOW_R = MB.w * 0.95;
-const LINE = {w: 520, h: 8};
-LINE.y = V.baseline - TEXT.wordmark.descender * V.k + 150;
-// Splash görünümü: dikey kilidin (işaret üstte, yazı altta) etrafında boşluk.
-const SV = (() => {
-  const padX = 260, padTop = 300, bottom = LINE.y + LINE.h + 260;
-  return {x: V.box.x - padX, y: V.box.y - padTop, w: V.box.w + 2 * padX, h: bottom - (V.box.y - padTop)};
-})();
-const WORD_MID = TEXT.wordmark.width / 2;
-/** Bir harfin başlangıçtaki yatay kayması (yazı birimi). */
-const glyphShift = g => (g.x + g.adv / 2 - WORD_MID) * SPREAD;
-/** Parıltının çapraz geçiş mesafesi (işaretin solundan sağına). */
-const SHINE_TRAVEL = MB.w + 1040;
+export const SPLASH_DONE_MS = T.lettersAt + (SPLASH_GLYPHS - 1) * T.letterStep + T.letterDur; // ≈2.1 sn
+const BREATHE_MS = 1600;
 
-function splashSvgInner({mark, glow, shine, letter, line, isCss}) {
-  const textGlyphs = textGroup('wordmark', {
-    x: V.x, y: V.baseline, cap: V.cap, fill: C.snow,
-    perGlyph: (g, i) => letter(g, i),
-  }).svg;
-  const defs = gradient('bs-g') +
-    `<radialGradient id="bs-glow"><stop offset="0" stop-color="${C.blue}" stop-opacity="0.75"/>` +
-    `<stop offset="0.45" stop-color="${C.violet}" stop-opacity="0.35"/><stop offset="1" stop-color="${C.violet}" stop-opacity="0"/></radialGradient>` +
-    `<linearGradient id="bs-shine" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/>` +
-    `<stop offset="0.5" stop-color="#fff" stop-opacity="0.7"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>` +
-    `<clipPath id="bs-mclip"><path clip-rule="evenodd" d="${MARK_D}"/></clipPath>`;
-  const shineBand = `<g transform="rotate(20 ${MC.x} ${MC.y})"><rect class="bs-shine" x="${MB.x - 520}" y="${MB.y - 400}" width="260" height="${MB.h + 800}" fill="url(#bs-shine)"${shine ? ` transform="translate(${n(shine * SHINE_TRAVEL)} 0)"` : ''}/></g>`;
-  const body =
-    `<circle class="bs-glow" cx="${MC.x}" cy="${MC.y}" r="${n(GLOW_R)}" fill="url(#bs-glow)"${glow}/>` +
-    `<g class="bs-mark"${mark}>${markPath('grad', 'bs-g')}` +
-    `<g clip-path="url(#bs-mclip)">${shineBand}</g></g>` +
-    textGlyphs +
-    `<rect class="bs-line" x="${n(MC.x - LINE.w / 2)}" y="${n(LINE.y)}" width="${LINE.w}" height="${LINE.h}" rx="${LINE.h / 2}" fill="${C.blue}"${line}/>`;
-  return {defs, body, isCss};
+// Sahne (yazı birimi, büyük harf yüksekliği = 700). viewBox 0 0'dan başlar ki CSS
+// dönüşümleri (transform-box: view-box) kök koordinatlarda çalışsın.
+const W_CAP = TEXT.wordmark.capHeight;
+const W_WIDTH = TEXT.wordmark.width;
+const RISE = 1100; // harflerin alttan yükselme mesafesi
+const FINAL_S = (0.95 * W_CAP) / MB.h; // yazının sonundaki küçük işaretin ölçeği
+const START_S = (2.4 * W_CAP) / MB.h; // ortadaki büyük işaretin ölçeği
+const GAP = 0.3 * W_CAP;
+const LOCK_W = W_WIDTH + GAP + MB.w * FINAL_S;
+const PAD_X = 520;
+const SCENE = {w: Math.ceil(LOCK_W + 2 * PAD_X), h: Math.ceil(MB.h * START_S + 900)};
+const WORD = {x: PAD_X, baseline: SCENE.h / 2 + W_CAP / 2};
+const MARK_Y = SCENE.h / 2;
+const MARK_X0 = PAD_X + LOCK_W / 2; // başta lokup'un ortasında
+const MARK_X1 = PAD_X + W_WIDTH + GAP + (MB.w * FINAL_S) / 2; // sonda yazının sağında
+const GLOW_R = MB.w * 0.75;
+
+/** İşaret (merkezi 0,0'da): arkada kırmızı ışık, üstünde parlaklık. */
+function glossyMark() {
+  const shift = `translate(${-MC.x} ${-MC.y})`;
+  return `<circle cx="0" cy="0" r="${n(GLOW_R)}" fill="url(#bs-glow)"/>` +
+    `<g transform="${shift}">${markPath('grad', 'bs-g')}` +
+    `<g clip-path="url(#bs-mclip)"><rect x="${MB.x}" y="${MB.y}" width="${MB.w}" height="${MB.h}" fill="url(#bs-gloss)"/></g></g>`;
 }
 
+function splashDefs() {
+  const t = TEXT.wordmark;
+  return gradient('bs-g') +
+    `<radialGradient id="bs-glow"><stop offset="0" stop-color="${C.blue}" stop-opacity="0.45"/>` +
+    `<stop offset="0.5" stop-color="${C.violet}" stop-opacity="0.18"/><stop offset="1" stop-color="${C.violet}" stop-opacity="0"/></radialGradient>` +
+    `<radialGradient id="bs-gloss" cx="0.32" cy="0.22" r="0.62"><stop offset="0" stop-color="#fff" stop-opacity="0.55"/>` +
+    `<stop offset="0.35" stop-color="#fff" stop-opacity="0.12"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>` +
+    `<clipPath id="bs-mclip"><path clip-rule="evenodd" d="${MARK_D}"/></clipPath>` +
+    `<clipPath id="bs-clip"><rect x="${n(WORD.x - 40)}" y="${n(WORD.baseline - 1100)}" width="${n(t.width + 80)}" height="${n(1100 - t.descender)}"/></clipPath>`;
+}
+
+function splashBody({move, pop, breathe, letter}) {
+  const word = textGroup('wordmark', {
+    x: WORD.x, y: WORD.baseline, cap: W_CAP, fill: C.snow,
+    perGlyph: (g, i) => letter(g, i),
+  }).svg;
+  return `<g clip-path="url(#bs-clip)">${word}</g>` +
+    `<g class="bs-move"${move}><g class="bs-pop"${pop}><g class="bs-breathe"${breathe}>${glossyMark()}</g></g></g>`;
+}
+
+const viewBox = `0 0 ${SCENE.w} ${SCENE.h}`;
+const moveTransform = (x, s) => `translate(${n(x)} ${n(MARK_Y)}) scale(${n(s * 1e4) / 1e4})`;
 
 // -- uygulama içi (index.html): CSS animasyonlu satır içi SVG
 function splashHtml() {
-  const {defs, body} = splashSvgInner({
-    isCss: true,
-    mark: '',
-    glow: '',
-    shine: 0,
-    line: '',
-    letter: (g, i) => `<path class="bs-l" style="--o:${glyphOrder(i)};--dx:${n(glyphShift(g))}px" d="${g.d}"/>`,
+  const body = splashBody({
+    move: '', pop: '', breathe: '',
+    letter: (g, i) => `<path class="bs-l" style="--i:${i}" d="${g.d}"/>`,
   });
-  const svg = `<svg viewBox="${n(SV.x)} ${n(SV.y)} ${n(SV.w)} ${n(SV.h)}" aria-hidden="true"><defs>${defs}</defs>${body}</svg>`;
+  const svg = `<svg viewBox="${viewBox}" aria-hidden="true"><defs>${splashDefs()}</defs>${body}</svg>`;
   const ms = v => `${v}ms`;
+  const mv = (x, s) => `translate(${n(x)}px,${n(MARK_Y)}px) scale(${n(s * 1e4) / 1e4})`;
   const css = `
       #boot-splash{position:fixed;inset:0;z-index:2147483000;margin:0;display:grid;place-items:center;background:${C.night};transition:opacity .45s ease,visibility .45s}
       #boot-splash.is-done{opacity:0;visibility:hidden;pointer-events:none}
       /* Arkadaki uygulama açılış bitene kadar gizli: Astryx'in top layer'da (popover) çizdiği
          kaydırma okları gibi öğeler hiçbir z-index ile örtülemez. */
       #boot-splash:not(.is-done)~#root{visibility:hidden}
-      #boot-splash svg{width:min(70vw,90vh,560px);height:auto;overflow:visible}
-      #boot-splash .bs-glow,#boot-splash .bs-mark,#boot-splash .bs-line{transform-box:view-box}
-      #boot-splash .bs-glow{transform-origin:${MC.x}px ${MC.y}px;animation:bs-glow ${ms(T.glowDur)} cubic-bezier(.22,1,.36,1) ${ms(T.glowAt)} both,bs-breathe 2.4s ease-in-out ${ms(T.glowAt + T.glowDur)} infinite}
-      #boot-splash .bs-mark{transform-origin:${MC.x}px ${MC.y}px;animation:bs-mark ${ms(T.markDur)} cubic-bezier(.22,1,.36,1) ${ms(T.markAt)} both}
-      #boot-splash .bs-shine{animation:bs-shine ${ms(T.shineDur)} cubic-bezier(.45,0,.55,1) ${ms(T.shineAt)} both}
-      #boot-splash .bs-l{animation:bs-track ${ms(T.wordDur)} cubic-bezier(.22,1,.36,1) calc(${ms(T.wordAt)} + var(--o) * ${ms(T.wordStep)}) both}
-      #boot-splash .bs-line{transform-origin:${MC.x}px ${n(LINE.y + LINE.h / 2)}px;animation:bs-line ${ms(T.lineDur)} cubic-bezier(.22,1,.36,1) ${ms(T.lineAt)} both,bs-pulse 1.2s ease-in-out ${ms(T.lineAt + T.lineDur)} infinite}
-      @keyframes bs-glow{0%{opacity:0;transform:scale(.3)}55%{opacity:1}100%{opacity:.55;transform:scale(1)}}
-      @keyframes bs-breathe{50%{opacity:.8}}
-      @keyframes bs-mark{from{opacity:0;transform:scale(${MARK_FROM})}to{opacity:1;transform:scale(${MARK_TO})}}
-      @keyframes bs-shine{from{transform:translateX(0)}to{transform:translateX(${SHINE_TRAVEL}px)}}
-      @keyframes bs-track{from{opacity:0;transform:translateX(var(--dx))}to{opacity:1;transform:none}}
-      @keyframes bs-line{from{opacity:0;transform:scaleX(0)}to{opacity:1;transform:scaleX(1)}}
-      @keyframes bs-pulse{50%{opacity:.35}}
-      @media (prefers-reduced-motion:reduce){#boot-splash .bs-glow,#boot-splash .bs-mark,#boot-splash .bs-shine,#boot-splash .bs-l,#boot-splash .bs-line{animation:none}#boot-splash .bs-glow{opacity:.55}}`;
+      #boot-splash svg{width:min(84vw,1.9*70vh,820px);height:auto;overflow:visible}
+      #boot-splash .bs-move{transform-box:view-box;transform-origin:0 0;transform:${mv(MARK_X0, START_S)};animation:bs-move ${ms(T.moveDur)} cubic-bezier(.65,0,.35,1) ${ms(T.moveAt)} forwards}
+      #boot-splash .bs-pop,#boot-splash .bs-breathe{transform-box:fill-box;transform-origin:center}
+      #boot-splash .bs-pop{animation:bs-pop ${ms(T.popDur)} cubic-bezier(.22,1,.36,1) ${ms(T.popAt)} both}
+      #boot-splash .bs-breathe{animation:bs-breathe ${BREATHE_MS}ms ease-in-out ${ms(SPLASH_DONE_MS)} infinite}
+      #boot-splash .bs-l{animation:bs-rise ${ms(T.letterDur)} cubic-bezier(.22,1,.36,1) calc(${ms(T.lettersAt)} + var(--i) * ${ms(T.letterStep)}) both}
+      @keyframes bs-move{from{transform:${mv(MARK_X0, START_S)}}to{transform:${mv(MARK_X1, FINAL_S)}}}
+      @keyframes bs-pop{0%{opacity:0;transform:scale(0) rotate(-24deg)}35%{opacity:1}60%{transform:scale(1.08) rotate(7deg)}80%{transform:scale(.97) rotate(-3deg)}100%{transform:none}}
+      @keyframes bs-breathe{50%{transform:scale(1.07)}}
+      @keyframes bs-rise{from{transform:translateY(${RISE}px);opacity:0}to{transform:none;opacity:1}}
+      @media (prefers-reduced-motion:reduce){#boot-splash .bs-move{animation:none;transform:${mv(MARK_X1, FINAL_S)}}#boot-splash .bs-pop,#boot-splash .bs-breathe,#boot-splash .bs-l{animation:none}}`;
   return `<!-- splash:start (scripts/brand/build.mjs üretir, elle düzenleme) -->
     <style>${css}
     </style>
@@ -363,45 +361,48 @@ injectSplash();
 const clamp = v => Math.min(1, Math.max(0, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 const outQuint = t => 1 - (1 - t) ** 5;
-const inOutSine = t => -(Math.cos(Math.PI * t) - 1) / 2;
+const outCubic = t => 1 - (1 - t) ** 3;
+const inOutCubic = t => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const progress = (ms, at, dur) => clamp((ms - at) / dur);
 
+/** CSS'teki bs-pop anahtar kareleri: [konum, ölçek, açı]. */
+const POP_KEYS = [[0, 0, -24], [0.6, 1.08, 7], [0.8, 0.97, -3], [1, 1, 0]];
+function popAt(p) {
+  for (let i = 1; i < POP_KEYS.length; i++) {
+    const [p1, s1, r1] = POP_KEYS[i];
+    const [p0, s0, r0] = POP_KEYS[i - 1];
+    if (p <= p1) {
+      const t = outCubic((p - p0) / (p1 - p0));
+      return {s: lerp(s0, s1, t), r: lerp(r0, r1, t)};
+    }
+  }
+  return {s: 1, r: 0};
+}
+
 function splashFrame(ms, W, Hh) {
-  // Işık: büyüyerek gelir, sonra yavaşça nefes alır.
-  const gp = progress(ms, T.glowAt, T.glowDur);
-  const ge = outQuint(gp);
-  let glowOp = gp < 0.55 ? lerp(0, 1, gp / 0.55) : lerp(1, 0.55, (gp - 0.55) / 0.45);
-  const after = ms - (T.glowAt + T.glowDur);
-  if (after > 0) glowOp = lerp(0.55, 0.8, (1 - Math.cos((2 * Math.PI * after) / 2400)) / 2);
-  const gs = lerp(0.3, 1, ge);
-  const glow = ` opacity="${n(glowOp)}" transform="translate(${MC.x} ${MC.y}) scale(${n(gs * 1e4) / 1e4}) translate(${-MC.x} ${-MC.y})"`;
-  // İşaret
-  const me = outQuint(progress(ms, T.markAt, T.markDur));
-  const ms_ = lerp(MARK_FROM, MARK_TO, me);
-  const mark = ` opacity="${n(me)}" transform="translate(${MC.x} ${MC.y}) scale(${n(ms_ * 1e4) / 1e4}) translate(${-MC.x} ${-MC.y})"`;
-  // Parıltı
-  const sp = inOutSine(progress(ms, T.shineAt, T.shineDur));
-  // Çizgi
-  const lp = outQuint(progress(ms, T.lineAt, T.lineDur));
-  const lAfter = ms - (T.lineAt + T.lineDur);
-  const lOp = lAfter > 0 ? lerp(1, 0.35, (1 - Math.cos((2 * Math.PI * lAfter) / 1200)) / 2) : lp;
-  const lcy = LINE.y + LINE.h / 2;
-  const line = ` opacity="${n(lOp)}" transform="translate(${MC.x} ${n(lcy)}) scale(${n(Math.max(lp, 0.0001) * 1e4) / 1e4} 1) translate(${-MC.x} ${n(-lcy)})"`;
-  const {defs, body} = splashSvgInner({
-    mark, glow, line,
-    shine: sp,
+  const pp = progress(ms, T.popAt, T.popDur);
+  const pop = popAt(pp);
+  const popOp = clamp(pp / 0.35);
+  const mp = inOutCubic(progress(ms, T.moveAt, T.moveDur));
+  const x = lerp(MARK_X0, MARK_X1, mp);
+  const sc = lerp(START_S, FINAL_S, mp);
+  const after = ms - SPLASH_DONE_MS;
+  const br = after > 0 ? 1 + 0.07 * (1 - Math.cos((2 * Math.PI * after) / BREATHE_MS)) / 2 : 1;
+  const body = splashBody({
+    move: ` transform="${moveTransform(x, sc)}"`,
+    pop: ` opacity="${n(popOp)}" transform="rotate(${n(pop.r)}) scale(${n(Math.max(pop.s, 0.0001) * 1e4) / 1e4})"`,
+    breathe: ` transform="scale(${n(br * 1e4) / 1e4})"`,
     letter: (g, i) => {
-      const r = progress(ms, T.wordAt + glyphOrder(i) * T.wordStep, T.wordDur);
+      const r = progress(ms, T.lettersAt + i * T.letterStep, T.letterDur);
       if (r <= 0) return '';
       const e = outQuint(r);
-      return `<path transform="translate(${n((1 - e) * glyphShift(g))} 0)" opacity="${n(e)}" d="${g.d}"/>`;
+      return `<path transform="translate(0 ${n((1 - e) * RISE)})" opacity="${n(e)}" d="${g.d}"/>`;
     },
   });
-  // Kadraj: splash görünümünü W×H içine ortala.
-  const scale = Math.min(W / SV.w, Hh / SV.h) * 0.94;
-  const tx = (W - SV.w * scale) / 2 - SV.x * scale;
-  const ty = (Hh - SV.h * scale) / 2 - SV.y * scale;
-  return svgDoc(W, Hh, `<rect width="${W}" height="${Hh}" fill="${C.night}"/><g transform="translate(${n(tx)} ${n(ty)}) scale(${n(scale * 1e5) / 1e5})">${body}</g>`, defs);
+  const scale = Math.min(W / SCENE.w, Hh / SCENE.h) * 0.96;
+  const tx = (W - SCENE.w * scale) / 2;
+  const ty = (Hh - SCENE.h * scale) / 2;
+  return svgDoc(W, Hh, `<rect width="${W}" height="${Hh}" fill="${C.night}"/><g transform="translate(${n(tx)} ${n(ty)}) scale(${n(scale * 1e5) / 1e5})">${body}</g>`, splashDefs());
 }
 
 function renderSplashVideo() {
