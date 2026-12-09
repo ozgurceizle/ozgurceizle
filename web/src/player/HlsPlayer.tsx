@@ -1,4 +1,6 @@
 import { DEFAULT_PICTURE, updateSettings, useSettings } from '../settings';
+import { VIDEO_FIT_OPTIONS, useVideoFitStyle } from './aspectFit';
+import type { VideoFit } from './aspectFit';
 import type { PictureSettings } from '../settings';
 import {
   forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState,
@@ -357,6 +359,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   const [error, setError] = useState('');
   const [playing, setPlaying] = useState(false);
   const [started, setStarted] = useState(false);
+  // 21:9 ekranlar: siyah bantlı filmleri ekranı dolduracak kadar yakınlaştır (aspectFit.ts).
+  const fitStyle = useVideoFitStyle(video, settings.videoFit);
   const [volume, setVolumeState] = useState(80);
   const [muted, setMuted] = useState(false);
   const [qualityLevels, setQualityLevels] = useState<Array<{ index: number; label: string }>>([]);
@@ -1193,6 +1197,11 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     }
     sections.push(subtitleSection);
     if (audioSection) sections.push(audioSection);
+    sections.push({
+      id: 'fit', label: 'Görüntü', value: settings.videoFit,
+      options: VIDEO_FIT_OPTIONS,
+      onChange: (value) => updateSettings({ videoFit: value as VideoFit }),
+    });
     if (!cinemaMode) {
       sections.push({
         id: 'speed', label: 'Oynatma hızı', value: String(playbackRate),
@@ -1250,7 +1259,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     return sections;
   }, [
     audioSection, changePlaybackRate, cinemaMode, extraSections, loop.a, loop.b, playbackRate, qualityLevels, selectQuality,
-    selectedQuality, selectedSubtitle, setLoopPoint, subtitleSection, subtitleStyle, subtitleDelay,
+    selectedQuality, selectedSubtitle, setLoopPoint, subtitleSection, subtitleStyle, subtitleDelay, settings.videoFit,
   ]);
 
   const applyAudioSync = useCallback((nextMs: number) => {
@@ -1467,7 +1476,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         crossOrigin="anonymous"
         x-webkit-airplay="allow"
         tabIndex={-1}
-        style={filter ? { filter } : undefined}
+        style={{ ...fitStyle, ...(filter ? { filter } : {}) }}
       >
         {subtitleTracks.map((track, index) => (
           <track key={`${track.file}-${index}`} src={track.file} label={languageLabel(track.label) || 'Altyazı'} srcLang={track.language} kind="subtitles" default={Boolean(track.default)} />
@@ -1479,6 +1488,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
           className={styles.video}
           aria-hidden="true"
           style={{
+            ...fitStyle,
             ...(filter ? { filter } : {}),
             pointerEvents: 'none',
           }}

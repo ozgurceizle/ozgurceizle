@@ -48,6 +48,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import org.json.JSONArray
 import org.json.JSONObject
@@ -236,6 +237,15 @@ class PlayerActivity : Activity() {
       }
     }
 
+    // Görüntü: sığdır ↔ doldur. Geniş ekranlı (20:9, 21:9) cihazlarda siyah bantlı
+    // filmler "doldur" ile tam ekran olur. Seçim hatırlanır.
+    applyFit(fitPrefs().getBoolean(PREF_FILL, false), announce = false)
+    playerView.findViewById<ImageButton>(R.id.player_fit_btn)?.setOnClickListener {
+      val fill = !fitPrefs().getBoolean(PREF_FILL, false)
+      fitPrefs().edit().putBoolean(PREF_FILL, fill).apply()
+      applyFit(fill, announce = true)
+    }
+
     pipButton = playerView.findViewById<ImageButton>(R.id.player_pip_btn)?.apply {
       if (supportsPip) {
         visibility = View.VISIBLE
@@ -243,6 +253,17 @@ class PlayerActivity : Activity() {
       } else {
         visibility = View.GONE
       }
+    }
+  }
+
+  private fun fitPrefs() = getSharedPreferences("player", MODE_PRIVATE)
+
+  private fun applyFit(fill: Boolean, announce: Boolean) {
+    playerView.resizeMode =
+      if (fill) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+    if (announce) {
+      val text = if (fill) "Görüntü: Doldur (ekranı kaplar, kenarlar kesilir)" else "Görüntü: Sığdır (görüntünün tamamı)"
+      Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
     }
   }
 
@@ -671,6 +692,7 @@ class PlayerActivity : Activity() {
 
   companion object {
     const val EXTRA_PAYLOAD = "payload"
+    private const val PREF_FILL = "fill"
     /** Heap limit (MB) at or under which the player keeps a small buffer. */
     private const val SMALL_HEAP_MB = 192
     private const val SMALL_HEAP_BUFFER_BYTES = 48 * 1024 * 1024

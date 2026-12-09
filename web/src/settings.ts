@@ -10,6 +10,7 @@ import {scopedKey} from './profiles';
 import {BRAND_LOOKS, DEFAULT_BRAND_LOOK} from './brandLooks';
 
 import type {MediaItem} from './api';
+import type {VideoFit} from './player/aspectFit';
 
 export type ThemeChoice = 'dark' | 'light' | 'system';
 /** Görünüm: renkleri, yazı tipini ve köşeleri belirleyen Astryx teması. */
@@ -57,6 +58,8 @@ export interface Settings {
   audioBalance: number;
   /** Görüntü ayarları (yüzde; 100 = değişmemiş). */
   picture: PictureSettings;
+  /** Görüntü yerleşimi: akıllı (siyah bantları keser, 21:9 ekranlar), sığdır, doldur. */
+  videoFit: VideoFit;
   /** Kart boyutu: sıkı (küçük ekran), normal, geniş (uzaktan bakılan ekran). */
   density: Density;
   /** Masaüstünde Discord'da izlenen içeriği göster (Rich Presence). */
@@ -102,6 +105,7 @@ const DEFAULTS: Settings = {
   monoAudio: false,
   audioBalance: 0,
   picture: DEFAULT_PICTURE,
+  videoFit: 'smart',
   density: 'normal',
   discordPresence: true,
   discordClientId: '',
@@ -134,6 +138,7 @@ function load(): Settings {
       lookPicked: saved.lookPicked === true,
       tvLayout: saved.tvLayout === true,
       advancedMode: saved.advancedMode === true,
+      videoFit: saved.videoFit === 'fit' || saved.videoFit === 'fill' ? saved.videoFit : 'smart',
       language: saved.language === 'en' ? 'en' : 'tr',
       hiddenProviders: Array.isArray(saved.hiddenProviders) ? saved.hiddenProviders : [],
       discordPresence: typeof saved.discordPresence === 'boolean' ? saved.discordPresence : true,
