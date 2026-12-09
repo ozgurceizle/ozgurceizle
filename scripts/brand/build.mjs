@@ -21,13 +21,14 @@ const MARK_D = fs.readFileSync(path.join(BRAND, 'source/mark-path.txt'), 'utf8')
 const TEXT = JSON.parse(fs.readFileSync(path.join(BRAND, 'source/text.json'), 'utf8'));
 
 // ---------------------------------------------------------------- renkler
+// v2: kırmızı-siyah marka. Anahtar adları üreticinin geri kalanı için korunur.
 export const COLORS = {
-  violet: '#5200D6', // Mor: gradyanın başı
-  blue: '#2A4BFF', // Mavi: ana marka rengi
-  cyan: '#00CFFF', // Camgöbeği: kanat ucu
-  night: '#0E0E14', // Gece: koyu zemin
-  snow: '#F4F5FA', // Kar: koyu zeminde yazı
-  mist: '#9A9CB0', // Sis: ikincil yazı
+  violet: '#7A0008', // Koyu kırmızı (Bordo): gradyanın başı
+  blue: '#E50914', // Kırmızı: ana marka rengi
+  cyan: '#FF3B44', // Açık kırmızı (Kor): kanat ucu
+  night: '#000000', // Siyah: koyu zemin
+  snow: '#F5F5F5', // Kar: koyu zeminde yazı
+  mist: '#9A9A9A', // Sis: ikincil yazı
 };
 const C = COLORS;
 
