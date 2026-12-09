@@ -21,7 +21,7 @@ function parseArgs(argv) {
     manifest: 'ui-shots/manifest.json',
     tag: null,
     range: '',
-    repo: process.env.GITHUB_REPOSITORY ?? 'zersjs/ozgurceizle',
+    repo: process.env.GITHUB_REPOSITORY ?? 'ozgurceizle/ozgurceizle',
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];

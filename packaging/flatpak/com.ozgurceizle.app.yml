@@ -1,4 +1,4 @@
-# Flatpak manifest for Özgürce İzle (https://github.com/zersjs/ozgurceizle)
+# Flatpak manifest for Özgürce İzle (https://github.com/ozgurceizle/ozgurceizle)
 id: com.ozgurceizle.app
 runtime: org.gnome.Platform
 runtime-version: '47'
@@ -50,7 +50,7 @@ modules:
         EOF
     sources:
       - type: file
-        url: https://github.com/zersjs/ozgurceizle/releases/download/v1.9.0/Ozgurceizle_1.9.0_amd64.deb
+        url: https://github.com/ozgurceizle/ozgurceizle/releases/download/v1.9.0/Ozgurceizle_1.9.0_amd64.deb
         # Replace with the actual SHA256 of Ozgurceizle_1.9.0_amd64.deb when publishing a release.
         sha256: 0000000000000000000000000000000000000000000000000000000000000000
         only-arches:

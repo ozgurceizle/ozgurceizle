@@ -232,6 +232,12 @@ export function UpdateNotice() {
         <VStack gap={4}>
           {state.notes && <ReleaseNotesView notes={state.notes} compact />}
           <Text>{status[phase]}</Text>
+          {phase === 'error' && isAndroid && (
+            <Text type="supporting" color="secondary">
+              Elle de güncelleyebilirsin: yeni APK'yı indirip mevcut uygulamanın üstüne kur. Uygulamayı
+              kaldırma; kaldırırsan izlediklerin ve listelerin silinir.
+            </Text>
+          )}
           {(phase === 'downloading' || phase === 'available') && (
             <ProgressBar label="İndirme" value={state.progress} max={100} hasValueLabel />
           )}

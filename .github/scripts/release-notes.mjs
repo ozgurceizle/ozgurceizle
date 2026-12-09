@@ -44,7 +44,7 @@ function parseArgs(argv) {
     plain: false,
     screenshots: '',
     range: '',
-    repo: process.env.GITHUB_REPOSITORY ?? 'zersjs/ozgurceizle',
+    repo: process.env.GITHUB_REPOSITORY ?? 'ozgurceizle/ozgurceizle',
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -610,7 +610,7 @@ export function generateReleaseData(opts = {}) {
 
   const intro = buildIntroSentence(stats);
   const sourceBullets = buildSourceBullet(sources);
-  const repo = opts.repo ?? process.env.GITHUB_REPOSITORY ?? 'zersjs/ozgurceizle';
+  const repo = opts.repo ?? process.env.GITHUB_REPOSITORY ?? 'ozgurceizle/ozgurceizle';
   const uiSpots = dedupeUiSpots(entries);
   const shots = loadScreenshotsManifest(opts.screenshots);
   const shotById = new Map(shots.map(s => [s.id, s]));

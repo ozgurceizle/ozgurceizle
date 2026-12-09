@@ -33,7 +33,8 @@ const styleOf = t => {
   return s;
 };
 const flagsOf = t => ({...styleOf(t).flags, ...(t.extra ?? {})});
-const desired = t => JSON.stringify({accent: t.accent, neutral: t.neutral, font: FONT, flags: flagsOf(t), after: styleOf(t).after ?? []});
+const afterOf = t => [...(styleOf(t).after ?? []), ...(t.after ?? [])];
+const desired = t => JSON.stringify({accent: t.accent, neutral: t.neutral, font: FONT, flags: flagsOf(t), after: afterOf(t)});
 /** Derlenmiş modülün dışa aktardığı ad: mor-kanat → morKanatTheme */
 const exportName = slug => slug.replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase()) + 'Theme';
 
@@ -67,8 +68,9 @@ for (const t of THEMES) {
   const flags = Object.entries(flagsOf(t)).flatMap(([k, v]) => [`--${k}`, String(v)]);
   astryx(['experimental', 'theme', 'editor', 'new', t.slug, '--like', 'neutral',
     '--accent', t.accent, '--neutral', t.neutral, '--font', FONT, ...flags]);
-  for (const [thing, value] of styleOf(t).after ?? []) {
-    astryx(['experimental', 'theme', 'editor', 'set', t.slug, thing, value]);
+  // Her satır: [şey, değer, ...bayraklar] (ör. '--on', 'top-nav-item', '--mode', 'dark').
+  for (const line of afterOf(t)) {
+    astryx(['experimental', 'theme', 'editor', 'set', t.slug, ...line]);
   }
   fs.writeFileSync(stamp, desired(t));
   console.log(`+ ${t.slug}`);

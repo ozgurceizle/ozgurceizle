@@ -334,6 +334,7 @@ export function installDevMock() {
       const args = (payload ?? {}) as Args;
       switch (cmd) {
         case 'set_youtube_key':
+        case 'set_debrid':
           return null;
         case 'get_providers':
           return PROVIDERS;

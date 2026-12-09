@@ -10,6 +10,7 @@ import {scopedKey} from './profiles';
 import {BRAND_LOOKS, DEFAULT_BRAND_LOOK} from './brandLooks';
 
 import type {MediaItem} from './api';
+import type {VideoFit} from './player/aspectFit';
 
 export type ThemeChoice = 'dark' | 'light' | 'system';
 /** Görünüm: renkleri, yazı tipini ve köşeleri belirleyen Astryx teması. */
@@ -35,8 +36,14 @@ export interface Settings {
   audio: AudioChoice;
   /** Hiç gösterilmeyecek sağlayıcı kimlikleri. */
   hiddenProviders: string[];
-  /** Kaynak listelerinde ve kartlarda sitelerin adı (kapalıyken hepsi "ÖzgürceStream"). */
+  /** Kaynak listelerinde ve kartlarda sitelerin gerçek adı (kapalıyken platform adları: Vega, Orion…). */
   showSiteNames: boolean;
+  /**
+   * Gelişmiş mod. Kapalıyken (varsayılan) arayüz sade: üst menüde yalnız Ana sayfa,
+   * Diziler, Filmler ve listeler; vitrinde Oynat ve Daha fazla bilgi. Açıkken
+   * bütün araçlar (canlı TV, robot, rastgele, birlikte izle, ayrıntılı süzgeçler…) görünür.
+   */
+  advancedMode: boolean;
   /** Takip edilen diziye yeni bölüm gelince sistem bildirimi. */
   notifyNewEpisodes: boolean;
   /** Kaynaklar arasındaki ses seviyesi farkını yumuşatır (web oynatıcı). */
@@ -51,6 +58,8 @@ export interface Settings {
   audioBalance: number;
   /** Görüntü ayarları (yüzde; 100 = değişmemiş). */
   picture: PictureSettings;
+  /** Görüntü yerleşimi: akıllı (siyah bantları keser, 21:9 ekranlar), sığdır, doldur. */
+  videoFit: VideoFit;
   /** Kart boyutu: sıkı (küçük ekran), normal, geniş (uzaktan bakılan ekran). */
   density: Density;
   /** Masaüstünde Discord'da izlenen içeriği göster (Rich Presence). */
@@ -88,6 +97,7 @@ const DEFAULTS: Settings = {
   audio: 'any',
   hiddenProviders: [],
   showSiteNames: false,
+  advancedMode: false,
   notifyNewEpisodes: true,
   normalizeVolume: false,
   nightMode: false,
@@ -95,6 +105,7 @@ const DEFAULTS: Settings = {
   monoAudio: false,
   audioBalance: 0,
   picture: DEFAULT_PICTURE,
+  videoFit: 'smart',
   density: 'normal',
   discordPresence: true,
   discordClientId: '',
@@ -121,14 +132,13 @@ function load(): Settings {
     return {
       ...DEFAULTS,
       ...saved,
-      // Eski varsayılanda (Sade) kalmış, görünümü hiç seçmemiş olanlar yeni varsayılana geçer;
-      // başka bir görünümü seçmiş olanınki korunur.
-      look:
-        LOOKS.includes(saved.look as Look) && (saved.lookPicked === true || saved.look !== 'neutral')
-          ? (saved.look as Look)
-          : DEFAULT_BRAND_LOOK,
+      // Görünümü kendisi seçmemiş olanlar her zaman güncel varsayılanı (v2: Özgürce) kullanır;
+      // bir görünümü seçmiş olanınki korunur.
+      look: LOOKS.includes(saved.look as Look) && saved.lookPicked === true ? (saved.look as Look) : DEFAULT_BRAND_LOOK,
       lookPicked: saved.lookPicked === true,
       tvLayout: saved.tvLayout === true,
+      advancedMode: saved.advancedMode === true,
+      videoFit: saved.videoFit === 'fit' || saved.videoFit === 'fill' ? saved.videoFit : 'smart',
       language: saved.language === 'en' ? 'en' : 'tr',
       hiddenProviders: Array.isArray(saved.hiddenProviders) ? saved.hiddenProviders : [],
       discordPresence: typeof saved.discordPresence === 'boolean' ? saved.discordPresence : true,

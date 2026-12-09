@@ -36,14 +36,15 @@ Bütün yazılar path'e çevrilmiştir; font kurulu olmasa da her yerde aynı g�
 
 | Ad | Hex | Kullanım |
 | --- | --- | --- |
-| Mor | `#5200D6` | Gradyanın başı (sol alt) |
-| Mavi | `#2A4BFF` | Ana marka rengi, vurgu, bağlantı |
-| Camgöbeği | `#00CFFF` | Gradyanın sonu (kanat ucu), küçük vurgular |
-| Gece | `#0E0E14` | Koyu zemin: açılış ekranı, TV, ikon zemini |
-| Kar | `#F4F5FA` | Koyu zeminde yazı |
-| Sis | `#9A9CB0` | İkincil yazı, slogan |
+| Bordo | `#7A0008` | Gradyanın başı (sol alt) |
+| Kırmızı | `#E50914` | Ana marka rengi, vurgu, düğmeler |
+| Kor | `#FF3B44` | Gradyanın sonu (kanat ucu), küçük vurgular |
+| Siyah | `#000000` | Koyu zemin: açılış ekranı, TV, ikon zemini, uygulama |
+| Kar | `#F5F5F5` | Koyu zeminde yazı |
+| Sis | `#9A9A9A` | İkincil yazı, slogan |
 
-Marka gradyanı: `linear-gradient(45deg, #5200D6 0%, #2A4BFF 36%, #00CFFF 100%)`, sol alttan sağ üste.
+Marka gradyanı: `linear-gradient(45deg, #7A0008 0%, #E50914 36%, #FF3B44 100%)`, sol alttan sağ üste.
+Marka kırmızı-siyahtır (v2); uygulamanın varsayılan görünümü "Özgürce" de aynı kırmızıyı kullanır.
 
 ## Yazı tipi
 
@@ -70,7 +71,7 @@ köşeleri ve boşlukları değiştirir:
 | ferah | büyük köşe, çok geniş aralık, büyük yazı |
 
 Liste ve karakterler `scripts/themes/themes.mjs` içinde; `node scripts/themes/build.mjs` üretir.
-Varsayılan "Özgür" uygulamayla gelir, ötekiler seçilince indirilir.
+Varsayılan "Özgürce" (kırmızı-siyah, v2) uygulamayla gelir, ötekiler seçilince indirilir.
 
 ## Ses tonu
 

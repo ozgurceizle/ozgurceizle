@@ -6,11 +6,11 @@ cask "ozgurceizle" do
   sha256 arm:   :no_check,
          intel: :no_check
 
-  url "https://github.com/zersjs/ozgurceizle/releases/download/v#{version}/Ozgurceizle_#{version}_#{arch}.dmg",
-      verified: "github.com/zersjs/ozgurceizle/"
+  url "https://github.com/ozgurceizle/ozgurceizle/releases/download/v#{version}/Ozgurceizle_#{version}_#{arch}.dmg",
+      verified: "github.com/ozgurceizle/ozgurceizle/"
   name "Özgürce İzle"
   desc "Açık kaynaklı, reklamsız film, dizi ve canlı TV istemcisi"
-  homepage "https://zersjs.github.io/ozgurceizle/"
+  homepage "https://ozgurceizle.github.io/ozgurceizle/"
 
   livecheck do
     url :url

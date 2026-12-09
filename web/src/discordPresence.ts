@@ -20,7 +20,7 @@ export interface DiscordPresenceInput {
   clientId?: string;
 }
 
-const DEFAULT_DISCORD_IMAGE = 'https://raw.githubusercontent.com/zersjs/ozgurceizle/main/src-tauri/icons/128x128.png';
+const DEFAULT_DISCORD_IMAGE = 'https://raw.githubusercontent.com/ozgurceizle/ozgurceizle/main/src-tauri/icons/128x128.png';
 
 function canUseDiscord(): boolean {
   return isTauriRuntime() && !isAndroid;

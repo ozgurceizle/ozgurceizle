@@ -38,6 +38,7 @@ import {
   useTraktState,
 } from './trakt';
 import type {TraktDeviceCode} from './trakt';
+import {providerDisplayName} from './sourceNames';
 
 const LANGUAGES: {value: Language; label: string}[] = [
   {value: 'tr', label: 'Türkçe'},
@@ -221,6 +222,12 @@ export function SettingsDialog({
   const section_appearance = (
         <VStack gap={3}>
           <Heading level={3}>{t('settings.appearance')}</Heading>
+          <Switch
+            label={t('settings.advancedMode')}
+            description={t('settings.advancedModeDesc')}
+            value={settings.advancedMode}
+            onChange={v => updateSettings({advancedMode: v})}
+          />
           <Selector
             label={t('settings.language')}
             description={t('settings.languageDesc')}
@@ -234,6 +241,8 @@ export function SettingsDialog({
             value={settings.theme}
             onChange={v => updateSettings({theme: (v as ThemeChoice | null) ?? 'dark'})}
           />
+          {settings.advancedMode && (
+          <>
           <Selector
             label={t('settings.look')}
             description={t('settings.lookDesc')}
@@ -258,6 +267,8 @@ export function SettingsDialog({
             value={settings.tvLayout}
             onChange={v => updateSettings({tvLayout: v})}
           />
+          </>
+          )}
         </VStack>
   );
   const section_playback = (
@@ -270,12 +281,14 @@ export function SettingsDialog({
             value={settings.audio}
             onChange={v => updateSettings({audio: (v as AudioChoice | null) ?? 'any'})}
           />
+          {settings.advancedMode && (
           <Switch
             label={t('settings.normalizeVolume')}
             description={t('settings.normalizeVolumeDesc')}
             value={settings.normalizeVolume}
             onChange={v => updateSettings({normalizeVolume: v})}
           />
+          )}
         </VStack>
   );
   const section_notify = (
@@ -399,7 +412,7 @@ export function SettingsDialog({
           {providers.map(p => (
             <Switch
               key={p.id}
-              label={p.name}
+              label={providerDisplayName(p, settings.showSiteNames)}
               description={healthText(health[p.id], t)}
               value={!settings.hiddenProviders.includes(p.id)}
               onChange={v => toggleProvider(p.id, v)}
@@ -422,7 +435,7 @@ export function SettingsDialog({
           <Link href="https://birlikteizlee.com" target="_blank">
             birlikteizlee.com
           </Link>
-          <Link href="https://github.com/zersjs/ozgurceizle" target="_blank">
+          <Link href="https://github.com/ozgurceizle/ozgurceizle" target="_blank">
             {t('settings.githubRepo')}
           </Link>
           <HStack gap={2} vAlign="center" wrap="wrap">
@@ -456,10 +469,15 @@ export function SettingsDialog({
   const sections: Array<{id: string; label: string; icon: PhosphorIcon; description?: string; node: ReactNode}> = [
     {id: 'appearance', label: t('settings.appearance'), icon: Palette, node: section_appearance},
     {id: 'playback', label: t('settings.playback'), icon: PlayCircle, node: section_playback},
-    {id: 'notify', label: t('settings.notificationsProfiles'), icon: Bell, node: section_notify},
-    {id: 'trakt', label: 'Trakt', icon: LinkSimple, node: section_trakt},
-    {id: 'sites', label: t('settings.sites'), icon: GlobeSimple, node: section_sites},
-    ...(tools.length
+    // Sade modda yalnız Görünüm, Oynatma ve Hakkında; ötekiler Gelişmiş modda.
+    ...(settings.advancedMode
+      ? [
+          {id: 'notify', label: t('settings.notificationsProfiles'), icon: Bell, node: section_notify},
+          {id: 'trakt', label: 'Trakt', icon: LinkSimple, node: section_trakt},
+          {id: 'sites', label: t('settings.sites'), icon: GlobeSimple, node: section_sites},
+        ]
+      : []),
+    ...(settings.advancedMode && tools.length
       ? [
           {
             id: 'tools',

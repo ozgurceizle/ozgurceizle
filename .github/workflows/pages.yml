@@ -1,7 +1,7 @@
 name: Site
 
-# Builds the landing page in site/ (https://zersjs.github.io/ozgurceizle/)
-# AND the hosted Web App in web/ (https://zersjs.github.io/ozgurceizle/site/)
+# Builds the landing page in site/ (https://ozgurceizle.github.io/ozgurceizle/)
+# AND the hosted Web App in web/ (https://ozgurceizle.github.io/ozgurceizle/site/)
 # connected exclusively to our Origin-locked encrypted Rust API.
 
 on:
