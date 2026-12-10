@@ -7,29 +7,22 @@ import {Icon} from '@astryxdesign/core/Icon';
 import {Token} from '@astryxdesign/core/Token';
 import {Divider} from '@astryxdesign/core/Divider';
 import {
+  ArrowSquareOut,
   ArrowsClockwise,
   ChatCircleText,
-  Clock,
-  Copy,
-  FilmSlate,
-  Heart,
-  HouseLine,
+  DeviceMobile,
   LinkSimple,
-  Lock,
-  Popcorn,
-  ShieldCheck,
-  UserCircleMinus,
-  UsersThree,
-  WifiHigh,
+  Microphone,
+  Monitor,
+  YoutubeLogo,
 } from '@phosphor-icons/react';
 import type {Icon as PhosphorIcon} from '@phosphor-icons/react';
 
-import {usePartyState} from './party';
+import {WATCH_TOGETHER_URL} from '../watchTogether';
 
 /**
- * Ayarlar → Birlikte İzle: özelliğin tanıtımı. Buradaki her söz party.ts,
- * usePartySync.ts ve usePartyMedia.ts'in gerçekten yaptığına dayanır
- * (sunucusuz WebRTC, kod alışverişi, 4 sn'de bir eşitleme, sohbet).
+ * Ayarlar → Birlikte İzle: birlikteizlee.com'un tanıtımı. Uygulamanın içinde
+ * oda yok; buradaki her söz sitenin kendi sayfalarında yazanlara dayanır.
  */
 
 function Feature({icon, title, children}: {icon: PhosphorIcon; title: string; children: string}) {
@@ -69,155 +62,102 @@ function Question({q, children}: {q: string; children: string}) {
   );
 }
 
+const SITE = WATCH_TOGETHER_URL.replace(/^https:\/\/|\/$/g, '');
+
 export function PartyIntro({onStart}: {onStart: () => void}) {
-  const party = usePartyState();
-  const connected = party.status === 'connected';
   return (
     <VStack gap={6}>
       {/* Giriş */}
       <VStack gap={3}>
         <HStack gap={2} wrap="wrap">
           <Token label="Ücretsiz" color="green" />
-          <Token label="Hesap gerekmez" />
-          <Token label="Uçtan uca şifreli" icon={<Icon icon={ShieldCheck} />} />
+          <Token label="Kurulum yok" />
+          <Token label={SITE} />
         </HStack>
-        <Heading level={2}>Kilometrelerce uzakta olsanız da aynı koltukta gibi.</Heading>
-        <Text type="large" color="secondary">
-          Birlikte İzle, uzaktaki biriyle aynı filmi aynı saniyede izlemenizi sağlar. Biri durdurunca ikinizde de
-          durur, biri ileri sarınca ikiniz de aynı sahneye gelirsiniz. Yanında sohbet eder, aynı yerde güler, aynı
-          yerde irkilirsiniz. Üstelik araya hiçbir sunucu girmez: bağlantı doğrudan iki cihaz arasında kurulur.
+        <Heading level={2}>Arkadaşınla aynı anda izle.</Heading>
+        <Text color="secondary">
+          {`Birlikte İzle, ${SITE} adresinde çalışan bir izleme odası. Odayı açıp bağlantısını gönderiyorsun; ` +
+            'arkadaşın tarayıcıdan katılıyor. Biri durdurduğunda, sardığında ya da oynattığında herkeste aynı anda ' +
+            'oluyor. Ayrı şehirlerde olsanız da aynı koltuktaymış gibi.'}
         </Text>
         <HStack gap={2} wrap="wrap">
-          <Button
-            label={connected ? `Odaya dön (${party.peerName || 'bağlı'})` : 'Birlikte izlemeye başla'}
-            variant="primary"
-            size="lg"
-            icon={<Icon icon={UsersThree} />}
-            onClick={onStart}
-          />
+          <Button label={`${SITE}'u aç`} variant="primary" size="lg" icon={<Icon icon={ArrowSquareOut} />} onClick={onStart} />
         </HStack>
       </VStack>
 
       <Divider />
 
-      {/* Neler eşleşir */}
+      {/* Neler var */}
       <VStack gap={3}>
-        <Heading level={3}>Neler aynı anda olur?</Heading>
+        <Heading level={3}>Odada neler var</Heading>
         <Grid columns={{minWidth: 240}} gap={3}>
-          <Feature icon={FilmSlate} title="Aynı içerik açılır">
-            Sen bir film ya da bölüm açınca arkadaşının ekranında da aynısı açılır. "Hangi bölümdeydik?" derdi
-            yok.
+          <Feature icon={ArrowsClockwise} title="Kendiliğinden eşitleme">
+            Oynatma konumları düzenli karşılaştırılır; geride kalan sessizce hizalanır. &quot;3, 2, 1, bas&quot; sayımı yok.
           </Feature>
-          <Feature icon={ArrowsClockwise} title="Oynat, durdur, sar">
-            Kim basarsa bassın komut iki tarafa da anında gider. Lavabo molası artık filmi bölmez, ikiniz birden
-            beklersiniz.
+          <Feature icon={YoutubeLogo} title="YouTube">
+            Odanın içinden ara ya da bağlantı yapıştır. Shorts ve canlı yayınlar da olur, Premium gerekmez.
           </Feature>
-          <Feature icon={Clock} title="Kendiliğinden eşitlenir">
-            Oda kuran taraf dört saniyede bir konumunu gönderir. Aradaki fark 1,5 saniyeyi geçerse görüntü sessizce
-            hizalanır; ağ gecikmesi de hesaba katılır.
+          <Feature icon={Monitor} title="Ekran paylaşımı">
+            Bir sekmeyi, pencereyi ya da tüm ekranı sesiyle yayınla. Bilgisayarda Chrome veya Edge ile.
           </Feature>
-          <Feature icon={ChatCircleText} title="Yanında sohbet">
-            İzlerken yazışın: spoiler korkusu yok, çünkü ikiniz de aynı yerdesiniz. Mesajlar da doğrudan karşı
-            cihaza gider.
+          <Feature icon={LinkSimple} title="Kendi bağlantın">
+            Erişimin olan bir MP4, HLS ya da M3U8 bağlantısını ekle; herkes kendi tarafında oynatır.
           </Feature>
-        </Grid>
-      </VStack>
-
-      {/* Nasıl çalışır */}
-      <VStack gap={3}>
-        <Heading level={3}>Üç adımda bağlanın</Heading>
-        <Card padding={4}>
-          <VStack gap={4}>
-            <Step n={1} title="Oda kur">
-              "Birlikte izlemeye başla"ya bas ve "Oda kur"u seç. Uygulama birkaç saniyede sana özel bir davet kodu
-              üretir.
-            </Step>
-            <Step n={2} title="Kodu gönder">
-              Davet kodunu kopyala; WhatsApp, Telegram, e-posta, nereden istersen arkadaşına yolla. O da kendi
-              uygulamasında "Katıl"a yapıştırır ve bir yanıt kodu alır.
-            </Step>
-            <Step n={3} title="Yanıtı yapıştır, başlayın">
-              Arkadaşının gönderdiği yanıt kodunu yapıştır. Bağlantı kurulur; açtığın her şey artık ikinizde de
-              oynar.
-            </Step>
-          </VStack>
-        </Card>
-        <HStack gap={2} vAlign="center">
-          <Icon icon={Copy} color="secondary" />
-          <Text type="supporting" color="secondary">
-            Kodlar tek kullanımlıktır ve yalnızca o bağlantı için geçerlidir.
-          </Text>
-        </HStack>
-      </VStack>
-
-      {/* Gizlilik */}
-      <VStack gap={3}>
-        <Heading level={3}>Gizliliğin sende kalır</Heading>
-        <Grid columns={{minWidth: 240}} gap={3}>
-          <Feature icon={Lock} title="Sunucu yok">
-            Ne izlediğiniz, ne yazdığınız hiçbir sunucuya uğramaz. Veriler iki cihaz arasında, WebRTC'nin DTLS
-            şifrelemesiyle uçtan uca gider.
+          <Feature icon={Microphone} title="Sesli sohbet ve kamera">
+            Aynı anda 8 kişiye kadar sesli konuşun, isteyen kamerasını açsın.
           </Feature>
-          <Feature icon={UserCircleMinus} title="Hesap yok, kayıt yok">
-            Üye olmak, e-posta vermek, kimseye şifre bırakmak gerekmez. Oda kapanınca geride hiçbir iz kalmaz.
-          </Feature>
-          <Feature icon={WifiHigh} title="Video paylaşılmaz">
-            Video bir cihazdan ötekine aktarılmaz; yalnızca "ne izleniyor" ve oynatma komutları gider. Herkes
-            içeriği kendi internetinden, kendi kalitesinde açar; senin bağlantın arkadaşını yavaşlatmaz.
+          <Feature icon={ChatCircleText} title="Sohbet ve tepkiler">
+            Yazılı sohbet ve videonun üstünde anlık tepkiler. Bir odada 12 kişiye kadar.
           </Feature>
         </Grid>
       </VStack>
 
-      {/* Kimler için */}
-      <VStack gap={3}>
-        <Heading level={3}>Kimler için?</Heading>
-        <Grid columns={{minWidth: 200}} gap={3}>
-          <Feature icon={Heart} title="Uzak ilişkiler">
-            Farklı şehirlerde de olsanız haftalık film geceniz devam etsin.
-          </Feature>
-          <Feature icon={HouseLine} title="Aile">
-            Yurt dışındaki kardeşinle, başka şehirdeki annenle aynı diziyi birlikte bitirin.
-          </Feature>
-          <Feature icon={Popcorn} title="Arkadaş gecesi">
-            Herkes kendi evinde, kendi patlamış mısırıyla, ama aynı sahnede.
-          </Feature>
-        </Grid>
+      <Divider />
+
+      {/* Nasıl */}
+      <VStack gap={4}>
+        <Heading level={3}>Üç adımda başla</Heading>
+        <Step n={1} title="Odayı aç">
+          {`${SITE}'da ücretsiz hesabınla giriş yap ve "Oda oluştur"a bas. Oda birkaç saniyede hazır.`}
+        </Step>
+        <Step n={2} title="Bağlantıyı gönder">
+          WhatsApp, Instagram, Discord ya da SMS ile at. Tıklayan tarayıcıdan odaya girer, uygulama gerekmez.
+        </Step>
+        <Step n={3} title="Seç ve izle">
+          YouTube&apos;dan bir video seç, ekranını paylaş ya da bağlantı yapıştır. Biri durdurunca herkeste durur.
+        </Step>
       </VStack>
 
-      {/* Sık sorulanlar */}
-      <VStack gap={3}>
+      <Divider />
+
+      {/* Sorular */}
+      <VStack gap={4}>
         <Heading level={3}>Sık sorulanlar</Heading>
-        <Card padding={4}>
-          <VStack gap={4}>
-            <Question q="Arkadaşımın neye ihtiyacı var?">
-              Yalnızca Özgürce İzle uygulaması. Bilgisayar, telefon ya da TV fark etmez; iki taraf da kendi
-              cihazından bağlanır.
-            </Question>
-            <Question q="Kaç kişi birlikte izleyebilir?">
-              Bir oda iki cihazı birbirine bağlar. Aynı evdeyseniz tek ekranda zaten birliktesiniz; uzaktaki kişi için
-              bir oda yeter.
-            </Question>
-            <Question q="Bağlantı kalitesini görebilir miyim?">
-              Evet. Bağlanınca bağlantı yolu ve iki cihaz arasındaki gecikme (milisaniye) odada görünür.
-            </Question>
-            <Question q="Bağlanamazsam ne yapmalıyım?">
-              Bağlantı doğrudan iki cihaz arasında kurulduğu için bazı katı ağlar (şirket ağları, bazı mobil
-              operatörler) buna izin vermeyebilir. Böyle bir durumda iki taraftan biri başka bir Wi-Fi ağına geçip
-              yeni bir oda kurarak tekrar deneyebilir.
-            </Question>
-          </VStack>
-        </Card>
+        <Question q="Para ödemem gerekiyor mu?">
+          Hayır. Oda açmak ve katılmak ücretsiz; oda açmak için ücretsiz bir hesap yeter, kart istenmez.
+        </Question>
+        <Question q="Telefondan olur mu?">
+          Olur. Telefon, tablet ve bilgisayarda tarayıcıdan çalışır. Telefonlar izleyebilir ama ekran yayını başlatamaz.
+        </Question>
+        <Question q="Netflix ya da Disney+ ekran paylaşımında neden siyah?">
+          Bu platformlar içeriklerini korumalı (DRM) gösterir; ekran paylaşımında görüntü çoğunlukla siyah görünür.
+          Bu sitenin değil, platformun koruması.
+        </Question>
+        <Question q="Özgürce İzle'deki bir filmi oradan izleyebilir miyim?">
+          Bir filmin sayfasındaki &quot;Birlikte izle&quot; düğmesi siteyi o filmin adıyla yeni bir odaya açar. Site
+          video barındırmaz; izleyeceğin kaynağı sen seçersin.
+        </Question>
       </VStack>
 
-      <HStack gap={2}>
-        <Button
-          label={connected ? 'Odaya dön' : 'Hadi başlayalım'}
-          variant="primary"
-          size="lg"
-          icon={<Icon icon={LinkSimple} />}
-          onClick={onStart}
-        />
-      </HStack>
+      <Card padding={4}>
+        <HStack gap={3} vAlign="center" wrap="wrap">
+          <Icon icon={DeviceMobile} size="lg" color="accent" />
+          <StackItem size="fill">
+            <Text>Bu akşam birlikte bir şey izleyin.</Text>
+          </StackItem>
+          <Button label="Odayı aç" variant="primary" icon={<Icon icon={ArrowSquareOut} />} onClick={onStart} />
+        </HStack>
+      </Card>
     </VStack>
   );
 }

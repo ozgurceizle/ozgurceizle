@@ -603,9 +603,9 @@ export function DownloadsDialog({onClose, onPlay}: {onClose: () => void; onPlay?
   );
 }
 
-/* ──────────── Telefon Kumandası / Birlikte İzle (LAN) ──────────── */
+/* ──────────── Telefon Kumandası ──────────── */
 
-/** Aynı Wi-Fi ağındaki telefondan uzaktan kumanda ve yerel birlikte izleme sunucusu. */
+/** Aynı Wi-Fi ağındaki telefondan uzaktan kumanda sunucusu. */
 export function RemoteControlDialog({onClose}: {onClose: () => void}) {
   const [info, setInfo] = useState<RemoteInfo | null>(null);
   const [busy, setBusy] = useState(false);
@@ -669,12 +669,12 @@ export function RemoteControlDialog({onClose}: {onClose: () => void}) {
   return (
     <Dialog isOpen width={560} maxHeight="88dvh" onOpenChange={open => !open && onClose()}>
       <Layout
-        header={<DialogHeader title="Telefon Kumandası / Birlikte İzle (LAN)" onOpenChange={open => !open && onClose()} />}
+        header={<DialogHeader title="Telefon Kumandası" onOpenChange={open => !open && onClose()} />}
         content={
           <LayoutContent>
             <VStack gap={4}>
               <Text color="secondary">
-                Aynı Wi-Fi ağındaki telefonundan oynatıcıyı yönet, ses/arama gönder ya da ikinci cihazla yerel ağda birlikte izle.
+                Aynı Wi-Fi ağındaki telefonundan oynatıcıyı yönet, ses ve arama gönder.
               </Text>
               {error && <Banner status="error" title="Bağlantı hatası" description={error} collapsible={false} />}
               {!supported ? (

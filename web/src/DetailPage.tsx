@@ -65,6 +65,7 @@ import {PersonCard, TmdbTitleCard, matchCatalog} from './TmdbCards';
 import type {TmdbTitle} from './TmdbCards';
 import styles from './detail.module.css';
 import {isTauriRuntime} from './webApi';
+import {openWatchTogether} from './watchTogether';
 
 export interface DetailPageProps {
   /** Uygulamadaki içerik; oyuncu sayfasından gelen ve kataloğda olmayan yapımda null. */
@@ -414,13 +415,7 @@ function DetailBody({
                 variant="secondary"
                 size="lg"
                 icon={<Icon icon={UsersThree} />}
-                onClick={() => {
-                  window.open(
-                    `https://birlikteizlee.com/?q=${encodeURIComponent(title)}`,
-                    '_blank',
-                    'noopener,noreferrer',
-                  );
-                }}
+                onClick={() => openWatchTogether(title)}
               />
             )}
             {tmdb && tmdb.videos.length > 0 && (

@@ -20,6 +20,7 @@ pub mod remux;
 pub mod sites;
 pub mod subtitles;
 pub mod tmdb;
+pub mod together;
 pub mod transfer;
 pub mod tvpage;
 
@@ -76,6 +77,13 @@ impl AppState {
         self.proxify_subs(&mut res.subtitles, &top_referer);
         res
     }
+}
+
+/// Birlikte İzle: birlikteizlee.com'u sistem tarayıcısında açar (adres sabit;
+/// başlık verilirse o adla yeni film odası).
+#[tauri::command]
+fn open_watch_together(title: Option<String>) -> Result<(), String> {
+    together::open(title.as_deref())
 }
 
 #[tauri::command]
@@ -1771,6 +1779,7 @@ pub fn run() {
             proxy,
         })
         .invoke_handler(tauri::generate_handler![
+            open_watch_together,
             get_providers,
             get_popular,
             search_media,

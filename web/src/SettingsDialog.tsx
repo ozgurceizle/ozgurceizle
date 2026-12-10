@@ -479,7 +479,7 @@ export function SettingsDialog({
             id: 'party',
             label: 'Birlikte İzle',
             icon: UsersThree,
-            description: 'Uzaktaki biriyle aynı filmi aynı saniyede izle: sunucusuz, hesapsız, uçtan uca şifreli.',
+            description: 'Uzaktaki arkadaşlarınla aynı anda izle: birlikteizlee.com üzerinden, ücretsiz.',
             node: <PartyIntro onStart={onOpenParty} />,
           },
         ]

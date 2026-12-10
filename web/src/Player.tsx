@@ -53,7 +53,6 @@ import {formatTime} from './player/playerUtils';
 import {isAndroid} from './tv';
 import {isTauriRuntime} from './webApi';
 import {DownloadChoiceDialog} from './DownloadChoiceDialog';
-import {usePartySync} from './party/usePartySync';
 import type {DownloadChoice} from './downloads';
 import {sourceDisplayName} from './sourceLabel';
 
@@ -210,13 +209,6 @@ export function Player({
     sources[firstIndex] && !looksLikeHls(sources[firstIndex]) ? 'file' : 'hls',
   );
   const [triedModes, setTriedModes] = useState<LoadMode[]>([]);
-  const [showCreatorNotice, setShowCreatorNotice] = useState(false);
-  const creatorNoticeShown = useRef(false);
-  useEffect(() => {
-    if (!showCreatorNotice) return undefined;
-    const timer = window.setTimeout(() => setShowCreatorNotice(false), 12_000);
-    return () => window.clearTimeout(timer);
-  }, [showCreatorNotice]);
   // Opens where the user left off last time (0 when new or already finished).
   // Random mode starts at a random point instead.
   const [resumeAt, setResumeAt] = useState(() => (randomStart ? 0 : resumePosition(historyItem, episode)));
@@ -471,25 +463,18 @@ export function Player({
     },
     [saveProgress, pushDiscord, historyItem, episode, title, variant, intro, nextEpisode, isLive],
   );
-  // Birlikte İzle: yerel oynat/durdur/sar karşı tarafa gider, gelen uygulanır.
-  const party = usePartySync(playerRef, !isLive);
   const onStateChange = useCallback(
     (playing: boolean, time: number) => {
-      party.onLocalState(playing, time);
       pushDiscord(playing, time, lastPosition.current.duration, true);
       if (playing) {
         // Süre / yatma saati sınırı dolmuşken başlatılan oynatma hemen durdurulur.
         if (watchLimit().kind !== 'ok') playerRef.current?.pause();
-        if (!creatorNoticeShown.current) {
-          creatorNoticeShown.current = true;
-          setShowCreatorNotice(true);
-        }
         return;
       }
       lastPosition.current.time = time;
       saveProgress();
     },
-    [saveProgress, pushDiscord, party],
+    [saveProgress, pushDiscord],
   );
   useEffect(() => () => saveProgress(), [saveProgress]);
 
@@ -1352,7 +1337,6 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
         onPlaybackError={onPlaybackError}
         onTimeUpdate={onTimeUpdate}
         onStateChange={onStateChange}
-        onSeek={party.onLocalSeek}
         startAt={resumeAt}
         startAtFraction={randomStart}
         marks={isLive ? undefined : marks}
@@ -1395,32 +1379,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
           ) : undefined
         }
         overlay={
-          showCreatorNotice ? (
-            <Card padding={0} width="min(360px, calc(100vw - 32px))">
-              <Link href="https://birlikteizlee.com" target="_blank">
-                <AspectRatio ratio={1200 / 630} fit="cover">
-                  <img
-                    src="https://birlikteizlee.com/opengraph-image"
-                    alt="Birlikte İzlee — birlikte çevrimiçi izleme sitesi"
-                    loading="lazy"
-                  />
-                </AspectRatio>
-              </Link>
-              <VStack gap={2} padding={3}>
-                <Heading level={4}>Geliştiriciden kısa bir not</Heading>
-                <Text type="supporting" color="secondary">
-                  Bu bir reklam değil, yalnızca kısa bir bilgilendirmedir. Özgürce İzle’nin altyapısını kullanarak
-                  Birlikte İzlee’yi ben geliştirdim. Ortak izleme deneyimini merak ederseniz siteye göz atabilirsiniz.
-                </Text>
-                <HStack gap={2} vAlign="center">
-                  <Link href="https://birlikteizlee.com" target="_blank">
-                    Birlikte İzlee’yi ziyaret et
-                  </Link>
-                  <Button label="Kapat" variant="ghost" size="sm" onClick={() => setShowCreatorNotice(false)} />
-                </HStack>
-              </VStack>
-            </Card>
-          ) : askStillWatching && nextEpisode ? (
+          askStillWatching && nextEpisode ? (
             <Card padding={3}>
               <VStack gap={2}>
                 <Text weight="semibold">Hâlâ izliyor musun?</Text>

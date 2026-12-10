@@ -53,9 +53,7 @@ import {
 import type {MediaItem} from './api';
 import {errorText} from './api';
 import {playDownload} from './downloads';
-import {PartyDialog} from './party/PartyDialog';
-import {usePartyState} from './party/party';
-import {usePartyMedia} from './party/usePartyMedia';
+import {openWatchTogether} from './watchTogether';
 import {useActiveProfile} from './profiles';
 import type {DownloadItem} from './downloads';
 import {isLocal} from './local';
@@ -210,7 +208,6 @@ export function App() {
   const [isTmdbOpen, setIsTmdbOpen] = useState(false);
   const [pages, setPages] = useState<Page[]>([]);
   const zs = useOzgurceizle();
-  usePartyMedia(zs);
   const {
     providers, catalog, results, isLoading, isSearching, error, activeQuery,
     loadPopular, runSearch, clearSearch, series, setSeries, busyUrl, loadingEpisodeUrl,
@@ -306,8 +303,6 @@ export function App() {
   const [isTransferOpen, setIsTransferOpen] = useState(false);
   const [isTvPageOpen, setIsTvPageOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [isPartyOpen, setIsPartyOpen] = useState(false);
-  const party = usePartyState();
   const activeProfile = useActiveProfile();
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
   const [isRandomOpen, setIsRandomOpen] = useState(false);
@@ -543,7 +538,7 @@ export function App() {
     {id: 'downloads', label: 'İndirilenler', icon: <Icon icon={DownloadSimple} />, onClick: () => setIsDownloadsOpen(true)},
     {
       id: 'remote',
-      label: 'Telefon Kumandası / Birlikte İzle (LAN)',
+      label: 'Telefon Kumandası',
       icon: <Icon icon={DeviceMobile} />,
       onClick: () => setIsRemoteOpen(true),
     },
@@ -610,7 +605,7 @@ export function App() {
           {id: 'all', label: t('nav.all'), icon: <Icon icon={SquaresFour} />, onClick: () => goTo('all')},
           {type: 'divider'},
           {id: 'random', label: t('action.random'), icon: <Icon icon={Shuffle} />, isDisabled: catalog.length === 0, onClick: () => setIsRandomOpen(true)},
-          {id: 'party', label: 'Birlikte İzle', icon: <Icon icon={UsersThree} />, onClick: () => setIsPartyOpen(true)},
+          {id: 'party', label: 'Birlikte İzle', icon: <Icon icon={UsersThree} />, onClick: () => openWatchTogether()},
           {type: 'divider'},
         ] as DropdownMenuOption[])
       : []),
@@ -953,17 +948,13 @@ export function App() {
         />
       )}
       {isShortcutsOpen && <ShortcutsDialog onClose={() => setIsShortcutsOpen(false)} />}
-        {isPartyOpen && <PartyDialog myName={activeProfile?.name ?? 'Ben'} onClose={() => setIsPartyOpen(false)} />}
         <AppContextMenu onSearch={player ? undefined : openSearch} onSettings={openSettings} />
         {isSettingsOpen && (
           <SettingsDialog
             providers={zs.providers}
             catalog={catalog}
             tools={settingsTools}
-            onOpenParty={() => {
-              setIsSettingsOpen(false);
-              setIsPartyOpen(true);
-            }}
+            onOpenParty={() => openWatchTogether()}
             onClose={() => setIsSettingsOpen(false)}
           />
         )}
@@ -1089,14 +1080,7 @@ export function App() {
               onClick={() => setIsRandomOpen(true)}
             />
           )}
-          {!isPhone && (advanced || party.status === 'connected') && (
-            <BottomNavItem
-              label={party.status === 'connected' ? party.peerName || 'Birlikte İzle' : 'Birlikte'}
-              icon={UsersThree}
-              isSelected={party.status === 'connected'}
-              onClick={() => setIsPartyOpen(true)}
-            />
-          )}
+          {!isPhone && advanced && <BottomNavItem label="Birlikte" icon={UsersThree} onClick={() => openWatchTogether()} />}
           {!isPhone && <BottomNavItem label={t('action.settings')} icon={GearSix} onClick={() => setIsSettingsOpen(true)} />}
           {!isPhone && <ProfileNavItem />}
           {isPhone && (
