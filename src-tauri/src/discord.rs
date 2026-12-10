@@ -302,7 +302,10 @@ mod desktop {
             let buttons = act["buttons"].as_array().expect("buttons array");
             assert_eq!(buttons.len(), 1);
             assert_eq!(buttons[0]["label"], "Özgürce İzle'yi indir");
-            assert_eq!(buttons[0]["url"], "https://ozgurceizle.github.io/ozgurceizle/");
+            assert_eq!(
+                buttons[0]["url"],
+                "https://ozgurceizle.github.io/ozgurceizle/"
+            );
         }
     }
 }
