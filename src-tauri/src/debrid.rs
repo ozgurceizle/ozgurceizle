@@ -58,8 +58,9 @@ struct Config {
 }
 
 static CONFIG: Lazy<RwLock<Option<Config>>> = Lazy::new(|| RwLock::new(None));
-static HOSTS: Lazy<RwLock<Option<(Service, Instant, HashSet<String>)>>> =
-    Lazy::new(|| RwLock::new(None));
+/// Seçili hizmetin barındırıcı listesi ve alındığı an.
+type HostCache = Option<(Service, Instant, HashSet<String>)>;
+static HOSTS: Lazy<RwLock<HostCache>> = Lazy::new(|| RwLock::new(None));
 
 fn config() -> Option<Config> {
     CONFIG.read().ok()?.clone()
@@ -70,7 +71,10 @@ pub fn configure(service: &str, token: &str) {
     let token = token.trim();
     let next = Service::parse(service)
         .filter(|_| !token.is_empty())
-        .map(|service| Config { service, token: token.to_string() });
+        .map(|service| Config {
+            service,
+            token: token.to_string(),
+        });
     if let Ok(mut c) = CONFIG.write() {
         *c = next;
     }
@@ -130,11 +134,18 @@ async fn get_json(url: &str, bearer: Option<&str>) -> Result<Value, String> {
     Ok(body)
 }
 
-async fn post_form(url: &str, bearer: Option<&str>, pairs: &[(&str, &str)]) -> Result<Value, String> {
+async fn post_form(
+    url: &str,
+    bearer: Option<&str>,
+    pairs: &[(&str, &str)],
+) -> Result<Value, String> {
     let mut req = crate::net::client()
         .post(url)
         .timeout(TIMEOUT)
-        .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(
+            reqwest::header::CONTENT_TYPE,
+            "application/x-www-form-urlencoded",
+        )
         .body(form(pairs));
     if let Some(t) = bearer {
         req = req.bearer_auth(t);
@@ -194,7 +205,9 @@ async fn fetch_hosts(service: Service, token: &str) -> Result<HashSet<String>, S
 /// Bağlantının barındırıcısı seçili hizmetçe destekleniyor mu (liste 6 saat saklanır).
 pub async fn supports(url: &str) -> bool {
     let Some(cfg) = config() else { return false };
-    let Some(host) = host_of(url) else { return false };
+    let Some(host) = host_of(url) else {
+        return false;
+    };
     if let Ok(cache) = HOSTS.read() {
         if let Some((svc, at, set)) = cache.as_ref() {
             if *svc == cfg.service && at.elapsed() < HOSTS_TTL {
@@ -216,7 +229,13 @@ pub async fn supports(url: &str) -> bool {
 
 fn quality_from_name(name: &str) -> String {
     let l = name.to_ascii_lowercase();
-    for (needle, q) in [("2160", "4K"), ("4k", "4K"), ("1080", "1080p"), ("720", "720p"), ("480", "480p")] {
+    for (needle, q) in [
+        ("2160", "4K"),
+        ("4k", "4K"),
+        ("1080", "1080p"),
+        ("720", "720p"),
+        ("480", "480p"),
+    ] {
         if l.contains(needle) {
             return q.to_string();
         }
@@ -239,7 +258,11 @@ fn variant(service: Service, link: String, filename: &str) -> Option<StreamVaria
         label,
         stream_url: link,
         referer: String::new(),
-        quality: if quality.is_empty() { "Debrid".into() } else { quality },
+        quality: if quality.is_empty() {
+            "Debrid".into()
+        } else {
+            quality
+        },
         is_hls,
         subtitles: Vec::new(),
     })
@@ -269,7 +292,10 @@ async fn unrestrict_with(cfg: &Config, link: &str) -> Result<StreamVariant, Stri
             );
             let v = get_json(&url, Some(token)).await?;
             if v["status"] != "success" {
-                return Err(v["error"]["message"].as_str().unwrap_or("Bağlantı açılamadı").to_string());
+                return Err(v["error"]["message"]
+                    .as_str()
+                    .unwrap_or("Bağlantı açılamadı")
+                    .to_string());
             }
             let data = &v["data"];
             let filename = data["filename"].as_str().unwrap_or_default().to_string();
@@ -307,7 +333,10 @@ async fn unrestrict_with(cfg: &Config, link: &str) -> Result<StreamVariant, Stri
             )
             .await?;
             if v["status"] != "success" {
-                return Err(v["message"].as_str().unwrap_or("Bağlantı açılamadı").to_string());
+                return Err(v["message"]
+                    .as_str()
+                    .unwrap_or("Bağlantı açılamadı")
+                    .to_string());
             }
             let best = v["content"]
                 .as_array()
@@ -315,7 +344,9 @@ async fn unrestrict_with(cfg: &Config, link: &str) -> Result<StreamVariant, Stri
                 .flatten()
                 .filter(|f| {
                     let p = f["path"].as_str().unwrap_or_default().to_ascii_lowercase();
-                    [".mp4", ".mkv", ".webm", ".m4v", ".avi", ".mov"].iter().any(|e| p.ends_with(e))
+                    [".mp4", ".mkv", ".webm", ".m4v", ".avi", ".mov"]
+                        .iter()
+                        .any(|e| p.ends_with(e))
                         || f["stream_link"].as_str().is_some_and(|s| !s.is_empty())
                 })
                 .max_by_key(|f| f["size"].as_u64().unwrap_or(0))
@@ -347,7 +378,10 @@ pub async fn unrestrict(link: &str) -> Option<StreamVariant> {
 
 /// Çözücünün sonucuna debrid kaynağını ekler (önce gelir: doğrudan ve hızlıdır).
 /// Çözücü hiçbir şey bulamadıysa yalnızca debrid kaynağıyla bir sonuç kurar.
-pub fn merge(resolved: Option<StreamResult>, debrid: Option<StreamVariant>) -> Option<StreamResult> {
+pub fn merge(
+    resolved: Option<StreamResult>,
+    debrid: Option<StreamVariant>,
+) -> Option<StreamResult> {
     let Some(extra) = debrid else { return resolved };
     let mut res = resolved.unwrap_or_default();
     res.ensure_primary_source("Kaynak");
@@ -373,10 +407,11 @@ pub async fn account(service: &str, token: &str) -> Result<Account, String> {
     match service {
         Service::RealDebrid => {
             let v = get_json("https://api.real-debrid.com/rest/1.0/user", Some(token)).await?;
-            let username = v["username"].as_str().ok_or("Anahtar kabul edilmedi")?.to_string();
-            let expires_at = v["expiration"]
+            let username = v["username"]
                 .as_str()
-                .and_then(|s| chrono_like_unix(s));
+                .ok_or("Anahtar kabul edilmedi")?
+                .to_string();
+            let expires_at = v["expiration"].as_str().and_then(chrono_like_unix);
             Ok(Account {
                 service: label,
                 username,
@@ -388,7 +423,10 @@ pub async fn account(service: &str, token: &str) -> Result<Account, String> {
             let url = format!("https://api.alldebrid.com/v4/user?agent={AGENT}");
             let v = get_json(&url, Some(token)).await?;
             if v["status"] != "success" {
-                return Err(v["error"]["message"].as_str().unwrap_or("Anahtar kabul edilmedi").to_string());
+                return Err(v["error"]["message"]
+                    .as_str()
+                    .unwrap_or("Anahtar kabul edilmedi")
+                    .to_string());
             }
             let user = &v["data"]["user"];
             Ok(Account {
@@ -405,7 +443,10 @@ pub async fn account(service: &str, token: &str) -> Result<Account, String> {
             );
             let v = get_json(&url, None).await?;
             if v["status"] != "success" {
-                return Err(v["message"].as_str().unwrap_or("Anahtar kabul edilmedi").to_string());
+                return Err(v["message"]
+                    .as_str()
+                    .unwrap_or("Anahtar kabul edilmedi")
+                    .to_string());
             }
             let until = v["premium_until"].as_i64().filter(|t| *t > 0);
             Ok(Account {
@@ -457,7 +498,10 @@ mod tests {
     #[test]
     fn date_to_unix() {
         assert_eq!(chrono_like_unix("1970-01-01T00:00:00Z"), Some(0));
-        assert_eq!(chrono_like_unix("2026-12-09T10:00:00.000Z"), Some(1_796_774_400));
+        assert_eq!(
+            chrono_like_unix("2026-12-09T10:00:00.000Z"),
+            Some(1_796_774_400)
+        );
     }
 
     #[test]
@@ -467,7 +511,12 @@ mod tests {
             is_hls: true,
             ..Default::default()
         };
-        let extra = variant(Service::RealDebrid, "https://dl/x.1080p.mp4".into(), "x.1080p.mp4").unwrap();
+        let extra = variant(
+            Service::RealDebrid,
+            "https://dl/x.1080p.mp4".into(),
+            "x.1080p.mp4",
+        )
+        .unwrap();
         let out = merge(Some(resolved), Some(extra)).unwrap();
         assert_eq!(out.sources.len(), 2);
         assert_eq!(out.stream_url, "https://dl/x.1080p.mp4");
