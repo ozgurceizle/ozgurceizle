@@ -20,6 +20,7 @@ import {ProgressBar} from '@astryxdesign/core/ProgressBar';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {Link} from '@astryxdesign/core/Link';
 import {useToast} from '@astryxdesign/core/Toast';
+import {useMediaQuery} from '@astryxdesign/core/hooks';
 import {
   ArrowLeft,
   CalendarBlank,
@@ -55,10 +56,9 @@ import {
   useTmdbCollection,
   useTmdbDetails,
   useTmdbDetailsByRef,
-  useTmdbExtras,
   useTmdbSeason,
 } from './tmdbData';
-import type {Review, TmdbDetails, TmdbEpisode, TmdbExtras, Video, WatchKind} from './tmdbData';
+import type {TmdbDetails, TmdbEpisode, Video} from './tmdbData';
 import {GENRES} from './meta';
 import {rememberCertification} from './parental';
 import {PersonCard, TmdbTitleCard, matchCatalog} from './TmdbCards';
@@ -107,7 +107,7 @@ function catalogGenre(tmdbName: string): string | null {
 }
 
 /**
- * Tam ekran içerik sayfası: TMDB arka planı ve logosu, türler, süre, yaş
+ * İçerik sayfası (bilgisayarda pop-up, telefonda ve TV'de tam ekran): TMDB arka planı ve logosu, türler, süre, yaş
  * sınırı, puan, açıklama, oyuncular, fragman, benzer içerikler. Dizilerde
  * sezon seçici ve bölüm görselleri/açıklamalarıyla bölüm listesi; bölümler
  * sağlayıcının bölüm listesiyle sezon/bölüm numarasından eşleşir.
@@ -133,9 +133,20 @@ export function DetailPage(props: DetailPageProps) {
     return () => window.clearTimeout(timer);
   }, [item]);
 
+  // Bilgisayarda Netflix'teki gibi ortada açılan pencere; telefonda ve TV'de tam ekran.
+  const isPhone = useMediaQuery('(max-width: 720px)', false);
+  const isPopup = !isPhone && !document.documentElement.hasAttribute('data-tv');
+
   return (
-    <Dialog isOpen variant="fullscreen" padding={0} aria-label={title} onOpenChange={open => !open && onClose()}>
-      <DetailBody {...props} tmdb={tmdb} isTmdbLoading={details.status === 'loading'} title={title} />
+    <Dialog
+      isOpen
+      variant={isPopup ? 'standard' : 'fullscreen'}
+      width={isPopup ? 'min(1080px, 94vw)' : undefined}
+      maxHeight={isPopup ? '94dvh' : undefined}
+      padding={0}
+      aria-label={title}
+      onOpenChange={open => !open && onClose()}>
+      <DetailBody {...props} tmdb={tmdb} isTmdbLoading={details.status === 'loading'} title={title} isPopup={isPopup} />
     </Dialog>
   );
 }
@@ -159,7 +170,8 @@ function DetailBody({
   onSearch,
   onOpenGenre,
   hasPlayFocus = false,
-}: DetailPageProps & {tmdb: TmdbDetails | null; isTmdbLoading: boolean; title: string}) {
+  isPopup = false,
+}: DetailPageProps & {tmdb: TmdbDetails | null; isTmdbLoading: boolean; title: string; isPopup?: boolean}) {
   const showToast = useToast();
   // Sade modda yalnız izlemek için gerekenler; eşleşme düzeltme, birlikte izle, izleme durumu ve favori Gelişmiş modda.
   const {advancedMode: advanced} = useSettings();
@@ -180,8 +192,6 @@ function DetailBody({
   }, [item, tmdb]);
   const collectionState = useTmdbCollection(tmdb?.collection?.id ?? null);
   const collection = collectionState.status === 'ready' ? collectionState.data : null;
-  const extrasState = useTmdbExtras(tmdb?.ref ?? null);
-  const extras = extrasState.status === 'ready' ? extrasState.data : null;
 
   // Dizinin bölüm listesi sağlayıcıdan (bir kez).
   const [isLoadingEpisodes, setIsLoadingEpisodes] = useState(!!item && isSeries && item.episodes.length === 0);
@@ -289,7 +299,7 @@ function DetailBody({
   related.sort((a, b) => Number(!!b.match) - Number(!!a.match));
 
   return (
-    <VStack gap={0} className={styles.page}>
+    <VStack gap={0} className={`${styles.page} ${isPopup ? styles.popup : ''}`}>
       {/* ── Vitrin ── */}
       <div className={styles.hero}>
         {backdrop ? (
@@ -514,22 +524,6 @@ function DetailBody({
           </Rail>
         )}
 
-        {/* ── Fragmanlar ── */}
-        {tmdb && tmdb.videos.length > 1 && (
-          <Rail title="Fragman ve videolar" subtitle={`${tmdb.videos.length} video`}>
-            {tmdb.videos.slice(0, 12).map(v => (
-              <Button
-                key={v.key}
-                label={v.name}
-                aria-label={`${t('detail.trailer')}: ${v.name}`}
-                variant="secondary"
-                icon={<Icon icon={YoutubeLogo} />}
-                onClick={() => setTrailer(v)}
-              />
-            ))}
-          </Rail>
-        )}
-
         {/* ── Benzer içerikler ── */}
         {related.length > 0 && (
           <Rail title={t('detail.similar')} subtitle="Uygulamada olanlar önce">
@@ -538,10 +532,6 @@ function DetailBody({
             ))}
           </Rail>
         )}
-
-        {/* ── Nerede izlenir, yorumlar ── */}
-        {extras && extras.providers.length > 0 && <WhereToWatch extras={extras} />}
-        {extras && extras.reviews.length > 0 && <Reviews reviews={extras.reviews} />}
 
         {/* ── Hakkında ── */}
         {tmdb && <About tmdb={tmdb} isSeries={isSeries} />}
@@ -863,112 +853,6 @@ function TrailerDialog({video, onClose}: {video: Video; onClose: () => void}) {
 }
 
 
-const WATCH_GROUPS: Array<[string, WatchKind[]]> = [
-  ['Abonelikle', ['flatrate']],
-  ['Ücretsiz', ['free', 'ads']],
-  ['Kirala ya da satın al', ['rent', 'buy']],
-];
-
-/** Türkiye'de yasal olarak izlenebildiği platformlar (TMDB / JustWatch). */
-function WhereToWatch({extras}: {extras: TmdbExtras}) {
-  return (
-    <VStack gap={3}>
-      <HStack gap={3} vAlign="end" wrap="wrap">
-        <Heading level={2}>Nerede izlenir</Heading>
-        <Text type="supporting" color="secondary">
-          Türkiye • veri: JustWatch
-        </Text>
-      </HStack>
-      <Grid columns={{minWidth: 260, max: 3}} gap={4}>
-        {WATCH_GROUPS.map(([label, kinds]) => {
-          const list = extras.providers.filter(p => kinds.includes(p.kind));
-          if (list.length === 0) return null;
-          return (
-            <Facts key={label} title={label}>
-              <HStack gap={2} wrap="wrap">
-                {list.map(p => {
-                  const logo = tmdbImage(p.logoPath, 'w92');
-                  return (
-                    <Token
-                      key={p.id}
-                      label={p.name}
-                      icon={logo ? <img className={styles.providerLogo} src={logo} alt="" loading="lazy" /> : undefined}
-                    />
-                  );
-                })}
-              </HStack>
-            </Facts>
-          );
-        })}
-      </Grid>
-      {extras.providersLink && (
-        <Text type="supporting" color="secondary">
-          <Link href={extras.providersLink} isExternalLink target="_blank">
-            Platform bağlantıları (TMDB)
-          </Link>
-        </Text>
-      )}
-    </VStack>
-  );
-}
-
-/** TMDB kullanıcı yorumları (çoğu İngilizce). */
-function Reviews({reviews}: {reviews: Review[]}) {
-  const [openId, setOpenId] = useState<string | null>(null);
-  return (
-    <VStack gap={3}>
-      <HStack gap={3} vAlign="end" wrap="wrap">
-        <Heading level={2}>Yorumlar</Heading>
-        <Text type="supporting" color="secondary">
-          TMDB kullanıcıları • {reviews.length} yorum
-        </Text>
-      </HStack>
-      <List hasDividers>
-        {reviews.slice(0, 5).map(review => {
-          const isOpen = openId === review.id;
-          return (
-            <ListItem
-              key={review.id}
-              align="start"
-              label={
-                <HStack gap={2} vAlign="center" wrap="wrap">
-                  <Text weight="semibold">{review.author}</Text>
-                  {review.rating !== null && (
-                    <Token label={`${review.rating}/10`} size="sm" color="yellow" icon={<Icon icon={Star} />} />
-                  )}
-                  {review.createdAt && (
-                    <Text type="supporting" color="secondary">
-                      {formatDate(review.createdAt)}
-                    </Text>
-                  )}
-                </HStack>
-              }
-              description={
-                <VStack gap={1}>
-                  <Text color="secondary" maxLines={isOpen ? undefined : 5} className={styles.review}>
-                    {review.content}
-                  </Text>
-                  {review.content.length > 420 && (
-                    <HStack>
-                      <Button
-                        label={isOpen ? 'Daha az göster' : 'Devamını oku'}
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setOpenId(isOpen ? null : review.id)}
-                      />
-                    </HStack>
-                  )}
-                </VStack>
-              }
-            />
-          );
-        })}
-      </List>
-    </VStack>
-  );
-}
-
-/** "Yanlış eşleşme mi?": TMDB'deki doğru yapımı elle seçme. */
 function MatchDialog({item, onSearch, onClose}: {item: MediaItem; onSearch: (query: string) => void; onClose: () => void}) {
   const showToast = useToast();
   const [query, setQuery] = useState(item.originalTitle || item.title);

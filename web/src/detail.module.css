@@ -11,6 +11,16 @@
   background: var(--color-background-body);
 }
 
+/* Bilgisayarda ortada açılan pencere (Netflix'teki gibi): kendi içinde kayar. */
+.popup {
+  height: auto;
+  max-height: 94dvh;
+}
+
+.popup .hero {
+  min-height: min(56vh, 520px);
+}
+
 /* Sabit yükseklikli sütunda bölümler sıkışmasın; taşan kısım kaydırılır. */
 .page > * {
   flex-shrink: 0;

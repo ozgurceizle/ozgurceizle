@@ -2,7 +2,7 @@ import {useEffect, useState} from 'react';
 import type {ReactNode} from 'react';
 import styles from './settings.module.css';
 import type {Icon as PhosphorIcon} from '@phosphor-icons/react';
-import {Bell, GearSix, GlobeSimple, Info, LinkSimple, Palette, PlayCircle, Wrench, X} from '@phosphor-icons/react';
+import {Bell, GearSix, GlobeSimple, Info, LinkSimple, Palette, PlayCircle, UsersThree, Wrench, X} from '@phosphor-icons/react';
 import {Icon} from '@astryxdesign/core/Icon';
 import {IconButton} from '@astryxdesign/core/IconButton';
 import {Dialog} from '@astryxdesign/core/Dialog';
@@ -24,6 +24,7 @@ import {useT} from './i18n';
 import type {TranslationKey} from './i18n';
 import {isTauriRuntime} from './webApi';
 import {alwaysAskProfile, setAlwaysAskProfile} from './profiles';
+import {PartyIntro} from './party/PartyIntro';
 import {updateSettings, useSettings} from './settings';
 import {BRAND_LOOKS, BRAND_LOOK_NAMES, DEFAULT_BRAND_LOOK} from './brandLooks';
 import {clearErrorLog, errorLogCount, saveErrorLog} from './errorLog';
@@ -89,12 +90,15 @@ export function SettingsDialog({
   providers,
   catalog = [],
   tools = [],
+  onOpenParty,
   onClose,
 }: {
   providers: ProviderInfo[];
   catalog?: MediaItem[];
   /** Eskiden dişli menüsündeki araçlar: ayarlar sayfasında "Araçlar" kategorisi. */
   tools?: SettingsTool[];
+  /** Birlikte İzle tanıtımındaki "başla" düğmesi: ayarları kapatıp odayı açar. */
+  onOpenParty?: () => void;
   onClose: () => void;
 }) {
   const [activeId, setActiveId] = useState('appearance');
@@ -469,6 +473,17 @@ export function SettingsDialog({
   const sections: Array<{id: string; label: string; icon: PhosphorIcon; description?: string; node: ReactNode}> = [
     {id: 'appearance', label: t('settings.appearance'), icon: Palette, node: section_appearance},
     {id: 'playback', label: t('settings.playback'), icon: PlayCircle, node: section_playback},
+    ...(onOpenParty
+      ? [
+          {
+            id: 'party',
+            label: 'Birlikte İzle',
+            icon: UsersThree,
+            description: 'Uzaktaki biriyle aynı filmi aynı saniyede izle: sunucusuz, hesapsız, uçtan uca şifreli.',
+            node: <PartyIntro onStart={onOpenParty} />,
+          },
+        ]
+      : []),
     // Sade modda yalnız Görünüm, Oynatma ve Hakkında; ötekiler Gelişmiş modda.
     ...(settings.advancedMode
       ? [

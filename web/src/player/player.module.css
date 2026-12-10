@@ -21,8 +21,13 @@
   outline: none;
 }
 
+/* Oynatıcı yüzeyi kısayolları dinlemek için odak alır; çerçeve çizilmez
+   (bilinmeyen bir tuşa basınca kenarlar boyanmasın). TV'deki genel odak
+   çerçevesi de burada geçerli değil; düğmelerin kendi odak işaretleri kalır. */
+.surface:focus,
 .surface:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--color-accent);
+  outline: none !important;
+  box-shadow: none;
 }
 
 .video {

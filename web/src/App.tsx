@@ -1,10 +1,8 @@
 import type {ReactNode} from 'react';
 import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {AppShell} from '@astryxdesign/core/AppShell';
-import {MobileNav} from '@astryxdesign/core/MobileNav';
-import {SideNavItem, SideNavSection} from '@astryxdesign/core/SideNav';
 import {Divider} from '@astryxdesign/core/Divider';
-import {TopNav, TopNavHeading, TopNavItem} from '@astryxdesign/core/TopNav';
+import {BottomNav, BottomNavDivider, BottomNavItem} from './BottomNav';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
 import {Heading, Text} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
@@ -48,6 +46,8 @@ import {
   Plus,
   SquaresFour,
   Television,
+  DotsThreeOutline,
+  UserSwitch,
 } from '@phosphor-icons/react';
 
 import type {MediaItem} from './api';
@@ -69,7 +69,8 @@ import {fold, ratingOf, yearOf} from './robot';
 import {GENRES, metaOf, useMetaVersion} from './meta';
 import {MediaGrid} from './MediaGrid';
 import {Discover, isAnime, isAnimeOnly, isArchiveItem, isDocumentaryOrArchive} from './Discover';
-import {ProfileSwitcher} from './ProfileSwitcher';
+import {ProfileNavItem} from './ProfileSwitcher';
+import {switchProfile} from './profiles';
 import {ContentRobot} from './ContentRobot';
 import {SeriesDialog} from './SeriesDialog';
 import {SourcePicker} from './SourcePicker';
@@ -205,7 +206,6 @@ export function App() {
   // Sade mod (varsayılan): akış platformu kadar az düğme. Araçlar Gelişmiş modda.
   const {advancedMode: advanced} = useSettings();
   const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [isTmdbOpen, setIsTmdbOpen] = useState(false);
   const [pages, setPages] = useState<Page[]>([]);
   const zs = useOzgurceizle();
@@ -423,13 +423,18 @@ export function App() {
   );
 
   const searchBox = useRef<HTMLElement | null>(null);
-  // Telefonda üst çubuğun ortası menüye katlanır; arama kutusu menünün içindedir.
-  const mobileSearchBox = useRef<HTMLElement | null>(null);
-  const openMobileSearch = useCallback(() => {
-    setIsMobileNavOpen(true);
-    // Menü açılıp kutu yerleşince imleç kutuya girer.
-    window.setTimeout(() => mobileSearchBox.current?.querySelector('input')?.focus(), 150);
+  // Alt menüdeki "Ara": arama kutusu sayfanın en üstünde açılır, imleç içine girer.
+  const [searchFocusTick, setSearchFocusTick] = useState(0);
+  const openSearch = useCallback(() => {
+    setIsSearchOpen(true);
+    setSearchFocusTick(n => n + 1);
   }, []);
+  // Kutu çizildikten sonra: sayfa başa kayar, imleç kutuya girer.
+  useEffect(() => {
+    if (!searchFocusTick) return;
+    document.getElementById('astryx-app-shell-main')?.scrollTo({top: 0, behavior: 'smooth'});
+    searchBox.current?.querySelector('input')?.focus();
+  }, [searchFocusTick]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (player || series) return;
@@ -514,38 +519,6 @@ export function App() {
 
   const isSearchVisible = isSearchOpen || query.length > 0;
   const recentSearches = useRecentSearches();
-  const navItem = (target: BrowseSection, label: string, icon: typeof House) => {
-    const selected = section === target && !isSearchView;
-    return (
-      <TopNavItem
-        label={label}
-        aria-label={label}
-        aria-current={selected ? 'page' : undefined}
-        icon={isNarrow ? <Icon icon={icon} /> : undefined}
-        isIconOnly={isNarrow}
-        isSelected={selected}
-        onClick={event => {
-          event.preventDefault();
-          goTo(target);
-        }}
-      />
-    );
-  };
-  const mobileNavItem = (target: BrowseSection, label: string, icon: typeof House) => {
-    const selected = section === target && !isSearchView;
-    return (
-      <SideNavItem
-        label={label}
-        icon={<Icon icon={icon} />}
-        isSelected={selected}
-        onClick={event => {
-          event.preventDefault();
-          setIsMobileNavOpen(false);
-          goTo(target);
-        }}
-      />
-    );
-  };
   const listMenuItems: DropdownMenuOption[] = [
     ...lists.map(list => ({
       id: list.id,
@@ -616,258 +589,53 @@ export function App() {
       : [],
   );
 
+  const bottomSection = (target: BrowseSection, label: string, icon: typeof House) => (
+    <BottomNavItem
+      key={target}
+      label={label}
+      icon={icon}
+      isSelected={section === target && !isSearchView}
+      onClick={() => goTo(target)}
+    />
+  );
+  // Telefonda alt çubuğa sığmayanlar "Daha fazla" menüsünde.
+  const phoneMoreItems: DropdownMenuOption[] = [
+    ...(advanced
+      ? ([
+          {id: 'anime', label: 'Anime', icon: <Icon icon={Sparkle} />, onClick: () => goTo('anime')},
+          {id: 'docs', label: 'Belgesel & NASA', icon: <Icon icon={Planet} />, onClick: () => goTo('docs')},
+          {id: 'live', label: t('nav.live'), icon: <Icon icon={Broadcast} />, onClick: () => goTo('live')},
+          {id: 'all', label: t('nav.all'), icon: <Icon icon={SquaresFour} />, onClick: () => goTo('all')},
+          {type: 'divider'},
+          {id: 'random', label: t('action.random'), icon: <Icon icon={Shuffle} />, isDisabled: catalog.length === 0, onClick: () => setIsRandomOpen(true)},
+          {id: 'party', label: 'Birlikte İzle', icon: <Icon icon={UsersThree} />, onClick: () => setIsPartyOpen(true)},
+          {type: 'divider'},
+        ] as DropdownMenuOption[])
+      : []),
+    {id: 'profile', label: 'Profil değiştir', icon: <Icon icon={UserSwitch} />, onClick: switchProfile},
+    {id: 'settings', label: t('action.settings'), icon: <Icon icon={GearSix} />, onClick: () => setIsSettingsOpen(true)},
+  ];
+
   return (
-    <AppShell
-      contentPadding={isNarrow ? 3 : 6}
-      mobileNav={{
-        isOpen: isMobileNavOpen,
-        onOpenChange: setIsMobileNavOpen,
-        content: (
-          <MobileNav
-            header={
-              <TopNavHeading heading="Özgürce İzle" />
-            }
-            label={t('nav.menu')}
-          >
-            <VStack gap={3}>
-              <StackItem ref={mobileSearchBox}>
-                <TextInput
-                  label={t('search.label')}
-                  isLabelHidden
-                  type="search"
-                  placeholder={t('search.placeholder')}
-                  value={query}
-                  onChange={setQuery}
-                  onEnter={() => {
-                    setIsMobileNavOpen(false);
-                    void runSearch(query);
-                  }}
-                  startIcon="search"
-                  hasClear
-                  width="100%"
-                />
-              </StackItem>
-              <SideNavSection title={t('nav.menu')} isHeaderHidden>
-                {mobileNavItem('discover', t('nav.home'), House)}
-                {mobileNavItem('series', t('nav.series'), Television)}
-                {mobileNavItem('movie', t('nav.movies'), FilmSlate)}
-                {advanced && mobileNavItem('anime', 'Anime', Sparkle)}
-                {advanced && mobileNavItem('docs', 'Belgesel & NASA', Planet)}
-                {advanced && mobileNavItem('live', t('nav.live'), Broadcast)}
-                {advanced && mobileNavItem('all', t('nav.all'), SquaresFour)}
-              </SideNavSection>
-              <Divider />
-              <SideNavSection title={t('nav.lists')}>
-                {lists.map(list => (
-                  <SideNavItem
-                    key={list.id}
-                    label={list.name}
-                    icon={<Icon icon={list.id === WATCH_LATER_ID ? BookmarkSimple : list.id === FAVORITES_ID ? Heart : ListBullets} />}
-                    isSelected={activeList?.id === list.id && !isSearchView}
-                    endContent={list.entries.length > 0 ? <Token label={String(list.entries.length)} size="sm" /> : undefined}
-                    onClick={event => {
-                      event.preventDefault();
-                      setIsMobileNavOpen(false);
-                      goTo(`list:${list.id}`);
-                    }}
-                  />
-                ))}
-                <SideNavItem
-                  label={t('nav.newList')}
-                  icon={<Icon icon={Plus} />}
-                  onClick={event => {
-                    event.preventDefault();
-                    setIsMobileNavOpen(false);
-                    setNaming({mode: 'new', withItem: null});
-                  }}
-                />
-              </SideNavSection>
-              <Divider />
-              <SideNavSection title={t('action.settings')}>
-                {advanced && (
-                  <>
-                    <SideNavItem
-                      label={t('action.wizard')}
-                      icon={<Icon icon={MagicWand} />}
-                      isDisabled={catalog.length === 0}
-                      onClick={event => {
-                        event.preventDefault();
-                        setIsMobileNavOpen(false);
-                        setIsWizardOpen(true);
-                      }}
-                    />
-                    <SideNavItem
-                      label={t('action.random')}
-                      icon={<Icon icon={Shuffle} />}
-                      isDisabled={catalog.length === 0}
-                      onClick={event => {
-                        event.preventDefault();
-                        setIsMobileNavOpen(false);
-                        setIsRandomOpen(true);
-                      }}
-                    />
-                    <SideNavItem
-                      label={party.status === 'connected' ? party.peerName || 'Birlikte İzle' : 'Birlikte İzle'}
-                      icon={<Icon icon={UsersThree} />}
-                      onClick={event => {
-                        event.preventDefault();
-                        setIsMobileNavOpen(false);
-                        setIsPartyOpen(true);
-                      }}
-                    />
-                    <SideNavItem
-                      label="İndirilenler"
-                      icon={<Icon icon={DownloadSimple} />}
-                      onClick={event => {
-                        event.preventDefault();
-                        setIsMobileNavOpen(false);
-                        setIsDownloadsOpen(true);
-                      }}
-                    />
-                  </>
-                )}
-                <SideNavItem
-                  label={t('action.settings')}
-                  icon={<Icon icon={GearSix} />}
-                  onClick={event => {
-                    event.preventDefault();
-                    setIsMobileNavOpen(false);
-                    setIsSettingsOpen(true);
-                  }}
-                />
-              </SideNavSection>
-            </VStack>
-          </MobileNav>
-        ),
-      }}
-      topNav={
-        <TopNav
-          label={t('nav.menu')}
-          heading={
-            <TopNavHeading
-              logo={<img src="./logo.svg" alt="" width={28} height={28} />}
-              heading={isNarrow ? undefined : 'Özgürce İzle'}
-            />
-          }
-          startContent={
-            <HStack gap={1} vAlign="center">
-              {!isPhone && navItem('discover', t('nav.home'), House)}
-              {!isPhone && navItem('series', t('nav.series'), Television)}
-              {!isPhone && navItem('movie', t('nav.movies'), FilmSlate)}
-              {advanced && !isPhone && navItem('anime', 'Anime', Sparkle)}
-              {advanced && !isPhone && navItem('docs', 'Belgesel & NASA', Planet)}
-              {advanced && !isPhone && navItem('live', t('nav.live'), Broadcast)}
-              {advanced && !isNarrow && !isPhone && navItem('all', t('nav.all'), SquaresFour)}
-              <DropdownMenu
-                button={{
-                  label: t('nav.lists'),
-                  variant: activeList && !isSearchView ? 'secondary' : 'ghost',
-                  isIconOnly: isNarrow,
-                  icon: isNarrow ? <Icon icon={ListBullets} /> : undefined,
-                }}
-                hasChevron={!isNarrow}
-                menuWidth={240}
-                items={listMenuItems}
-              />
-            </HStack>
-          }
-          endContent={
-            <HStack gap={1} vAlign="center">
-              {!isPhone && (isSearchVisible ? (
-                  <StackItem ref={searchBox}>
-                    <TextInput
-                      label={t('search.label')}
-                      isLabelHidden
-                      type="search"
-                      placeholder={t('search.placeholder')}
-                      value={query}
-                      onChange={setQuery}
-                      onEnter={() => void runSearch(query)}
-                      onBlur={() => query.length === 0 && setIsSearchOpen(false)}
-                      startIcon="search"
-                      hasClear
-                      width={isPhone ? 140 : isNarrow ? 180 : 260}
-                    />
-                  </StackItem>
-                ) : (
-                  <IconButton
-                    label={t('search.label')}
-                    aria-label={t('search.label')}
-                    tooltip={t('search.tooltip')}
-                    variant="ghost"
-                    icon={<Icon icon={MagnifyingGlass} />}
-                    onClick={() => {
-                      setIsSearchOpen(true);
-                      window.setTimeout(() => searchBox.current?.querySelector('input')?.focus(), 0);
-                    }}
-                  />
-                ))}
-              {isPhone && (
-                <IconButton
-                  label={t('search.label')}
-                  aria-label={t('search.label')}
-                  variant="ghost"
-                  icon={<Icon icon={MagnifyingGlass} />}
-                  onClick={openMobileSearch}
-                />
-              )}
-              {advanced && !isPhone && (
-                <IconButton
-                  label={t('action.wizard')}
-                  aria-label={t('action.wizard')}
-                  tooltip={t('action.wizardTooltip')}
-                  variant="ghost"
-                  icon={<Icon icon={MagicWand} />}
-                  isDisabled={catalog.length === 0}
-                  onClick={() => setIsWizardOpen(true)}
-                />
-              )}
-              {advanced && !isPhone && (
-                <IconButton
-                  label={t('action.random')}
-                  aria-label={t('action.random')}
-                  tooltip={t('action.randomTooltip')}
-                  variant="ghost"
-                  icon={<Icon icon={Shuffle} />}
-                  isLoading={zs.isRandomLoading}
-                  isDisabled={catalog.length === 0}
-                  onClick={() => setIsRandomOpen(true)}
-                />
-              )}
-              {(advanced || party.status === 'connected') && (
-              <Button
-                label={party.status === 'connected' ? party.peerName || 'Birlikte İzle' : 'Birlikte İzle'}
-                tooltip="Birlikte İzle (sunucusuz, cihazdan cihaza)"
-                variant={party.status === 'connected' ? 'primary' : 'ghost'}
-                isIconOnly={party.status !== 'connected'}
-                icon={<Icon icon={UsersThree} />}
-                onClick={() => setIsPartyOpen(true)}
-              />
-              )}
-              <Button
-                label={t('action.settings')}
-                tooltip={t('action.settings')}
-                variant="ghost"
-                isIconOnly
-                icon={<Icon icon={GearSix} />}
-                onClick={() => setIsSettingsOpen(true)}
-              />
-              {advanced && (
-                <IconButton
-                  label="İndirilenler"
-                  aria-label="İndirilenler"
-                  tooltip="İndirilenler"
-                  variant="ghost"
-                  icon={<Icon icon={DownloadSimple} />}
-                  onClick={() => setIsDownloadsOpen(true)}
-                />
-              )}
-              <ProfileSwitcher />
-            </HStack>
-          }
-        />
-      }>
+    <AppShell contentPadding={isNarrow ? 3 : 6}>
       <VStack gap={6}>
+        {isSearchVisible && (
+          <StackItem ref={searchBox}>
+            <TextInput
+              label={t('search.label')}
+              isLabelHidden
+              type="search"
+              placeholder={t('search.placeholder')}
+              value={query}
+              onChange={setQuery}
+              onEnter={() => void runSearch(query)}
+              onBlur={() => query.length === 0 && !isSearchView && setIsSearchOpen(false)}
+              startIcon="search"
+              hasClear
+              width="100%"
+            />
+          </StackItem>
+        )}
         <CastBar />
         {isSearchOpen && query.length === 0 && recentSearches.length > 0 && (
           <HStack gap={2} wrap="wrap" vAlign="center">
@@ -1189,6 +957,10 @@ export function App() {
             providers={zs.providers}
             catalog={catalog}
             tools={settingsTools}
+            onOpenParty={() => {
+              setIsSettingsOpen(false);
+              setIsPartyOpen(true);
+            }}
             onClose={() => setIsSettingsOpen(false)}
           />
         )}
@@ -1279,6 +1051,62 @@ export function App() {
           onClose={() => setPlayer(null)}
         />
         </Suspense>
+      )}
+      {!player && (
+        <BottomNav label={t('nav.menu')}>
+          {bottomSection('discover', t('nav.home'), House)}
+          {bottomSection('series', t('nav.series'), Television)}
+          {bottomSection('movie', t('nav.movies'), FilmSlate)}
+          {advanced && !isPhone && bottomSection('anime', 'Anime', Sparkle)}
+          {advanced && !isPhone && bottomSection('docs', 'Belgesel', Planet)}
+          {advanced && !isPhone && bottomSection('live', t('nav.live'), Broadcast)}
+          {advanced && !isPhone && !isNarrow && bottomSection('all', t('nav.all'), SquaresFour)}
+          <BottomNavDivider />
+          <BottomNavItem
+            label={t('search.label')}
+            icon={MagnifyingGlass}
+            isSelected={isSearchView || isSearchVisible}
+            onClick={openSearch}
+          />
+          <DropdownMenu
+            items={listMenuItems}
+            placement="above"
+            alignment="center"
+            menuWidth={240}
+            renderTrigger={props => (
+              <BottomNavItem {...props} label={t('nav.lists')} icon={ListBullets} isSelected={Boolean(activeList) && !isSearchView} />
+            )}
+          />
+          {!isPhone && <BottomNavDivider />}
+          {!isPhone && advanced && (
+            <BottomNavItem
+              label={t('action.random')}
+              icon={Shuffle}
+              disabled={catalog.length === 0}
+              onClick={() => setIsRandomOpen(true)}
+            />
+          )}
+          {!isPhone && (advanced || party.status === 'connected') && (
+            <BottomNavItem
+              label={party.status === 'connected' ? party.peerName || 'Birlikte İzle' : 'Birlikte'}
+              icon={UsersThree}
+              isSelected={party.status === 'connected'}
+              onClick={() => setIsPartyOpen(true)}
+            />
+          )}
+          {!isPhone && <BottomNavItem label={t('action.settings')} icon={GearSix} onClick={() => setIsSettingsOpen(true)} />}
+          {!isPhone && <ProfileNavItem />}
+          {isPhone && (
+            <DropdownMenu
+              items={phoneMoreItems}
+              placement="above"
+              alignment="end"
+              menuWidth={260}
+              menuMaxHeight={520}
+              renderTrigger={props => <BottomNavItem {...props} label="Daha fazla" icon={DotsThreeOutline} />}
+            />
+          )}
+        </BottomNav>
       )}
     </AppShell>
   );

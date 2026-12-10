@@ -99,13 +99,13 @@ let profiles: Profile[] = (() => {
 })();
 const PICKER_KEY = 'ozgurceizle.profilePicker';
 
-/** "Kim izliyor?" tek profil varken atlanır (ayardan açılabilir ya da profil değiştirilince gösterilir). */
+/** "Kim izliyor?" her açılışta sorulur; ayardan kapatılırsa tek profil varken atlanır. */
 export function alwaysAskProfile(): boolean {
-  return read<boolean>(local, PICKER_KEY) === true;
+  return read<boolean>(local, PICKER_KEY) !== false;
 }
 
 export function setAlwaysAskProfile(on: boolean) {
-  write(local, PICKER_KEY, on ? true : null);
+  write(local, PICKER_KEY, on ? null : false);
 }
 
 let activeId: string | null = (() => {

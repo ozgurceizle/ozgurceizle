@@ -158,16 +158,65 @@ function caretAtEdge(el: Element, dir: Direction): boolean {
   return (el.textContent ?? '').length === 0;
 }
 
+/** TV üst menü satırında mı (sekmeler, logo, "Daha fazla", profil)? Satır sekme listesiyle aynı hizadadır. */
+function inHeaderRow(el: Element | null): boolean {
+  if (!el || el.closest('dialog')) return false;
+  // Astryx TabList'te role="tablist" yok: TvApp sekmeleri kendi işaretiyle sarar.
+  const tablist = document.querySelector('[data-tv-tabs]');
+  if (!tablist || !document.documentElement.hasAttribute('data-tv')) return false;
+  if (tablist.contains(el)) return true;
+  const r = rectFor(el);
+  const t = tablist.getBoundingClientRect();
+  return r.top < t.bottom && r.bottom > t.top;
+}
+
+/** En son odaklanan içerik öğesi (üst menü ve pencereler dışında): üst menüden inince dönülür. */
+let lastContent: HTMLElement | null = null;
+if (typeof document !== 'undefined') {
+  document.addEventListener('focusin', e => {
+    const el = e.target as HTMLElement | null;
+    if (!el || el === document.body) return;
+    if (el.closest('dialog, [role="menu"], [role="listbox"]') || inHeaderRow(el)) return;
+    lastContent = el;
+  });
+}
+
 function moveFocus(dir: Direction): boolean {
   const current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const scope = activeScope();
   const list = candidates(scope);
   if (list.length === 0) return false;
   const inScope = current && current !== document.body && (scope === document || (scope as Element).contains(current));
-  const target = inScope
+  // Odak boştayken TV sayfasında ilk içerik kartından başla (logo ya da menü değil).
+  const firstCard =
+    scope === document && document.documentElement.hasAttribute('data-tv')
+      ? list.find(el => el.closest('[data-tv-card], [data-card]'))
+      : undefined;
+  let target = inScope
     ? nearest(rectFor(current), dir, list, current)
-    : list[0];
+    : firstCard ?? list[0];
   if (!target) return false;
+  // İçerikten üst menüye çıkınca seçili sekmeye (Netflix TV gibi), en yakın düğmeye değil.
+  const fromHeader = inHeaderRow(current);
+  if (dir === 'up' && !fromHeader && scope === document && inHeaderRow(target)) {
+    target =
+      document.querySelector<HTMLElement>('[data-tv-tabs] [data-selected="selected"], [data-tv-tabs] [aria-selected="true"]') ??
+      target;
+  }
+  // Üst menüden içeriğe inince en son bırakılan karta dön.
+  if (
+    dir === 'down' &&
+    fromHeader &&
+    scope === document &&
+    lastContent?.isConnected &&
+    !lastContent.closest('header') &&
+    isVisible(lastContent)
+  ) {
+    target = lastContent;
+  } else if (dir === 'down' && fromHeader && scope === document) {
+    // Sekme değişince eski kart yok: yeni sayfanın ilk kartına in.
+    target = list.find(el => el.closest('[data-tv-card], [data-card]')) ?? target;
+  }
   // `focusVisible` keeps the focus ring on for remote navigation (Chromium/WebView).
   target.focus({preventScroll: true, focusVisible: true} as FocusOptions);
   const visual = target.closest('[data-pressable-container]') ?? target;
@@ -222,8 +271,9 @@ export function installTvNavigation(): () => void {
     if (playerOpen && !onControl) {
       // In the player, left/right seek. Down (TV) brings up the control bar.
       if (!isTv || dir !== 'down') return;
-    } else if (!isTv && !onControl) {
-      // On desktop, arrows only navigate once a control already has focus.
+    } else if (!isTv && !onControl && !document.documentElement.hasAttribute('data-tv')) {
+      // On desktop, arrows only navigate once a control already has focus
+      // (the TV layout on a computer navigates like a TV).
       return;
     }
 
@@ -231,7 +281,7 @@ export function installTvNavigation(): () => void {
     if (moved) remoteNavigated = true;
     // On TV, also swallow arrows that lead nowhere (top row, last card):
     // otherwise the WebView's own D-pad navigation jumps somewhere unexpected.
-    if (moved || (isTv && !playerOpen)) {
+    if (moved || ((isTv || document.documentElement.hasAttribute('data-tv')) && !playerOpen)) {
       e.preventDefault();
       e.stopImmediatePropagation();
     }

@@ -7,6 +7,7 @@ import {Carousel} from '@astryxdesign/core/Carousel';
 import {Grid} from '@astryxdesign/core/Grid';
 import {Heading, Text} from '@astryxdesign/core/Text';
 import {TabList, Tab} from '@astryxdesign/core/TabList';
+import {DropdownMenu} from '@astryxdesign/core/DropdownMenu';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Spinner} from '@astryxdesign/core/Spinner';
@@ -16,6 +17,7 @@ import {Button} from '@astryxdesign/core/Button';
 import {
   ArrowsLeftRight,
   DeviceMobile,
+  DotsThreeOutline,
   Shuffle,
   MagnifyingGlass,
   Desktop,
@@ -275,16 +277,22 @@ export function TvApp() {
       touched = true;
     };
     const onFocusIn = (e: FocusEvent) => {
-      if ((e.target as Element | null)?.closest('[role="tablist"]')) window.setTimeout(toFirstCard, 0);
+      if ((e.target as Element | null)?.closest('[data-tv-tabs]')) window.setTimeout(toFirstCard, 0);
     };
     window.addEventListener('pointerdown', onPointer, true);
     document.addEventListener('focusin', onFocusIn);
-    const t = window.setTimeout(() => {
+    // Kartlar raflar çizilince gelir: odak boşta kaldıkça 3 sn boyunca yeniden dene.
+    let tries = 0;
+    const t = window.setInterval(() => {
+      tries += 1;
       const active = document.activeElement;
-      if (!active || active === document.body || active.closest('[role="tablist"]')) toFirstCard();
-    }, 300);
+      const idle = !active || active === document.body || active.closest('[data-tv-tabs]');
+      if (idle) toFirstCard();
+      const settled = document.activeElement?.closest('[data-tv-card], [data-pressable-container]');
+      if (settled || touched || remoteNavigated || tries >= 12) window.clearInterval(t);
+    }, 250);
     return () => {
-      window.clearTimeout(t);
+      window.clearInterval(t);
       window.removeEventListener('pointerdown', onPointer, true);
       document.removeEventListener('focusin', onFocusIn);
     };
@@ -380,14 +388,12 @@ export function TvApp() {
       <Layout
         header={
           <LayoutHeader padding={3}>
-            {/* Netflix TV düzeni: solda profil, ortada hap sekmeler, sağda araçlar ve logo. */}
+            {/* Sade TV üst menüsü: solda logo, ortada sekmeler, sağda araçlar menüsü ve profil. */}
             <HStack gap={2} vAlign="center">
               <StackItem size="fill">
-                <HStack gap={2} vAlign="center">
-                  <ProfileSwitcher size="md" />
-                </HStack>
+                <img src="./logo.svg" alt="Özgürce İzle" width={36} height={36} />
               </StackItem>
-              <div className={tvStyles.tabs}>
+              <div className={tvStyles.tabs} data-tv-tabs="">
                 <TabList value={view} onChange={changeView} size="md">
                   <Tab value="search" label="Ara" icon={<Icon icon={MagnifyingGlass} />} />
                   <Tab value="home" label="Ana sayfa" />
@@ -399,43 +405,34 @@ export function TvApp() {
               </div>
               <StackItem size="fill">
                 <HStack gap={1} vAlign="center" justify="end">
-                  <Button
-                    label="Rastgele"
-                    variant="ghost"
-                    size="md"
-                    isIconOnly
-                    icon={<Icon icon={Shuffle} />}
-                    isLoading={zs.isRandomLoading}
-                    isDisabled={catalog.length === 0}
-                    onClick={() => void zs.playRandom()}
+                  <DropdownMenu
+                    button={{label: 'Daha fazla', variant: 'ghost', size: 'md', isIconOnly: true, icon: <Icon icon={DotsThreeOutline} />}}
+                    hasChevron={false}
+                    alignment="end"
+                    menuWidth={280}
+                    items={[
+                      {
+                        id: 'random',
+                        label: 'Rastgele oynat',
+                        icon: <Icon icon={Shuffle} />,
+                        isDisabled: catalog.length === 0,
+                        onClick: () => void zs.playRandom(),
+                      },
+                      {id: 'phone', label: 'Telefonla kumanda et', icon: <Icon icon={DeviceMobile} />, onClick: () => setIsPhoneRemoteOpen(true)},
+                      {id: 'transfer', label: 'Cihazlar arası taşı', icon: <Icon icon={ArrowsLeftRight} />, onClick: () => setIsTransferOpen(true)},
+                      ...(tvLayout && !isTvForced
+                        ? [
+                            {
+                              id: 'exit',
+                              label: translate('settings.tvLayoutExit'),
+                              icon: <Icon icon={Desktop} />,
+                              onClick: () => updateSettings({tvLayout: false}),
+                            },
+                          ]
+                        : []),
+                    ]}
                   />
-                  <Button
-                    label="Telefonla kumanda et"
-                    variant="ghost"
-                    size="md"
-                    isIconOnly
-                    icon={<Icon icon={DeviceMobile} />}
-                    onClick={() => setIsPhoneRemoteOpen(true)}
-                  />
-                  <Button
-                    label="Taşı"
-                    variant="ghost"
-                    size="md"
-                    isIconOnly
-                    icon={<Icon icon={ArrowsLeftRight} />}
-                    onClick={() => setIsTransferOpen(true)}
-                  />
-                  {tvLayout && !isTvForced && (
-                    <Button
-                      label={translate('settings.tvLayoutExit')}
-                      variant="ghost"
-                      size="md"
-                      isIconOnly
-                      icon={<Icon icon={Desktop} />}
-                      onClick={() => updateSettings({tvLayout: false})}
-                    />
-                  )}
-                  <img src="./logo.svg" alt="Özgürce İzle" width={32} height={32} />
+                  <ProfileSwitcher size="md" />
                 </HStack>
               </StackItem>
             </HStack>
