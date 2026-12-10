@@ -87,6 +87,41 @@ const CATALOG: MediaItem[] = [
   }),
 ];
 
+const ART_COUNT = (window as unknown as {__DEV_ART__?: number}).__DEV_ART__ ?? 0;
+
+/**
+ * Tanıtım ekran görüntüleri için uydurma başlıklar: görseller açık lisanslı Blender
+ * filmlerinden (Sintel, Tears of Steel, Big Buck Bunny) kareler olduğundan gerçek film
+ * adları kullanılmaz. Yalnızca ekran görüntüsü betiği `__DEV_ART__` verince devreye girer.
+ */
+const SHOWCASE: [string, string, MediaType, string, string][] = [
+  ['Ejderin Kızı', '2024', 'movie', '8.4', 'Kaybettiği küçük ejderhayı aramak için karlı dağları aşan genç bir savaşçının yolculuğu.'],
+  ['Köprüdeki Yabancı', '2023', 'series', '8.1', 'Amsterdam’da bir köprüde başlayan tesadüf, iki yabancıyı geleceği kurtarma görevine sürükler.'],
+  ['Çayırın Kralı', '2022', 'movie', '7.6', 'Sakin bir çayırda yaşayan dev tavşan, ormanın haylazlarına unutamayacakları bir ders verir.'],
+  ['Pazar Yeri', '2024', 'series', '8.7', 'Çölün kıyısındaki eski pazarda her tezgâhın ardında başka bir sır saklanır.'],
+  ['Yeşil Hat', '2021', 'movie', '7.9', 'Şehri saran görünmez ağın peşine düşen bir ekip, zamana karşı yarışır.'],
+  ['Su Kenarı', '2020', 'movie', '7.2', 'Bir derenin kıyısında geçen, sessiz ve büyüleyici bir doğa masalı.'],
+  ['Kızıl Kanatlar', '2025', 'series', '8.9', 'Harabeye dönmüş bir kentin üzerinde süzülen kanatlı muhafızların destanı.'],
+  ['Son Nöbet', '2023', 'movie', '8.2', 'Emekliliğine günler kalan bir komutan, son görevinde hiç beklemediği bir düşmanla karşılaşır.'],
+  ['Dev Dostum', '2019', 'movie', '7.4', 'Ormanın en büyük ama en yumuşak kalpli sakininin sıcacık hikâyesi.'],
+  ['Sisli Tepe', '2024', 'series', '8.5', 'Sisin hiç dağılmadığı bir tepede kaybolan kervanın izini süren bir iz sürücü.'],
+  ['Gece Vardiyası', '2022', 'series', '7.8', 'Şehrin karanlık sokaklarında gece boyunca açık kalan tek dükkânın müdavimleri.'],
+  ['Elma Ağacı', '2018', 'movie', '7.1', 'Tek bir elma yüzünden başlayan ve bütün ormanı birbirine katan komik bir kovalamaca.'],
+  ['Kum Fırtınası', '2025', 'movie', '8.0', 'Uçsuz bucaksız çölde tek başına kalan bir yolcunun hayatta kalma mücadelesi.'],
+  ['Makine Mezarlığı', '2021', 'series', '7.7', 'Terk edilmiş robotların arasında yaşayan bir tamircinin keşfettiği eski bir sır.'],
+  ['Ormanın Sesi', '2020', 'movie', '7.5', 'Doğanın kendi dilini anlamaya çalışan bir çocuğun büyülü yazı.'],
+];
+
+if (ART_COUNT) {
+  CATALOG.splice(
+    0,
+    CATALOG.length,
+    ...SHOWCASE.map(([title, year, type, rating, description], k) =>
+      item(title, year, type, rating, {description, poster: `https://image.tmdb.org/t/p/w500/devart-p${k % ART_COUNT}.jpg`}),
+    ),
+  );
+}
+
 const SEASONS: Record<string, number[]> = {
   'Breaking Bad': [7, 13, 13, 13, 16],
   Lost: [25, 24, 23, 14, 17, 18],
@@ -95,6 +130,9 @@ const SEASONS: Record<string, number[]> = {
   Sherlock: [3, 3, 3, 3],
   'Black Mirror': [3, 4, 6],
 };
+
+const EPISODE_NAMES = ['Başlangıç', 'Köprü', 'İlk İz', 'Gece Yarısı', 'Eski Dost', 'Fırtına Öncesi', 'Kayıp Harita', 'Son Sahne'];
+if (ART_COUNT) for (const [title, , type] of SHOWCASE) if (type === 'series') SEASONS[title] = [8, 8, 6];
 
 function episodesOf(series: MediaItem): EpisodeItem[] {
   const out: EpisodeItem[] = [];
@@ -106,18 +144,23 @@ function episodesOf(series: MediaItem): EpisodeItem[] {
   return out;
 }
 
+/** Tanıtım görüntülerinde filigransız açık film (ekran görüntüsü betiği yerelden verir). */
+const SHOWCASE_VIDEO = 'https://showcase.invalid/sintel.mp4';
+
 function streamFor(seed: string): StreamResult {
   let hash = 0;
   for (const ch of seed) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
   const variant = (label: string, offset: number): StreamVariant => ({
     label,
-    streamUrl: STREAMS[(hash + offset) % STREAMS.length],
+    streamUrl: ART_COUNT ? SHOWCASE_VIDEO : STREAMS[(hash + offset) % STREAMS.length],
     referer: '',
     quality: '1080p',
-    isHls: true,
+    isHls: !ART_COUNT,
     subtitles: [],
   });
-  const sources = [variant('Örnek Kaynak • Türkçe Dublaj', 0), variant('Yedek Kaynak • Altyazılı', 1)];
+  const sources = ART_COUNT
+    ? [variant('Atlas • Türkçe Dublaj', 0), variant('Vega • Altyazılı', 1), variant('Real-Debrid · 1080p', 2)]
+    : [variant('Örnek Kaynak • Türkçe Dublaj', 0), variant('Yedek Kaynak • Altyazılı', 1)];
   return {...sources[0], sources};
 }
 
@@ -166,7 +209,20 @@ const FAKE_GENRES = [
   {id: 12, name: 'Macera'},
 ];
 const person = (id: number, name: string) => ({id, name, profile_path: null, popularity: 30, known_for_department: 'Acting'});
-const PEOPLE = [person(1, 'Örnek Oyuncu'), person(2, 'Deneme Yıldız'), person(3, 'Tom Hanks')];
+const PEOPLE = ART_COUNT
+  ? [person(1, 'Deniz Aydın'), person(2, 'Ece Kaya'), person(3, 'Mert Yalçın')]
+  : [person(1, 'Örnek Oyuncu'), person(2, 'Deneme Yıldız'), person(3, 'Tom Hanks')];
+
+/**
+ * Tanıtım ekran görüntüleri için yerel görseller (açık lisanslı Blender filmlerinden kareler).
+ * Ekran görüntüsü betiği `window.__DEV_ART__` ile kaç görsel olduğunu söyler; TMDB'ye gidilmez,
+ * görsel adresleri betiğin kendi dosyalarına yönlendirilir.
+ */
+function devArt(media: MediaItem): {backdrop_path: string | null; poster_path: string | null} {
+  if (!ART_COUNT) return {backdrop_path: null, poster_path: null};
+  const k = CATALOG.indexOf(media) % ART_COUNT;
+  return {backdrop_path: `/devart-b${k}.jpg`, poster_path: `/devart-p${k}.jpg`};
+}
 
 function searchResult(media: MediaItem) {
   const isTv = media.mediaType === 'series';
@@ -176,9 +232,8 @@ function searchResult(media: MediaItem) {
     ...(isTv
       ? {name: media.title, original_name: media.originalTitle ?? media.title, first_air_date: date}
       : {title: media.title, original_title: media.originalTitle ?? media.title, release_date: date}),
-    overview: `${media.title} için örnek açıklama.`,
-    backdrop_path: null,
-    poster_path: null,
+    overview: media.description ?? `${media.title} için örnek açıklama.`,
+    ...devArt(media),
     vote_average: Number(media.rating) || 7,
     media_type: isTv ? 'tv' : 'movie',
   };
@@ -210,9 +265,11 @@ function fakeTmdb(path: string, params: Record<string, string>): unknown {
       episodes: Array.from({length: count}, (_, i) => ({
         season_number: number,
         episode_number: i + 1,
-        name: `Örnek bölüm adı ${i + 1}`,
-        overview: `${number}. sezonun ${i + 1}. bölümünde olanların kısa özeti.`,
-        still_path: null,
+        name: ART_COUNT ? EPISODE_NAMES[i % EPISODE_NAMES.length] : `Örnek bölüm adı ${i + 1}`,
+        overview: ART_COUNT
+          ? 'Ekip eski köprüde buluşur; ama kimse karşısındakinin gerçekte kim olduğunu bilmemektedir.'
+          : `${number}. sezonun ${i + 1}. bölümünde olanların kısa özeti.`,
+        still_path: ART_COUNT ? `/devart-b${(i * 4 + number) % ART_COUNT}.jpg` : null,
         air_date: `${Number(media?.year ?? 2010) + number - 1}-01-${String(i + 1).padStart(2, '0')}`,
         runtime: 47,
         vote_average: 8.1,
@@ -246,7 +303,7 @@ function fakeTmdb(path: string, params: Record<string, string>): unknown {
     const seasons = SEASONS[media.title] ?? [];
     return {
       ...searchResult(media),
-      tagline: 'Örnek slogan',
+      tagline: ART_COUNT ? '' : 'Örnek slogan',
       genres: FAKE_GENRES.slice(id % 2, (id % 2) + 3),
       runtime: 118,
       episode_run_time: [47],
