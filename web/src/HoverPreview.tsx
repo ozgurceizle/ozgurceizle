@@ -1,0 +1,175 @@
+import {createContext, useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
+import type {ReactNode} from 'react';
+import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
+import {Text} from '@astryxdesign/core/Text';
+import {IconButton} from '@astryxdesign/core/IconButton';
+import {Check, CaretDown, Play, Plus, ThumbsUp} from '@phosphor-icons/react';
+
+import type {MediaItem} from './api';
+import {useArtwork, useIsDarkLogo} from './artwork';
+import {WATCH_LATER_ID, toggleInList, useListIdsFor} from './lists';
+import {setTaste, useTaste} from './tastes';
+import {useMetaGenres} from './meta';
+import {isTv} from './tv';
+import styles from './preview.module.css';
+
+/**
+ * Akış platformlarındaki gibi kart önizlemesi: fare bir kartın üstünde kısa
+ * bir süre durunca kart, sayfanın üstünde 1,5 kat büyür; altında Oynat,
+ * Listeme ekle, Beğendim, Daha fazla bilgi düğmeleri ve künye çıkar.
+ * Raflardaki kaydırma alanı kırpmasın diye önizleme rafların dışında, sabit
+ * konumda çizilir (temanın renkleri geçerli kalsın diye `body`'ye değil).
+ * Dokunmatik ekranda ve TV düzeninde kapalıdır.
+ */
+
+const OPEN_DELAY_MS = 450;
+const SCALE = 1.5;
+
+interface PreviewActions {
+  onPlay: (item: MediaItem) => void;
+  onOpen: (item: MediaItem) => void;
+}
+
+interface HoverApi {
+  /** Kartın `onMouseEnter`'ı: gecikmeden sonra önizlemeyi açar. */
+  enter: (item: MediaItem, element: HTMLElement) => void;
+  /** Kartın `onMouseLeave`'i: açılmamış önizlemeyi iptal eder. */
+  leave: () => void;
+}
+
+const HoverContext = createContext<HoverApi | null>(null);
+
+/** Kartlar için önizleme bağlantısı; sağlayıcı yoksa (ızgara, TV) `null`. */
+export function useHoverPreview(): HoverApi | null {
+  return useContext(HoverContext);
+}
+
+const canHover = () => !isTv && typeof window !== 'undefined' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+
+export function HoverPreviewProvider({children, onPlay, onOpen}: PreviewActions & {children: ReactNode}) {
+  const [open, setOpen] = useState<{item: MediaItem; rect: DOMRect} | null>(null);
+  const timer = useRef<number | null>(null);
+
+  const clear = () => {
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = null;
+  };
+
+  const api = useMemo<HoverApi | null>(
+    () =>
+      canHover()
+        ? {
+            enter: (item, element) => {
+              clear();
+              timer.current = window.setTimeout(() => setOpen({item, rect: element.getBoundingClientRect()}), OPEN_DELAY_MS);
+            },
+            leave: clear,
+          }
+        : null,
+    [],
+  );
+
+  const close = useCallback(() => setOpen(null), []);
+
+  // Sayfa kayarsa önizleme kartından kopar: kapat.
+  useEffect(() => {
+    if (!open) return;
+    const onScroll = () => setOpen(null);
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', onScroll);
+    return () => {
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', onScroll);
+    };
+  }, [open]);
+
+  useEffect(() => clear, []);
+
+  return (
+    <HoverContext.Provider value={api}>
+      {children}
+      {open && <PreviewCard key={open.item.url} item={open.item} rect={open.rect} onClose={close} onPlay={onPlay} onOpen={onOpen} />}
+    </HoverContext.Provider>
+  );
+}
+
+function PreviewCard({item, rect, onClose, onPlay, onOpen}: PreviewActions & {item: MediaItem; rect: DOMRect; onClose: () => void}) {
+  const art = useArtwork(item, true, 'card');
+  const isDarkLogo = useIsDarkLogo(art?.logo ?? null);
+  const listIds = useListIdsFor(item);
+  const inList = listIds.has(WATCH_LATER_ID);
+  const taste = useTaste(item);
+  const genres = useMetaGenres(item);
+  const [failed, setFailed] = useState(false);
+  const image = !failed ? (art?.backdrop ?? item.poster ?? null) : null;
+
+  // Kenardaki kart ekran dışına taşmasın: ilk kart sağa, son kart sola doğru büyür.
+  const width = rect.width * SCALE;
+  const margin = 12;
+  const centered = rect.left + rect.width / 2 - width / 2;
+  const left = Math.min(Math.max(centered, margin), window.innerWidth - width - margin);
+  const origin = left === margin ? 'left' : left + width >= window.innerWidth - margin ? 'right' : 'center';
+  const top = Math.max(margin, rect.top - (rect.height * SCALE - rect.height) / 2);
+
+  const run = (action: () => void) => () => {
+    onClose();
+    action();
+  };
+
+  const meta = [
+    item.rating ? `IMDb ${item.rating}` : null,
+    item.year,
+    item.mediaType === 'series' ? 'Dizi' : 'Film',
+  ].filter(Boolean);
+
+  return (
+    <div
+      className={styles.preview}
+      data-origin={origin}
+      style={{left, top, width}}
+      onMouseLeave={onClose}
+      role="dialog"
+      aria-label={item.title}>
+      <button type="button" className={styles.media} onClick={run(() => onOpen(item))} aria-label={`${item.title}: daha fazla bilgi`}>
+        {image && <img className={styles.image} src={image} alt="" decoding="async" onError={() => setFailed(true)} />}
+        <span className={styles.shade} />
+        {art?.logo ? (
+          <img className={`${styles.logo} ${isDarkLogo ? styles.logoLight : ''}`} src={art.logo} alt={item.title} />
+        ) : (
+          <span className={styles.title}>{item.title}</span>
+        )}
+      </button>
+      <VStack gap={3} padding={4}>
+        <HStack gap={2} vAlign="center" className={styles.actions}>
+          <IconButton label="Oynat" variant="primary" icon={<Play weight="fill" />} onClick={run(() => onPlay(item))} />
+          <IconButton
+            label={inList ? 'Listemden çıkar' : 'Listeme ekle'}
+            variant="secondary"
+            icon={inList ? <Check /> : <Plus />}
+            onClick={() => toggleInList(WATCH_LATER_ID, item)}
+          />
+          <IconButton
+            label={taste === 'like' ? 'Beğenmekten vazgeç' : 'Beğendim'}
+            variant="secondary"
+            icon={<ThumbsUp weight={taste === 'like' ? 'fill' : 'regular'} />}
+            onClick={() => setTaste(item, taste === 'like' ? null : 'like')}
+          />
+          <StackItem size="fill" />
+          <IconButton label="Daha fazla bilgi" variant="secondary" icon={<CaretDown />} onClick={run(() => onOpen(item))} />
+        </HStack>
+        <HStack gap={2} vAlign="center" wrap="wrap">
+          {meta.map((part, i) => (
+            <Text key={i} type="supporting" weight={i === 0 && item.rating ? 'bold' : 'semibold'} color={i === 0 && item.rating ? 'accent' : 'primary'}>
+              {part}
+            </Text>
+          ))}
+        </HStack>
+        {genres && (
+          <Text type="supporting" maxLines={1}>
+            {genres.split(', ').join(' • ')}
+          </Text>
+        )}
+      </VStack>
+    </div>
+  );
+}

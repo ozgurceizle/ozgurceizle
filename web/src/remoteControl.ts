@@ -16,7 +16,7 @@ export interface RemoteInfo {
 }
 
 export interface RemoteCommandPayload {
-  action: 'play' | 'pause' | 'seek' | 'volume' | 'search';
+  action: 'play' | 'pause' | 'seek' | 'volume' | 'search' | 'key';
   value?: number;
   query?: string;
 }
@@ -104,4 +104,69 @@ export function startVoiceSearch(): boolean {
   } catch {
     return false;
   }
+}
+
+/** Telefondaki kumanda tuşu → uygulamadaki klavye / kumanda tuşu. */
+const PHONE_KEYS: Record<string, string> = {
+  up: 'ArrowUp',
+  down: 'ArrowDown',
+  left: 'ArrowLeft',
+  right: 'ArrowRight',
+  back: 'Escape',
+  playpause: 'MediaPlayPause',
+};
+
+function pressKey(target: EventTarget, key: string, type: 'keydown' | 'keyup' = 'keydown'): KeyboardEvent {
+  const event = new KeyboardEvent(type, {key, code: key, bubbles: true, cancelable: true});
+  target.dispatchEvent(event);
+  return event;
+}
+
+/**
+ * Telefon kumandasının tuşlarını uygulamaya iletir: yön tuşları odağı taşır
+ * (tv.ts'teki uzamsal gezinme), OK odaktaki öğeyi seçer, Geri açık pencereyi
+ * kapatır, oynat/duraklat videoyu yönetir. Odak hiçbir yerde değilse ilk
+ * içerik kartına konur.
+ */
+export function installPhoneRemoteKeys(): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let disposed = false;
+  let unlisten: (() => void) | null = null;
+
+  const handle = (name: string) => {
+    let active = document.activeElement as HTMLElement | null;
+    if (!active || active === document.body) {
+      const first = document.querySelector<HTMLElement>('[data-card] button, [data-card] [tabindex], [role="tab"]');
+      if (first && name !== 'back' && name !== 'playpause') {
+        first.focus();
+        return;
+      }
+      active = document.body;
+    }
+    if (name === 'ok') {
+      // Kartlarda OK'un kısa / uzun basışını TvApp tuş olaylarından okur.
+      if (active.closest('[data-media-url]')) {
+        pressKey(active, 'Enter');
+        pressKey(active, 'Enter', 'keyup');
+      } else {
+        active.click();
+      }
+      return;
+    }
+    const key = PHONE_KEYS[name];
+    if (key) pressKey(active, key);
+  };
+
+  void listen<RemoteCommandPayload>('remote-command', event => {
+    if (disposed) return;
+    if (event.payload?.action === 'key' && typeof event.payload.query === 'string') handle(event.payload.query.trim());
+  }).then(fn => {
+    if (disposed) fn();
+    else unlisten = fn;
+  });
+
+  return () => {
+    disposed = true;
+    unlisten?.();
+  };
 }

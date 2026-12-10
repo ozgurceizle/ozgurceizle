@@ -14,6 +14,7 @@ import {ProfileGate} from './ProfileGate';
 import {installTvNavigation, isTvForced} from './tv';
 import {getSettings, useSettings, useThemeMode} from './settings';
 import {installErrorLog} from './errorLog';
+import {installPhoneRemoteKeys} from './remoteControl';
 
 installErrorLog();
 
@@ -28,6 +29,8 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
 }
 
 installTvNavigation();
+// Telefon kumandasının yön tuşları, OK ve Geri'si (yerel ağ kumanda sunucusu açıkken).
+installPhoneRemoteKeys();
 
 // TVs get the remote-driven layout, phones and desktops the regular one;
 // `?tv` previews the TV layout on desktop, and a setting turns it on anywhere.

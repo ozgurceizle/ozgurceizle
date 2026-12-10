@@ -53,8 +53,15 @@ function item(
 }
 
 const CATALOG: MediaItem[] = [
-  item('Big Buck Bunny', '2008', 'movie', '6.4'),
-  item('Sintel', '2010', 'movie', '7.4'),
+  // Blender açık filmlerinin herkese açık afişleri: vitrin ve kartlar görselli denenebilsin.
+  item('Big Buck Bunny', '2008', 'movie', '6.4', {
+    poster: 'https://upload.wikimedia.org/wikipedia/commons/c/c5/Big_buck_bunny_poster_big.jpg',
+    description: 'Ormanın en iri ve en yumuşak kalpli tavşanı, kendisine eziyet eden üç kemirgene unutamayacakları bir ders vermeye karar verir.',
+  }),
+  item('Sintel', '2010', 'movie', '7.4', {
+    poster: 'https://upload.wikimedia.org/wikipedia/commons/8/8f/Sintel_poster.jpg',
+    description: 'Yalnız bir genç kadın, yaralıyken bakıp büyüttüğü yavru ejderhayı aramak için tehlikeli bir yolculuğa çıkar.',
+  }),
   item('Tears of Steel', '2012', 'movie', '5.5'),
   item('Elephants Dream', '2006', 'movie', '5.4'),
   item('Yüzüklerin Efendisi: Yüzük Kardeşliği', '2001', 'movie', '8.9', {

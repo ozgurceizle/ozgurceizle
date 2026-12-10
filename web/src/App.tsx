@@ -749,37 +749,8 @@ export function App() {
               heading={isNarrow ? undefined : 'Özgürce İzle'}
             />
           }
-          centerContent={
+          startContent={
             <HStack gap={1} vAlign="center">
-              {isSearchVisible ? (
-                <StackItem ref={searchBox}>
-                  <TextInput
-                    label={t('search.label')}
-                    isLabelHidden
-                    type="search"
-                    placeholder={t('search.placeholder')}
-                    value={query}
-                    onChange={setQuery}
-                    onEnter={() => void runSearch(query)}
-                    onBlur={() => query.length === 0 && setIsSearchOpen(false)}
-                    startIcon="search"
-                    hasClear
-                    width={isPhone ? 140 : isNarrow ? 180 : 260}
-                  />
-                </StackItem>
-              ) : (
-                <IconButton
-                  label={t('search.label')}
-                  aria-label={t('search.label')}
-                  tooltip={t('search.tooltip')}
-                  variant="ghost"
-                  icon={<Icon icon={MagnifyingGlass} />}
-                  onClick={() => {
-                    setIsSearchOpen(true);
-                    window.setTimeout(() => searchBox.current?.querySelector('input')?.focus(), 0);
-                  }}
-                />
-              )}
               {!isPhone && navItem('discover', t('nav.home'), House)}
               {!isPhone && navItem('series', t('nav.series'), Television)}
               {!isPhone && navItem('movie', t('nav.movies'), FilmSlate)}
@@ -802,6 +773,35 @@ export function App() {
           }
           endContent={
             <HStack gap={1} vAlign="center">
+              {!isPhone && (isSearchVisible ? (
+                  <StackItem ref={searchBox}>
+                    <TextInput
+                      label={t('search.label')}
+                      isLabelHidden
+                      type="search"
+                      placeholder={t('search.placeholder')}
+                      value={query}
+                      onChange={setQuery}
+                      onEnter={() => void runSearch(query)}
+                      onBlur={() => query.length === 0 && setIsSearchOpen(false)}
+                      startIcon="search"
+                      hasClear
+                      width={isPhone ? 140 : isNarrow ? 180 : 260}
+                    />
+                  </StackItem>
+                ) : (
+                  <IconButton
+                    label={t('search.label')}
+                    aria-label={t('search.label')}
+                    tooltip={t('search.tooltip')}
+                    variant="ghost"
+                    icon={<Icon icon={MagnifyingGlass} />}
+                    onClick={() => {
+                      setIsSearchOpen(true);
+                      window.setTimeout(() => searchBox.current?.querySelector('input')?.focus(), 0);
+                    }}
+                  />
+                ))}
               {isPhone && (
                 <IconButton
                   label={t('search.label')}

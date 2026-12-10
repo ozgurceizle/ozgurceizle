@@ -80,7 +80,10 @@ export function FeaturedHero({
   };
 
   return (
-    <div className={`${styles.hero} ${variant === 'tv' ? styles.tv : ''} ${backdrop ? styles.hasBackdrop : ''}`}>
+    <div
+      className={`${styles.hero} ${variant === 'tv' ? styles.tv : ''} ${backdrop ? styles.hasBackdrop : ''} ${
+        variant === 'desktop' && !isCompact ? styles.billboard : ''
+      }`}>
       {backdrop ? (
         <img
           key={backdrop}
@@ -241,7 +244,7 @@ export function FeaturedHero({
                   </Text>
                 </HStack>
               ) : (
-                <HStack gap={3} wrap="wrap" vAlign="center">
+                <HStack gap={3} wrap="wrap" vAlign="center" className={styles.actions}>
                   <Button
                     label={playLabel}
                     variant="primary"

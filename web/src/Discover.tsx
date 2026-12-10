@@ -1,5 +1,5 @@
-import {Fragment, useMemo, useState} from 'react';
-import type {ReactNode} from 'react';
+import {Fragment, useEffect, useMemo, useRef, useState} from 'react';
+import type {ReactNode, RefObject} from 'react';
 import {Card} from '@astryxdesign/core/Card';
 import {Carousel} from '@astryxdesign/core/Carousel';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
@@ -7,7 +7,9 @@ import {Heading} from '@astryxdesign/core/Text';
 import {Button} from '@astryxdesign/core/Button';
 
 import type {MediaItem} from './api';
-import {BackdropCard, MediaGrid} from './MediaGrid';
+import {BackdropCard, MediaGrid, Top10Card} from './MediaGrid';
+import {HoverPreviewProvider} from './HoverPreview';
+import {useBillboardShell} from './billboard';
 import {FeaturedHero} from './FeaturedHero';
 import {ratingOf, seededShuffle, todaySeed, yearOf} from './robot';
 import {continueEpisode, forgetEntry, historyKey, remainingLabel, useContinueWatching, useFinishedEntries} from './history';
@@ -16,7 +18,7 @@ import {metaOf, useGenreGroups, useMetaVersion} from './meta';
 import {isLocal} from './local';
 import cardStyles from './card.module.css';
 import {useTmdbLookupVersion} from './artwork';
-import {useCardSizes} from './settings';
+import {useSettings} from './settings';
 import {useNewEpisodeSeries} from './follow';
 import {useForYou} from './tastes';
 import {YOUTUBE_PROVIDER} from './youtube';
@@ -279,8 +281,7 @@ export function buildRails(items: MediaItem[]): Rail[] {
 export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRetry, onShowAll}: DiscoverProps) {
   const continueRail = useContinueRail(items);
   const newEpisodesRail = useNewEpisodesRail(items);
-  const sizes = useCardSizes();
-  const CARD_WIDTH = sizes.rail;
+  const [railsRef, CARD_WIDTH] = useRowCardWidth();
   // Süreler okundukça "Kısa filmler" dolar.
   const metaVersion = useMetaVersion();
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -356,18 +357,44 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
     return top[todaySeed() % top.length] ?? top[0] ?? null;
   }, [catalogRails, items]);
 
+  // İlk 10: popüler rafın ilk on içeriği, büyük sıra numaralarıyla.
+  const top10 = useMemo(() => {
+    const popular = catalogRails.find(r => r.id === 'popular')?.items ?? [];
+    return popular.filter(i => i.poster && !isSideCatalogItem(i)).slice(0, 10);
+  }, [catalogRails]);
+  // İlk 10, kişisel raflardan ("Devam et", "Sana özel"…) hemen sonra.
+  const top10After = (newEpisodesRail ? 1 : 0) + (continueRail ? 1 : 0) + (forYouRail ? 1 : 0) - 1;
+  const play = onPlay ?? onOpen;
+  useBillboardShell(Boolean(featured) && !isLoading && items.length > 0);
+
   if (isLoading || items.length === 0) {
     return <MediaGrid items={items} isLoading={isLoading} busyUrl={busyUrl} query="" onOpen={onOpen} onRetry={onRetry} />;
   }
 
+  const top10Rail = top10.length >= 5 && (
+    <div className={`${cardStyles.rail} ${cardStyles.top10Rail}`}>
+      <VStack gap={2}>
+        <Heading level={3}>Bugün en popüler 10 içerik</Heading>
+        <Carousel gap={1.5} aria-label="Bugün en popüler 10 içerik">
+          {top10.map((item, i) => (
+            <Top10Card key={item.url} item={item} rank={i + 1} width={CARD_WIDTH} onOpen={onOpen} />
+          ))}
+        </Carousel>
+      </VStack>
+    </div>
+  );
+
   return (
+    <HoverPreviewProvider onPlay={play} onOpen={onOpen}>
+    {featured && <FeaturedHero item={featured} isBusy={busyUrl === featured.url} onOpen={play} onInfo={onOpen} />}
+    <div ref={railsRef} className={featured ? cardStyles.overHero : undefined}>
     <VStack gap={8}>
-      {featured && <FeaturedHero item={featured} isBusy={busyUrl === featured.url} onOpen={onPlay ?? onOpen} onInfo={onOpen} />}
+      {top10After < 0 && top10Rail}
       {rails.map((rail, index) => (
         <Fragment key={rail.id}>
         {/* Ekran dışındaki raflar çizilmez (content-visibility): kaydırma hafifler. */}
         <div className={cardStyles.rail}>
-        <VStack gap={3}>
+        <VStack gap={2}>
           <HStack gap={3} vAlign="end">
             <StackItem size="fill">
               {/* v2: akış platformlarındaki gibi raf başlığı tek başına, açıklamasız. */}
@@ -382,10 +409,10 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
               />
             )}
             {rail.target && (
-              <Button label="Tümünü gör" variant="ghost" size="sm" onClick={() => onShowAll(rail.target as RailTarget)} />
+              <Button label="Tümüne göz at" variant="ghost" size="sm" onClick={() => onShowAll(rail.target as RailTarget)} />
             )}
           </HStack>
-          <Carousel gap={3} aria-label={rail.title}>
+          <Carousel gap={1.5} aria-label={rail.title}>
             {rail.items.map(item =>
               editing === rail.id && rail.onRemove ? (
                 <VStack key={item.url} gap={2} width={CARD_WIDTH}>
@@ -413,12 +440,14 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
                   onOpen={onOpen}
                   caption={rail.captions?.[item.url]}
                   episode={rail.episodes?.[item.url]}
+                  isBare
                 />
               ),
             )}
           </Carousel>
         </VStack>
         </div>
+        {index === top10After && top10Rail}
         {index === robotAfter && robot && (
           <Card padding={0} height={560}>
             {robot}
@@ -427,5 +456,31 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
         </Fragment>
       ))}
     </VStack>
+    </div>
+    </HoverPreviewProvider>
   );
+}
+
+/**
+ * Raf kartı genişliği: akış platformlarındaki gibi ekran genişliğine göre
+ * 6 / 5 / 4 / 3 / 2 kart sığar, bir sonrakinin ucu görünür. Ayarlardaki kart
+ * boyu bir kart azaltır ya da artırır.
+ */
+function useRowCardWidth(): [RefObject<HTMLDivElement | null>, number] {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const {density} = useSettings();
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.round(entry?.contentRect.width ?? 0)));
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
+  const base = width >= 1280 ? 6 : width >= 1000 ? 5 : width >= 760 ? 4 : width >= 480 ? 3 : 2;
+  const count = Math.max(2, base + (density === 'compact' ? 1 : density === 'roomy' ? -1 : 0));
+  const gap = 6;
+  const peek = 0.22;
+  const cardWidth = width > 0 ? Math.floor((width - gap * count) / (count + peek)) : 300;
+  return [ref, cardWidth];
 }

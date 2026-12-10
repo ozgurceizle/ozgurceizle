@@ -3,7 +3,8 @@
 //! Aynı Wi-Fi ağında hafif bir Axum HTTP sunucusu açar (`transfer::lan_ipv4()`)
 //! ve rastgele 6 haneli bir PIN ile korur:
 //! - `GET /`      — telefona uygun Türkçe kumanda + Birlikte İzle arayüzü
-//! - `POST /cmd`  — `remote-command` Tauri olayını (`play`, `pause`, `seek`, `volume`, `search`) yayınlar
+//! - `POST /cmd`  — `remote-command` Tauri olayını (`play`, `pause`, `seek`, `volume`, `search`,
+//!   `key`: yön tuşları, OK, Geri, oynat/duraklat) yayınlar
 //! - `GET/POST /sync`  — cihazlar arası izleme geçmişi / kaldığı yer JSON eşitlemesi
 //! - `GET/POST /party` — iki cihaz arasında hafif yerel Birlikte İzle durumu + sohbet
 
@@ -135,7 +136,18 @@ fn check_pin(expected: &str, headers: &HeaderMap, query: &PinQuery) -> bool {
 }
 
 pub fn is_valid_action(action: &str) -> bool {
-    matches!(action, "play" | "pause" | "seek" | "volume" | "search")
+    matches!(
+        action,
+        "play" | "pause" | "seek" | "volume" | "search" | "key"
+    )
+}
+
+/// Telefondaki kumanda tuşları (`key` komutunun `query` alanı).
+pub fn is_valid_key(key: &str) -> bool {
+    matches!(
+        key,
+        "up" | "down" | "left" | "right" | "ok" | "back" | "playpause"
+    )
 }
 
 pub fn apply_party_update(state: &mut PartyState, update: PartyUpdate) {
@@ -186,7 +198,11 @@ async fn handle_cmd(
     if !check_pin(&st.pin, &headers, &q) {
         return StatusCode::FORBIDDEN;
     }
-    if !is_valid_action(cmd.action.trim()) {
+    let action = cmd.action.trim();
+    if !is_valid_action(action) {
+        return StatusCode::BAD_REQUEST;
+    }
+    if action == "key" && !cmd.query.as_deref().is_some_and(|k| is_valid_key(k.trim())) {
         return StatusCode::BAD_REQUEST;
     }
     (st.emitter)(cmd);
@@ -345,6 +361,10 @@ const REMOTE_HTML: &str = r#"<!DOCTYPE html>
   #chat{max-height:160px;overflow-y:auto;background:#0f1219;border:1px solid var(--border);border-radius:10px;padding:8px;margin:8px 0;font-size:0.85rem;}
   .msg{margin-bottom:6px;line-height:1.35;}
   .msg b{color:#f8fafc;}
+  .dpad{display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,64px);gap:8px;max-width:260px;margin:10px auto 0;}
+  .dpad button{font-size:1.4rem;padding:0;border-radius:16px;}
+  .dpad .ok{border-radius:50%;background:var(--accent);border-color:var(--accent);font-size:1rem;}
+  .keys{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:12px;}
 </style>
 </head>
 <body>
@@ -353,6 +373,18 @@ const REMOTE_HTML: &str = r#"<!DOCTYPE html>
     <label for="pin">6 Haneli PIN</label>
     <input id="pin" type="text" inputmode="numeric" maxlength="6" placeholder="123456">
     <div id="status"></div>
+  </div>
+  <div class="card">
+    <label>Kumanda</label>
+    <div class="dpad">
+      <span></span><button aria-label="Yukarı" onclick="key('up')">▲</button><span></span>
+      <button aria-label="Sola" onclick="key('left')">◀</button><button class="ok" onclick="key('ok')">OK</button><button aria-label="Sağa" onclick="key('right')">▶</button>
+      <span></span><button aria-label="Aşağı" onclick="key('down')">▼</button><span></span>
+    </div>
+    <div class="keys">
+      <button onclick="key('back')">↩ Geri</button>
+      <button onclick="key('playpause')">⏯ Oynat / Duraklat</button>
+    </div>
   </div>
   <div class="card">
     <label>Oynatma Kontrolleri</label>
@@ -403,6 +435,10 @@ async function sendCmd(action, value, query) {
     const r = await fetch('/cmd', { method: 'POST', headers: hdrs(), body: JSON.stringify({ action, value, query }) });
     statusEl.textContent = r.ok ? 'Komut iletildi.' : (r.status === 403 ? 'PIN hatalı.' : 'Hata: ' + r.status);
   } catch (e) { statusEl.textContent = 'Bağlantı hatası.'; }
+}
+function key(name) {
+  if (navigator.vibrate) navigator.vibrate(12);
+  sendCmd('key', null, name);
 }
 function doSearch() {
   const q = document.getElementById('q').value.trim();
@@ -508,6 +544,16 @@ mod tests {
         assert!(is_valid_action("seek"));
         assert!(is_valid_action("volume"));
         assert!(is_valid_action("search"));
+        assert!(is_valid_action("key"));
         assert!(!is_valid_action("reboot"));
+    }
+
+    #[test]
+    fn validates_remote_keys() {
+        for key in ["up", "down", "left", "right", "ok", "back", "playpause"] {
+            assert!(is_valid_key(key), "{key}");
+        }
+        assert!(!is_valid_key("home"));
+        assert!(!is_valid_key(""));
     }
 }

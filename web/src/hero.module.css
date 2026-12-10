@@ -148,3 +148,95 @@
 .logoLight {
   filter: brightness(0) invert(1) drop-shadow(0 2px 10px rgb(0 0 0 / 0.6));
 }
+
+/* v2.1 — vitrin modu (masaüstü ana sayfa): görsel kenardan kenara, üst menü
+   üstüne biner, alttaki raflar vitrinin alt kısmına taşar. Netflix web
+   düzenindeki gibi sol altta logo, künye, üç satır açıklama ve iki büyük düğme. */
+.billboard {
+  margin-inline: calc(-1 * var(--spacing-6));
+  margin-top: calc(-1 * var(--spacing-6));
+  border-radius: 0;
+  height: clamp(460px, 56.25vw, 90vh);
+  min-height: 0;
+  display: flex;
+  align-items: flex-end;
+  padding-left: calc(4vw - var(--spacing-8));
+  padding-bottom: clamp(72px, 11vw, 220px);
+  background: var(--color-background-body);
+}
+
+.billboard.hasBackdrop {
+  min-height: 0;
+}
+
+.billboard .backdropImage {
+  object-position: center 18%;
+}
+
+.billboard .shade {
+  background:
+    linear-gradient(77deg, rgb(0 0 0 / 0.72) 0%, rgb(0 0 0 / 0.3) 38%, rgb(0 0 0 / 0) 78%),
+    linear-gradient(180deg, rgb(0 0 0 / 0.5) 0%, rgb(0 0 0 / 0) 16%),
+    linear-gradient(0deg, var(--color-background-body) 0%, rgb(0 0 0 / 0) 26%);
+}
+
+.billboard .logo {
+  max-width: min(520px, 34vw);
+  max-height: min(220px, 24vh);
+}
+
+.billboard .description {
+  max-width: min(600px, 38vw);
+}
+
+/* Görsel yoksa afiş kutusu yerine afişin kendisi zemin olur. */
+.billboard .poster {
+  display: none;
+}
+
+.billboard .backdrop {
+  opacity: 0.45;
+}
+
+/* Oynat beyaz zeminli, "Daha fazla bilgi" yarı saydam gri. */
+.billboard .actions > :first-child {
+  background: white !important;
+  color: black !important;
+  border-color: white !important;
+}
+
+.billboard .actions > :first-child:hover {
+  background: rgb(255 255 255 / 0.78) !important;
+}
+
+.billboard .actions > :nth-child(2) {
+  background: rgb(109 109 110 / 0.7) !important;
+  color: white !important;
+  border-color: transparent !important;
+}
+
+.billboard .actions > :nth-child(2):hover {
+  background: rgb(109 109 110 / 0.45) !important;
+}
+
+/* Üst menü vitrinin üstüne biner: önce saydam, sayfa kayınca koyu zemin. */
+:global(html[data-billboard]) :global(.astryx-app-shell-header) {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  background: linear-gradient(180deg, rgb(0 0 0 / 0.72) 10%, rgb(0 0 0 / 0));
+  transition: background-color 300ms ease;
+}
+
+:global(html[data-billboard]) :global(.astryx-app-shell-header) :global(.astryx-layout-header),
+:global(html[data-billboard]) :global(.astryx-app-shell-header) :global(.astryx-top-nav) {
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+:global(html[data-billboard][data-scrolled]) :global(.astryx-app-shell-header) {
+  background-color: var(--color-background-body);
+}

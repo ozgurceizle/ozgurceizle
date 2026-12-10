@@ -1,4 +1,5 @@
 import {memo, useEffect, useState} from 'react';
+import type {MouseEvent} from 'react';
 import {Grid} from '@astryxdesign/core/Grid';
 import {ClickableCard} from '@astryxdesign/core/ClickableCard';
 import {Card} from '@astryxdesign/core/Card';
@@ -20,7 +21,8 @@ import {continueEpisode, progressRatio, useHistoryEntry} from './history';
 import {dragItemProps} from './dnd';
 import {newEpisodeCount, useFollowState} from './follow';
 import type {HistoryEntry, Progress} from './history';
-import {isUpcomingItem, tmdbImage, useArtwork, useNearViewport} from './artwork';
+import {isUpcomingItem, tmdbImage, useArtwork, useIsDarkLogo, useNearViewport} from './artwork';
+import {useHoverPreview} from './HoverPreview';
 import {useEpisodeStill} from './tmdbData';
 import {useMetaGenres} from './meta';
 import {isTv} from './tv';
@@ -232,12 +234,18 @@ export const BackdropCard = memo(function BackdropCard({
   caption,
   episode,
   onFocusItem,
+  isBare = false,
 }: {
   item: MediaItem;
   isBusy: boolean;
   onOpen: (item: MediaItem) => void;
   /** Fixed card width for carousels; grid cards size to their column. */
   width?: number;
+  /**
+   * Akış platformu kartı: yalnız görsel ve üstünde logo (yoksa ad); künye
+   * satırı yok, künye üzerine gelince açılan önizlemede.
+   */
+  isBare?: boolean;
   /** Replaces the year/type line ("Devam et" rail: episode and time left). */
   caption?: string;
   /** "Devam et": kalınan bölüm; varsa o bölümün TMDB görseli gösterilir. */
@@ -262,6 +270,10 @@ export const BackdropCard = memo(function BackdropCard({
   const watch = watchState(useHistoryEntry(item));
   const newEpisodes = newEpisodeCount(useFollowState(item.mediaType === 'series' ? item : null));
   const meta = caption ?? [item.year, item.mediaType === 'series' ? 'Dizi' : 'Film', genres].filter(Boolean).join(' • ');
+  const hover = useHoverPreview();
+  const [failedLogo, setFailedLogo] = useState<string | null>(null);
+  const logo = isBare && !still && art?.logo && failedLogo !== art.logo ? art.logo : null;
+  const isDarkLogo = useIsDarkLogo(logo);
 
   return (
     <ClickableCard
@@ -272,9 +284,11 @@ export const BackdropCard = memo(function BackdropCard({
       onClick={() => onOpen(item)}
       {...dragItemProps(item)}
       data-media-url={item.url}
-      onFocus={onFocusItem ? () => onFocusItem(item) : undefined}>
+      onFocus={onFocusItem ? () => onFocusItem(item) : undefined}
+      onMouseEnter={hover && isBare ? (event: MouseEvent<HTMLElement>) => hover.enter(item, event.currentTarget) : undefined}
+      onMouseLeave={hover && isBare ? hover.leave : undefined}>
       <VStack gap={0}>
-        <div ref={frameRef} className={styles.frame}>
+        <div ref={frameRef} className={`${styles.frame} ${isBare ? styles.bare : ''}`}>
           {backdrop ? (
             <img
               className={styles.image}
@@ -298,8 +312,23 @@ export const BackdropCard = memo(function BackdropCard({
           )}
           <div className={styles.shade} />
           <div className={styles.brand}>
-            <span className={styles.title}>{item.title}</span>
+            {logo ? (
+              <img
+                className={`${styles.logo} ${isDarkLogo ? styles.logoLight : ''}`}
+                src={logo}
+                alt={item.title}
+                loading="lazy"
+                decoding="async"
+                onError={() => setFailedLogo(logo)}
+              />
+            ) : (
+              <span className={styles.title}>{item.title}</span>
+            )}
           </div>
+          {isBare && caption && <span className={styles.caption}>{caption}</span>}
+          {isBare && newEpisodes > 0 && (
+            <span className={styles.flag}>{newEpisodes === 1 ? 'Yeni bölüm' : `${newEpisodes} yeni bölüm`}</span>
+          )}
           {isBusy && (
             <div className={styles.busy}>
               <Spinner size="md" label="Kaynaklar hazırlanıyor…" />
@@ -316,6 +345,7 @@ export const BackdropCard = memo(function BackdropCard({
             </div>
           )}
         </div>
+        {!isBare && (
         <HStack gap={2} vAlign="center" justify="between" padding={2}>
           {art?.isUpcoming && (
             <Text type="supporting" color="accent" weight="semibold" maxLines={1}>
@@ -347,6 +377,7 @@ export const BackdropCard = memo(function BackdropCard({
             </HStack>
           )}
         </HStack>
+        )}
       </VStack>
     </ClickableCard>
   );
@@ -361,3 +392,49 @@ function watchState(entry: HistoryEntry | null): {progress: Progress | null; isW
   }
   return {progress: entry.finished ? null : entry, isWatched: entry.finished};
 }
+
+/**
+ * "İlk 10" rafının kartı: solda büyük çerçeveli sıra numarası, sağda dikey
+ * afiş (akış platformlarındaki gibi). Üzerine gelince önizleme açılır.
+ */
+export const Top10Card = memo(function Top10Card({
+  item,
+  rank,
+  width,
+  onOpen,
+}: {
+  item: MediaItem;
+  rank: number;
+  width: number;
+  onOpen: (item: MediaItem) => void;
+}) {
+  const hover = useHoverPreview();
+  const [failedPoster, setFailedPoster] = useState<string | null>(null);
+  const poster = item.poster && failedPoster !== item.poster ? item.poster : null;
+  const height = Math.round((width * 9) / 16);
+  return (
+    <ClickableCard
+      data-card=""
+      label={`${rank}. ${item.title}`}
+      padding={0}
+      width={width}
+      onClick={() => onOpen(item)}
+      {...dragItemProps(item)}
+      data-media-url={item.url}
+      onMouseEnter={hover ? (event: MouseEvent<HTMLElement>) => hover.enter(item, event.currentTarget) : undefined}
+      onMouseLeave={hover ? hover.leave : undefined}>
+      <div className={styles.top10} style={{['--top10-height' as string]: `${height}px`}}>
+        <span className={styles.rank} aria-hidden="true">
+          {rank}
+        </span>
+        <div className={styles.top10Poster}>
+          {poster ? (
+            <img src={poster} alt="" loading="lazy" decoding="async" onError={() => setFailedPoster(poster)} />
+          ) : (
+            <CardFallback title={item.title} isFilling />
+          )}
+        </div>
+      </div>
+    </ClickableCard>
+  );
+});

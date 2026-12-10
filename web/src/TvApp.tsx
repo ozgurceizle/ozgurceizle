@@ -15,18 +15,16 @@ import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
 import {
   ArrowsLeftRight,
-  Broadcast,
-  FilmSlate,
-  House,
+  DeviceMobile,
   Shuffle,
   MagnifyingGlass,
-  Sparkle,
-  Television,
   Desktop,
 } from '@phosphor-icons/react';
 
 import type {MediaItem} from './api';
 import {BackdropCard} from './MediaGrid';
+import {TvPosterCard, TvRowInfo} from './TvCards';
+import {PhoneRemoteDialog, shouldOfferPhoneRemote} from './PhoneRemote';
 import {matchCatalog} from './TmdbCards';
 import type {TmdbTitle} from './TmdbCards';
 import type {TmdbRef} from './artwork';
@@ -44,6 +42,7 @@ reloadSettings();
 /** OK basılı tutulunca açılan sayfalar: içerik, kataloğda olmayan yapım, kişi. */
 type TvPage = {kind: 'item'; item: MediaItem} | {kind: 'title'; ref: TmdbRef; title: string} | {kind: 'person'; id: number};
 import cardStyles from './card.module.css';
+import tvStyles from './tvcard.module.css';
 import {buildRails, isAnime, isAnimeOnly, useContinueRail, useGenreRails, useNewEpisodesRail} from './Discover';
 import {SeriesDialog} from './SeriesDialog';
 import {Player} from './Player';
@@ -68,9 +67,11 @@ const SEARCH_DEBOUNCE_MS = 600;
 /** Bu süreden uzun basılan OK, oynatmak yerine seçenekleri açar. */
 const LONG_PRESS_MS = 550;
 
+/** TV raf kartının yüksekliği: dikey afiş 2:3, odaktaki kart aynı boyda 16:9. */
+const ROW_CARD_HEIGHT = 240;
+
 function TvRow({
   title,
-  subtitle,
   items,
   captions,
   busyUrl,
@@ -83,29 +84,34 @@ function TvRow({
   busyUrl: string | null;
   onOpen: (item: MediaItem) => void;
 }) {
+  // Kumanda bu raftayken odaktaki kart yatay açılır, künyesi altında görünür.
+  const [activeUrl, setActiveUrl] = useState<string | null>(null);
+  const active = activeUrl ? items.find(i => i.url === activeUrl) ?? null : null;
   return (
-    <div className={cardStyles.rail} data-tv-row="">
-    <VStack gap={3}>
-      <VStack gap={0.5}>
-        <Heading level={2}>{title}</Heading>
-        {subtitle && (
-          <Text type="supporting" color="secondary">
-            {subtitle}
-          </Text>
-        )}
-      </VStack>
-      <Carousel gap={3} hasButtons={false} aria-label={title}>
+    <div
+      className={cardStyles.rail}
+      data-tv-row=""
+      data-active={active ? '' : undefined}
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setActiveUrl(null);
+      }}>
+    <VStack gap={2}>
+      <Heading level={3}>{title}</Heading>
+      <Carousel gap={2} hasButtons={false} hasEdgeFade={false} aria-label={title}>
         {items.map(item => (
-          <BackdropCard
+          <TvPosterCard
             key={item.url}
             item={item}
-            width={CARD_WIDTH}
+            height={ROW_CARD_HEIGHT}
+            isActive={item.url === activeUrl}
             isBusy={busyUrl === item.url}
-            onOpen={onOpen}
             caption={captions?.[item.url]}
+            onOpen={onOpen}
+            onFocusItem={i => setActiveUrl(i.url)}
           />
         ))}
       </Carousel>
+      {active && <TvRowInfo item={active} caption={captions?.[active.url]} />}
     </VStack>
     </div>
   );
@@ -294,6 +300,13 @@ export function TvApp() {
     return () => window.clearTimeout(t);
   }, [view, query, activeQuery, zs]);
 
+  // Açılışta, içerikler gelince: "Kontrolleri elinde tutmak ister misin?" (telefon kumandası QR'ı).
+  const [isPhoneRemoteOpen, setIsPhoneRemoteOpen] = useState(false);
+  const hasCatalog = catalog.length > 0;
+  useEffect(() => {
+    if (hasCatalog && shouldOfferPhoneRemote()) setIsPhoneRemoteOpen(true);
+  }, [hasCatalog]);
+
   const changeView = (next: string) => {
     setView(next as View);
   };
@@ -365,45 +378,65 @@ export function TvApp() {
     <AppShell>
       <Layout
         header={
-          <LayoutHeader hasDivider padding={3}>
+          <LayoutHeader padding={3}>
+            {/* Netflix TV düzeni: solda profil, ortada hap sekmeler, sağda araçlar ve logo. */}
             <HStack gap={2} vAlign="center">
-              <Heading level={2} maxLines={1}>Özgürce İzle</Heading>
               <StackItem size="fill">
-                <TabList value={view} onChange={changeView} size="md">
-                  <Tab value="home" label="Ana sayfa" icon={<Icon icon={House} />} />
-                  <Tab value="movie" label="Filmler" icon={<Icon icon={FilmSlate} />} />
-                  <Tab value="series" label="Diziler" icon={<Icon icon={Television} />} />
-                  <Tab value="anime" label="Anime" icon={<Icon icon={Sparkle} />} />
-                  <Tab value="live" label="Canlı TV" icon={<Icon icon={Broadcast} />} />
-                  <Tab value="search" label="Ara" icon={<Icon icon={MagnifyingGlass} />} />
-                </TabList>
+                <HStack gap={2} vAlign="center">
+                  <ProfileSwitcher size="md" />
+                </HStack>
               </StackItem>
-              <Button
-                label="Rastgele"
-                variant="secondary"
-                size="md"
-                icon={<Icon icon={Shuffle} />}
-                isLoading={zs.isRandomLoading}
-                isDisabled={catalog.length === 0}
-                onClick={() => void zs.playRandom()}
-              />
-              <Button
-                label="Taşı"
-                variant="ghost"
-                size="md"
-                icon={<Icon icon={ArrowsLeftRight} />}
-                onClick={() => setIsTransferOpen(true)}
-              />
-              {tvLayout && !isTvForced && (
-                <Button
-                  label={translate('settings.tvLayoutExit')}
-                  variant="ghost"
-                  size="md"
-                  icon={<Icon icon={Desktop} />}
-                  onClick={() => updateSettings({tvLayout: false})}
-                />
-              )}
-              <ProfileSwitcher size="md" />
+              <div className={tvStyles.tabs}>
+                <TabList value={view} onChange={changeView} size="md">
+                  <Tab value="search" label="Ara" icon={<Icon icon={MagnifyingGlass} />} />
+                  <Tab value="home" label="Ana sayfa" />
+                  <Tab value="series" label="Diziler" />
+                  <Tab value="movie" label="Filmler" />
+                  <Tab value="anime" label="Anime" />
+                  <Tab value="live" label="Canlı TV" />
+                </TabList>
+              </div>
+              <StackItem size="fill">
+                <HStack gap={1} vAlign="center" justify="end">
+                  <Button
+                    label="Rastgele"
+                    variant="ghost"
+                    size="md"
+                    isIconOnly
+                    icon={<Icon icon={Shuffle} />}
+                    isLoading={zs.isRandomLoading}
+                    isDisabled={catalog.length === 0}
+                    onClick={() => void zs.playRandom()}
+                  />
+                  <Button
+                    label="Telefonla kumanda et"
+                    variant="ghost"
+                    size="md"
+                    isIconOnly
+                    icon={<Icon icon={DeviceMobile} />}
+                    onClick={() => setIsPhoneRemoteOpen(true)}
+                  />
+                  <Button
+                    label="Taşı"
+                    variant="ghost"
+                    size="md"
+                    isIconOnly
+                    icon={<Icon icon={ArrowsLeftRight} />}
+                    onClick={() => setIsTransferOpen(true)}
+                  />
+                  {tvLayout && !isTvForced && (
+                    <Button
+                      label={translate('settings.tvLayoutExit')}
+                      variant="ghost"
+                      size="md"
+                      isIconOnly
+                      icon={<Icon icon={Desktop} />}
+                      onClick={() => updateSettings({tvLayout: false})}
+                    />
+                  )}
+                  <img src="./logo.svg" alt="Özgürce İzle" width={32} height={32} />
+                </HStack>
+              </StackItem>
             </HStack>
           </LayoutHeader>
         }
@@ -419,6 +452,7 @@ export function TvApp() {
       />
 
       {isTransferOpen && <TransferDialog onClose={() => setIsTransferOpen(false)} />}
+      {isPhoneRemoteOpen && <PhoneRemoteDialog onClose={() => setIsPhoneRemoteOpen(false)} />}
 
       {/* Oynatıcı açıkken sayfa gizlenir, kapanınca kaldığı yerden döner. */}
       {topPage && !zs.player && (

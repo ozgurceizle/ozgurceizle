@@ -309,7 +309,7 @@ function generateQrMatrix(text: string): boolean[][] | null {
   return bestGrid;
 }
 
-function QrCodeSvg({value, label, size: side = 176}: {value: string; label: string; size?: number}) {
+export function QrCodeSvg({value, label, size: side = 176}: {value: string; label: string; size?: number}) {
   const {path, size} = useMemo(() => {
     const matrix = generateQrMatrix(value);
     if (!matrix) return {path: '', size: 0};
