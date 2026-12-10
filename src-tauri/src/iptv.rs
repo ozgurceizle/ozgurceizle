@@ -1136,96 +1136,247 @@ pub fn normalize_name(s: &str) -> String {
 
 /// Parses XMLTV, keeping programmes that overlap `[from, to]`.
 pub fn parse_xmltv(text: &str, from: i64, to: i64) -> Guide {
-    let mut guide = Guide::default();
-    let mut pos = 0;
-    while let Some(i) = text[pos..].find('<') {
-        let at = pos + i;
-        let rest = &text[at..];
-        let is_channel = rest.starts_with("<channel ")
-            || rest.starts_with("<channel\t")
-            || rest.starts_with("<channel\n");
-        let is_prog = rest.starts_with("<programme ")
-            || rest.starts_with("<programme\t")
-            || rest.starts_with("<programme\n");
-        if !is_channel && !is_prog {
-            pos = at + 1;
+    let mut parser = XmltvParser::new(from, to);
+    parser.feed(text, true);
+    parser.finish()
+}
+
+/// An element with no end tag within this much text is skipped, so a broken
+/// file cannot make the parser hold everything that follows.
+const MAX_EPG_ELEMENT: usize = 1024 * 1024;
+/// Text read from a guide at a time.
+const EPG_CHUNK: usize = 256 * 1024;
+
+/// Builds a [`Guide`] from XMLTV text that arrives in pieces. A guide is
+/// tens of MB zipped and hundreds unzipped, nearly all of it programmes
+/// outside the kept window; only the piece in hand is ever in memory.
+struct XmltvParser {
+    guide: Guide,
+    from: i64,
+    to: i64,
+}
+
+impl XmltvParser {
+    fn new(from: i64, to: i64) -> Self {
+        Self {
+            guide: Guide::default(),
+            from,
+            to,
+        }
+    }
+
+    /// Handles every complete `<channel>` / `<programme>` element in `text`
+    /// and returns how many bytes are done with; the rest (an element cut by
+    /// the end of the piece) must come first in the next call. With `end`
+    /// nothing more is coming: a cut element is read as far as it goes.
+    fn feed(&mut self, text: &str, end: bool) -> usize {
+        let mut pos = 0;
+        while let Some(i) = text[pos..].find('<') {
+            let at = pos + i;
+            let rest = &text[at..];
+            // Too little text to tell which element starts here.
+            if !end && rest.len() < "<programme ".len() {
+                return at;
+            }
+            let is_channel = rest.starts_with("<channel ")
+                || rest.starts_with("<channel\t")
+                || rest.starts_with("<channel\n");
+            let is_prog = rest.starts_with("<programme ")
+                || rest.starts_with("<programme\t")
+                || rest.starts_with("<programme\n");
+            if !is_channel && !is_prog {
+                pos = at + 1;
+                continue;
+            }
+            let cut_off = !end && rest.len() <= MAX_EPG_ELEMENT;
+            let Some(gt) = rest.find('>') else {
+                if cut_off {
+                    return at;
+                }
+                if end {
+                    break;
+                }
+                pos = at + 1;
+                continue;
+            };
+            let head = &rest[..gt];
+            let self_closing = head.ends_with('/');
+            let attrs = attributes(head.trim_start_matches('<').trim_end_matches('/'));
+            let close = if is_channel {
+                "</channel>"
+            } else {
+                "</programme>"
+            };
+            let (body, next) = if self_closing {
+                ("", at + gt + 1)
+            } else {
+                match rest[gt + 1..].find(close) {
+                    Some(e) => (&rest[gt + 1..gt + 1 + e], at + gt + 1 + e + close.len()),
+                    None if cut_off => return at,
+                    None if end => (&rest[gt + 1..], text.len()),
+                    None => {
+                        pos = at + 1;
+                        continue;
+                    }
+                }
+            };
+            pos = next;
+            if is_channel {
+                self.channel(&attrs, body);
+            } else {
+                self.programme(&attrs, body);
+            }
+        }
+        text.len()
+    }
+
+    fn channel(&mut self, attrs: &HashMap<String, String>, body: &str) {
+        let guide = &mut self.guide;
+        let Some(id) = attrs
+            .get("id")
+            .map(|s| decode_text(s))
+            .filter(|s| !s.is_empty())
+        else {
+            return;
+        };
+        guide.ids_lower.insert(id.to_lowercase(), id.clone());
+        let mut from_dn = 0;
+        while let Some(j) = body[from_dn..].find("<display-name") {
+            let seg = &body[from_dn + j..];
+            let name = element_text(seg, "display-name");
+            if !name.is_empty() {
+                guide
+                    .names
+                    .entry(normalize_name(&name))
+                    .or_insert_with(|| id.clone());
+            }
+            from_dn += j + "<display-name".len();
+        }
+    }
+
+    fn programme(&mut self, attrs: &HashMap<String, String>, body: &str) {
+        let guide = &mut self.guide;
+        let (Some(start), Some(channel)) = (
+            attrs.get("start").and_then(|s| parse_xmltv_time(s)),
+            attrs.get("channel"),
+        ) else {
+            return;
+        };
+        let stop = attrs
+            .get("stop")
+            .and_then(|s| parse_xmltv_time(s))
+            .unwrap_or(start + 1800);
+        if stop < self.from || start > self.to {
+            return;
+        }
+        let channel = decode_text(channel);
+        guide
+            .ids_lower
+            .entry(channel.to_lowercase())
+            .or_insert_with(|| channel.clone());
+        guide
+            .programmes
+            .entry(channel)
+            .or_default()
+            .push(Programme {
+                start,
+                stop,
+                title: element_text(body, "title"),
+                desc: element_text(body, "desc"),
+            });
+    }
+
+    fn finish(mut self) -> Guide {
+        for list in self.guide.programmes.values_mut() {
+            list.sort_by_key(|p| p.start);
+            list.dedup_by_key(|p| p.start);
+            list.shrink_to_fit();
+        }
+        self.guide
+    }
+}
+
+/// Length of `buf` without a multi-byte character cut off at its end.
+fn complete_utf8_len(buf: &[u8]) -> usize {
+    let n = buf.len();
+    for back in 1..=n.min(3) {
+        let b = buf[n - back];
+        if b & 0xC0 == 0x80 {
             continue;
         }
-        let Some(gt) = rest.find('>') else { break };
-        let head = &rest[..gt];
-        let self_closing = head.ends_with('/');
-        let attrs = attributes(head.trim_start_matches('<').trim_end_matches('/'));
-        let close = if is_channel {
-            "</channel>"
-        } else {
-            "</programme>"
+        let need = match b {
+            0xF0.. => 4,
+            0xE0.. => 3,
+            0xC0.. => 2,
+            _ => 1,
         };
-        let (body, next) = if self_closing {
-            ("", at + gt + 1)
-        } else {
-            match rest[gt + 1..].find(close) {
-                Some(e) => (&rest[gt + 1..gt + 1 + e], at + gt + 1 + e + close.len()),
-                None => (&rest[gt + 1..], text.len()),
-            }
+        return if need > back { n - back } else { n };
+    }
+    n
+}
+
+/// Reads XMLTV from `reader` and parses it piece by piece. Bytes that are
+/// not UTF-8 become `\u{FFFD}` (some guides are in a legacy encoding).
+fn parse_xmltv_reader(reader: impl Read, from: i64, to: i64) -> Result<Guide, String> {
+    let mut reader = reader.take(MAX_EPG_TEXT);
+    let mut parser = XmltvParser::new(from, to);
+    let mut buf = vec![0u8; EPG_CHUNK];
+    // Bytes of a character cut by the end of the last read, kept at the start of `buf`.
+    let mut held = 0;
+    let mut text = String::new();
+    let mut is_xmltv = false;
+    loop {
+        let n = match reader.read(&mut buf[held..]) {
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("rehber dosyası açılamadı: {e}")),
         };
-        pos = next;
-        if is_channel {
-            let Some(id) = attrs
-                .get("id")
-                .map(|s| decode_text(s))
-                .filter(|s| !s.is_empty())
-            else {
-                continue;
-            };
-            guide.ids_lower.insert(id.to_lowercase(), id.clone());
-            let mut from_dn = 0;
-            while let Some(j) = body[from_dn..].find("<display-name") {
-                let seg = &body[from_dn + j..];
-                let name = element_text(seg, "display-name");
-                if !name.is_empty() {
-                    guide
-                        .names
-                        .entry(normalize_name(&name))
-                        .or_insert_with(|| id.clone());
-                }
-                from_dn += j + "<display-name".len();
-            }
+        let end = n == 0;
+        let filled = held + n;
+        let cut = if end {
+            filled
         } else {
-            let (Some(start), Some(channel)) = (
-                attrs.get("start").and_then(|s| parse_xmltv_time(s)),
-                attrs.get("channel"),
-            ) else {
-                continue;
-            };
-            let stop = attrs
-                .get("stop")
-                .and_then(|s| parse_xmltv_time(s))
-                .unwrap_or(start + 1800);
-            if stop < from || start > to {
-                continue;
-            }
-            let channel = decode_text(channel);
-            guide
-                .ids_lower
-                .entry(channel.to_lowercase())
-                .or_insert_with(|| channel.clone());
-            guide
-                .programmes
-                .entry(channel)
-                .or_default()
-                .push(Programme {
-                    start,
-                    stop,
-                    title: element_text(body, "title"),
-                    desc: element_text(body, "desc"),
-                });
+            complete_utf8_len(&buf[..filled])
+        };
+        text.push_str(&String::from_utf8_lossy(&buf[..cut]));
+        buf.copy_within(cut..filled, 0);
+        held = filled - cut;
+        is_xmltv = is_xmltv || text.contains("<tv");
+        let used = parser.feed(&text, end);
+        text.drain(..used);
+        if end {
+            break;
         }
     }
-    for list in guide.programmes.values_mut() {
-        list.sort_by_key(|p| p.start);
-        list.dedup_by_key(|p| p.start);
+    if !is_xmltv {
+        return Err("bu bir XMLTV rehberi değil".into());
     }
-    guide
+    Ok(parser.finish())
+}
+
+/// gzip (by magic bytes) or plain.
+fn parse_epg_bytes(bytes: &[u8], from: i64, to: i64) -> Result<Guide, String> {
+    if bytes.starts_with(&[0x1f, 0x8b]) {
+        parse_xmltv_reader(flate2::read::MultiGzDecoder::new(bytes), from, to)
+    } else {
+        parse_xmltv_reader(bytes, from, to)
+    }
+}
+
+/// The same from the copy kept on disk, read as it is parsed.
+fn parse_epg_file(path: &Path, from: i64, to: i64) -> Result<Guide, String> {
+    use std::io::BufRead;
+    let file = std::fs::File::open(path).map_err(|e| format!("rehber dosyası açılamadı: {e}"))?;
+    let mut reader = std::io::BufReader::with_capacity(EPG_CHUNK, file);
+    let zipped = reader
+        .fill_buf()
+        .map_err(|e| format!("rehber dosyası açılamadı: {e}"))?
+        .starts_with(&[0x1f, 0x8b]);
+    if zipped {
+        parse_xmltv_reader(flate2::read::MultiGzDecoder::new(reader), from, to)
+    } else {
+        parse_xmltv_reader(reader, from, to)
+    }
 }
 
 impl Guide {
@@ -1263,20 +1414,6 @@ fn hash_hex(bytes: &[u8]) -> String {
     hex::encode(Md5::digest(bytes))
 }
 
-/// gzip (by magic bytes) or plain, with a size limit on the text.
-pub fn decode_epg_bytes(bytes: &[u8]) -> Result<String, String> {
-    if bytes.starts_with(&[0x1f, 0x8b]) {
-        let mut text = String::new();
-        flate2::read::MultiGzDecoder::new(bytes)
-            .take(MAX_EPG_TEXT)
-            .read_to_string(&mut text)
-            .map_err(|e| format!("rehber dosyası açılamadı: {e}"))?;
-        Ok(text)
-    } else {
-        Ok(String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_EPG_TEXT as usize)]).into_owned())
-    }
-}
-
 struct CachedGuide {
     loaded: Instant,
     guide: Arc<Guide>,
@@ -1288,17 +1425,13 @@ fn cache_file(dir: &Path, url: &str) -> PathBuf {
     dir.join(format!("epg-{}.bin", hash_hex(url.as_bytes())))
 }
 
-fn fresh_file(path: &Path) -> Option<Vec<u8>> {
-    let age = std::fs::metadata(path)
-        .ok()?
-        .modified()
-        .ok()?
-        .elapsed()
-        .ok()?;
-    if age > EPG_TTL {
-        return None;
-    }
-    std::fs::read(path).ok()
+/// True when the copy on disk is recent enough to use.
+fn is_fresh(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|at| at.elapsed().ok())
+        .is_some_and(|age| age <= EPG_TTL)
 }
 
 async fn guide_for(
@@ -1316,36 +1449,36 @@ async fn guide_for(
         }
     }
     let file = cache_dir.as_deref().map(|d| cache_file(d, url));
-    let cached = if force_refresh {
-        None
-    } else {
-        file.as_deref().and_then(fresh_file)
-    };
-    let bytes = match cached {
-        Some(b) => b,
-        None => {
-            let b = fetch_limited(url, MAX_EPG_DOWNLOAD).await?;
-            if let (Some(dir), Some(path)) = (cache_dir.as_deref(), file.as_deref()) {
-                let _ = std::fs::create_dir_all(dir);
-                let _ = std::fs::write(path, &b);
-            }
-            b
-        }
-    };
     let now = now_unix();
-    let guide = tokio::task::spawn_blocking(move || -> Result<Guide, String> {
-        let text = decode_epg_bytes(&bytes)?;
-        if !text.contains("<tv") {
-            return Err("bu bir XMLTV rehberi değil".into());
+    let (from, to) = (now - EPG_KEEP_BEFORE, now + EPG_KEEP_AFTER);
+    // The copy on disk is parsed straight from the file. A guide that cannot
+    // be read (half-written file) is downloaded again.
+    let cached = match file.clone().filter(|p| !force_refresh && is_fresh(p)) {
+        Some(path) => tokio::task::spawn_blocking(move || parse_epg_file(&path, from, to).ok())
+            .await
+            .ok()
+            .flatten(),
+        None => None,
+    };
+    let guide = match cached {
+        Some(guide) => guide,
+        None => {
+            let bytes = fetch_limited(url, MAX_EPG_DOWNLOAD).await?;
+            tokio::task::spawn_blocking(move || -> Result<Guide, String> {
+                let guide = parse_epg_bytes(&bytes, from, to)?;
+                // Kept only once it parsed: a wrong file is not served again from disk.
+                if let Some(path) = file.as_deref() {
+                    if let Some(dir) = path.parent() {
+                        let _ = std::fs::create_dir_all(dir);
+                    }
+                    let _ = std::fs::write(path, &bytes);
+                }
+                Ok(guide)
+            })
+            .await
+            .map_err(|e| e.to_string())??
         }
-        Ok(parse_xmltv(
-            &text,
-            now - EPG_KEEP_BEFORE,
-            now + EPG_KEEP_AFTER,
-        ))
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+    };
     let guide = Arc::new(guide);
     guides.insert(
         url.to_string(),
@@ -1544,8 +1677,86 @@ rtmp://example.com/live
         let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         enc.write_all(XML.as_bytes()).unwrap();
         let gz = enc.finish().unwrap();
-        assert_eq!(decode_epg_bytes(&gz).unwrap(), XML);
-        assert_eq!(decode_epg_bytes(XML.as_bytes()).unwrap(), XML);
+        let from = parse_xmltv_time("20261130000000 +0000").unwrap();
+        let whole = parse_xmltv(XML, from, from + 86_400);
+        for bytes in [gz.as_slice(), XML.as_bytes()] {
+            let guide = parse_epg_bytes(bytes, from, from + 86_400).unwrap();
+            assert_eq!(guide.programmes.len(), whole.programmes.len());
+            assert_eq!(guide.find("TRT1.tr", &[]).unwrap().len(), 2);
+            assert_eq!(guide.find("", &["ATV"]).unwrap()[0].title, "Film");
+        }
+        assert!(parse_epg_bytes(b"<html><body>404</body></html>", 0, 1).is_err());
+    }
+
+    /// Whatever the size of the pieces, the result is the same as parsing
+    /// the whole text: elements and multi-byte characters cut by a piece
+    /// boundary are put back together.
+    #[test]
+    fn xmltv_in_pieces_equals_whole() {
+        struct Trickle<'a>(&'a [u8], usize);
+        impl Read for Trickle<'_> {
+            fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+                let n = self.1.min(self.0.len()).min(out.len());
+                out[..n].copy_from_slice(&self.0[..n]);
+                self.0 = &self.0[n..];
+                Ok(n)
+            }
+        }
+        let from = parse_xmltv_time("20261130000000 +0000").unwrap();
+        let whole = parse_xmltv(XML, from, from + 86_400);
+        // Everything a guide holds, in a fixed order, as text to compare.
+        let shape = |g: &Guide| {
+            let mut programmes: Vec<String> = g
+                .programmes
+                .iter()
+                .map(|(channel, list)| format!("{channel}: {list:?}"))
+                .collect();
+            programmes.sort();
+            let mut names: Vec<_> = g.names.iter().collect();
+            names.sort();
+            format!("{programmes:?} {names:?}")
+        };
+        for step in [1, 2, 3, 5, 7, 16, 64, 1000] {
+            let guide = parse_xmltv_reader(Trickle(XML.as_bytes(), step), from, from + 86_400)
+                .unwrap_or_else(|e| panic!("step {step}: {e}"));
+            assert_eq!(shape(&guide), shape(&whole), "step {step}");
+        }
+
+        // The feeding API directly: nothing is lost at any split point.
+        for split in 0..XML.len() {
+            if !XML.is_char_boundary(split) {
+                continue;
+            }
+            let mut parser = XmltvParser::new(from, from + 86_400);
+            let used = parser.feed(&XML[..split], false);
+            let rest = format!("{}{}", &XML[used..split], &XML[split..]);
+            parser.feed(&rest, true);
+            assert_eq!(shape(&parser.finish()), shape(&whole), "split {split}");
+        }
+    }
+
+    #[test]
+    fn broken_guides_do_not_stall_or_fail() {
+        // Bytes that are not UTF-8 (a legacy encoding) are replaced, not fatal.
+        let mut latin = b"<tv><programme start=\"20261130150000 +0000\" stop=\"20261130160000 +0000\" channel=\"a\"><title>G".to_vec();
+        latin.extend_from_slice(&[0xFC, 0x6E]);
+        latin.extend_from_slice(b"</title></programme></tv>");
+        let from = parse_xmltv_time("20261130000000 +0000").unwrap();
+        let guide = parse_epg_bytes(&latin, from, from + 86_400).unwrap();
+        assert_eq!(guide.find("a", &[]).unwrap()[0].title, "G\u{FFFD}n");
+
+        // An element that never ends is given up on after MAX_EPG_ELEMENT;
+        // what follows it is still read.
+        let mut parser = XmltvParser::new(from, from + 86_400);
+        let open = "<programme start=\"20261130150000 +0000\" channel=\"b\"><title>x</title>";
+        let filler = " ".repeat(MAX_EPG_ELEMENT + 10);
+        let text = format!("{open}{filler}");
+        let used = parser.feed(&text, false);
+        assert_eq!(used, text.len(), "the endless element is not held on to");
+        assert_eq!(complete_utf8_len("aç".as_bytes()), 3);
+        assert_eq!(complete_utf8_len(&"aç".as_bytes()[..2]), 1);
+        assert_eq!(complete_utf8_len(&"€".as_bytes()[..2]), 0);
+        assert_eq!(complete_utf8_len(b""), 0);
     }
 
     #[test]

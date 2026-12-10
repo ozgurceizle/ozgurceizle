@@ -23,7 +23,14 @@ type Aes256CbcDec = cbc::Decryptor<aes::Aes256>;
 /// uses the same User-Agent string for consistency.
 pub const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-static HTTP_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
+/// One jar for both clients: a cookie a page request sets must go out with
+/// the stream requests that follow it.
+static COOKIES: Lazy<std::sync::Arc<ScopedCookies>> = Lazy::new(Default::default);
+
+/// What the page client and the stream client share. Idle connections are
+/// closed after a short while: every kept one holds TLS buffers, and a
+/// session touches dozens of hosts.
+fn client_builder() -> reqwest::ClientBuilder {
     let mut headers = HeaderMap::new();
     headers.insert(
         ACCEPT_LANGUAGE,
@@ -33,17 +40,36 @@ static HTTP_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .default_headers(headers)
-        .timeout(Duration::from_secs(15))
         .connect_timeout(Duration::from_secs(8))
         .gzip(true)
         .brotli(true)
         .deflate(true)
         .redirect(reqwest::redirect::Policy::limited(8))
-        .pool_max_idle_per_host(16)
+        .pool_max_idle_per_host(8)
+        .pool_idle_timeout(Duration::from_secs(45))
         .dns_resolver(std::sync::Arc::new(crate::dns::DohResolver))
-        .cookie_provider(std::sync::Arc::new(ScopedCookies::default()))
+        .cookie_provider(std::sync::Arc::clone(&COOKIES))
+}
+
+static HTTP_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
+    client_builder()
+        .timeout(Duration::from_secs(15))
         .build()
         .expect("failed to build shared reqwest client")
+});
+
+/// How long a stream may send nothing before the request is given up.
+const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// For video the proxy passes on. The page client's 15 s limit covers the
+/// whole body, so it cut every file or segment that takes longer than that to
+/// arrive (a film played as one MP4, a large segment on a slow line). Here only
+/// silence is limited: the timer starts again with every piece that arrives.
+static STREAM_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
+    client_builder()
+        .read_timeout(STREAM_IDLE_TIMEOUT)
+        .build()
+        .expect("failed to build stream reqwest client")
 });
 
 static FIREPLAYER_HASH_RE: Lazy<Regex> =
@@ -121,6 +147,11 @@ impl reqwest::cookie::CookieStore for ScopedCookies {
 
 pub fn client() -> &'static reqwest::Client {
     &HTTP_CLIENT
+}
+
+/// The client for media bodies: no limit on the whole transfer, only on silence.
+pub fn stream_client() -> &'static reqwest::Client {
+    &STREAM_CLIENT
 }
 
 pub async fn get_html(url: &str, referer: Option<&str>) -> Option<String> {

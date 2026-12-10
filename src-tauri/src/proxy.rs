@@ -1,6 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::extract::{Query, Request, State};
@@ -22,19 +22,27 @@ use futures::StreamExt;
 use crate::net;
 use crate::sites::SendSite;
 
-const IMG_CACHE_MAX_ENTRIES: usize = 160;
-const IMG_CACHE_MAX_ITEM_BYTES: usize = 2 * 1024 * 1024;
+const IMG_CACHE_MAX_ENTRIES: usize = 400;
+/// Memory the poster cache may hold. The limit used to be a count (160
+/// images of up to 2 MB each); now it is the bytes themselves.
+const IMG_CACHE_MAX_BYTES: usize = if cfg!(target_os = "android") { 8 } else { 24 } * 1024 * 1024;
+/// Larger images are passed on without being kept.
+const IMG_CACHE_MAX_ITEM_BYTES: usize = 1024 * 1024;
+/// Largest subtitle file the proxy converts.
+const MAX_SUBTITLE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Clone)]
 struct CachedImage {
     content_type: String,
-    bytes: Vec<u8>,
+    /// Shared with the responses that serve it: a hit copies no bytes.
+    bytes: axum::body::Bytes,
 }
 
 #[derive(Default)]
 struct ImageCache {
     map: HashMap<String, CachedImage>,
     order: VecDeque<String>,
+    bytes: usize,
 }
 
 impl ImageCache {
@@ -46,18 +54,36 @@ impl ImageCache {
         if item.bytes.len() > IMG_CACHE_MAX_ITEM_BYTES {
             return;
         }
-        if !self.map.contains_key(&key) {
-            while self.map.len() >= IMG_CACHE_MAX_ENTRIES {
-                if let Some(oldest) = self.order.pop_front() {
-                    self.map.remove(&oldest);
-                } else {
-                    break;
-                }
-            }
-            self.order.push_back(key.clone());
+        self.bytes += item.bytes.len();
+        match self.map.insert(key.clone(), item) {
+            Some(old) => self.bytes -= old.bytes.len(),
+            None => self.order.push_back(key),
         }
-        self.map.insert(key, item);
+        while self.map.len() > IMG_CACHE_MAX_ENTRIES || self.bytes > IMG_CACHE_MAX_BYTES {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(old) = self.map.remove(&oldest) {
+                self.bytes -= old.bytes.len();
+            }
+        }
     }
+}
+
+/// Reads a body of at most `limit` bytes. `Err` carries what was read when
+/// the body turned out larger, so the caller can still pass it on.
+async fn read_up_to(
+    resp: &mut reqwest::Response,
+    limit: usize,
+) -> Option<Result<Vec<u8>, Vec<u8>>> {
+    let mut buf = Vec::with_capacity(resp.content_length().map_or(0, |n| (n as usize).min(limit)));
+    while let Some(chunk) = resp.chunk().await.ok()? {
+        buf.extend_from_slice(&chunk);
+        if buf.len() > limit {
+            return Some(Err(buf));
+        }
+    }
+    Some(Ok(buf))
 }
 
 #[derive(Clone)]
@@ -470,9 +496,16 @@ fn parse_http_url(raw: Option<&str>) -> Option<Url> {
 /// Only literal addresses are checked: a public name that resolves to a
 /// private address is not caught here.
 /// Test-only: the Range tests run a fake video host on one loopback port.
-/// Only that exact port is let through, so the LAN tests still see 127.x refused.
+/// Only those exact ports are let through, so the LAN tests still see 127.x
+/// refused. A list, not one port: tests run side by side, each with its host.
 #[cfg(test)]
-static TEST_LOOPBACK_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+static TEST_LOOPBACK_PORTS: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn allow_test_host(listener: &tokio::net::TcpListener) {
+    let port = listener.local_addr().unwrap().port();
+    TEST_LOOPBACK_PORTS.lock().unwrap().push(port);
+}
 
 fn is_public_host(u: &Url) -> bool {
     use std::net::{Ipv4Addr, Ipv6Addr};
@@ -480,8 +513,8 @@ fn is_public_host(u: &Url) -> bool {
 
     #[cfg(test)]
     {
-        let port = TEST_LOOPBACK_PORT.load(std::sync::atomic::Ordering::Relaxed);
-        if port != 0 && u.host_str() == Some("127.0.0.1") && u.port() == Some(port) {
+        let allowed = TEST_LOOPBACK_PORTS.lock().unwrap();
+        if u.host_str() == Some("127.0.0.1") && u.port().is_some_and(|p| allowed.contains(&p)) {
             return true;
         }
     }
@@ -600,7 +633,7 @@ async fn handle_stream_proxy(
         reqwest::Method::GET
     };
 
-    let mut req = net::client()
+    let mut req = net::stream_client()
         .request(req_method.clone(), target_uri.clone())
         .header(ACCEPT, "*/*");
     req = apply_referer_and_origin(req, &referer);
@@ -639,7 +672,7 @@ async fn handle_stream_proxy(
     };
     // Same for a 5xx from the edge: one more attempt before giving up.
     if upstream.status().is_server_error() {
-        let mut again = net::client()
+        let mut again = net::stream_client()
             .request(req_method.clone(), target_uri.clone())
             .header(ACCEPT, "*/*");
         again = apply_referer_and_origin(again, &referer);
@@ -694,85 +727,74 @@ async fn handle_stream_proxy(
             || target_lower.contains("/mt/")
             || target_lower.contains("/mi/"));
 
-    if is_m3u8_candidate {
-        let Ok(raw_bytes) = upstream.bytes().await else {
-            return StatusCode::BAD_GATEWAY.into_response();
-        };
-
-        if is_genuine_hls_playlist(&raw_bytes) {
-            return playlist_response(
-                &state,
-                &raw_bytes,
-                &final_uri,
-                &referer,
-                user_agent.as_deref(),
-                status,
-            );
-        }
-
-        let resolved_ct = if raw_bytes.first() == Some(&0x47) || target_lower.contains(".ts") {
-            "video/mp2t".to_string()
-        } else {
-            content_type
-        };
-
-        let mut resp = Response::new(Body::from(raw_bytes));
-        *resp.status_mut() = status;
-        if let Ok(hv) = HeaderValue::from_str(&resolved_ct) {
-            resp.headers_mut().insert(header::CONTENT_TYPE, hv);
-        }
-        copy_range_headers(
-            resp.headers_mut(),
-            content_range.as_deref(),
-            accept_ranges.as_deref(),
-        );
-        return resp;
-    }
-
-    // Some hosts serve playlists from extension-less URLs as text/plain or
-    // octet-stream. Peek at the first chunk: a playlist must be rewritten, or
-    // its nested URLs would bypass the proxy (and fail CORS in the webview).
     // The host answered a Range request with the whole file. A player asking
     // for "bytes=N-" would read the wrong bytes; skip to N and answer 206.
     if let Some((start, end)) = wanted_range {
         if req_method == reqwest::Method::GET
             && status == StatusCode::OK
             && (start > 0 || end.is_some())
+            && !is_m3u8_candidate
         {
             return cut_to_range(upstream, &content_type, start, end, content_length);
         }
     }
 
+    // A playlist must be rewritten, or its nested URLs would bypass the proxy
+    // (and fail CORS in the webview). Some hosts serve playlists from
+    // extension-less URLs as text/plain or octet-stream, and some serve video
+    // from URLs that look like playlists, so the body decides: its first bytes
+    // are read, a playlist is buffered (up to MAX_PLAYLIST_BYTES), and
+    // everything else is streamed through without being held in memory.
+    let mut content_type = content_type;
     let body = if req_method == reqwest::Method::HEAD {
         Body::empty()
     } else {
-        let first = match upstream.chunk().await {
-            Ok(chunk) => chunk,
-            Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
-        };
-        if let Some(first_chunk) = first.as_ref().filter(|c| is_genuine_hls_playlist(c)) {
-            let mut raw = first_chunk.to_vec();
-            while let Ok(Some(chunk)) = upstream.chunk().await {
-                raw.extend_from_slice(&chunk);
-                if raw.len() > MAX_PLAYLIST_BYTES {
+        let mut head: Vec<u8> = Vec::new();
+        let mut ended = false;
+        while head.len() < PLAYLIST_SNIFF_BYTES {
+            match upstream.chunk().await {
+                Ok(Some(chunk)) => head.extend_from_slice(&chunk),
+                Ok(None) => {
+                    ended = true;
+                    break;
+                }
+                Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
+            }
+        }
+        if is_genuine_hls_playlist(&head) {
+            while !ended {
+                match upstream.chunk().await {
+                    Ok(Some(chunk)) => head.extend_from_slice(&chunk),
+                    Ok(None) => ended = true,
+                    Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
+                }
+                if head.len() > MAX_PLAYLIST_BYTES {
                     return StatusCode::BAD_GATEWAY.into_response();
                 }
             }
             return playlist_response(
                 &state,
-                &raw,
+                &head,
+                &target_str,
                 &final_uri,
                 &referer,
                 user_agent.as_deref(),
                 status,
             );
         }
-        match first {
-            Some(first_chunk) => Body::from_stream(
-                futures::stream::once(async move { Ok::<_, reqwest::Error>(first_chunk) })
+        if is_m3u8_candidate && (head.first() == Some(&0x47) || target_lower.contains(".ts")) {
+            content_type = "video/mp2t".to_string();
+        }
+        if head.is_empty() {
+            Body::empty()
+        } else if ended {
+            Body::from(head)
+        } else {
+            let first = axum::body::Bytes::from(head);
+            Body::from_stream(
+                futures::stream::once(async move { Ok::<_, reqwest::Error>(first) })
                     .chain(upstream.bytes_stream()),
-            ),
-            None => Body::empty(),
+            )
         }
     };
 
@@ -898,7 +920,7 @@ async fn whole_file(
     user_agent: Option<&str>,
 ) -> Option<reqwest::Response> {
     let req = apply_referer_and_origin(
-        net::client()
+        net::stream_client()
             .request(method.clone(), target.clone())
             .header(ACCEPT, "*/*"),
         referer,
@@ -909,7 +931,8 @@ async fn whole_file(
 }
 
 fn peek_segment(cache: &Mutex<SegmentCache>, url: &str) -> Option<Arc<CachedSegment>> {
-    cache.lock().ok()?.ready.get(url).cloned()
+    let c = cache.lock().ok()?;
+    c.ready.get(url).map(|(seg, _)| Arc::clone(seg))
 }
 
 fn ranged_segment_response(seg: &CachedSegment, start: u64, end: Option<u64>) -> Response {
@@ -1070,8 +1093,11 @@ async fn handle_subtitle_proxy(
         return status.into_response();
     }
 
-    let Ok(raw_bytes) = upstream.bytes().await else {
-        return StatusCode::NOT_FOUND.into_response();
+    let mut upstream = upstream;
+    let raw_bytes = match read_up_to(&mut upstream, MAX_SUBTITLE_BYTES).await {
+        Some(Ok(bytes)) => bytes,
+        Some(Err(_)) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+        None => return StatusCode::NOT_FOUND.into_response(),
     };
 
     let decoded = decode_subtitle_bytes(&raw_bytes);
@@ -1136,7 +1162,7 @@ async fn handle_image_proxy(
         }
     }
 
-    let Ok(upstream) = req.send_site().await else {
+    let Ok(mut upstream) = req.send_site().await else {
         return StatusCode::NOT_FOUND.into_response();
     };
 
@@ -1148,21 +1174,33 @@ async fn handle_image_proxy(
         .unwrap_or("image/jpeg")
         .to_string();
 
-    let Ok(bytes) = upstream.bytes().await else {
-        return StatusCode::NOT_FOUND.into_response();
+    // An image that fits the cache is read whole and kept; a larger one is
+    // passed on as it arrives, never held in memory.
+    let body = match read_up_to(&mut upstream, IMG_CACHE_MAX_ITEM_BYTES).await {
+        Some(Ok(buf)) => {
+            let bytes = axum::body::Bytes::from(buf);
+            if status.is_success() && !bytes.is_empty() {
+                state.img_cache.write().await.insert(
+                    cache_key,
+                    CachedImage {
+                        content_type: content_type.clone(),
+                        bytes: bytes.clone(),
+                    },
+                );
+            }
+            Body::from(bytes)
+        }
+        Some(Err(start)) => {
+            let first = axum::body::Bytes::from(start);
+            Body::from_stream(
+                futures::stream::once(async move { Ok::<_, reqwest::Error>(first) })
+                    .chain(upstream.bytes_stream()),
+            )
+        }
+        None => return StatusCode::NOT_FOUND.into_response(),
     };
 
-    if status.is_success() && !bytes.is_empty() {
-        state.img_cache.write().await.insert(
-            cache_key,
-            CachedImage {
-                content_type: content_type.clone(),
-                bytes: bytes.to_vec(),
-            },
-        );
-    }
-
-    let mut resp = Response::new(Body::from(bytes));
+    let mut resp = Response::new(body);
     *resp.status_mut() = status;
     if let Ok(hv) = HeaderValue::from_str(&content_type) {
         resp.headers_mut().insert(header::CONTENT_TYPE, hv);
@@ -1176,10 +1214,14 @@ async fn handle_image_proxy(
 
 /// Largest playlist the proxy buffers for rewriting (a long film's VOD playlist is ~1 MB).
 const MAX_PLAYLIST_BYTES: usize = 8 * 1024 * 1024;
+/// Bytes read before deciding whether a body is a playlist (`#EXTM3U`, after
+/// an optional BOM and blank lines).
+const PLAYLIST_SNIFF_BYTES: usize = 16;
 
 fn playlist_response(
     state: &ProxyState,
     raw_bytes: &[u8],
+    requested: &str,
     final_uri: &Url,
     referer: &str,
     user_agent: Option<&str>,
@@ -1203,6 +1245,7 @@ fn playlist_response(
     );
     remember_segments(
         &state.segments,
+        requested,
         media_segments(manifest, final_uri),
         referer,
         user_agent,
@@ -1507,10 +1550,18 @@ pub fn ensure_webvtt(raw: &str) -> String {
 /// Segments fetched ahead of the one being requested.
 const PREFETCH_AHEAD: usize = 4;
 /// Memory the read-ahead may hold; phones and TV boxes get less.
-const SEG_CACHE_MAX_BYTES: usize = if cfg!(target_os = "android") { 64 } else { 192 } * 1024 * 1024;
+const SEG_CACHE_MAX_BYTES: usize = if cfg!(target_os = "android") { 40 } else { 96 } * 1024 * 1024;
 const MAX_SEGMENT_BYTES: usize = 24 * 1024 * 1024;
 const SEGMENT_TIMEOUT: Duration = Duration::from_secs(25);
-const MAX_KNOWN_SEGMENTS: usize = 60_000;
+/// A read-ahead segment nobody asked for in this long is dropped: the viewer
+/// seeked away, paused, or closed the player. Without it such segments stayed
+/// until the byte limit pushed them out, which a stopped player never does.
+const SEG_STALE_AFTER: Duration = Duration::from_secs(90);
+/// Playlists whose segment order is remembered (the playing level, its audio
+/// track, the timeline preview, a level or two from quality switches).
+const MAX_PLAYLISTS: usize = 8;
+/// Longer playlists play without read-ahead.
+const MAX_PLAYLIST_SEGMENTS: usize = 30_000;
 
 pub struct CachedSegment {
     bytes: axum::body::Bytes,
@@ -1519,11 +1570,22 @@ pub struct CachedSegment {
 
 type SegmentFuture = Shared<BoxFuture<'static, Option<Arc<CachedSegment>>>>;
 
+/// The segments of one media playlist in play order, and the headers its
+/// host wants. Every segment's index entry points here, so the order is
+/// stored once per playlist, not once per segment.
+struct Playlist {
+    segments: Vec<Arc<str>>,
+    referer: String,
+    user_agent: Option<String>,
+}
+
 #[derive(Default)]
 struct SegmentCache {
-    /// Segment URL -> (the segments after it, referer, optional user-agent).
-    next: HashMap<String, (Vec<String>, String, Option<String>)>,
-    ready: HashMap<String, Arc<CachedSegment>>,
+    /// Requested playlist URL -> its segments, oldest first.
+    playlists: VecDeque<(String, Arc<Playlist>)>,
+    /// Segment URL -> its playlist and its place in it.
+    index: HashMap<Arc<str>, (Arc<Playlist>, usize)>,
+    ready: HashMap<String, (Arc<CachedSegment>, Instant)>,
     order: VecDeque<String>,
     bytes: usize,
     inflight: HashMap<String, SegmentFuture>,
@@ -1531,8 +1593,13 @@ struct SegmentCache {
 
 impl SegmentCache {
     fn insert(&mut self, url: String, seg: Arc<CachedSegment>) {
+        self.insert_at(url, seg, Instant::now());
+    }
+
+    fn insert_at(&mut self, url: String, seg: Arc<CachedSegment>, now: Instant) {
+        self.sweep(now);
         self.bytes += seg.bytes.len();
-        if let Some(old) = self.ready.insert(url.clone(), seg) {
+        if let Some((old, _)) = self.ready.insert(url.clone(), (seg, now)) {
             self.bytes -= old.bytes.len();
         }
         self.order.push_back(url);
@@ -1540,16 +1607,100 @@ impl SegmentCache {
             let Some(oldest) = self.order.pop_front() else {
                 break;
             };
-            if let Some(old) = self.ready.remove(&oldest) {
+            if let Some((old, _)) = self.ready.remove(&oldest) {
                 self.bytes -= old.bytes.len();
             }
         }
     }
 
+    /// Drops what the oldest entries of `order` name when it is already gone
+    /// (played) or stale. `order` is by insertion time, so the walk stops at
+    /// the first segment still fresh.
+    fn sweep(&mut self, now: Instant) {
+        while let Some(oldest) = self.order.front() {
+            match self.ready.get(oldest) {
+                Some((_, at)) if now.saturating_duration_since(*at) < SEG_STALE_AFTER => break,
+                Some(_) => {
+                    if let Some((old, _)) = self.ready.remove(oldest) {
+                        self.bytes -= old.bytes.len();
+                    }
+                }
+                None => {}
+            }
+            self.order.pop_front();
+        }
+    }
+
     fn take(&mut self, url: &str) -> Option<Arc<CachedSegment>> {
-        let seg = self.ready.remove(url)?;
+        let (seg, _) = self.ready.remove(url)?;
         self.bytes -= seg.bytes.len();
         Some(seg)
+    }
+
+    /// Removes a playlist's index entries (those another playlist has not
+    /// taken over since).
+    fn forget(&mut self, playlist: &Arc<Playlist>) {
+        for url in &playlist.segments {
+            if self
+                .index
+                .get(&**url)
+                .is_some_and(|(owner, _)| Arc::ptr_eq(owner, playlist))
+            {
+                self.index.remove(&**url);
+            }
+        }
+    }
+
+    /// Records a playlist's segment order. A playlist fetched again (live
+    /// streams, every few seconds) replaces its earlier copy, and only the
+    /// newest few playlists are kept, so the index cannot grow with time.
+    fn remember(
+        &mut self,
+        playlist_url: &str,
+        segments: Vec<String>,
+        referer: &str,
+        user_agent: Option<&str>,
+    ) {
+        if let Some(i) = self.playlists.iter().position(|(u, _)| u == playlist_url) {
+            if let Some((_, old)) = self.playlists.remove(i) {
+                self.forget(&old);
+            }
+        }
+        if segments.len() < 2 || segments.len() > MAX_PLAYLIST_SEGMENTS {
+            return;
+        }
+        while self.playlists.len() >= MAX_PLAYLISTS {
+            let Some((_, old)) = self.playlists.pop_front() else {
+                break;
+            };
+            self.forget(&old);
+        }
+        let playlist = Arc::new(Playlist {
+            segments: segments.into_iter().map(Arc::from).collect(),
+            referer: referer.to_string(),
+            user_agent: user_agent
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+        });
+        for (i, url) in playlist.segments.iter().enumerate() {
+            self.index
+                .insert(Arc::clone(url), (Arc::clone(&playlist), i));
+        }
+        self.playlists
+            .push_back((playlist_url.to_string(), playlist));
+    }
+
+    /// The next few segments after `url`, with the headers to fetch them.
+    fn following(&self, url: &str) -> Option<(Vec<String>, Arc<Playlist>)> {
+        let (playlist, i) = self.index.get(url)?;
+        let next = playlist.segments[i + 1..]
+            .iter()
+            .filter(|u| &***u != url)
+            .take(PREFETCH_AHEAD)
+            .map(|u| u.to_string())
+            .collect();
+        Some((next, Arc::clone(playlist)))
     }
 }
 
@@ -1571,53 +1722,55 @@ fn media_segments(manifest: &str, base: &Url) -> Vec<String> {
 
 fn remember_segments(
     cache: &Mutex<SegmentCache>,
+    playlist_url: &str,
     segments: Vec<String>,
     referer: &str,
     user_agent: Option<&str>,
 ) {
-    if segments.len() < 2 {
-        return;
-    }
-    let Ok(mut c) = cache.lock() else { return };
-    if c.next.len() + segments.len() > MAX_KNOWN_SEGMENTS {
-        c.next.clear();
-    }
-    let ua = user_agent
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    for (i, url) in segments.iter().enumerate() {
-        let following: Vec<String> = segments[i + 1..]
-            .iter()
-            .filter(|u| *u != url)
-            .take(PREFETCH_AHEAD)
-            .cloned()
-            .collect();
-        c.next
-            .insert(url.clone(), (following, referer.to_string(), ua.clone()));
+    if let Ok(mut c) = cache.lock() {
+        c.remember(playlist_url, segments, referer, user_agent);
     }
 }
 
 fn prefetch_after(cache: &Arc<Mutex<SegmentCache>>, url: &str) {
     let Ok(mut c) = cache.lock() else { return };
-    let Some((following, referer, user_agent)) = c.next.get(url).cloned() else {
+    let Some((following, playlist)) = c.following(url) else {
         return;
     };
     for next_url in following {
         if c.ready.contains_key(&next_url) || c.inflight.contains_key(&next_url) {
             continue;
         }
-        let fut = fetch_segment(next_url.clone(), referer.clone(), user_agent.clone())
-            .boxed()
-            .shared();
+        let fut = fetch_segment(
+            next_url.clone(),
+            playlist.referer.clone(),
+            playlist.user_agent.clone(),
+        )
+        .boxed()
+        .shared();
         c.inflight.insert(next_url.clone(), fut.clone());
         let cache = Arc::clone(cache);
         tokio::spawn(async move {
             let seg = fut.await;
-            if let Ok(mut c) = cache.lock() {
-                c.inflight.remove(&next_url);
-                if let Some(seg) = seg {
-                    c.insert(next_url, seg);
+            let kept = match cache.lock() {
+                Ok(mut c) => {
+                    c.inflight.remove(&next_url);
+                    match seg {
+                        Some(seg) => {
+                            c.insert(next_url, seg);
+                            true
+                        }
+                        None => false,
+                    }
+                }
+                Err(_) => false,
+            };
+            // Nothing else runs when the player stops asking, so the segment
+            // just stored gets its own check once it would be stale.
+            if kept {
+                tokio::time::sleep(SEG_STALE_AFTER + Duration::from_secs(1)).await;
+                if let Ok(mut c) = cache.lock() {
+                    c.sweep(Instant::now());
                 }
             }
         });
@@ -1650,7 +1803,10 @@ async fn fetch_segment(
         if attempt > 0 {
             tokio::time::sleep(Duration::from_millis(400)).await;
         }
-        let req = apply_referer_and_origin(net::client().get(&url).header(ACCEPT, "*/*"), &referer);
+        let req = apply_referer_and_origin(
+            net::stream_client().get(&url).header(ACCEPT, "*/*"),
+            &referer,
+        );
         let req = apply_user_agent(req, user_agent.as_deref());
         let Ok(Ok(mut resp)) = tokio::time::timeout(SEGMENT_TIMEOUT, req.send_site()).await else {
             continue;
@@ -1852,6 +2008,254 @@ mod tests {
 }
 
 #[cfg(test)]
+mod memory_tests {
+    use super::*;
+
+    fn seg(len: usize) -> Arc<CachedSegment> {
+        Arc::new(CachedSegment {
+            bytes: axum::body::Bytes::from(vec![0u8; len]),
+            content_type: "video/mp2t".into(),
+        })
+    }
+
+    fn urls(prefix: &str, n: usize) -> Vec<String> {
+        (0..n)
+            .map(|i| format!("https://cdn.example/{prefix}/{i}.ts"))
+            .collect()
+    }
+
+    #[test]
+    fn image_cache_is_limited_by_bytes() {
+        let mut cache = ImageCache::default();
+        let item = |len: usize| CachedImage {
+            content_type: "image/jpeg".into(),
+            bytes: axum::body::Bytes::from(vec![0u8; len]),
+        };
+        for i in 0..200 {
+            cache.insert(format!("k{i}"), item(512 * 1024));
+            assert!(cache.bytes <= IMG_CACHE_MAX_BYTES);
+            assert_eq!(cache.map.len(), cache.order.len());
+        }
+        assert!(cache.get("k199").is_some());
+        assert!(cache.get("k0").is_none(), "oldest image is dropped first");
+        // The same key again replaces the image and keeps the count right.
+        let before = cache.bytes;
+        cache.insert("k199".into(), item(1024));
+        assert_eq!(cache.bytes, before - 512 * 1024 + 1024);
+        assert_eq!(cache.map.len(), cache.order.len());
+        // An image over the item limit is not kept.
+        cache.insert("big".into(), item(IMG_CACHE_MAX_ITEM_BYTES + 1));
+        assert!(cache.get("big").is_none());
+    }
+
+    #[test]
+    fn played_and_stale_segments_leave_the_cache() {
+        let mut cache = SegmentCache::default();
+        let t0 = Instant::now();
+        for i in 0..1000 {
+            let url = format!("https://cdn.example/a/{i}.ts");
+            cache.insert_at(url.clone(), seg(1000), t0);
+            assert!(cache.take(&url).is_some());
+            assert!(
+                cache.order.len() <= 1,
+                "a played segment's name does not stay behind"
+            );
+        }
+        assert_eq!(cache.bytes, 0);
+
+        // Segments nobody asks for: gone once they are stale.
+        cache.insert_at("https://cdn.example/b/0.ts".into(), seg(1000), t0);
+        cache.insert_at("https://cdn.example/b/1.ts".into(), seg(1000), t0);
+        cache.sweep(t0 + SEG_STALE_AFTER / 2);
+        assert_eq!(cache.ready.len(), 2);
+        cache.sweep(t0 + SEG_STALE_AFTER);
+        assert!(cache.ready.is_empty());
+        assert!(cache.order.is_empty());
+        assert_eq!(cache.bytes, 0);
+    }
+
+    #[test]
+    fn segment_cache_keeps_its_byte_limit() {
+        let mut cache = SegmentCache::default();
+        let t0 = Instant::now();
+        let each = 8 * 1024 * 1024;
+        for i in 0..40 {
+            cache.insert_at(format!("https://cdn.example/c/{i}.ts"), seg(each), t0);
+            assert!(cache.bytes <= SEG_CACHE_MAX_BYTES);
+        }
+        assert_eq!(cache.bytes, cache.ready.len() * each);
+        assert!(cache.ready.contains_key("https://cdn.example/c/39.ts"));
+    }
+
+    #[test]
+    fn playlist_index_does_not_grow_with_refreshes() {
+        let mut cache = SegmentCache::default();
+        // A live playlist: a window of 6 segments that moves by one each fetch.
+        for step in 0..500 {
+            let window: Vec<String> = (step..step + 6)
+                .map(|i| format!("https://cdn.example/live/{i}.ts"))
+                .collect();
+            cache.remember(
+                "https://cdn.example/live/index.m3u8",
+                window,
+                "https://site.example/",
+                None,
+            );
+            assert_eq!(cache.index.len(), 6);
+            assert_eq!(cache.playlists.len(), 1);
+        }
+        let (next, playlist) = cache
+            .following("https://cdn.example/live/499.ts")
+            .expect("known segment");
+        assert_eq!(
+            next,
+            [
+                "https://cdn.example/live/500.ts",
+                "https://cdn.example/live/501.ts",
+                "https://cdn.example/live/502.ts",
+                "https://cdn.example/live/503.ts",
+            ]
+        );
+        assert_eq!(playlist.referer, "https://site.example/");
+        assert!(cache.following("https://cdn.example/live/10.ts").is_none());
+
+        // Many different playlists: only the newest few stay.
+        for n in 0..50 {
+            cache.remember(
+                &format!("https://cdn.example/vod{n}/index.m3u8"),
+                urls(&format!("vod{n}"), 100),
+                "",
+                Some(" VLC/3.0 "),
+            );
+        }
+        assert_eq!(cache.playlists.len(), MAX_PLAYLISTS);
+        assert_eq!(cache.index.len(), MAX_PLAYLISTS * 100);
+        assert!(cache.following("https://cdn.example/vod0/0.ts").is_none());
+        let (next, playlist) = cache.following("https://cdn.example/vod49/98.ts").unwrap();
+        assert_eq!(next, ["https://cdn.example/vod49/99.ts"]);
+        assert_eq!(playlist.user_agent.as_deref(), Some("VLC/3.0"));
+        assert!(cache
+            .following("https://cdn.example/vod49/99.ts")
+            .unwrap()
+            .0
+            .is_empty());
+
+        // A playlist that became empty (stream ended) forgets its segments.
+        cache.remember("https://cdn.example/vod49/index.m3u8", Vec::new(), "", None);
+        assert!(cache.following("https://cdn.example/vod49/98.ts").is_none());
+        assert_eq!(cache.index.len(), (MAX_PLAYLISTS - 1) * 100);
+    }
+
+    /// A URL that looks like a playlist but is a large video file is passed
+    /// through as it arrives (it used to be read whole into memory first),
+    /// and a real playlist at an extension-less URL is still rewritten.
+    #[tokio::test]
+    async fn playlist_lookalike_is_streamed_and_real_playlist_rewritten() {
+        let video: Vec<u8> = std::iter::once(0x47u8)
+            .chain((0..300_000u32).map(|i| (i % 251) as u8))
+            .collect();
+        let body = axum::body::Bytes::from(video.clone());
+        let app = Router::new()
+            .route(
+                "/mi/video.m3u8",
+                get(move || {
+                    let b = body.clone();
+                    async move { ([(header::CONTENT_TYPE, "application/octet-stream")], b) }
+                }),
+            )
+            .route(
+                "/plain",
+                get(|| async {
+                    (
+                        [(header::CONTENT_TYPE, "text/plain")],
+                        "\u{feff}\n#EXTM3U\n#EXTINF:4,\na.ts\n#EXTINF:4,\nb.ts\n",
+                    )
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        allow_test_host(&listener);
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let proxy = StreamProxy::start().await.unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        let resp = client
+            .get(proxy.proxy_stream_url(&format!("{origin}/mi/video.m3u8"), None))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 200);
+        assert_eq!(resp.headers()["content-type"], "video/mp2t");
+        assert_eq!(&resp.bytes().await.unwrap()[..], &video[..]);
+
+        let resp = client
+            .get(proxy.proxy_stream_url(&format!("{origin}/plain"), None))
+            .send()
+            .await
+            .unwrap();
+        assert!(resp.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .contains("mpegurl"));
+        let text = resp.text().await.unwrap();
+        assert_eq!(text.matches("/proxy?k=").count(), 2, "{text}");
+        let known = proxy.segments.lock().unwrap().index.len();
+        assert_eq!(known, 2);
+    }
+}
+
+#[cfg(test)]
+mod stream_timeout_tests {
+    use super::*;
+
+    async fn read_all(client: &reqwest::Client, url: &str) -> Result<usize, reqwest::Error> {
+        let mut resp = client.get(url).send().await?;
+        let mut total = 0;
+        while let Some(chunk) = resp.chunk().await? {
+            total += chunk.len();
+        }
+        Ok(total)
+    }
+
+    /// A body that needs longer than the page client's 15 s to arrive (a film
+    /// served as one file, a large segment on a slow line): the page client
+    /// gives up part-way, the stream client reads all of it. Slow on purpose,
+    /// so it runs only when asked: `cargo test --lib -- --ignored slow_body`.
+    #[tokio::test]
+    #[ignore = "takes about 20 seconds"]
+    async fn slow_body_is_cut_by_the_page_client_only() {
+        const PIECES: u32 = 18;
+        let app = Router::new().route(
+            "/slow",
+            get(|| async {
+                Body::from_stream(futures::stream::unfold(0u32, |i| async move {
+                    if i >= PIECES {
+                        return None;
+                    }
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    let piece = axum::body::Bytes::from(vec![b'x'; 1000]);
+                    Some((Ok::<_, std::io::Error>(piece), i + 1))
+                }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/slow", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let (page, stream) = tokio::join!(
+            read_all(net::client(), &url),
+            read_all(net::stream_client(), &url)
+        );
+        assert!(
+            page.is_err_and(|e| e.is_timeout()),
+            "the 15 s limit cuts it"
+        );
+        assert_eq!(stream.unwrap(), PIECES as usize * 1000);
+    }
+}
+
+#[cfg(test)]
 mod range_tests {
     use super::*;
 
@@ -1913,10 +2317,7 @@ mod range_tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         // The proxy refuses loopback targets (#10); let this test host's port through.
-        TEST_LOOPBACK_PORT.store(
-            listener.local_addr().unwrap().port(),
-            std::sync::atomic::Ordering::Relaxed,
-        );
+        allow_test_host(&listener);
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
         let proxy = StreamProxy::start().await.unwrap();
