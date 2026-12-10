@@ -29,7 +29,9 @@ const CONCURRENCY = 4;
 
 // ── Anahtar ────────────────────────────────────────────────────────────
 
-const BUILT_IN_KEY = (import.meta.env.VITE_TMDB_API_KEY as string | undefined)?.trim() || '';
+/** Herkese açık TMDB demo anahtarı: derlemede başka anahtar verilmezse bu kullanılır. */
+export const PUBLIC_TMDB_KEY = '095262b2872d2235d6da623056c10cd9';
+const BUILT_IN_KEY = (import.meta.env.VITE_TMDB_API_KEY as string | undefined)?.trim() || PUBLIC_TMDB_KEY;
 const keyListeners = new Set<() => void>();
 
 function storedKey(): string {

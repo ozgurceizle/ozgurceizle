@@ -13,6 +13,7 @@
     "doctor": "astryx doctor --built web/src",
     "clean": "cargo clean --manifest-path src-tauri/Cargo.toml",
     "site:dev": "vite --config site/vite.config.ts",
+    "site:trending": "node scripts/site-trending.mjs",
     "site:build": "tsc -p site && vite build --config site/vite.config.ts",
     "test": "vitest run"
   },

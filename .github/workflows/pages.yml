@@ -15,6 +15,9 @@ on:
       - 'package-lock.json'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
+  # Popüler liste haftada bir tazelensin.
+  schedule:
+    - cron: '0 6 * * 1'
 
 permissions:
   contents: read
@@ -35,6 +38,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: TMDB popüler listesi (vitrin ve raf)
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: node scripts/site-trending.mjs
       - run: npm run site:build
       - name: Build hosted web app (/ozgurceizle/site/)
         env:

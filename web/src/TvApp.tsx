@@ -59,6 +59,7 @@ import {listItems, useLists} from './lists';
 import {LiveTvRows} from './LiveTv';
 import {TransferDialog} from './TransferDialog';
 import {ProfileSwitcher} from './ProfileSwitcher';
+import {AppContextMenu} from './ContextMenu';
 
 /** Listeler ve robotun seçkisi ana sayfada şerit; ayrı sekmeleri yok. */
 type View = 'home' | 'movie' | 'series' | 'anime' | 'live' | 'search';
@@ -385,6 +386,7 @@ export function TvApp() {
   // AppShell fills the screen; the header stays put while content scrolls.
   return (
     <AppShell>
+      <AppContextMenu />
       <Layout
         header={
           <LayoutHeader padding={3}>

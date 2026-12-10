@@ -70,6 +70,7 @@ import {GENRES, metaOf, useMetaVersion} from './meta';
 import {MediaGrid} from './MediaGrid';
 import {Discover, isAnime, isAnimeOnly, isArchiveItem, isDocumentaryOrArchive} from './Discover';
 import {ProfileNavItem} from './ProfileSwitcher';
+import {AppContextMenu} from './ContextMenu';
 import {switchProfile} from './profiles';
 import {ContentRobot} from './ContentRobot';
 import {SeriesDialog} from './SeriesDialog';
@@ -425,6 +426,7 @@ export function App() {
   const searchBox = useRef<HTMLElement | null>(null);
   // Alt menüdeki "Ara": arama kutusu sayfanın en üstünde açılır, imleç içine girer.
   const [searchFocusTick, setSearchFocusTick] = useState(0);
+  const openSettings = useCallback(() => setIsSettingsOpen(true), []);
   const openSearch = useCallback(() => {
     setIsSearchOpen(true);
     setSearchFocusTick(n => n + 1);
@@ -952,6 +954,7 @@ export function App() {
       )}
       {isShortcutsOpen && <ShortcutsDialog onClose={() => setIsShortcutsOpen(false)} />}
         {isPartyOpen && <PartyDialog myName={activeProfile?.name ?? 'Ben'} onClose={() => setIsPartyOpen(false)} />}
+        <AppContextMenu onSearch={player ? undefined : openSearch} onSettings={openSettings} />
         {isSettingsOpen && (
           <SettingsDialog
             providers={zs.providers}

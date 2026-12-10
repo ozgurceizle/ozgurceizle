@@ -8,6 +8,9 @@ use serde_json::Value;
 use tauri::Manager;
 use tokio::sync::Mutex;
 
+/// Herkese açık TMDB demo anahtarı: derlemede `TMDB_API_KEY` verilmezse bu kullanılır.
+const PUBLIC_TMDB_KEY: &str = "095262b2872d2235d6da623056c10cd9";
+
 const CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const REQUEST_GAP: Duration = Duration::from_millis(100);
 
@@ -67,8 +70,9 @@ pub async fn request(
     }
     let key = if key.trim().is_empty() {
         option_env!("TMDB_API_KEY")
-            .unwrap_or_default()
-            .trim()
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+            .unwrap_or(PUBLIC_TMDB_KEY)
             .to_string()
     } else {
         key.trim().to_string()

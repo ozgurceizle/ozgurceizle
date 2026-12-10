@@ -1,0 +1,335 @@
+/*
+ * Tanıtım sitesi: sade. Siyah zemin, beyaz yazı, tek vurgu rengi kırmızı.
+ * Parıltı, gölge, cam yok; ince çizgiler ve tipografi.
+ */
+
+.page {
+  overflow-x: clip;
+}
+
+/* Menüden bölüme atlayınca başlık üst çubuğun altında kalmasın. */
+.page :global([id]) {
+  scroll-margin-top: 72px;
+}
+
+:global(html) {
+  scroll-behavior: smooth;
+}
+
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  width: 100%;
+  background: var(--color-background-body);
+  border-block-end: 1px solid color-mix(in srgb, var(--color-text-primary) 10%, transparent);
+}
+
+/* Vitrin: popüler bir yapımın 4K arka planı, solda yazı. */
+.hero {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  min-height: min(88vh, 900px);
+  display: grid;
+  align-items: end;
+}
+
+.heroImage {
+  position: absolute;
+  inset: 0;
+  /* Karartmanın (::before, -1) altında kalsın. */
+  z-index: -2;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 60% 30%;
+  opacity: 0;
+  /* Afişler çok parlak ve kalabalık olabiliyor: biraz kıs ki yazı öne çıksın. */
+  filter: brightness(0.78) saturate(0.9);
+  transition: opacity 900ms ease;
+}
+
+.heroImage[data-loaded] {
+  opacity: 1;
+}
+
+/*
+ * Yazının okunması için düz karartma (parıltı değil). Yazı sütunu ortalı
+ * (en çok 1216 px), bu yüzden karartma ekran yüzdesine değil sütuna göre:
+ * geniş ekranda da yazının bittiği yere kadar koyu, sonra açılır.
+ */
+.hero::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--color-background-body) 94%, transparent) 0,
+      color-mix(in srgb, var(--color-background-body) 86%, transparent) max(45%, calc(50% + 140px)),
+      transparent max(80%, calc(50% + 560px))
+    ),
+    linear-gradient(0deg, var(--color-background-body) 0, transparent 40%);
+}
+
+.heroTitle {
+  font-family: var(--font-family-heading);
+  font-weight: 800;
+  font-size: clamp(2.75rem, 7.4vw, 6.5rem);
+  line-height: 0.95;
+  letter-spacing: -0.035em;
+  margin: 0;
+  color: var(--color-text-primary);
+}
+
+.heroTitle em {
+  font-style: normal;
+  color: var(--color-accent);
+}
+
+.lede {
+  max-width: 34rem;
+}
+
+.sectionTitle {
+  font-family: var(--font-family-heading);
+  font-weight: 800;
+  font-size: clamp(1.75rem, 3.6vw, 2.75rem);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  margin: 0;
+  color: var(--color-text-primary);
+}
+
+/* Popüler raf: yana kayan afişler. */
+.rail {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: clamp(132px, 15vw, 188px);
+  gap: var(--spacing-3);
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+
+.rail::-webkit-scrollbar {
+  display: none;
+}
+
+.poster {
+  margin: 0;
+  scroll-snap-align: start;
+}
+
+.poster img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  border-radius: var(--radius-element);
+  background: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
+  transition: transform 300ms ease;
+}
+
+.poster:hover img {
+  transform: translateY(-4px);
+}
+
+.poster figcaption {
+  margin-block-start: var(--spacing-2);
+}
+
+/* Üç adım: yalnız yazı, ince çizgiyle ayrık sütunlar. */
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-block-start: 1px solid color-mix(in srgb, var(--color-text-primary) 12%, transparent);
+}
+
+.step {
+  padding: var(--spacing-6) var(--spacing-6) var(--spacing-6) 0;
+}
+
+.step + .step {
+  padding-inline-start: var(--spacing-6);
+  border-inline-start: 1px solid color-mix(in srgb, var(--color-text-primary) 12%, transparent);
+}
+
+.stepNo {
+  font-family: var(--font-family-code);
+  color: var(--color-accent);
+}
+
+/* Satır listesi (özellikler, indirme). */
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--spacing-4);
+  align-items: center;
+  padding-block: var(--spacing-5);
+  border-block-start: 1px solid color-mix(in srgb, var(--color-text-primary) 12%, transparent);
+}
+
+.row:last-child {
+  border-block-end: 1px solid color-mix(in srgb, var(--color-text-primary) 12%, transparent);
+}
+
+/* SSS: açılırken yükseklik ve yazı birlikte akar, işaret artıdan çarpıya döner. */
+.faq {
+  border-block-start: 1px solid color-mix(in srgb, var(--color-text-primary) 12%, transparent);
+}
+
+.faq:last-child {
+  border-block-end: 1px solid color-mix(in srgb, var(--color-text-primary) 12%, transparent);
+}
+
+.faqButton {
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr) 1.5rem;
+  align-items: center;
+  gap: var(--spacing-3);
+  width: 100%;
+  padding: var(--spacing-5) 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 1.125rem;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+
+.faqButton:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 4px;
+}
+
+.faqNo {
+  font-family: var(--font-family-code);
+  font-size: 0.875rem;
+  font-weight: 400;
+  color: var(--color-text-secondary);
+  transition: color 300ms ease;
+}
+
+.faqButton:hover .faqNo,
+.faq[data-open] .faqNo {
+  color: var(--color-accent);
+}
+
+/* Artı işareti: iki çizgi, açılınca dönüp çarpı olur. */
+.faqMark {
+  position: relative;
+  width: 1rem;
+  height: 1rem;
+  justify-self: end;
+  transition: transform 450ms cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+.faqMark::before,
+.faqMark::after {
+  content: '';
+  position: absolute;
+  inset: 50% 0 auto;
+  height: 2px;
+  margin-top: -1px;
+  background: currentColor;
+  border-radius: 2px;
+}
+
+.faqMark::after {
+  transform: rotate(90deg);
+}
+
+.faq[data-open] .faqMark {
+  transform: rotate(135deg);
+  color: var(--color-accent);
+}
+
+.faqPanel {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 450ms cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+.faq[data-open] .faqPanel {
+  grid-template-rows: 1fr;
+}
+
+.faqInner {
+  overflow: hidden;
+}
+
+.faqText {
+  padding: 0 1.5rem var(--spacing-5) calc(2.5rem + var(--spacing-3));
+  opacity: 0;
+  transform: translateY(-6px);
+  transition:
+    opacity 300ms ease,
+    transform 450ms cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+.faq[data-open] .faqText {
+  opacity: 1;
+  transform: none;
+  transition-delay: 120ms;
+}
+
+@media (max-width: 860px) {
+  .hero {
+    min-height: auto;
+    align-items: start;
+    padding-block-start: 52vw;
+  }
+
+  .heroImage {
+    inset: 0 0 auto;
+    height: 72vw;
+  }
+
+  .hero::before {
+    inset: 0 0 auto;
+    height: 72vw;
+    background: linear-gradient(0deg, var(--color-background-body) 0%, transparent 60%);
+  }
+
+  .steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .step,
+  .step + .step {
+    padding-inline: 0;
+    border-inline-start: 0;
+  }
+
+  .step + .step {
+    border-block-start: 1px solid color-mix(in srgb, var(--color-text-primary) 12%, transparent);
+  }
+
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .faqButton {
+    grid-template-columns: 2rem minmax(0, 1fr) 1.25rem;
+    font-size: 1rem;
+  }
+
+  .faqText {
+    padding-inline: calc(2rem + var(--spacing-3)) 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .heroImage,
+  .poster img,
+  .faqMark,
+  .faqPanel,
+  .faqText {
+    transition: none;
+  }
+}
