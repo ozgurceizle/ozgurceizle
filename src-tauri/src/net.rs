@@ -14,7 +14,7 @@ use scraper::ElementRef;
 use serde_json::Value;
 use url::Url;
 
-use crate::models::{StreamResult, SubtitleTrack};
+use crate::models::{StreamResult, StreamVariant, SubtitleTrack};
 use crate::sites::SendSite;
 
 type Aes256CbcDec = cbc::Decryptor<aes::Aes256>;
@@ -521,7 +521,7 @@ pub fn guess_language_code(label_or_lang: &str) -> String {
     if trimmed.is_empty() {
         return "tr".to_string();
     }
-    let s = trimmed.to_lowercase();
+    let s = trimmed.to_lowercase().replace('\u{307}', "");
     if s == "tr" || s == "tur" || s.contains("türk") || s.contains("turk") {
         return "tr".to_string();
     }
@@ -1102,6 +1102,9 @@ pub fn extract_okru(html: &str, embed_url: &str) -> Option<StreamResult> {
 pub fn extract_be_player_from_html(html: &str, embed_url: &str) -> Option<StreamResult> {
     static RE_BEPLAYER: Lazy<Regex> =
         Lazy::new(|| Regex::new(r#"bePlayer\(\s*'([^']+)'\s*,\s*'([^']+)'"#).unwrap());
+    static RE_BEPLAYER_CFG: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r#"(?i)id=["']be-player-config["'][^>]*\bdata-config=["']([^"']+)["']"#).unwrap()
+    });
     static RE_ATTR_JSON: Lazy<Regex> =
         Lazy::new(|| Regex::new(r#"="(\{&quot;[^"]+&quot;\})""#).unwrap());
     static RE_AV: Lazy<Regex> =
@@ -1152,6 +1155,27 @@ pub fn extract_be_player_from_html(html: &str, embed_url: &str) -> Option<Stream
                     extract_url_from_json_config(&decrypted_json, embed_url, "1080p (BePlayer)")
                 {
                     return Some(attach_fallback_subtitles(res, text, embed_url));
+                }
+            }
+        }
+
+        // 2b. <div id="be-player-config" data-config="{&quot;videoId&quot;:...,&quot;settings&quot;:...}">
+        if let Some(cfg_cap) = RE_BEPLAYER_CFG.captures(text) {
+            let decoded = decode_entities(&cfg_cap[1]);
+            if let Ok(cfg) = serde_json::from_str::<Value>(&decoded) {
+                if let (Some(vid), Some(settings)) = (
+                    cfg.get("videoId").and_then(Value::as_str),
+                    cfg.get("settings").and_then(Value::as_str),
+                ) {
+                    if let Some(decrypted_json) = decrypt_be_player(settings, vid) {
+                        if let Some(res) = extract_url_from_json_config(
+                            &decrypted_json,
+                            embed_url,
+                            "1080p (BePlayer)",
+                        ) {
+                            return Some(attach_fallback_subtitles(res, text, embed_url));
+                        }
+                    }
                 }
             }
         }
@@ -1418,7 +1442,7 @@ async fn resolve_embed_internal(
         return Some(res);
     }
 
-    // (a) VideoPark direct worker MP4
+    // (a) VideoPark players (oplayer inline VIDEO_DATA, vip WORKER_URL API, go WORKER_BASE MP4)
     if embed_url.to_ascii_lowercase().contains("videopark.top") {
         static RE_WORKER: Lazy<Regex> =
             Lazy::new(|| Regex::new(r#"WORKER_BASE\s*=\s*["']([^"']+)["']"#).unwrap());
@@ -1426,6 +1450,26 @@ async fn resolve_embed_internal(
             Lazy::new(|| Regex::new(r#"VIDEO_ID\s*=\s*["']?([A-Za-z0-9_-]+)["']?"#).unwrap());
 
         let vp_html = get_html(embed_url, Some(referer_url)).await?;
+        let mut raw_subs = parse_playerjs_subtitles(&vp_html, embed_url);
+        raw_subs.extend(parse_html_track_tags(&vp_html, embed_url));
+        let subs = normalize_subtitles(raw_subs);
+
+        if let Some(data) = extract_videopark_inline_data(&vp_html) {
+            if let Some(res) = parse_videopark_json(&data, embed_url, subs.clone()) {
+                return Some(res);
+            }
+        }
+
+        if let Some(api_url) = extract_videopark_worker_api_url(&vp_html) {
+            if let Some(api_body) = get_html(&api_url, Some(embed_url)).await {
+                if let Ok(data) = serde_json::from_str::<Value>(&api_body) {
+                    if let Some(res) = parse_videopark_json(&data, embed_url, subs.clone()) {
+                        return Some(res);
+                    }
+                }
+            }
+        }
+
         if let (Some(wm), Some(vm)) = (RE_WORKER.captures(&vp_html), RE_VID.captures(&vp_html)) {
             let worker_base = wm[1]
                 .replace("\\/", "/")
@@ -1434,14 +1478,12 @@ async fn resolve_embed_internal(
                 .to_string();
             let direct_mp4 = absolute_url(&format!("{worker_base}/v/{}", &vm[1]), embed_url);
             if !direct_mp4.is_empty() {
-                let mut subs = parse_playerjs_subtitles(&vp_html, embed_url);
-                subs.extend(parse_html_track_tags(&vp_html, embed_url));
                 let mut res = StreamResult {
                     stream_url: direct_mp4,
                     referer: embed_url.to_string(),
                     quality: "1080p MP4 (VideoPark)".to_string(),
                     is_hls: false,
-                    subtitles: normalize_subtitles(subs),
+                    subtitles: subs,
                     sources: Vec::new(),
                 };
                 res.ensure_primary_source("VideoPark");
@@ -1955,6 +1997,185 @@ fn extract_url_from_json_config(
     Some(res)
 }
 
+fn extract_videopark_inline_data(html: &str) -> Option<Value> {
+    static RE_DATA: Lazy<Regex> = Lazy::new(|| Regex::new(r#"VIDEO_DATA\s*=\s*"#).unwrap());
+    let m = RE_DATA.find(html)?;
+    let rest = html[m.end()..].trim_start();
+    if !rest.starts_with('{') {
+        return None;
+    }
+    serde_json::Deserializer::from_str(rest)
+        .into_iter::<Value>()
+        .next()?
+        .ok()
+}
+
+fn extract_videopark_worker_api_url(html: &str) -> Option<String> {
+    static RE_WORKER_URL: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r#"WORKER_URL\s*=\s*["']([^"']+)["']"#).unwrap());
+    static RE_PUB_ID: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r#"PUB_ID\s*=\s*["']([^"']*)["']"#).unwrap());
+    static RE_PUBLISHER_ID: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r#"PUBLISHER_ID\s*=\s*["']([^"']*)["']"#).unwrap());
+    static RE_VIDEO_ID: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r#"VIDEO_ID\s*=\s*["']?([A-Za-z0-9_-]+)["']?"#).unwrap());
+    static RE_VIDEO_TITLE: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r#"VIDEO_TITLE\s*=\s*["']([^"']*)["']"#).unwrap());
+
+    let worker = RE_WORKER_URL
+        .captures(html)?
+        .get(1)?
+        .as_str()
+        .replace("\\/", "/")
+        .replace('\\', "");
+    let worker = worker.trim_end_matches('/');
+    if !worker.starts_with("http://") && !worker.starts_with("https://") {
+        return None;
+    }
+
+    let pub_id = RE_PUB_ID
+        .captures(html)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().trim())
+        .filter(|s| !s.is_empty());
+    let video_id = RE_VIDEO_ID
+        .captures(html)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().trim())
+        .filter(|s| !s.is_empty());
+    let video_title = RE_VIDEO_TITLE
+        .captures(html)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().trim())
+        .filter(|s| !s.is_empty());
+    let publisher_id = RE_PUBLISHER_ID
+        .captures(html)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().trim())
+        .filter(|s| !s.is_empty());
+
+    if let Some(pid) = pub_id {
+        let title = video_title.or(video_id).unwrap_or("");
+        let mut url = format!(
+            "{worker}/api/stream?pubId={}&title={}",
+            urlencoding::encode(pid),
+            urlencoding::encode(title)
+        );
+        if let Some(pub_owner) = publisher_id {
+            url.push_str("&publisherId=");
+            url.push_str(&urlencoding::encode(pub_owner));
+        }
+        return Some(url);
+    }
+
+    if let Some(vid) = video_id {
+        return Some(format!(
+            "{worker}/api/video?id={}",
+            urlencoding::encode(vid)
+        ));
+    }
+
+    None
+}
+
+fn parse_videopark_json(
+    data: &Value,
+    embed_url: &str,
+    subtitles: Vec<SubtitleTrack>,
+) -> Option<StreamResult> {
+    let mut variants = Vec::new();
+    let mut seen = HashSet::new();
+
+    if let Some(raw) = data
+        .get("hlsSource")
+        .and_then(|h| h.get("file"))
+        .and_then(Value::as_str)
+    {
+        let url = absolute_url(raw, embed_url);
+        if !url.is_empty() && seen.insert(url.to_ascii_lowercase()) {
+            variants.push(StreamVariant {
+                label: "VideoPark HLS".to_string(),
+                stream_url: url,
+                referer: embed_url.to_string(),
+                quality: "HLS (VideoPark)".to_string(),
+                is_hls: true,
+                subtitles: subtitles.clone(),
+            });
+        }
+    }
+
+    if let Some(arr) = data.get("mp4Sources").and_then(Value::as_array) {
+        for item in arr {
+            let Some(raw) = item.get("file").and_then(Value::as_str) else {
+                continue;
+            };
+            let url = absolute_url(raw, embed_url);
+            if url.is_empty() || !seen.insert(url.to_ascii_lowercase()) {
+                continue;
+            }
+            let lbl = item
+                .get("label")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("MP4");
+            variants.push(StreamVariant {
+                label: format!("VideoPark {lbl}"),
+                stream_url: url,
+                referer: embed_url.to_string(),
+                quality: format!("{lbl} MP4 (VideoPark)"),
+                is_hls: false,
+                subtitles: subtitles.clone(),
+            });
+        }
+    }
+
+    if let Some(arr) = data.get("sources").and_then(Value::as_array) {
+        for item in arr {
+            let Some(raw) = item.get("file").and_then(Value::as_str) else {
+                continue;
+            };
+            let url = absolute_url(raw, embed_url);
+            if url.is_empty() || !seen.insert(url.to_ascii_lowercase()) {
+                continue;
+            }
+            let is_hls = item
+                .get("type")
+                .and_then(Value::as_str)
+                .is_some_and(|t| t.eq_ignore_ascii_case("hls"))
+                || url.to_ascii_lowercase().contains(".m3u8");
+            let lbl = item
+                .get("label")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(if is_hls { "HLS" } else { "MP4" });
+            variants.push(StreamVariant {
+                label: format!("VideoPark {lbl}"),
+                stream_url: url,
+                referer: embed_url.to_string(),
+                quality: if is_hls {
+                    "HLS (VideoPark)".to_string()
+                } else {
+                    format!("{lbl} MP4 (VideoPark)")
+                },
+                is_hls,
+                subtitles: subtitles.clone(),
+            });
+        }
+    }
+
+    let primary = variants.first()?;
+    Some(StreamResult {
+        stream_url: primary.stream_url.clone(),
+        referer: primary.referer.clone(),
+        quality: primary.quality.clone(),
+        is_hls: primary.is_hls,
+        subtitles,
+        sources: variants,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1985,5 +2206,54 @@ mod tests {
         assert_eq!(res.subtitles.len(), 1);
         assert_eq!(res.subtitles[0].file, "https://subs.rapidvid.org/1.vtt");
         assert_eq!(res.subtitles[0].language, "tr");
+    }
+
+    #[test]
+    fn parses_videopark_oplayer_inline_data_with_hls_and_mp4() {
+        let html = r#"<script>
+            const VIDEO_ID = "965027";
+            const VIDEO_DATA = {"mp4Sources":[{"file":"https:\/\/ok.example\/p\/1080","label":"1080p","type":"mp4"}],"hlsSource":{"file":"https:\/\/ok.example\/m\/master","type":"hls","label":"Auto"}};
+        </script>"#;
+        let data = extract_videopark_inline_data(html).unwrap();
+        let res = parse_videopark_json(&data, "https://videopark.top/oplayer/?id=965027", vec![])
+            .unwrap();
+        assert_eq!(res.stream_url, "https://ok.example/m/master");
+        assert!(res.is_hls);
+        assert_eq!(res.sources.len(), 2);
+        assert!(res.sources[0].is_hls);
+        assert!(!res.sources[1].is_hls);
+        assert_eq!(res.sources[1].stream_url, "https://ok.example/p/1080");
+    }
+
+    #[test]
+    fn builds_videopark_vip_worker_api_url() {
+        let html = r#"<script>
+            const WORKER_URL = 'https://dplayer.example.workers.dev';
+            const VIDEO_ID = "965014";
+            const PUB_ID = "6ad91867";
+            const VIDEO_TITLE = "965014";
+            const PUBLISHER_ID = "67f40686";
+        </script>"#;
+        assert_eq!(
+            extract_videopark_worker_api_url(html).as_deref(),
+            Some("https://dplayer.example.workers.dev/api/stream?pubId=6ad91867&title=965014&publisherId=67f40686")
+        );
+
+        let vid_only = r#"<script>
+            const WORKER_URL = 'https://dplayer.example.workers.dev/';
+            const VIDEO_ID = "965014";
+            const PUB_ID = "";
+        </script>"#;
+        assert_eq!(
+            extract_videopark_worker_api_url(vid_only).as_deref(),
+            Some("https://dplayer.example.workers.dev/api/video?id=965014")
+        );
+    }
+
+    #[test]
+    fn guesses_turkish_dotted_i_language_codes() {
+        assert_eq!(guess_language_code("İngilizce Altyazı"), "en");
+        assert_eq!(guess_language_code("İspanyolca"), "es");
+        assert_eq!(guess_language_code("Türkçe Altyazı"), "tr");
     }
 }

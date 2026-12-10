@@ -357,12 +357,11 @@ impl MediaProvider for FilmizleProvider {
         }
 
         candidates.sort_by_key(|(u, _)| if KNOWN_EMBED.is_match(u) { 0 } else { 1 });
-        let base_ref = base.as_str();
         let tasks = candidates
             .into_iter()
             .take(4)
             .map(|(embed, label)| async move {
-                let r = net::resolve_embed(&embed, base_ref).await?;
+                let r = net::resolve_embed(&embed, url).await?;
                 let mut v = variant_from(r, &label);
                 if v.referer.trim().is_empty() {
                     v.referer = embed.clone();
