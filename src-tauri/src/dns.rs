@@ -17,6 +17,10 @@ use serde_json::Value;
 const DOH_TIMEOUT: Duration = Duration::from_secs(4);
 const MIN_TTL: u64 = 60;
 const MAX_TTL: u64 = 600;
+/// Above this many names, expired answers are thrown out before a new one is
+/// kept. A long session meets a new CDN host with nearly every title, and
+/// nothing else ever removed them.
+const CACHE_SWEEP_AT: usize = 256;
 
 /// DoH endpoints addressed by IP, so they never depend on the system resolver.
 const DOH_ENDPOINTS: [&str; 2] = ["https://1.1.1.1/dns-query", "https://8.8.8.8/resolve"];
@@ -96,10 +100,11 @@ pub async fn resolve_host(host: &str) -> Option<Vec<IpAddr>> {
         None => (system_lookup(host).await?, MIN_TTL),
     };
     if let Ok(mut cache) = CACHE.lock() {
-        cache.insert(
-            key,
-            (ips.clone(), Instant::now() + Duration::from_secs(ttl)),
-        );
+        let now = Instant::now();
+        if cache.len() >= CACHE_SWEEP_AT {
+            cache.retain(|_, (_, expires)| now < *expires);
+        }
+        cache.insert(key, (ips.clone(), now + Duration::from_secs(ttl)));
     }
     Some(ips)
 }
