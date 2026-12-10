@@ -456,7 +456,8 @@ async function main() {
 
   try {
     await waitForHttp(`${baseUrl}/`, 30000);
-    await waitForHttp(`http://127.0.0.1:${cdpPort}/json/list`, 15000);
+    // Headless Chrome CI'da bazen 15 sn'den geç açılıyor (v2.0.2 sürümü bu yüzden düştü).
+    await waitForHttp(`http://127.0.0.1:${cdpPort}/json/list`, 60000);
 
     const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
     const pageTarget = targets.find(t => t.type === 'page') ?? targets[0];
@@ -490,6 +491,12 @@ async function main() {
       });
       process.stdout.write(`Captured UI shot: ${fileName} (${spot.caption})\n`);
     }
+  } catch (err) {
+    // Ekran görüntüleri sürüm notlarının süsü: alınamazsa sürüm yine de çıksın.
+    console.error(err);
+    process.stdout.write(
+      `::warning::Arayüz ekran görüntüleri alınamadı (${results.length} tanesi alındı); sürüm notları görselsiz devam ediyor.\n`,
+    );
   } finally {
     cdp?.close();
     try {
