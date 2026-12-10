@@ -20,6 +20,16 @@ const data = JSON.parse(readFileSync(input, 'utf8'));
  */
 const GEO_BLOCKED = new Set(['kultfilmler', 'diziyou', 'dizipub', 'dizipal', 'dizifilmizle', 'dizirella', 'cizgimax', 'dizilla']);
 
+/**
+ * Yurt dışından listeyi verip içeriği vermeyen siteler. Ana sayfa ve bazı film
+ * sayfaları Cloudflare önbelleğinden gelir, bu yüzden liste dolu görünür; ama
+ * önbellekte olmayan her istek (film sayfası, oynatıcı isteği) sitenin kendi
+ * sunucusunda yurt dışı IP'ye nginx 404 ya da boş yanıtla geri çevrilir.
+ * JetFilm: 2026-12-10'da GitHub sunucusundan doğrulandı (#39). Bunlar oynamıyorsa
+ * bozuk değil, yurt dışı engelli sayılır.
+ */
+const ORIGIN_BLOCKED = new Set(['jetfilm']);
+
 const STAGES = {
   details: 'bölüm / ayrıntı sayfası okunamadı',
   extract: 'yayın adresi bulunamadı',
@@ -34,6 +44,7 @@ const rows = data.map(p => {
   let geo = false;
   if (!p.popular && GEO_BLOCKED.has(p.provider)) geo = true;
   else if (!p.popular) problem = 'içerik listesi alınamadı (site değişmiş ya da kapanmış olabilir)';
+  else if (results.length > 0 && ok === 0 && ORIGIN_BLOCKED.has(p.provider)) geo = true;
   else if (results.length > 0 && ok === 0) {
     const reasons = [...new Set(results.map(r => STAGES[r.stage] ?? r.stage))];
     problem = `denenen ${results.length} içeriğin hiçbiri oynamadı: ${reasons.join(', ')}`;
@@ -57,7 +68,7 @@ if (broken.length) {
 if (geoBlocked.length) {
   lines.push('');
   lines.push(
-    `🌐 **Yurt dışından erişilemedi (${geoBlocked.length}):** ${geoBlocked.map(g => g.provider).join(', ')}. ` +
+    `🌐 **Yurt dışından erişilemedi (${geoBlocked.length}):** ${geoBlocked.map(g => (g.popular ? `${g.provider} (liste geldi, içerik yurt dışına kapalı)` : g.provider)).join(', ')}. ` +
       "Bu siteler Türkiye dışına içerik vermiyor; bozuk sayılmadı. Emin olmak için Türkiye'den " +
       '`cargo run --release --example massprobe -- 2 1 out.json` çalıştırın.',
   );
