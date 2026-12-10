@@ -7,6 +7,7 @@ import {HStack, VStack} from '@astryxdesign/core/Stack';
 import {Text} from '@astryxdesign/core/Text';
 import {Button} from '@astryxdesign/core/Button';
 import {ProgressBar} from '@astryxdesign/core/ProgressBar';
+import {ScrollableArea} from '@astryxdesign/core/ScrollableArea';
 import {Icon} from '@astryxdesign/core/Icon';
 import {ArrowClockwise, DownloadSimple} from '@phosphor-icons/react';
 
@@ -222,7 +223,7 @@ export function UpdateNotice() {
   };
 
   return (
-    <Dialog isOpen={isOpen} onOpenChange={setIsOpen} width={520}>
+    <Dialog isOpen={isOpen} onOpenChange={setIsOpen} width="min(520px, calc(100vw - 24px))" maxHeight="calc(100dvh - 24px)">
       <DialogHeader
         title={`Yeni sürüm: v${state.version}`}
         subtitle={`Şu an kullandığın: v${state.current}`}
@@ -230,7 +231,13 @@ export function UpdateNotice() {
       />
       <Section variant="transparent" paddingInline={6} paddingBlockStart={4} paddingBlockEnd={6}>
         <VStack gap={4}>
-          {state.notes && <ReleaseNotesView notes={state.notes} compact />}
+          {/* Notlar (görsellerle) uzun olabilir: kısa ekranda düğmeler dışarıda kalmasın diye
+              yalnız notlar kayar; durum yazısı ve düğmeler her zaman görünür. */}
+          {state.notes && (
+            <ScrollableArea label="Sürüm notları" height="min(38dvh, 360px)" overscroll="contain" paddingInlineEnd={2}>
+              <ReleaseNotesView notes={state.notes} compact />
+            </ScrollableArea>
+          )}
           <Text>{status[phase]}</Text>
           {phase === 'error' && isAndroid && (
             <Text type="supporting" color="secondary">
@@ -241,7 +248,7 @@ export function UpdateNotice() {
           {(phase === 'downloading' || phase === 'available') && (
             <ProgressBar label="İndirme" value={state.progress} max={100} hasValueLabel />
           )}
-          <HStack gap={2} hAlign="end">
+          <HStack gap={2} hAlign="end" wrap="wrap">
             <Button label="Sonra" variant="secondary" onClick={() => setIsOpen(false)} />
             {phase === 'ready' && (
               <Button
