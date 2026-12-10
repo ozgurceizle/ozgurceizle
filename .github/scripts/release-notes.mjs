@@ -261,6 +261,28 @@ function detectUiSpot(entry) {
   const lower = entry.rawSubject.toLocaleLowerCase('tr-TR');
   const hasFile = re => uiFiles.some(f => re.test(f));
 
+  // 0a. Birlikte İzle (birlikteizlee.com tanıtımı, Ayarlar sekmesi)
+  if (hasFile(/party\/|watchTogether/i) || /birlikte ?izle/i.test(lower)) {
+    return {
+      id: 'settings-party',
+      scene: 'settings-party',
+      targetTexts: ['Arkadaşınla aynı anda izle', 'Birlikte İzle'],
+      caption: entry.text,
+      badge: 'AYARLAR → BİRLİKTE İZLE',
+    };
+  }
+
+  // 0b. Alt menü (liquid glass çubuk)
+  if (hasFile(/BottomNav\.tsx|bottomnav\.module\.css/i) || /alt menü/i.test(lower)) {
+    return {
+      id: 'bottom-nav',
+      scene: 'home',
+      targetTexts: ['Ana sayfa', 'Filmler', 'Diziler'],
+      caption: entry.text,
+      badge: 'ALT MENÜ',
+    };
+  }
+
   // 1. Ayarlar → Görünüm (görünüm seçici, tema, TV görünümü anahtarı, yoğunluk)
   if (
     hasFile(/SettingsDialog\.tsx|looks\.ts/i) &&

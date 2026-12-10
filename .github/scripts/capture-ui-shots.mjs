@@ -194,6 +194,11 @@ async function navigateScene(cdp, baseUrl, spot) {
       await clickByTextOrAria(cdp, ['oynatma', 'playback']);
     }
     await sleep(600);
+  } else if (spot.scene === 'settings-party') {
+    await clickByTextOrAria(cdp, ['ayarlar', 'settings']);
+    await sleep(700);
+    await clickByTextOrAria(cdp, ['birlikte izle']);
+    await sleep(600);
   } else if (spot.scene === 'transfer') {
     await clickByTextOrAria(cdp, ['ayarlar', 'settings']);
     await sleep(600);
@@ -237,7 +242,7 @@ async function highlightFeatureSpot(cdp, spot, tag) {
     tag,
   });
 
-  await cdp.eval(`
+  const found = await cdp.eval(`
     const {targetTexts, scene, caption, badge, tag} = ${payload};
     document.getElementById('__ozgurce_release_overlay')?.remove();
 
@@ -307,7 +312,7 @@ async function highlightFeatureSpot(cdp, spot, tag) {
     }
 
     const rect = findTargetRect();
-    if (!rect) return;
+    if (!rect) return false;
 
     const pad = 8;
     const x = Math.max(8, rect.left - pad);
@@ -352,7 +357,8 @@ async function highlightFeatureSpot(cdp, spot, tag) {
       bar.style.cssText = [
         'position:fixed',
         'left:24px',
-        'bottom:20px',
+        // Hedef ekranın altındaysa (ör. alt menü) şerit üstte dursun, üstüne binmesin.
+        rect.top > window.innerHeight / 2 ? 'top:20px' : 'bottom:20px',
         'max-width:720px',
         'display:inline-flex',
         'align-items:center',
@@ -401,8 +407,10 @@ async function highlightFeatureSpot(cdp, spot, tag) {
     } catch {
       // popover desteklenmiyorsa normal fixed katman olarak kalır
     }
+    return true;
   `);
   await sleep(250);
+  return found === true;
 }
 
 async function main() {
@@ -467,6 +475,11 @@ async function main() {
     await cdp.connect();
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');
+    // "Kim izliyor?" her açılışta sorulur; görüntülerde o ekran değil asıl
+    // özellik görünsün diye tek (PIN'siz) varsayılan profil kendiliğinden açılsın.
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `try { localStorage.setItem('ozgurceizle.profilePicker', 'false'); } catch (e) {}`,
+    });
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 1280,
       height: 720,
@@ -476,7 +489,13 @@ async function main() {
 
     for (const spot of data.uiSpots) {
       await navigateScene(cdp, baseUrl, spot);
-      await highlightFeatureSpot(cdp, spot, data.targetTag);
+      const onGate = await cdp.eval(`return (document.body.innerText || '').includes('Kim izliyor');`);
+      const found = !onGate && (await highlightFeatureSpot(cdp, spot, data.targetTag));
+      // Özelliğin yeri bulunamadıysa yanlış ekranı göstermektense görselsiz geç.
+      if (!found) {
+        process.stdout.write(`Skipped UI shot: ${spot.id} (hedef bulunamadı)\n`);
+        continue;
+      }
       const {data: b64} = await cdp.send('Page.captureScreenshot', {format: 'png'});
       const fileName = `${spot.id}.png`;
       const fullPath = join(outDir, fileName);
