@@ -146,7 +146,7 @@ function isSideCatalogItem(item: MediaItem): boolean {
 
 export type RailTarget = 'movie' | 'series' | 'anime';
 
-const ANIME_PROVIDERS = new Set(['tranimeizle']);
+const ANIME_PROVIDERS = new Set(['tranimeizle', 'anizm', 'animeizle']);
 
 /** Anime: from an anime site, or tagged so by its metadata. */
 export function isAnime(item: MediaItem): boolean {
@@ -228,7 +228,7 @@ export function buildRails(items: MediaItem[]): Rail[] {
       },
       {id: 'series', title: 'Popüler diziler', subtitle: `${series.length} dizi`, items: series.slice(0, RAIL_SIZE), target: 'series'},
       {id: 'movies', title: 'Popüler filmler', subtitle: `${movies.length} film`, items: movies.slice(0, RAIL_SIZE), target: 'movie'},
-      {id: 'anime', title: 'Anime', subtitle: 'Türkçe altyazılı, TRAnimeİzle', items: anime.slice(0, RAIL_SIZE), target: 'anime'},
+      {id: 'anime', title: 'Anime', subtitle: 'Türkçe altyazılı anime', items: anime.slice(0, RAIL_SIZE), target: 'anime'},
       // Hazır listeler: puan, ödül, yıl ve (sitelerin sayfalarından okunan) süreye göre.
       {
         id: 'masterpieces',

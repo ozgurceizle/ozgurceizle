@@ -13,7 +13,7 @@ import {metaOf} from './meta';
 const ANILIST = 'https://graphql.anilist.co';
 const ANISKIP = 'https://api.aniskip.com/v2/skip-times';
 const MAL_KEY = 'ozgurceizle.malIds.v1';
-const ANIME_PROVIDERS = new Set(['tranimeizle']);
+const ANIME_PROVIDERS = new Set(['tranimeizle', 'anizm', 'animeizle']);
 const TIMEOUT_MS = 8000;
 
 export interface AnimeSkip {

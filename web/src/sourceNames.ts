@@ -5,7 +5,7 @@
  * görünen addır. Ayarlar → "Site adlarını göster" açıkken gerçek ad yanında
  * parantez içinde görünür.
  *
- * Resmî yayıncılar (ATV, Kanal D, Show TV, puhutv, YouTube, Internet Archive,
+ * Resmî yayıncılar (ATV, Kanal D, Show TV, Star TV, teve2, TV8, puhutv, YouTube, Internet Archive,
  * NASA) yasal ve tanınır oldukları için kendi adlarıyla kalır.
  */
 
@@ -34,15 +34,22 @@ const SOURCES: Record<string, readonly [site: string, alias: string]> = {
   dizifilmizle: ['DiziFilmizle', 'Kepler'],
   belgeselx: ['BelgeselX', 'Gaia'],
   animecix: ['AnimeciX', 'Sakura'],
+  anizm: ['Anizm', 'Sora'],
   tranimeizle: ['TRAnimeİzle', 'Hikari'],
   cizgimax: ['Çizgimax', 'Piksel'],
+  rarefilmm: ['Rarefilmm', 'Canopus'],
+  hdfilmcenneti: ['HDFilmCenneti', 'Mintaka'],
+  ddizi: ['DDizi', 'Saiph'],
+  koreanturk: ['KoreanTurk', 'Haneul'],
+  diziasya: ['DiziAsya', 'Tsuki'],
+  animeizle: ['AniKare', 'Yume'],
 };
 
 /** Tabloda olmayan (yeni eklenen ya da gömülü oynatıcı) kaynaklara sabit bir ad. */
 const RESERVE = ['Zenit', 'Kuasar', 'Pulsar', 'Nebula', 'Kuyrukluyıldız', 'Meteor', 'Galaksi', 'Ufuk'];
 
 /** Resmî yayıncılar: kendi adlarıyla görünür. */
-const OFFICIAL = /^(atv|kanal\s*d|kanald|show\s*tv|showtv|puhutv|youtube|internet archive|archive|nasa)/i;
+const OFFICIAL = /^(atv|kanal\s*d|kanald|show\s*tv|showtv|star\s*tv|startv|teve2|tv2|tv8|puhutv|youtube|internet archive|archive|nasa)/i;
 
 const key = (text: string) => text.toLocaleLowerCase('tr-TR').replace(/\s+/g, ' ').trim();
 
