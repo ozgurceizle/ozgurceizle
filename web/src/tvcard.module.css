@@ -110,7 +110,8 @@
   color: black;
 }
 
-/* Hap seçimi gösterdiği için alt çizgi gerekmez. */
+/* Hap seçimi gösterdiği için alt çizgi gerekmez (Astryx onu ayrı bir öğeyle çizer). */
+.tabs :global(.astryx-tab-indicator),
 .tabs :global(.astryx-tab)::after,
 .tabs :global(.astryx-tab-strip)::after {
   display: none;
