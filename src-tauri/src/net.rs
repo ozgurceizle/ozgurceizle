@@ -260,11 +260,19 @@ async fn cf_text_fetch(
         body,
         referer,
     };
-    let resp = crate::cloudflare::fetch(req).await?;
-    if !(200..300).contains(&resp.status) {
+    let Some(resp) = crate::cloudflare::fetch(req).await else {
+        // Gizli tarayıcı penceresi olmayan platformda Cloudflare sitesi açılamaz.
+        if !crate::cloudflare::is_cf_webview_supported() {
+            crate::health::note_blocked();
+        }
+        return None;
+    };
+    if crate::cloudflare::is_challenge(resp.status, false, &resp.body) {
+        // Gerçek tarayıcı motoru da geçemedi: etkileşimli doğrulama (health.rs dinlendirir).
+        crate::health::note_blocked();
         return None;
     }
-    if crate::cloudflare::is_challenge(resp.status, false, &resp.body) {
+    if !(200..300).contains(&resp.status) {
         return None;
     }
     Some(resp.body)

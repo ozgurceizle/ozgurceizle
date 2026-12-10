@@ -70,7 +70,7 @@ export function PhoneRemoteDialog({onClose}: {onClose: () => void}) {
               <Banner
                 status="warning"
                 title="Telefon kumandası başlatılamadı"
-                description={`${error} TV ile telefonun aynı Wi-Fi ağında olduğundan emin ol; kumandayla kullanmaya devam edebilirsin.`}
+                description={`${error} bu cihaz ile telefonun aynı Wi-Fi ağında olduğundan emin ol; kumandayla kullanmaya devam edebilirsin.`}
                 collapsible={false}
               />
             ) : !info ? (
@@ -83,10 +83,10 @@ export function PhoneRemoteDialog({onClose}: {onClose: () => void}) {
                 <StackItem size="fill">
                   <VStack gap={3}>
                     <Text type="large">
-                      Telefonunun kamerasıyla QR kodu okut: telefonun bu TV'nin kumandasına dönüşür. Yön tuşları, OK,
-                      Geri, oynat / duraklat, ses ve arama telefonundan.
+                      Telefonunun kamerasıyla QR kodu okut: telefonun bu ekranın kumandasına dönüşür. Yön tuşları,
+                      OK, Geri, fare (dokunmatik yüzey), klavye, oynat / duraklat, ses ve arama telefonundan.
                     </Text>
-                    <Text color="secondary">Telefon ve TV aynı Wi-Fi ağında olmalı.</Text>
+                    <Text color="secondary">Telefon ve bu cihaz aynı Wi-Fi ağında olmalı.</Text>
                     <VStack gap={1}>
                       <Text type="supporting" color="secondary">
                         Okutamazsan tarayıcıda aç

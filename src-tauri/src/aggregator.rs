@@ -19,46 +19,19 @@ use crate::models::{
 use crate::net;
 use crate::providers::trait_def::MediaProvider;
 use crate::providers::{
-    animecix::AnimecixProvider,
-    animeizle::AnimeizleProvider,
-    anizm::AnizmProvider,
-    archive::ArchiveProvider,
-    atv::AtvProvider,
-    belgeselx::BelgeselxProvider,
-    ddizi::DdiziProvider,
-    diziasya::DiziasyaProvider,
-    dizifilmizle::DizifilmizleProvider,
-    dizifon::DizifonProvider,
-    dizilla::DizillaProvider,
-    dizipal::DizipalProvider,
-    dizipub::DizipubProvider,
-    dizirella::DizirellaProvider,
-    diziyou::DiziyouProvider,
-    drfilm::DrfilmProvider,
-    filmekseni::FilmekseniProvider,
-    filmizle::FilmizleProvider,
-    filmkovasi::FilmkovasiProvider,
-    filmmakinesi::{self, FilmmakinesiProvider},
-    filmmodu::FilmmoduProvider,
-    fullhdfilm::FullhdfilmProvider,
-    hdfilmcehennemi::{self, HdfilmcehennemiProvider},
-    hdfilmcenneti::HdfilmcennetiProvider,
-    hdfilmvip::HdfilmVipProvider,
-    izlemovie::IzleMovieProvider,
-    jetfilm::JetfilmProvider,
-    kanald::KanaldProvider,
-    koreanturk::KoreanturkProvider,
-    kultfilmler::KultfilmlerProvider,
-    legal::LegalArchiveProvider,
-    puhutv::PuhutvProvider,
-    rarefilmm::RarefilmmProvider,
-    showtv::ShowtvProvider,
-    sinemaizle::SinemaizleProvider,
-    startv::StartvProvider,
-    tranimeizle::TranimeizleProvider,
-    tv2::Tv2Provider,
-    tv8::Tv8Provider,
-    youtube::YoutubeProvider,
+    animecix::AnimecixProvider, animeizle::AnimeizleProvider, anizm::AnizmProvider,
+    archive::ArchiveProvider, atv::AtvProvider, belgeselx::BelgeselxProvider, ddizi::DdiziProvider,
+    diziasya::DiziasyaProvider, dizifilmizle::DizifilmizleProvider, dizifon::DizifonProvider,
+    dizilla::DizillaProvider, dizipal::DizipalProvider, dizipub::DizipubProvider,
+    dizirella::DizirellaProvider, diziyou::DiziyouProvider, drfilm::DrfilmProvider,
+    filmekseni::FilmekseniProvider, filmizle::FilmizleProvider, filmkovasi::FilmkovasiProvider,
+    filmmodu::FilmmoduProvider, fullhdfilm::FullhdfilmProvider,
+    hdfilmcenneti::HdfilmcennetiProvider, hdfilmvip::HdfilmVipProvider,
+    izlemovie::IzleMovieProvider, jetfilm::JetfilmProvider, kanald::KanaldProvider,
+    koreanturk::KoreanturkProvider, kultfilmler::KultfilmlerProvider, legal::LegalArchiveProvider,
+    puhutv::PuhutvProvider, rarefilmm::RarefilmmProvider, showtv::ShowtvProvider,
+    sinemaizle::SinemaizleProvider, startv::StartvProvider, tranimeizle::TranimeizleProvider,
+    tv2::Tv2Provider, tv8::Tv8Provider, youtube::YoutubeProvider,
 };
 use crate::sites::SendSite;
 
@@ -78,6 +51,8 @@ type Provider = Arc<dyn MediaProvider>;
 pub struct Aggregator {
     providers: Vec<Provider>,
     popular_cache: Mutex<Option<(Instant, Vec<MediaItem>)>>,
+    /// One front-page round at a time: the startup check and the home page share it.
+    popular_lock: Mutex<()>,
     stream_cache: Mutex<HashMap<String, (Instant, StreamResult)>>,
     /// One resolve per stream at a time: a prefetch and a click on "Oynat"
     /// share the work instead of asking every site twice.
@@ -135,19 +110,14 @@ impl Aggregator {
             Arc::new(LegalArchiveProvider),
             Arc::new(YoutubeProvider),
         ];
-        if crate::cloudflare::is_cf_webview_supported() {
-            crate::cloudflare::register_cf_hosts(&[
-                hdfilmcehennemi::CF_HOST,
-                filmmakinesi::CF_HOST,
-            ]);
-            providers.push(Arc::new(HdfilmcehennemiProvider));
-            providers.push(Arc::new(FilmmakinesiProvider));
-        }
+        // hdfilmcehennemi ve filmmakinesi kaldırıldı: Cloudflare doğrulaması gizli
+        // tarayıcı penceresinde de geçilemiyordu, her açılışta boşuna zaman aşımı veriyorlardı.
         // Stable sort keeps the declared order inside each priority tier.
         providers.sort_by_key(|p| p.priority());
         Self {
             providers,
             popular_cache: Mutex::new(None),
+            popular_lock: Mutex::new(()),
             stream_cache: Mutex::new(HashMap::new()),
             stream_locks: Mutex::new(HashMap::new()),
         }
@@ -192,9 +162,17 @@ impl Aggregator {
                 let p = p.clone();
                 async move {
                     let started = Instant::now();
-                    let answer = tokio::time::timeout(SEARCH_TIMEOUT, p.search(query)).await;
-                    // A search may rightly find nothing; only a timeout is a failure.
-                    health::record(p.id(), Kind::Listing, answer.is_ok(), started.elapsed());
+                    let answer = health::scope(
+                        p.id(),
+                        tokio::time::timeout(SEARCH_TIMEOUT, p.search(query)),
+                    )
+                    .await;
+                    // A search may rightly find nothing; a timeout, or nothing behind a
+                    // Cloudflare check, is a failure.
+                    let ok = answer
+                        .as_ref()
+                        .is_ok_and(|items| !items.is_empty() || !health::block_seen(p.id()));
+                    health::record(p.id(), Kind::Listing, ok, started.elapsed());
                     tag(answer.unwrap_or_default(), &p)
                 }
             });
@@ -223,7 +201,11 @@ impl Aggregator {
     }
 
     pub async fn popular_all(&self, force_refresh: bool) -> Vec<MediaItem> {
-        if !force_refresh {
+        let started_at = Instant::now();
+        let _round = self.popular_lock.lock().await;
+        // A round that finished while this call waited counts as fresh too.
+        let waited = started_at.elapsed() > Duration::from_millis(50);
+        if !force_refresh || waited {
             if let Some((at, items)) = self.popular_cache.lock().await.as_ref() {
                 if at.elapsed() < POPULAR_CACHE_TTL && !items.is_empty() {
                     return items.clone();
@@ -238,9 +220,12 @@ impl Aggregator {
                 let p = p.clone();
                 async move {
                     let started = Instant::now();
-                    let items = tokio::time::timeout(POPULAR_TIMEOUT, p.get_popular())
-                        .await
-                        .unwrap_or_default();
+                    let items = health::scope(
+                        p.id(),
+                        tokio::time::timeout(POPULAR_TIMEOUT, p.get_popular()),
+                    )
+                    .await
+                    .unwrap_or_default();
                     // A front page is never empty: an empty list means the site broke.
                     health::record(p.id(), Kind::Listing, !items.is_empty(), started.elapsed());
                     tag(items, &p)
@@ -252,6 +237,36 @@ impl Aggregator {
             *self.popular_cache.lock().await = Some((Instant::now(), combined.clone()));
         }
         combined
+    }
+
+    /// Uygulama açılınca arka planda: her sitenin ön sayfası bir kez denenir.
+    /// Cevap vermeyen ya da Cloudflare doğrulamasına takılan site health.rs'te
+    /// dinlenmeye alınır ve aramalarda, raflarda, oynatmada sorulmaz. Sonuç ana
+    /// sayfanın önbelleğine de yazılır; ana sayfa aynı turu bekler, ikinci kez
+    /// istek atılmaz.
+    pub async fn startup_check(&self) {
+        let items = self.popular_all(false).await;
+        let resting: Vec<String> = health::snapshot()
+            .into_iter()
+            .filter(|h| h.resting_secs > 0)
+            .map(|h| {
+                if h.blocked {
+                    format!("{} (Cloudflare)", h.id)
+                } else {
+                    h.id
+                }
+            })
+            .collect();
+        health::save_now();
+        eprintln!(
+            "kaynak doğrulaması: {} içerik, dinlenen siteler: {}",
+            items.len(),
+            if resting.is_empty() {
+                "yok".to_string()
+            } else {
+                resting.join(", ")
+            }
+        );
     }
 
     // ---------------------------------------------------------------- details
@@ -1227,15 +1242,8 @@ mod registry_tests {
         assert!(!provider_ids.iter().any(|id| id == "cizgimax"));
         assert!(!provider_ids.iter().any(|id| id == "hdfilmizle"));
         assert!(provider_ids.iter().any(|id| id == "fullhdfilm"));
-        let cf_supported = crate::cloudflare::is_cf_webview_supported();
-        assert_eq!(
-            provider_ids.iter().any(|id| id == "hdfilmcehennemi"),
-            cf_supported
-        );
-        assert_eq!(
-            provider_ids.iter().any(|id| id == "filmmakinesi"),
-            cf_supported
-        );
+        assert!(!provider_ids.iter().any(|id| id == "hdfilmcehennemi"));
+        assert!(!provider_ids.iter().any(|id| id == "filmmakinesi"));
     }
 }
 

@@ -4,6 +4,10 @@
 //!   uğrar ya da boş liste verirse bir süre sorulmaz (10 dk, her yeni açılışta
 //!   iki katı, en çok 1 saat). Süre dolunca tek bir istek geçer; başarılıysa
 //!   site geri gelir.
+//! - **Cloudflare engeli:** sitenin isteği Cloudflare doğrulamasına takılır
+//!   (gizli tarayıcı penceresi de geçemezse) ve liste boş dönerse site hemen
+//!   [`BLOCKED_COOLDOWN`] boyunca dinlenir: her açılışta boşuna denenip
+//!   sistemi yormaz. Süre dolunca yine tek istekle denenir.
 //! - **Puan:** son denemelerin başarı oranı (az denemede 1'e yakın başlar) ve
 //!   doğrulanmış kaynağa kadar geçen süre. Oynatmada kaynaklar bu puana göre
 //!   sıralanır; yeni açılan site öğrenilene kadar ortada durur.
@@ -22,7 +26,9 @@ use serde::{Deserialize, Serialize};
 /// Bu kadar art arda sert hatadan sonra site dinlenmeye alınır.
 pub const TRIP_AFTER: u32 = 3;
 const BASE_COOLDOWN: Duration = Duration::from_secs(10 * 60);
-const MAX_COOLDOWN: Duration = Duration::from_secs(60 * 60);
+const MAX_COOLDOWN: Duration = Duration::from_secs(6 * 60 * 60);
+/// Cloudflare engeline takılan site bu kadar sorulmaz.
+pub const BLOCKED_COOLDOWN: Duration = Duration::from_secs(24 * 60 * 60);
 /// Puan için tutulan son deneme sayısı.
 const WINDOW: usize = 30;
 /// Bundan eski denemeler puana girmez.
@@ -59,6 +65,41 @@ struct Site {
     /// Bekleme bitti, deneme isteği yolda.
     #[serde(skip)]
     probing: bool,
+    /// Son dinlenme Cloudflare engeli yüzünden.
+    #[serde(default)]
+    blocked: bool,
+    /// Bu denemede bir istek Cloudflare doğrulamasına takıldı.
+    #[serde(skip)]
+    block_seen: bool,
+}
+
+tokio::task_local! {
+    /// Şu an hangi sitenin adına istek atılıyor (net.rs engeli ona yazar).
+    static CURRENT: &'static str;
+}
+
+/// `fut` içindeki ağ istekleri `id` sitesi adına sayılır.
+pub async fn scope<F: std::future::Future>(id: &'static str, fut: F) -> F::Output {
+    CURRENT.scope(id, fut).await
+}
+
+/// net.rs: o anki sitenin isteği Cloudflare doğrulamasını geçemedi.
+pub fn note_blocked() {
+    let Ok(id) = CURRENT.try_with(|id| *id) else {
+        return;
+    };
+    if let Ok(mut st) = STATE.lock() {
+        st.sites.entry(id.to_string()).or_default().block_seen = true;
+    }
+}
+
+/// Bu sitenin son denemesinde Cloudflare engeli görüldü mü?
+pub fn block_seen(id: &str) -> bool {
+    STATE
+        .lock()
+        .ok()
+        .and_then(|st| st.sites.get(id).map(|s| s.block_seen))
+        .unwrap_or(false)
 }
 
 #[derive(Default)]
@@ -124,12 +165,20 @@ fn record_at(id: &str, kind: Kind, ok: bool, elapsed: Duration, t: u64) {
     while site.events.len() > WINDOW {
         site.events.pop_front();
     }
+    let blocked_now = std::mem::take(&mut site.block_seen);
     if kind == Kind::Listing {
         site.probing = false;
         if ok {
             site.strikes = 0;
             site.trips = 0;
             site.open_until = 0;
+            site.blocked = false;
+        } else if blocked_now {
+            // Cloudflare engeli: üç deneme beklemeden uzun dinlenme.
+            site.strikes = site.strikes.max(TRIP_AFTER);
+            site.trips += 1;
+            site.blocked = true;
+            site.open_until = t + BLOCKED_COOLDOWN.as_secs();
         } else {
             site.strikes += 1;
             if site.strikes >= TRIP_AFTER {
@@ -187,6 +236,8 @@ pub struct HealthInfo {
     pub score: f64,
     pub tries: usize,
     pub resting_secs: u64,
+    /// Cloudflare engeli yüzünden dinleniyor.
+    pub blocked: bool,
 }
 
 /// Every known provider's state, for the settings screen and `massprobe`.
@@ -199,7 +250,7 @@ pub fn snapshot() -> Vec<HealthInfo> {
     let mut list: Vec<HealthInfo> = ids
         .into_iter()
         .map(|id| {
-            let (tries, resting_secs) = STATE
+            let (tries, resting_secs, blocked) = STATE
                 .lock()
                 .ok()
                 .and_then(|st| {
@@ -209,14 +260,15 @@ pub fn snapshot() -> Vec<HealthInfo> {
                     } else {
                         0
                     };
-                    Some((s.events.len(), rest))
+                    Some((s.events.len(), rest, s.blocked && rest > 0))
                 })
-                .unwrap_or((0, 0));
+                .unwrap_or((0, 0, false));
             HealthInfo {
                 score: score_at(&id, t),
                 id,
                 tries,
                 resting_secs,
+                blocked,
             }
         })
         .collect();
@@ -238,6 +290,14 @@ pub fn load(dir: Option<PathBuf>) {
         }
         st.path = Some(path);
     }
+}
+
+/// Writes the state now if it changed (startup check results).
+pub fn save_now() {
+    if let Ok(mut st) = STATE.lock() {
+        st.saved_at = 0;
+    }
+    save_if_due();
 }
 
 /// Writes the state when it changed and the last write is old enough.
@@ -284,12 +344,40 @@ mod tests {
         assert!(allow_at(id, after + 1));
     }
 
+    #[tokio::test]
+    async fn cloudflare_block_rests_a_site_at_once() {
+        let id = "t-cloudflare";
+        let t = 3_000_000;
+        scope(id, async { note_blocked() }).await;
+        assert!(block_seen(id));
+        record_at(id, Kind::Listing, false, Duration::from_secs(2), t);
+        assert!(!block_seen(id), "işaret bir denemede tüketilir");
+        assert!(!allow_at(id, t + 6 * 3600), "tek engelde uzun dinlenme");
+        assert!(allow_at(id, t + BLOCKED_COOLDOWN.as_secs() + 1));
+        record_at(
+            id,
+            Kind::Listing,
+            true,
+            Duration::from_secs(1),
+            t + BLOCKED_COOLDOWN.as_secs() + 1,
+        );
+        assert!(
+            allow_at(id, t + BLOCKED_COOLDOWN.as_secs() + 2),
+            "başarılı deneme siteyi geri getirir"
+        );
+    }
+
+    #[test]
+    fn note_outside_a_scope_is_ignored() {
+        note_blocked();
+    }
+
     #[test]
     fn cooldown_grows_and_caps() {
         assert_eq!(cooldown(1), 600);
         assert_eq!(cooldown(2), 1200);
         assert_eq!(cooldown(3), 2400);
-        assert_eq!(cooldown(9), 3600);
+        assert_eq!(cooldown(9), 6 * 3600);
     }
 
     #[test]

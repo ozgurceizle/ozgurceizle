@@ -4,7 +4,8 @@
 //! ve rastgele 6 haneli bir PIN ile korur:
 //! - `GET /`      — telefona uygun Türkçe kumanda + Birlikte İzle arayüzü
 //! - `POST /cmd`  — `remote-command` Tauri olayını (`play`, `pause`, `seek`, `volume`, `search`,
-//!   `key`: yön tuşları, OK, Geri, oynat/duraklat) yayınlar
+//!   `key`: yön tuşları, OK, Geri, Enter, silme, oynat/duraklat; `mouse`: dokunmatik yüzeyden
+//!   imleç, tık ve kaydırma; `text`: telefon klavyesinden yazı) yayınlar
 //! - `GET/POST /sync`  — cihazlar arası izleme geçmişi / kaldığı yer JSON eşitlemesi
 //! - `GET/POST /party` — iki cihaz arasında hafif yerel Birlikte İzle durumu + sohbet
 
@@ -46,6 +47,11 @@ pub struct RemoteCommand {
     pub value: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub query: Option<String>,
+    /// `mouse` komutunda yatay / dikey kayma (piksel).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -138,15 +144,38 @@ fn check_pin(expected: &str, headers: &HeaderMap, query: &PinQuery) -> bool {
 pub fn is_valid_action(action: &str) -> bool {
     matches!(
         action,
-        "play" | "pause" | "seek" | "volume" | "search" | "key"
+        "play" | "pause" | "seek" | "volume" | "search" | "key" | "mouse" | "text"
     )
+}
+
+const MAX_REMOTE_TEXT: usize = 500;
+const MAX_MOUSE_DELTA: f64 = 4000.0;
+
+/// Komutun alanları eylemine uygun mu (tuş adı, fare hareketi, yazı uzunluğu).
+pub fn is_valid_command(cmd: &RemoteCommand) -> bool {
+    let action = cmd.action.trim();
+    if !is_valid_action(action) {
+        return false;
+    }
+    let query = cmd.query.as_deref().unwrap_or("");
+    let delta_ok = |v: Option<f64>| v.is_none_or(|d| d.is_finite() && d.abs() <= MAX_MOUSE_DELTA);
+    match action {
+        "key" => is_valid_key(query.trim()),
+        "mouse" => {
+            matches!(query, "move" | "click" | "rightclick" | "scroll")
+                && delta_ok(cmd.x)
+                && delta_ok(cmd.y)
+        }
+        "text" => !query.is_empty() && query.chars().count() <= MAX_REMOTE_TEXT,
+        _ => true,
+    }
 }
 
 /// Telefondaki kumanda tuşları (`key` komutunun `query` alanı).
 pub fn is_valid_key(key: &str) -> bool {
     matches!(
         key,
-        "up" | "down" | "left" | "right" | "ok" | "back" | "playpause"
+        "up" | "down" | "left" | "right" | "ok" | "back" | "playpause" | "enter" | "backspace"
     )
 }
 
@@ -198,11 +227,7 @@ async fn handle_cmd(
     if !check_pin(&st.pin, &headers, &q) {
         return StatusCode::FORBIDDEN;
     }
-    let action = cmd.action.trim();
-    if !is_valid_action(action) {
-        return StatusCode::BAD_REQUEST;
-    }
-    if action == "key" && !cmd.query.as_deref().is_some_and(|k| is_valid_key(k.trim())) {
+    if !is_valid_command(&cmd) {
         return StatusCode::BAD_REQUEST;
     }
     (st.emitter)(cmd);
@@ -365,6 +390,9 @@ const REMOTE_HTML: &str = r#"<!DOCTYPE html>
   .dpad button{font-size:1.4rem;padding:0;border-radius:16px;}
   .dpad .ok{border-radius:50%;background:var(--accent);border-color:var(--accent);font-size:1rem;}
   .keys{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:12px;}
+  #pad{height:220px;border-radius:14px;background:#0f1219;border:1px solid var(--border);touch-action:none;user-select:none;-webkit-user-select:none;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:.8rem;text-align:center;padding:12px;}
+  #pad.on{border-color:var(--accent);}
+  .keys3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:10px;}
 </style>
 </head>
 <body>
@@ -384,6 +412,23 @@ const REMOTE_HTML: &str = r#"<!DOCTYPE html>
     <div class="keys">
       <button onclick="key('back')">↩ Geri</button>
       <button onclick="key('playpause')">⏯ Oynat / Duraklat</button>
+    </div>
+  </div>
+  <div class="card">
+    <label>Fare</label>
+    <div id="pad">Parmağını kaydır: imleç · Dokun: tık · İki parmak: kaydırma</div>
+    <div class="keys">
+      <button onclick="mouse('click')">Sol tık</button>
+      <button onclick="mouse('rightclick')">Sağ tık</button>
+    </div>
+  </div>
+  <div class="card">
+    <label for="kb">Klavye</label>
+    <input id="kb" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Buraya yaz, ekranda yazılsın…">
+    <div class="keys3">
+      <button onclick="key('backspace')">⌫ Sil</button>
+      <button onclick="kbClear()">Temizle</button>
+      <button class="primary" onclick="key('enter')">↵ Enter</button>
     </div>
   </div>
   <div class="card">
@@ -440,6 +485,80 @@ function key(name) {
   if (navigator.vibrate) navigator.vibrate(12);
   sendCmd('key', null, name);
 }
+// Sırayla gönder: silme ve yazı karışmasın, imleç adımları sırasını korusun.
+let queue = Promise.resolve();
+function post(body) {
+  queue = queue.then(() => fetch('/cmd', { method: 'POST', headers: hdrs(), body: JSON.stringify(body) })).catch(() => {});
+  return queue;
+}
+function mouse(kind, x, y) {
+  if (kind !== 'move' && kind !== 'scroll' && navigator.vibrate) navigator.vibrate(10);
+  post({ action: 'mouse', query: kind, x, y });
+}
+// Dokunmatik yüzey: hareketler biriktirilip ~30 kez/sn gönderilir.
+const pad = document.getElementById('pad');
+const SPEED = 1.8;
+let last = null, moved = 0, fingers = 0, acc = { x: 0, y: 0, sx: 0, sy: 0 }, startAt = 0, timer = null;
+function flush() {
+  timer = null;
+  if (acc.x || acc.y) { mouse('move', Math.round(acc.x), Math.round(acc.y)); acc.x = acc.y = 0; }
+  if (acc.sx || acc.sy) { mouse('scroll', Math.round(acc.sx), Math.round(acc.sy)); acc.sx = acc.sy = 0; }
+}
+function center(t) {
+  let x = 0, y = 0;
+  for (const p of t) { x += p.clientX; y += p.clientY; }
+  return { x: x / t.length, y: y / t.length };
+}
+pad.addEventListener('touchstart', e => {
+  e.preventDefault();
+  pad.classList.add('on');
+  fingers = Math.max(fingers, e.touches.length);
+  if (e.touches.length === 1) { moved = 0; startAt = Date.now(); }
+  last = center(e.touches);
+}, { passive: false });
+pad.addEventListener('touchmove', e => {
+  e.preventDefault();
+  const c = center(e.touches);
+  const dx = c.x - last.x, dy = c.y - last.y;
+  last = c;
+  moved += Math.abs(dx) + Math.abs(dy);
+  if (e.touches.length >= 2) { acc.sx -= dx * 3; acc.sy -= dy * 3; }
+  else { acc.x += dx * SPEED; acc.y += dy * SPEED; }
+  if (!timer) timer = setTimeout(flush, 33);
+}, { passive: false });
+pad.addEventListener('touchend', e => {
+  e.preventDefault();
+  if (e.touches.length) { last = center(e.touches); return; }
+  pad.classList.remove('on');
+  if (moved < 8 && Date.now() - startAt < 300) mouse(fingers >= 2 ? 'rightclick' : 'click');
+  fingers = 0;
+}, { passive: false });
+// Masaüstü tarayıcısından denerken fareyle de sürüklenebilir.
+let mdown = null;
+pad.addEventListener('mousedown', e => { mdown = { x: e.clientX, y: e.clientY, m: 0 }; });
+window.addEventListener('mousemove', e => {
+  if (!mdown) return;
+  const dx = e.clientX - mdown.x, dy = e.clientY - mdown.y;
+  mdown.x = e.clientX; mdown.y = e.clientY; mdown.m += Math.abs(dx) + Math.abs(dy);
+  acc.x += dx * SPEED; acc.y += dy * SPEED;
+  if (!timer) timer = setTimeout(flush, 33);
+});
+window.addEventListener('mouseup', () => { if (mdown && mdown.m < 4) mouse('click'); mdown = null; });
+// Klavye: alandaki değişiklik farkı gönderilir (otomatik düzeltme ve Türkçe karakterler dahil).
+const kb = document.getElementById('kb');
+let sent = '';
+kb.addEventListener('input', () => {
+  const now = kb.value;
+  let i = 0;
+  while (i < sent.length && i < now.length && sent[i] === now[i]) i++;
+  const removed = [...sent.slice(i)].length;
+  for (let n = 0; n < removed; n++) post({ action: 'key', query: 'backspace' });
+  const added = now.slice(i);
+  if (added) post({ action: 'text', query: added });
+  sent = now;
+});
+kb.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); key('enter'); } });
+function kbClear() { kb.value = ''; sent = ''; kb.focus(); }
 function doSearch() {
   const q = document.getElementById('q').value.trim();
   if (q) sendCmd('search', null, q);
@@ -555,5 +674,55 @@ mod tests {
         }
         assert!(!is_valid_key("home"));
         assert!(!is_valid_key(""));
+    }
+
+    fn cmd(action: &str, query: Option<&str>, x: Option<f64>, y: Option<f64>) -> RemoteCommand {
+        RemoteCommand {
+            action: action.into(),
+            value: None,
+            query: query.map(Into::into),
+            x,
+            y,
+        }
+    }
+
+    #[test]
+    fn validates_mouse_and_text_commands() {
+        assert!(is_valid_command(&cmd(
+            "mouse",
+            Some("move"),
+            Some(12.0),
+            Some(-4.0)
+        )));
+        assert!(is_valid_command(&cmd("mouse", Some("click"), None, None)));
+        assert!(is_valid_command(&cmd(
+            "mouse",
+            Some("scroll"),
+            None,
+            Some(80.0)
+        )));
+        assert!(!is_valid_command(&cmd("mouse", Some("drag"), None, None)));
+        assert!(!is_valid_command(&cmd(
+            "mouse",
+            Some("move"),
+            Some(f64::NAN),
+            None
+        )));
+        assert!(!is_valid_command(&cmd(
+            "mouse",
+            Some("move"),
+            Some(1e9),
+            None
+        )));
+        assert!(is_valid_command(&cmd("text", Some("ağ"), None, None)));
+        assert!(!is_valid_command(&cmd("text", Some(""), None, None)));
+        assert!(!is_valid_command(&cmd(
+            "text",
+            Some(&"a".repeat(501)),
+            None,
+            None
+        )));
+        assert!(is_valid_command(&cmd("key", Some("backspace"), None, None)));
+        assert!(!is_valid_command(&cmd("key", None, None, None)));
     }
 }

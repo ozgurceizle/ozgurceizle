@@ -1735,7 +1735,13 @@ pub fn run() {
             let dir = app.path().app_data_dir().ok();
             // What each site's recent attempts taught (health.rs).
             health::load(dir.clone());
-            tauri::async_runtime::spawn(sites::refresh(dir));
+            // Arka plan kaynak doğrulaması: güncel adreslerle her site bir kez denenir,
+            // çalışmayan / Cloudflare engelli olanlar dinlenmeye alınır (health.rs).
+            let aggregator = app.state::<AppState>().aggregator.clone();
+            tauri::async_runtime::spawn(async move {
+                sites::refresh(dir).await;
+                aggregator.startup_check().await;
+            });
             Ok(())
         });
     #[cfg(desktop)]

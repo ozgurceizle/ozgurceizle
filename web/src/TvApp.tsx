@@ -52,7 +52,7 @@ import {resumePosition} from './history';
 import {YoutubeDialog} from './YoutubeDialog';
 import {useOzgurceizle} from './useOzgurceizle';
 import {hideSplash} from './splash';
-import {isTvForced, remoteNavigated, resetRemoteNavigated} from './tv';
+import {isTv, isTvForced, remoteNavigated, resetRemoteNavigated} from './tv';
 import {listItems, useLists} from './lists';
 import {LiveTvRows} from './LiveTv';
 import {TransferDialog} from './TransferDialog';
@@ -300,11 +300,12 @@ export function TvApp() {
     return () => window.clearTimeout(t);
   }, [view, query, activeQuery, zs]);
 
-  // Açılışta, içerikler gelince: "Kontrolleri elinde tutmak ister misin?" (telefon kumandası QR'ı).
+  // Gerçek TV'de açılışta, içerikler gelince: "Kontrolleri elinde tutmak ister misin?" (telefon kumandası QR'ı).
+  // Bilgisayarda TV düzeni açıkken otomatik çıkmaz; üst menüdeki telefon düğmesiyle açılır.
   const [isPhoneRemoteOpen, setIsPhoneRemoteOpen] = useState(false);
   const hasCatalog = catalog.length > 0;
   useEffect(() => {
-    if (hasCatalog && shouldOfferPhoneRemote()) setIsPhoneRemoteOpen(true);
+    if (isTv && hasCatalog && shouldOfferPhoneRemote()) setIsPhoneRemoteOpen(true);
   }, [hasCatalog]);
 
   const changeView = (next: string) => {
