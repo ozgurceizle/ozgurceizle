@@ -11,6 +11,15 @@ async fn main() {
     for item in pop.iter().take(2) {
         let url = &item.url;
         println!("\n=== {url}");
+        match net::client().get(url.as_str()).header("Referer", "https://jetfilmizle.eu/").send().await {
+            Ok(r) => {
+                println!("raw status {} final {}", r.status(), r.url());
+                for (k, v) in r.headers() { println!("  h {k}: {}", v.to_str().unwrap_or("?")); }
+                let t = r.text().await.unwrap_or_default();
+                println!("  body {} {:?}", t.len(), t.chars().take(600).collect::<String>());
+            }
+            Err(e) => println!("raw error {e}"),
+        }
         let Some(html) = net::get_html(url, Some("https://jetfilmizle.eu")).await else {
             println!("page: none");
             continue;
