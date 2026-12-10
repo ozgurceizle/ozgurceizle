@@ -157,7 +157,8 @@ impl JetfilmProvider {
         let mut seen_embeds = HashSet::new();
         let api_url = jetplayer_api_url();
 
-        for idx in 0..3 {
+        // Sayfa dil başına 6 kaynağa kadar düğme gösterir.
+        for idx in 0..6 {
             let idx_str = idx.to_string();
             let form = [
                 ("film_id", film_id),
