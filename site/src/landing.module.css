@@ -25,6 +25,20 @@
   border-block-end: 1px solid color-mix(in srgb, var(--color-text-primary) 10%, transparent);
 }
 
+/* Logo + ad: düğmelerle aynı yükseklikte, dikeyde ortalı. */
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-height: 32px;
+  color: var(--color-text-primary);
+  text-decoration: none;
+}
+
+.brand img {
+  display: block;
+}
+
 /* Vitrin: popüler bir yapımın 4K arka planı, solda yazı. */
 .hero {
   position: relative;

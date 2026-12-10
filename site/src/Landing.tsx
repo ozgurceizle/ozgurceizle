@@ -149,14 +149,11 @@ export default function Landing() {
         <VStack hAlign="center">
           <Column top={0} bottom={0}>
             <HStack gap={4} vAlign="center" paddingBlock={3}>
-              <StackItem size="fill">
-                <Link href={BASE} label="Özgürce İzle ana sayfa">
-                  <HStack gap={2} vAlign="center">
-                    <img src={`${BASE}logo.svg`} alt="" width={26} height={26} />
-                    <Text weight="bold">Özgürce İzle</Text>
-                  </HStack>
-                </Link>
-              </StackItem>
+              <a href={BASE} aria-label="Özgürce İzle ana sayfa" className={css.brand}>
+                <img src={`${BASE}logo.svg`} alt="" width={26} height={26} />
+                <Text weight="bold">Özgürce İzle</Text>
+              </a>
+              <StackItem size="fill" />
               {!isNarrow && (
                 <HStack gap={1}>
                   <Button label="Nasıl çalışır" variant="ghost" href="#nasil" />
