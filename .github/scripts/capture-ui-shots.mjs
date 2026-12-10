@@ -166,21 +166,54 @@ async function clickByTextOrAria(cdp, patterns) {
   `);
 }
 
-async function dismissProfileGateIfAny(cdp) {
+// Sayfada şu an ne var: açılış animasyonu ('splash'), "Kim izliyor?" ekranı ('gate'),
+// uygulamanın kendisi ('app') ya da henüz hiçbir şey ('empty').
+async function pageState(cdp) {
+  try {
+    return await cdp.eval(`
+      if (window.__shotLeaving) return 'empty'; // önceki sahnenin sayfası, yenisi henüz gelmedi
+      const text = (document.body && document.body.innerText) || '';
+      if (text.includes('Kim izliyor')) return 'gate';
+      if (document.getElementById('boot-splash')) return 'splash';
+      return text.trim() ? 'app' : 'empty';
+    `);
+  } catch {
+    return 'empty'; // sayfa hâlâ yükleniyor
+  }
+}
+
+async function waitForPageState(cdp, wanted, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  let state = 'empty';
+  while (Date.now() < deadline) {
+    state = await pageState(cdp);
+    if (wanted.includes(state)) return state;
+    await sleep(150);
+  }
+  return state;
+}
+
+// Sabit süre beklemek yerine uygulama gerçekten çizilene kadar beklenir: ilk sahnede
+// Vite modülleri soğuk derlediği için sayfa 2-3 saniyede hazır olmayabiliyor, açılış
+// animasyonu da en az 2,1 sn sürüyor. "Kim izliyor?" çıkarsa ilk profil seçilir;
+// uygulamaya ulaşılamazsa hata verilir (yanlış ekranın görüntüsü sürüm notuna girmesin).
+async function waitForApp(cdp) {
+  const state = await waitForPageState(cdp, ['gate', 'app'], 30000);
+  if (state === 'app') return;
+  if (state !== 'gate') throw new Error(`Uygulama açılmadı (durum: ${state}).`);
   await cdp.eval(`
     const cards = [...document.querySelectorAll('button, [data-pressable-container]')];
-    const hasProfileHeading = (document.body.innerText || '').includes('Kim izliyor');
-    if (hasProfileHeading && cards.length > 0) {
-      cards[0].click();
-    }
+    if (cards.length > 0) cards[0].click();
   `);
+  const after = await waitForPageState(cdp, ['app'], 10000);
+  if (after !== 'app') throw new Error('"Kim izliyor?" ekranı geçilemedi.');
 }
 
 async function navigateScene(cdp, baseUrl, spot) {
   const url = spot.scene === 'tv' ? `${baseUrl}/?tv=1` : `${baseUrl}/`;
+  await cdp.eval('window.__shotLeaving = true;').catch(() => {});
   await cdp.send('Page.navigate', {url});
-  await sleep(1800);
-  await dismissProfileGateIfAny(cdp);
+  await waitForApp(cdp);
   await sleep(900);
 
   if (spot.scene === 'settings-appearance' || spot.scene === 'settings-sites' || spot.scene === 'settings-playback') {
