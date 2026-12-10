@@ -19,9 +19,15 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
-      - working-directory: src-tauri
-        run: cargo run --example jetdebug
       - run: |
-          curl -s -o /dev/null -w 'curl film %{http_code} %{redirect_url}\n' -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' https://jetfilmizle.eu/film/moana-2026
-          curl -s -o /dev/null -w 'curl home %{http_code}\n' -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' https://jetfilmizle.eu/
-          curl -s -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' https://jetfilmizle.eu/ | grep -o 'href="[^"]*film/[^"]*"' | head -5
+          mkdir -p grab && cd grab
+          UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
+          curl -s -A "$UA" https://jetfilmizle.eu/ -o home.html
+          f=$(grep -o 'href="https://jetfilmizle.eu/film/[^"]*"' home.html | sed 's/href="//;s/"$//' | sort -u | head -3)
+          n=0; for u in $f; do n=$((n+1)); curl -s -A "$UA" -e https://jetfilmizle.eu/ "$u" -o film$n.html; echo "$u" >> films.txt; done
+          for js in $(grep -oh '<script[^>]*src="[^"]*"' film1.html | sed 's/.*src="//;s/"$//' | sort -u); do case "$js" in http*) ;; *) js="https://jetfilmizle.eu/${js#/}";; esac; name=$(echo "$js" | sed 's#.*/##;s/?.*//'); curl -s -A "$UA" -e https://jetfilmizle.eu/ "$js" -o "js_$name"; echo "$js" >> js.txt; done
+          ls -la
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jetgrab
+          path: grab
