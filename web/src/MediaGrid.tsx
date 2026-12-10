@@ -21,7 +21,7 @@ import {continueEpisode, progressRatio, useHistoryEntry} from './history';
 import {dragItemProps} from './dnd';
 import {newEpisodeCount, useFollowState} from './follow';
 import type {HistoryEntry, Progress} from './history';
-import {isUpcomingItem, tmdbImage, useArtwork, useIsDarkLogo, useNearViewport} from './artwork';
+import {cardBackdropSize, isUpcomingItem, tmdbImage, useArtwork, useIsDarkLogo, useNearViewport} from './artwork';
 import {useHoverPreview} from './HoverPreview';
 import {useEpisodeStill} from './tmdbData';
 import {useMetaGenres} from './meta';
@@ -253,12 +253,14 @@ export const BackdropCard = memo(function BackdropCard({
   /** TV: vitrine kumandanın hangi kartta olduğunu söyler. */
   onFocusItem?: (item: MediaItem) => void;
 }) {
-  const [frameRef, isNear] = useNearViewport<HTMLDivElement>();
+  const [frameRef, isNear, frameWidth] = useNearViewport<HTMLDivElement>();
   // TV kutularında bellek dar: kart ~280 px, küçük görsel yeter (780 px'lik görselin sekizde biri).
-  const art = useArtwork(item, isNear, isTv ? 'small' : 'card');
+  // Masaüstünde de kart ekranda küçük görsele sığıyorsa o istenir.
+  const artSize = isTv ? 'small' : cardBackdropSize(frameWidth, window.devicePixelRatio);
+  const art = useArtwork(item, isNear, artSize);
   const still = tmdbImage(
     useEpisodeStill(episode ? item : null, episode?.season ?? null, episode?.episode ?? null, isNear),
-    isTv ? 'w300' : 'w780',
+    artSize === 'small' ? 'w300' : 'w780',
   );
   const [failedBackdrop, setFailedBackdrop] = useState<string | null>(null);
   const wantedBackdrop = still ?? art?.backdrop ?? null;

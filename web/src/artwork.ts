@@ -481,7 +481,22 @@ export function tmdbImage(path: string | null | undefined, size: 'w92' | 'w185' 
   return path ? `${IMAGES}/${size}${path}` : null;
 }
 
-type ArtworkSize = 'small' | 'card' | 'hero';
+export type ArtworkSize = 'small' | 'card' | 'hero';
+
+/** `small` görsel 300 px genişliğinde; bu kadar ekran pikseline kadar büyütülmeden yeter. */
+const SMALL_BACKDROP_MAX_PX = 330;
+
+/**
+ * Kart için yeterli en küçük görsel boyutu. Kartın ekranda kapladığı gerçek piksel
+ * (CSS genişliği × ekran yoğunluğu) küçük görsele sığıyorsa 780 px'lik görsel istenmez:
+ * çözülmüş hâli yedi kat bellek tutar, ana sayfada yüzün üstünde kart vardır.
+ * Genişlik bilinmiyorsa (0) eski davranış: `card`.
+ */
+export function cardBackdropSize(cssWidth: number, devicePixelRatio: number): ArtworkSize {
+  if (!(cssWidth > 0)) return 'card';
+  const ratio = devicePixelRatio > 0 ? devicePixelRatio : 1;
+  return cssWidth * ratio <= SMALL_BACKDROP_MAX_PX ? 'small' : 'card';
+}
 const BACKDROP_SIZES: Record<ArtworkSize, string> = {small: 'w300', card: 'w780', hero: 'w1280'};
 const LOGO_SIZES: Record<ArtworkSize, string> = {small: 'w185', card: 'w300', hero: 'w500'};
 
@@ -522,20 +537,26 @@ export function useArtwork(item: MediaItem | null, isEnabled = true, size: Artwo
 }
 
 /** Eleman ekrana yaklaşınca true olur (bir kez); kartların görselini tembel yükler. */
-export function useNearViewport<T extends Element>(): [RefObject<T | null>, boolean] {
+export function useNearViewport<T extends Element>(): [RefObject<T | null>, boolean, number] {
   const ref = useRef<T | null>(null);
   const [isNear, setIsNear] = useState(false);
+  // Öğenin yaklaştığı andaki genişliği: karta uygun görsel boyutunu seçmek için.
+  const [nearWidth, setNearWidth] = useState(0);
   useEffect(() => {
     const el = ref.current;
     if (!el || isNear) return;
-    if (typeof IntersectionObserver === 'undefined') {
+    const reached = () => {
+      setNearWidth(el.clientWidth);
       setIsNear(true);
+    };
+    if (typeof IntersectionObserver === 'undefined') {
+      reached();
       return;
     }
     const observer = new IntersectionObserver(
       entries => {
         if (entries.some(e => e.isIntersecting)) {
-          setIsNear(true);
+          reached();
           observer.disconnect();
         }
       },
@@ -544,7 +565,7 @@ export function useNearViewport<T extends Element>(): [RefObject<T | null>, bool
     observer.observe(el);
     return () => observer.disconnect();
   }, [isNear]);
-  return [ref, isNear];
+  return [ref, isNear, nearWidth];
 }
 
 // ── Logo okunurluğu ────────────────────────────────────────────────────
