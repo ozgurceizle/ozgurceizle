@@ -192,9 +192,21 @@ function moveFocus(dir: Direction): boolean {
     scope === document && document.documentElement.hasAttribute('data-tv')
       ? list.find(el => el.closest('[data-tv-card], [data-card]'))
       : undefined;
-  let target = inScope
-    ? nearest(rectFor(current), dir, list, current)
-    : firstCard ?? list[0];
+  const isTvLayout = document.documentElement.hasAttribute('data-tv');
+  let target: HTMLElement | null;
+  if (inScope && current && isTvLayout && (dir === 'up' || dir === 'down') && scope === document) {
+    const currentRow = current.closest<HTMLElement>('[data-tv-row]');
+    const rows = [...document.querySelectorAll<HTMLElement>('[data-tv-row]')];
+    const rowIndex = currentRow ? rows.indexOf(currentRow) : -1;
+    const adjacentRow = rows[rowIndex + (dir === 'up' ? -1 : 1)];
+    const rowCandidates = adjacentRow && list.filter(el => el.closest('[data-tv-row]') === adjacentRow);
+    target =
+      currentRow && adjacentRow
+        ? nearest(rectFor(current), dir, rowCandidates ?? [], current)
+        : nearest(rectFor(current), dir, list, current);
+  } else {
+    target = inScope ? nearest(rectFor(current), dir, list, current) : firstCard ?? list[0];
+  }
   if (!target) return false;
   // İçerikten üst menüye çıkınca seçili sekmeye (Netflix TV gibi), en yakın düğmeye değil.
   const fromHeader = inHeaderRow(current);
@@ -220,7 +232,6 @@ function moveFocus(dir: Direction): boolean {
   // `focusVisible` keeps the focus ring on for remote navigation (Chromium/WebView).
   target.focus({preventScroll: true, focusVisible: true} as FocusOptions);
   const visual = target.closest('[data-pressable-container]') ?? target;
-  const isTvLayout = document.documentElement.hasAttribute('data-tv');
   const scrollTarget = isTvLayout ? visual.closest('[data-tv-row]') ?? visual : visual;
   scrollTarget.scrollIntoView({
     block: isTvLayout ? 'center' : 'nearest',
