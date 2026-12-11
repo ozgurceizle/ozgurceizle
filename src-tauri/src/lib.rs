@@ -114,6 +114,13 @@ async fn get_media_details(
     state: State<'_, AppState>,
     item: MediaItem,
 ) -> Result<Option<MediaItem>, String> {
+    if iptv::is_iptv_provider(&item.provider_id) {
+        let poster = item.poster.clone();
+        let mut details = iptv::vod_details(item).await?;
+        // The poster is already a proxy address; keep it as it is.
+        details.poster = poster;
+        return Ok(Some(details));
+    }
     Ok(state
         .aggregator
         .details(&item)
@@ -127,6 +134,12 @@ async fn extract_movie_stream(
     item: MediaItem,
     force_refresh: Option<bool>,
 ) -> Result<Option<StreamResult>, String> {
+    if iptv::is_iptv_provider(&item.provider_id) {
+        return match iptv::vod_stream(&item.url) {
+            Some(res) => Ok(Some(state.proxify_stream(res).await)),
+            None => Ok(None),
+        };
+    }
     match state
         .aggregator
         .movie_stream(&item, force_refresh.unwrap_or(false))
@@ -144,6 +157,12 @@ async fn extract_episode_stream(
     episode: EpisodeItem,
     force_refresh: Option<bool>,
 ) -> Result<Option<StreamResult>, String> {
+    if iptv::is_iptv_provider(&series.provider_id) {
+        return match iptv::vod_stream(&episode.url) {
+            Some(res) => Ok(Some(state.proxify_stream(res).await)),
+            None => Ok(None),
+        };
+    }
     match state
         .aggregator
         .episode_stream(&series, &episode, force_refresh.unwrap_or(false))
@@ -266,22 +285,19 @@ async fn iptv_check_channels(
     Ok(iptv::check_channels(resolved).await)
 }
 
-/// Loads VOD movies and series from an Xtream Codes server as catalog items.
+/// Films and series of the user's IPTV list (Xtream VOD, or M3U file entries).
 #[tauri::command]
-async fn iptv_xtream_vod(
+async fn iptv_vod(
     state: State<'_, AppState>,
-    server: String,
-    username: String,
-    password: String,
-) -> Result<Vec<MediaItem>, String> {
-    let items = iptv::xtream_vod(&server, &username, &password).await?;
+    source: iptv::IptvSource,
+    force_refresh: Option<bool>,
+) -> Result<Vec<iptv::IptvVodItem>, String> {
+    let items = iptv::vod(source, force_refresh.unwrap_or(false)).await?;
     Ok(items
         .into_iter()
-        .map(|mut item| {
-            if !item.poster.is_empty() {
-                item.poster = state.proxy.proxy_image_url(&item.poster, None);
-            }
-            item
+        .map(|mut v| {
+            v.item = state.proxify_item(v.item);
+            v
         })
         .collect())
 }
@@ -1802,7 +1818,7 @@ pub fn run() {
             iptv_epg,
             iptv_catchup_url,
             iptv_check_channels,
-            iptv_xtream_vod,
+            iptv_vod,
             download_start,
             download_options,
             download_play,

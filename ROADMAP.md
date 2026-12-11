@@ -256,7 +256,10 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
   *Yapıldı (#13); hesap bitiş tarihi ve bağlantı sınırı görünür.*
 - [x] 🟡 **Xtream VOD ve diziler.** Abonelikteki film/dizi kütüphanesi ayrı bir kaynak olarak
   Filmler ve Diziler sayfalarına katılır; TMDB eşleştirmesi ve içerik sayfası aynen çalışır.
-  *Yapıldı (arka uç):* `iptv_xtream_vod` Tauri komutu (`iptv.rs`, `lib.rs`) `get_vod_streams` ve `get_series` listelerini `MediaItem` olarak döndürür.
+  *Yapıldı:* "IPTV Arşivi" bölümü (`IptvLibrary.tsx`, `iptv_vod` komutu). Xtream VOD ve dizileri
+  kategorileriyle gelir, dizinin bölümleri `get_series_info`'dan alınır. M3U listesindeki film ve dizi
+  dosyaları (`/movie/`, `/series/`, `.mkv`, `.mp4`…) kanallardan ayrılır, "S01 E02" ve "1. Sezon 2. Bölüm"
+  adlı kayıtlar tek dizide toplanır. Geçmiş, listeler ve kaldığın yerden devam diğer içeriklerdeki gibi çalışır.
 - [x] **Liste yenileme:** açılışta ve elle; değişen kanallar korunur, favoriler kaybolmaz
   (`tvg-id`, yoksa ad + grup ile eşleştirme).
   *Yapıldı (#13).*

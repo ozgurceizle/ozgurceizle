@@ -18,7 +18,7 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::live::LiveChannel;
-use crate::models::{MediaItem, MediaType};
+use crate::models::{EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant};
 use crate::net;
 
 /// En büyük M3U listesi (indirilen bayt).
@@ -329,6 +329,9 @@ pub struct IptvList {
     /// XMLTV address from the list (`url-tvg`) or Xtream's `xmltv.php`.
     pub epg_url: String,
     pub account: Option<XtreamAccount>,
+    /// Films and series found in an M3U list (sent by `iptv_vod`, not here).
+    #[serde(skip)]
+    pub vod: Vec<IptvVodItem>,
 }
 
 type ListCache = HashMap<String, (Instant, IptvList)>;
@@ -363,10 +366,13 @@ pub async fn load(source: IptvSource, force_refresh: bool) -> Result<IptvList, S
             if parsed.entries.is_empty() {
                 return Err("listede kanal bulunamadı".into());
             }
+            let (vod, live): (Vec<M3uEntry>, Vec<M3uEntry>) =
+                parsed.entries.into_iter().partition(is_vod_entry);
             IptvList {
-                channels: to_channels(parsed.entries),
+                channels: to_channels(live),
                 epg_url: parsed.epg_url,
                 account: None,
+                vod: m3u_vod_items(vod),
             }
         }
         IptvSource::Xtream {
@@ -566,6 +572,7 @@ async fn xtream_load(server: &str, username: &str, password: &str) -> Result<Ipt
         channels,
         epg_url: format!("{base}/xmltv.php?username={user}&password={pass}"),
         account: Some(account),
+        vod: Vec::new(),
     })
 }
 
@@ -602,7 +609,26 @@ pub fn xtream_vod_items(
     password: &str,
     vods: &Value,
     series: &Value,
-) -> Vec<MediaItem> {
+    vod_categories: &Value,
+    series_categories: &Value,
+) -> Vec<IptvVodItem> {
+    let names = |cats: &Value| -> HashMap<String, String> {
+        cats.as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|c| (value_str(&c["category_id"]), value_str(&c["category_name"])))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let (vod_names, series_names) = (names(vod_categories), names(series_categories));
+    let group_of = |names: &HashMap<String, String>, v: &Value| {
+        names
+            .get(&value_str(&v["category_id"]))
+            .cloned()
+            .filter(|g| !g.is_empty())
+            .unwrap_or_else(|| "Diğer".into())
+    };
     let enc_user = urlencoding::encode(username).into_owned();
     let enc_pass = urlencoding::encode(password).into_owned();
     let mut out = Vec::new();
@@ -631,20 +657,24 @@ pub fn xtream_vod_items(
             .or_else(|| extract_year(&title));
         let rating = clean_rating(&v["rating"]).or_else(|| clean_rating(&v["rating_5based"]));
         let plot = value_str(&v["plot"]);
-        out.push(MediaItem {
-            title,
-            original_title: None,
-            url,
-            poster: value_str(&v["stream_icon"]),
-            year,
-            rating,
-            description: (!plot.is_empty()).then_some(plot),
-            media_type: MediaType::Movie,
-            provider_id: "xtream".to_string(),
-            provider_name: "IPTV (Xtream)".to_string(),
-            episodes: Vec::new(),
-            alternate_matches: Vec::new(),
-            tmdb_id: None,
+        let group = group_of(&vod_names, v);
+        out.push(IptvVodItem {
+            group,
+            item: MediaItem {
+                title,
+                original_title: None,
+                url,
+                poster: value_str(&v["stream_icon"]),
+                year,
+                rating,
+                description: (!plot.is_empty()).then_some(plot),
+                media_type: MediaType::Movie,
+                provider_id: "xtream".to_string(),
+                provider_name: "IPTV (Xtream)".to_string(),
+                episodes: Vec::new(),
+                alternate_matches: Vec::new(),
+                tmdb_id: None,
+            },
         });
     }
 
@@ -663,33 +693,40 @@ pub fn xtream_vod_items(
             .or_else(|| extract_year(&title));
         let rating = clean_rating(&s["rating"]).or_else(|| clean_rating(&s["rating_5based"]));
         let plot = value_str(&s["plot"]);
-        out.push(MediaItem {
-            title,
-            original_title: None,
-            url,
-            poster: value_str(&s["cover"]),
-            year,
-            rating,
-            description: (!plot.is_empty()).then_some(plot),
-            media_type: MediaType::Series,
-            provider_id: "xtream".to_string(),
-            provider_name: "IPTV (Xtream)".to_string(),
-            episodes: Vec::new(),
-            alternate_matches: Vec::new(),
-            tmdb_id: None,
+        let group = group_of(&series_names, s);
+        out.push(IptvVodItem {
+            group,
+            item: MediaItem {
+                title,
+                original_title: None,
+                url,
+                poster: value_str(&s["cover"]),
+                year,
+                rating,
+                description: (!plot.is_empty()).then_some(plot),
+                media_type: MediaType::Series,
+                provider_id: "xtream".to_string(),
+                provider_name: "IPTV (Xtream)".to_string(),
+                episodes: Vec::new(),
+                alternate_matches: Vec::new(),
+                tmdb_id: None,
+            },
         });
     }
 
     out
 }
 
-/// Fetches VOD movies (`get_vod_streams`) and series (`get_series`) from an
-/// Xtream Codes server and returns them as `MediaItem`s.
+type VodCache = HashMap<String, (Instant, Vec<IptvVodItem>)>;
+static XTREAM_VOD: Lazy<Mutex<VodCache>> = Lazy::new(|| Mutex::new(HashMap::new()));
+
+/// Fetches VOD movies (`get_vod_streams`) and series (`get_series`) with their
+/// categories from an Xtream Codes server.
 pub async fn xtream_vod(
     server: &str,
     username: &str,
     password: &str,
-) -> Result<Vec<MediaItem>, String> {
+) -> Result<Vec<IptvVodItem>, String> {
     let base = xtream_base(server)?;
     let user_trimmed = username.trim();
     if user_trimmed.is_empty() || password.is_empty() {
@@ -698,10 +735,15 @@ pub async fn xtream_vod(
     let enc_user = urlencoding::encode(user_trimmed).into_owned();
     let enc_pass = urlencoding::encode(password).into_owned();
     let api = format!("{base}/player_api.php?username={enc_user}&password={enc_pass}");
+    let get = |action: &str| get_json_or_empty(format!("{api}&action={action}"));
     let vod_url = format!("{api}&action=get_vod_streams");
     let series_url = format!("{api}&action=get_series");
-
-    let (vod_res, series_res) = tokio::join!(get_json(&vod_url), get_json(&series_url));
+    let (vod_res, series_res, vod_cats, series_cats) = tokio::join!(
+        get_json(&vod_url),
+        get_json(&series_url),
+        get("get_vod_categories"),
+        get("get_series_categories"),
+    );
     if let (Err(e), Err(_)) = (&vod_res, &series_res) {
         return Err(e.clone());
     }
@@ -713,7 +755,281 @@ pub async fn xtream_vod(
         password,
         &vods,
         &series,
+        &vod_cats,
+        &series_cats,
     ))
+}
+
+async fn get_json_or_empty(url: String) -> Value {
+    get_json(&url).await.unwrap_or(Value::Array(Vec::new()))
+}
+
+/* ------------------------------------------------------- film ve diziler */
+
+/// A film or series from the user's IPTV list, with the list's category.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IptvVodItem {
+    #[serde(flatten)]
+    pub item: MediaItem,
+    pub group: String,
+}
+
+/// Provider ids of IPTV catalog items: `xtream` (Xtream VOD) and `iptv` (M3U).
+pub fn is_iptv_provider(id: &str) -> bool {
+    id == "xtream" || id == "iptv"
+}
+
+/// Films and series of a list: M3U entries come from the cached list, Xtream
+/// from `get_vod_streams` / `get_series` (cached for an hour).
+pub async fn vod(source: IptvSource, force_refresh: bool) -> Result<Vec<IptvVodItem>, String> {
+    match &source {
+        IptvSource::M3u { .. } => Ok(load(source, force_refresh).await?.vod),
+        IptvSource::Xtream {
+            server,
+            username,
+            password,
+        } => {
+            let key = source.cache_key();
+            if !force_refresh {
+                if let Some((at, items)) = XTREAM_VOD.lock().await.get(&key) {
+                    if at.elapsed() < LIST_TTL {
+                        return Ok(items.clone());
+                    }
+                }
+            }
+            let items = xtream_vod(server, username, password).await?;
+            XTREAM_VOD
+                .lock()
+                .await
+                .insert(key, (Instant::now(), items.clone()));
+            Ok(items)
+        }
+    }
+}
+
+const VIDEO_EXTS: [&str; 10] = [
+    "mp4", "mkv", "avi", "mov", "m4v", "webm", "mpg", "mpeg", "wmv", "flv",
+];
+
+/// A file, not a channel: Xtream-style `/movie/` and `/series/` paths or a
+/// video file extension. Group names alone are not trusted (live lists use
+/// "Film" for film channels too).
+pub fn is_vod_entry(e: &M3uEntry) -> bool {
+    let Ok(url) = reqwest::Url::parse(&e.url) else {
+        return false;
+    };
+    let path = url.path().to_ascii_lowercase();
+    if path.contains("/movie/") || path.contains("/series/") {
+        return true;
+    }
+    path.rsplit_once('.')
+        .is_some_and(|(_, ext)| VIDEO_EXTS.contains(&ext))
+}
+
+static EPISODE_RE: Lazy<regex::Regex> = Lazy::new(|| {
+    regex::Regex::new(r"(?i)^(.*?)[\s._\-:|]*\bS(\d{1,2})\s*[._\-]?\s*E(\d{1,4})\b")
+        .expect("valid regex")
+});
+static EPISODE_TR_RE: Lazy<regex::Regex> = Lazy::new(|| {
+    regex::Regex::new(
+        r"(?i)^(.*?)[\s._\-:|]*(\d{1,2})\s*\.?\s*sezon\s*(\d{1,4})\s*\.?\s*b(?:ö|o)l(?:ü|u)m",
+    )
+    .expect("valid regex")
+});
+
+/// "Lost S01 E02" / "Lost - 1. Sezon 2. Bölüm" → ("Lost", 1, 2).
+pub fn episode_of(title: &str) -> Option<(String, u32, u32)> {
+    let caps = EPISODE_RE
+        .captures(title)
+        .or_else(|| EPISODE_TR_RE.captures(title))?;
+    let name = caps[1]
+        .trim()
+        .trim_end_matches(['-', '|', ':', '.', '_'])
+        .trim()
+        .to_string();
+    if name.is_empty() {
+        return None;
+    }
+    Some((name, caps[2].parse().ok()?, caps[3].parse().ok()?))
+}
+
+fn series_key(name: &str) -> String {
+    name.to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// M3U film/series entries as catalog items. Episodes are grouped under one
+/// series per name; its url is `iptv-series:<name>`, which the page resolves
+/// from the loaded lists (episodes are not kept in history).
+pub fn m3u_vod_items(entries: Vec<M3uEntry>) -> Vec<IptvVodItem> {
+    let mut out: Vec<IptvVodItem> = Vec::new();
+    let mut series_at: HashMap<String, usize> = HashMap::new();
+    for e in entries {
+        let title = if e.title.is_empty() {
+            e.tvg_name.clone()
+        } else {
+            e.title.clone()
+        };
+        if title.is_empty() {
+            continue;
+        }
+        let group = if e.group.is_empty() {
+            "Diğer".to_string()
+        } else {
+            e.group.clone()
+        };
+        if let Some((name, season, episode)) = episode_of(&title) {
+            let key = series_key(&name);
+            let at = *series_at.entry(key.clone()).or_insert_with(|| {
+                out.push(IptvVodItem {
+                    group: group.clone(),
+                    item: MediaItem {
+                        title: name.clone(),
+                        url: format!("iptv-series:{key}"),
+                        poster: e.tvg_logo.clone(),
+                        year: extract_year(&name),
+                        media_type: MediaType::Series,
+                        provider_id: "iptv".into(),
+                        provider_name: "IPTV".into(),
+                        ..Default::default()
+                    },
+                });
+                out.len() - 1
+            });
+            let item = &mut out[at].item;
+            if item.poster.is_empty() {
+                item.poster = e.tvg_logo.clone();
+            }
+            item.episodes.push(EpisodeItem {
+                title: format!("{season}. Sezon {episode}. Bölüm"),
+                url: e.url,
+                season,
+                episode,
+            });
+        } else {
+            out.push(IptvVodItem {
+                group,
+                item: MediaItem {
+                    year: extract_year(&title),
+                    title,
+                    url: e.url,
+                    poster: e.tvg_logo,
+                    media_type: MediaType::Movie,
+                    provider_id: "iptv".into(),
+                    provider_name: "IPTV".into(),
+                    ..Default::default()
+                },
+            });
+        }
+    }
+    for v in &mut out {
+        v.item.episodes.sort_by_key(|ep| (ep.season, ep.episode));
+        v.item
+            .episodes
+            .dedup_by(|a, b| a.season == b.season && a.episode == b.episode);
+    }
+    out
+}
+
+/// Episodes of an Xtream series from `get_series_info` (the item's url).
+pub fn xtream_series_episodes(series_info_url: &str, info: &Value) -> Vec<EpisodeItem> {
+    let Ok(url) = reqwest::Url::parse(series_info_url) else {
+        return Vec::new();
+    };
+    let query: HashMap<String, String> = url.query_pairs().into_owned().collect();
+    let (Some(user), Some(pass)) = (query.get("username"), query.get("password")) else {
+        return Vec::new();
+    };
+    let base = series_info_url
+        .split("/player_api.php")
+        .next()
+        .unwrap_or_default();
+    let enc = |s: &str| urlencoding::encode(s).into_owned();
+    let mut out = Vec::new();
+    let seasons: Vec<&Value> = match &info["episodes"] {
+        Value::Object(map) => map.values().collect(),
+        Value::Array(list) => list.iter().collect(),
+        _ => Vec::new(),
+    };
+    for season in seasons {
+        for ep in season.as_array().map(Vec::as_slice).unwrap_or(&[]) {
+            let id = value_str(&ep["id"]);
+            if id.is_empty() {
+                continue;
+            }
+            let ext = value_str(&ep["container_extension"]);
+            let ext = if ext.is_empty() {
+                "mp4".to_string()
+            } else {
+                ext
+            };
+            let season_no = value_u32(&ep["season"]).unwrap_or(1);
+            let episode_no = value_u32(&ep["episode_num"]).unwrap_or(0);
+            let raw_title = value_str(&ep["title"]);
+            out.push(EpisodeItem {
+                title: if raw_title.is_empty() {
+                    format!("{season_no}. Sezon {episode_no}. Bölüm")
+                } else {
+                    raw_title
+                },
+                url: format!(
+                    "{base}/series/{}/{}/{}.{}",
+                    enc(user),
+                    enc(pass),
+                    enc(&id),
+                    enc(ext.trim_start_matches('.'))
+                ),
+                season: season_no,
+                episode: episode_no,
+            });
+        }
+    }
+    out.sort_by_key(|ep| (ep.season, ep.episode));
+    out
+}
+
+/// Details for an IPTV catalog item: Xtream series fetch their episodes, the
+/// rest are complete already (M3U series are resolved on the page).
+pub async fn vod_details(mut item: MediaItem) -> Result<MediaItem, String> {
+    if item.provider_id == "xtream" && item.media_type == MediaType::Series {
+        let info = get_json(&item.url).await?;
+        item.episodes = xtream_series_episodes(&item.url, &info);
+        let plot = value_str(&info["info"]["plot"]);
+        if item.description.as_deref().unwrap_or("").is_empty() && !plot.is_empty() {
+            item.description = Some(plot);
+        }
+    }
+    Ok(item)
+}
+
+/// A film or episode file as a player stream.
+pub fn vod_stream(url: &str) -> Option<StreamResult> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    let is_hls = parsed.path().to_ascii_lowercase().ends_with(".m3u8");
+    let quality = parsed
+        .path()
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_uppercase())
+        .unwrap_or_default();
+    Some(StreamResult {
+        stream_url: url.to_string(),
+        quality: quality.clone(),
+        is_hls,
+        sources: vec![StreamVariant {
+            label: "IPTV".into(),
+            stream_url: url.to_string(),
+            quality,
+            is_hls,
+            ..Default::default()
+        }],
+        ..Default::default()
+    })
 }
 
 /* ----------------------------------------------------- catch-up / timeshift */
@@ -1642,7 +1958,18 @@ rtmp://example.com/live
             r#"[{"series_id":99,"name":"Örnek Dizi","cover":"https://i/d.jpg","releaseDate":"2023-09-01","rating":"7.5","plot":"Dizi özeti"}]"#,
         )
         .unwrap();
-        let items = xtream_vod_items("http://ex.com:8080", "ali", "p@ss", &vods, &series);
+        let items: Vec<MediaItem> = xtream_vod_items(
+            "http://ex.com:8080",
+            "ali",
+            "p@ss",
+            &vods,
+            &series,
+            &Value::Null,
+            &Value::Null,
+        )
+        .into_iter()
+        .map(|v| v.item)
+        .collect();
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].media_type, MediaType::Movie);
         assert_eq!(items[0].url, "http://ex.com:8080/movie/ali/p%40ss/42.mkv");
@@ -1654,6 +1981,67 @@ rtmp://example.com/live
             "http://ex.com:8080/player_api.php?username=ali&password=p%40ss&action=get_series_info&series_id=99"
         );
         assert_eq!(items[1].year.as_deref(), Some("2023"));
+    }
+
+    #[test]
+    fn m3u_files_become_films_and_series() {
+        let text = "#EXTM3U\n\
+#EXTINF:-1 group-title=\"Haber\",Haber TV\nhttp://a/live/1.m3u8\n\
+#EXTINF:-1 tvg-logo=\"http://i/f.jpg\" group-title=\"Filmler\",Örnek Film (2021)\nhttp://a/movie/u/p/7.mkv\n\
+#EXTINF:-1 group-title=\"Diziler\",Lost S01 E02\nhttp://a/series/u/p/12.mp4\n\
+#EXTINF:-1 group-title=\"Diziler\",Lost S01E01\nhttp://a/series/u/p/11.mp4\n\
+#EXTINF:-1 group-title=\"Diziler\",Kurtlar Vadisi - 2. Sezon 5. Bölüm\nhttp://a/v/kv.mp4\n";
+        let (vod, live): (Vec<M3uEntry>, Vec<M3uEntry>) =
+            parse_m3u(text).entries.into_iter().partition(is_vod_entry);
+        assert_eq!(live.len(), 1);
+        let items = m3u_vod_items(vod);
+        assert_eq!(items.len(), 3);
+        let film = &items[0];
+        assert_eq!(film.item.media_type, MediaType::Movie);
+        assert_eq!(film.item.year.as_deref(), Some("2021"));
+        assert_eq!(film.group, "Filmler");
+        let lost = &items[1].item;
+        assert_eq!(lost.media_type, MediaType::Series);
+        assert_eq!(lost.title, "Lost");
+        assert_eq!(lost.url, "iptv-series:lost");
+        assert_eq!(
+            lost.episodes.iter().map(|e| e.episode).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+        assert_eq!(items[2].item.title, "Kurtlar Vadisi");
+        assert_eq!(
+            (
+                items[2].item.episodes[0].season,
+                items[2].item.episodes[0].episode
+            ),
+            (2, 5)
+        );
+    }
+
+    #[test]
+    fn xtream_series_info_gives_episode_files() {
+        let info: Value = serde_json::from_str(
+            r#"{"info":{"plot":"Özet"},"episodes":{"2":[{"id":"31","episode_num":1,"season":2,"title":"","container_extension":"mkv"}],"1":[{"id":30,"episode_num":"3","season":"1","title":"Pilot"}]}}"#,
+        )
+        .unwrap();
+        let eps = xtream_series_episodes(
+            "http://ex.com:8080/player_api.php?username=ali&password=p%40ss&action=get_series_info&series_id=99",
+            &info,
+        );
+        assert_eq!(eps.len(), 2);
+        assert_eq!(eps[0].title, "Pilot");
+        assert_eq!(eps[0].url, "http://ex.com:8080/series/ali/p%40ss/30.mp4");
+        assert_eq!((eps[1].season, eps[1].episode), (2, 1));
+        assert_eq!(eps[1].url, "http://ex.com:8080/series/ali/p%40ss/31.mkv");
+    }
+
+    #[test]
+    fn vod_stream_marks_hls() {
+        assert!(vod_stream("http://a/movie/1.m3u8").unwrap().is_hls);
+        let mkv = vod_stream("http://a/movie/1.mkv").unwrap();
+        assert!(!mkv.is_hls);
+        assert_eq!(mkv.sources.len(), 1);
+        assert!(vod_stream("iptv-series:lost").is_none());
     }
 
     #[test]
