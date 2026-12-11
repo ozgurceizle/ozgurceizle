@@ -60,6 +60,7 @@ import {LiveTvRows} from './LiveTv';
 import {TransferDialog} from './TransferDialog';
 import {ProfileSwitcher} from './ProfileSwitcher';
 import {AppContextMenu} from './ContextMenu';
+import {indexTvItemsByUrl} from './tvItems';
 
 /** Listeler ve robotun seçkisi ana sayfada şerit; ayrı sekmeleri yok. */
 type View = 'home' | 'movie' | 'series' | 'anime' | 'live' | 'search';
@@ -220,7 +221,7 @@ export function TvApp() {
   // Kısa basış oynatır. Tarayıcı Enter'da tıklamayı keydown'da ürettiği için
   // tuş burada yakalanır ve karar tuş bırakılınca (ya da süre dolunca) verilir.
   const itemsByUrl = useRef(new Map<string, MediaItem>());
-  itemsByUrl.current = new Map([...catalog, ...results].map(i => [i.url, i]));
+  itemsByUrl.current = indexTvItemsByUrl(catalog, results, ...rails.map(rail => rail.items));
   useEffect(() => {
     let pressedUrl: string | null = null;
     let longFired = false;
