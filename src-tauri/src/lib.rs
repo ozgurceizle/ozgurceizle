@@ -13,6 +13,7 @@ pub mod live;
 pub mod meta;
 pub mod models;
 pub mod net;
+pub mod plugins;
 pub mod providers;
 pub mod proxy;
 pub mod remote;
@@ -77,6 +78,34 @@ impl AppState {
         self.proxify_subs(&mut res.subtitles, &top_referer);
         res
     }
+}
+
+/// Eklenti köprüsü: web tarafı bir eklenti çağrısını bitirdi.
+#[tauri::command]
+fn plugin_reply(call_id: u64, value: Option<serde_json::Value>) {
+    plugins::reply(call_id, value);
+}
+
+/// Eklentilerin tek internet kapısı (yerel ağ ve bu bilgisayar kapalı).
+#[tauri::command]
+async fn plugin_fetch(request: plugins::FetchRequest) -> Result<plugins::FetchResponse, String> {
+    plugins::fetch(request).await
+}
+
+/// Web tarafı yüklü ve açık eklentileri bildirir; toplayıcı bunları kaynak olarak kullanır.
+#[tauri::command]
+async fn plugins_set(
+    state: State<'_, AppState>,
+    list: Vec<plugins::PluginMeta>,
+) -> Result<usize, String> {
+    let providers: Vec<Arc<dyn providers::trait_def::MediaProvider>> = list
+        .iter()
+        .filter_map(plugins::provider)
+        .map(|p| Arc::new(p) as Arc<dyn providers::trait_def::MediaProvider>)
+        .collect();
+    let count = providers.len();
+    state.aggregator.set_plugins(providers).await;
+    Ok(count)
 }
 
 /// Birlikte İzle: birlikteizlee.com'u sistem tarayıcısında açar (adres sabit;
@@ -1930,6 +1959,7 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
+            plugins::init(app.handle().clone());
             use tauri::Manager;
             #[cfg(desktop)]
             panic_key::register(app.handle());
@@ -1978,6 +2008,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             open_watch_together,
+            plugin_reply,
+            plugin_fetch,
+            plugins_set,
             get_providers,
             get_popular,
             search_media,
