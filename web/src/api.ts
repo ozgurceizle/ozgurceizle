@@ -111,6 +111,9 @@ export interface IptvList {
   account: XtreamAccount | null;
 }
 
+/** A film or series from the user's IPTV list, with the list's category. */
+export type IptvVodItem = MediaItem & {group: string};
+
 /** One guide entry; times are Unix seconds. */
 export interface Programme {
   start: number;
@@ -137,7 +140,9 @@ export const api = {
       ? webApiCall<MediaItem[]>('GET', `/v1/search?q=${encodeURIComponent(query)}`)
       : invoke<MediaItem[]>('search_media', {query}),
   details: (item: MediaItem) =>
-    isWebApiEnabled()
+    item.providerId === 'iptv' && item.url.startsWith('iptv-series:')
+      ? import('./iptvArchive').then(m => m.resolveIptvSeries(item))
+      : isWebApiEnabled()
       ? webApiCall<MediaItem | null>('POST', '/v1/details', item)
       : invoke<MediaItem | null>('get_media_details', {item}),
   movieStream: (item: MediaItem, forceRefresh = false) =>
@@ -163,6 +168,11 @@ export const api = {
     isWebApiEnabled()
       ? webApiCall<IptvList>('POST', '/v1/iptv/load', {source, forceRefresh})
       : invoke<IptvList>('iptv_load', {source, forceRefresh}),
+  /** Films and series of the user's own list (Xtream VOD or M3U file entries). */
+  iptvVod: (source: IptvSourceInput, forceRefresh = false) =>
+    isWebApiEnabled()
+      ? Promise.resolve<IptvVodItem[]>([])
+      : invoke<IptvVodItem[]>('iptv_vod', {source, forceRefresh}),
   /** Now / next per channel id from an XMLTV guide. */
   iptvEpg: (url: string, channels: EpgQuery[], forceRefresh = false) =>
     isWebApiEnabled()

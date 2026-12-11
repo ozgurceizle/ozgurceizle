@@ -52,6 +52,7 @@ import {
 
 import type {MediaItem} from './api';
 import {errorText} from './api';
+import {useIptvConfig} from './iptvStore';
 import {playDownload} from './downloads';
 import {openWatchTogether} from './watchTogether';
 import {useActiveProfile} from './profiles';
@@ -80,6 +81,7 @@ import {providerDisplayName} from './sourceNames';
 // Oynatıcı ve canlı TV ilk açılışta gerekmez; kullanılınca yüklenir.
 const Player = lazy(() => import('./Player').then(m => ({default: m.Player})));
 const LiveTv = lazy(() => import('./LiveTv').then(m => ({default: m.LiveTv})));
+const IptvLibrary = lazy(() => import('./IptvLibrary').then(m => ({default: m.IptvLibrary})));
 const PanicSettings = lazy(() => import('./PanicSettings').then(m => ({default: m.PanicSettings})));
 const QualitySettings = lazy(() => import('./QualitySettings').then(m => ({default: m.QualitySettings})));
 const StatsDialog = lazy(() => import('./StatsDialog').then(m => ({default: m.StatsDialog})));
@@ -115,7 +117,7 @@ import {hasNativePlayer} from './nativePlayer';
 import {initPanicShortcut, usePanicShortcut} from './panic';
 import {FAVORITES_ID, WATCH_LATER_ID, addToList, createList, deleteList, isBuiltInList, listItems, removeFromList, renameList, useLists} from './lists';
 
-type BrowseSection = 'discover' | 'all' | 'movie' | 'series' | 'anime' | 'docs' | 'live';
+type BrowseSection = 'discover' | 'all' | 'movie' | 'series' | 'anime' | 'docs' | 'live' | 'iptv';
 /** A browse section, or one of the user's lists (`list:<id>`). */
 type Section = BrowseSection | `list:${string}`;
 
@@ -219,6 +221,7 @@ export function App() {
   }, [isLoading, catalog.length]);
 
   const [section, setSection] = useState<Section>('discover');
+  const hasIptv = useIptvConfig().lists.length > 0;
   const [providerFilter, setProviderFilter] = useState('all');
   const [yearFilter, setYearFilter] = useState('all');
   const [ratingFilter, setRatingFilter] = useState('0');
@@ -496,6 +499,9 @@ export function App() {
   const showDiscover = section === 'discover' && !isSearchView;
   const showList = activeList !== null && !isSearchView;
   const showLive = section === 'live' && !isSearchView;
+  const showIptv = section === 'iptv' && !isSearchView;
+  /** Pages with their own toolbar (no catalog filters or count). */
+  const isOwnPage = showLive || showIptv;
   const sectionTitles: Record<BrowseSection, string> = {
     discover: t('nav.home'),
     all: t('nav.allTitles'),
@@ -504,6 +510,7 @@ export function App() {
     anime: 'Anime',
     docs: 'Belgesel & NASA',
     live: t('nav.live'),
+    iptv: 'IPTV Arşivi',
   };
   const heading = isSearchView
     ? `“${activeQuery}” ${t('search.resultsSuffix')}`
@@ -602,6 +609,7 @@ export function App() {
           {id: 'anime', label: 'Anime', icon: <Icon icon={Sparkle} />, onClick: () => goTo('anime')},
           {id: 'docs', label: 'Belgesel & NASA', icon: <Icon icon={Planet} />, onClick: () => goTo('docs')},
           {id: 'live', label: t('nav.live'), icon: <Icon icon={Broadcast} />, onClick: () => goTo('live')},
+          ...(hasIptv ? [{id: 'iptv', label: 'IPTV Arşivi', icon: <Icon icon={FilmReel} />, onClick: () => goTo('iptv')}] : []),
           {id: 'all', label: t('nav.all'), icon: <Icon icon={SquaresFour} />, onClick: () => goTo('all')},
           {type: 'divider'},
           {id: 'random', label: t('action.random'), icon: <Icon icon={Shuffle} />, isDisabled: catalog.length === 0, onClick: () => setIsRandomOpen(true)},
@@ -679,7 +687,7 @@ export function App() {
               <StackItem size="fill">
                 <HStack gap={3} vAlign="center">
                   <Heading level={1}>{heading}</Heading>
-                  {!busy && !showLive && <Token label={`${count} ${t('action.itemsCount')}`} size="sm" />}
+                  {!busy && !isOwnPage && <Token label={`${count} ${t('action.itemsCount')}`} size="sm" />}
                 </HStack>
               </StackItem>
               {showList && activeListItems.length > 0 && (
@@ -709,7 +717,7 @@ export function App() {
                   ]}
                 />
               )}
-              {advanced && !showLive && (
+              {advanced && !isOwnPage && (
                 <Selector
                   label="Kaynak"
                   isLabelHidden
@@ -720,7 +728,7 @@ export function App() {
                 />
               )}
             </HStack>
-            {!showLive && !showList && (
+            {!isOwnPage && !showList && (
               <HStack gap={3} vAlign="center" wrap="wrap">
                 {advanced && (
                   <Selector
@@ -819,7 +827,11 @@ export function App() {
             )}
           </VStack>
         )}
-        {showLive ? (
+        {showIptv ? (
+          <Suspense fallback={null}>
+            <IptvLibrary busyUrl={busyUrl} onOpen={openDetail} />
+          </Suspense>
+        ) : showLive ? (
           <Suspense fallback={null}>
             <LiveTv onPlay={zs.playLive} />
           </Suspense>
@@ -1054,6 +1066,7 @@ export function App() {
           {advanced && !isPhone && bottomSection('anime', 'Anime', Sparkle)}
           {advanced && !isPhone && bottomSection('docs', 'Belgesel', Planet)}
           {advanced && !isPhone && bottomSection('live', t('nav.live'), Broadcast)}
+          {advanced && hasIptv && !isPhone && bottomSection('iptv', 'IPTV Arşivi', FilmReel)}
           {advanced && !isPhone && !isNarrow && bottomSection('all', t('nav.all'), SquaresFour)}
           <BottomNavDivider />
           <BottomNavItem
