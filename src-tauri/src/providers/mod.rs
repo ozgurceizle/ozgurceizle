@@ -1,77 +1,42 @@
-//! Kaynaklar. Uygulamayla gelen yasal çekirdek: Internet Archive, NASA arşivi
-//! (`legal`), YouTube ve resmî kanallar (puhutv, ATV, Kanal D, Show TV,
-//! Star TV, TV2, TV8). Ötekiler `bundled-sources` özelliğinin arkasında;
-//! kapalı derlemede kaynaklar eklentilerden gelir (plugins.rs).
-
 pub mod common;
 pub mod trait_def;
 
-#[cfg(feature = "bundled-sources")]
 pub mod animecix;
-#[cfg(feature = "bundled-sources")]
 pub mod animeizle;
-#[cfg(feature = "bundled-sources")]
 pub mod anizm;
 pub mod archive;
 pub mod atv;
-#[cfg(feature = "bundled-sources")]
 pub mod belgeselx;
-#[cfg(feature = "bundled-sources")]
 pub mod cizgimax;
-#[cfg(feature = "bundled-sources")]
 pub mod ddizi;
-#[cfg(feature = "bundled-sources")]
 pub mod diziasya;
-#[cfg(feature = "bundled-sources")]
 pub mod dizifilmizle;
-#[cfg(feature = "bundled-sources")]
 pub mod dizifon;
-#[cfg(feature = "bundled-sources")]
 pub mod dizilla;
-#[cfg(feature = "bundled-sources")]
 pub mod dizipal;
-#[cfg(feature = "bundled-sources")]
 pub mod dizipub;
-#[cfg(feature = "bundled-sources")]
 pub mod dizirella;
-#[cfg(feature = "bundled-sources")]
 pub mod diziyou;
-#[cfg(feature = "bundled-sources")]
 pub mod drfilm;
-#[cfg(feature = "bundled-sources")]
 pub mod filmekseni;
-#[cfg(feature = "bundled-sources")]
 pub mod filmizle;
-#[cfg(feature = "bundled-sources")]
 pub mod filmkovasi;
-#[cfg(feature = "bundled-sources")]
 pub mod filmmodu;
-#[cfg(feature = "bundled-sources")]
 pub mod fullhdfilm;
-#[cfg(feature = "bundled-sources")]
 pub mod hdfilmcenneti;
-#[cfg(feature = "bundled-sources")]
 pub mod hdfilmizle;
-#[cfg(feature = "bundled-sources")]
 pub mod hdfilmvip;
-#[cfg(feature = "bundled-sources")]
 pub mod izlemovie;
-#[cfg(feature = "bundled-sources")]
 pub mod jetfilm;
 pub mod kanald;
-#[cfg(feature = "bundled-sources")]
 pub mod koreanturk;
-#[cfg(feature = "bundled-sources")]
 pub mod kultfilmler;
 pub mod legal;
 pub mod puhutv;
-#[cfg(feature = "bundled-sources")]
 pub mod rarefilmm;
 pub mod showtv;
-#[cfg(feature = "bundled-sources")]
 pub mod sinemaizle;
 pub mod startv;
-#[cfg(feature = "bundled-sources")]
 pub mod tranimeizle;
 pub mod tv2;
 pub mod tv8;

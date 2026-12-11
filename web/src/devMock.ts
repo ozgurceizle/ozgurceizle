@@ -456,17 +456,6 @@ export function installDevMock() {
         case 'cast_discover':
         case 'tv_page_clients':
           return [];
-        // Eklentiler: geliştirmede tarayıcının fetch'i (CORS'a takılabilir; asıl uygulamada Rust yapar).
-        case 'plugin_fetch': {
-          const req = (args.request ?? {}) as {url: string; method?: string; headers?: Record<string, string>; body?: string};
-          const res = await fetch(req.url, {method: req.method, headers: req.headers, body: req.body});
-          return {status: res.status, url: res.url, text: await res.text()};
-        }
-        case 'plugins_set':
-          (window as unknown as {__devPlugins?: unknown}).__devPlugins = args.list;
-          return Array.isArray(args.list) ? args.list.length : 0;
-        case 'plugin_reply':
-          return null;
         case 'plugin:app|version':
           return '0.0.0-dev';
         case 'plugin:event|listen':

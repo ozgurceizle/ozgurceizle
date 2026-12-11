@@ -2,7 +2,7 @@ import {useEffect, useState} from 'react';
 import type {ReactNode} from 'react';
 import styles from './settings.module.css';
 import type {Icon as PhosphorIcon} from '@phosphor-icons/react';
-import {Bell, GearSix, GlobeSimple, Info, LinkSimple, Palette, PlayCircle, PuzzlePiece, UsersThree, Wrench, X} from '@phosphor-icons/react';
+import {Bell, GearSix, GlobeSimple, Info, LinkSimple, Palette, PlayCircle, UsersThree, Wrench, X} from '@phosphor-icons/react';
 import {Icon} from '@astryxdesign/core/Icon';
 import {IconButton} from '@astryxdesign/core/IconButton';
 import {Dialog} from '@astryxdesign/core/Dialog';
@@ -25,7 +25,6 @@ import type {TranslationKey} from './i18n';
 import {isTauriRuntime} from './webApi';
 import {alwaysAskProfile, setAlwaysAskProfile} from './profiles';
 import {PartyIntro} from './party/PartyIntro';
-import {PluginSettings} from './plugins/PluginSettings';
 import {updateSettings, useSettings} from './settings';
 import {BRAND_LOOKS, BRAND_LOOK_NAMES, DEFAULT_BRAND_LOOK} from './brandLooks';
 import {clearErrorLog, errorLogCount, saveErrorLog} from './errorLog';
@@ -474,18 +473,6 @@ export function SettingsDialog({
   const sections: Array<{id: string; label: string; icon: PhosphorIcon; description?: string; node: ReactNode}> = [
     {id: 'appearance', label: t('settings.appearance'), icon: Palette, node: section_appearance},
     {id: 'playback', label: t('settings.playback'), icon: PlayCircle, node: section_playback},
-    // Eklentiler yalnız uygulamada çalışır (web sürümünde yok).
-    ...(isTauriRuntime()
-      ? [
-          {
-            id: 'plugins',
-            label: 'Eklentiler',
-            icon: PuzzlePiece,
-            description: 'Kaynak depoları ekle, eklentileri aç ya da kapat.',
-            node: <PluginSettings />,
-          },
-        ]
-      : []),
     ...(onOpenParty
       ? [
           {
