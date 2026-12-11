@@ -21,7 +21,6 @@ import {useLiveKeys} from './useLiveKeys';
 import {syncYoutubeKey, youtubeVideoOf} from './youtube';
 import type {YoutubeVideo} from './youtube';
 import {syncDebrid} from './debrid';
-import {PROVIDERS_CHANGED} from './plugins/pluginHost';
 
 // Katalog istenmeden önce: anahtar varsa kanalların tam listesi gelir.
 void syncYoutubeKey();
@@ -150,16 +149,6 @@ export function useOzgurceizle() {
   useEffect(() => {
     api.providers().then(setProviders, () => setProviders([]));
     void loadPopular(false);
-  }, [loadPopular]);
-
-  // Eklenti açılıp kapanınca kaynak listesi ve ana sayfa yenilenir.
-  useEffect(() => {
-    const refresh = () => {
-      api.providers().then(setProviders, () => undefined);
-      void loadPopular(true);
-    };
-    window.addEventListener(PROVIDERS_CHANGED, refresh);
-    return () => window.removeEventListener(PROVIDERS_CHANGED, refresh);
   }, [loadPopular]);
 
   useEffect(() => {

@@ -8,29 +8,6 @@ edition = "2021"
 name = "ozgurceizle_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
-[features]
-# Yasal olmayan yerleşik kaynaklar. Kapalı derleme yalnız yasal çekirdekle gelir;
-# öteki kaynaklar kullanıcının eklediği eklenti depolarından yüklenir.
-default = ["bundled-sources"]
-bundled-sources = []
-
-# Bu deneme araçları yerleşik (yasal olmayan) kaynakları doğrudan kullanır.
-[[example]]
-name = "cizgimaxcheck"
-required-features = ["bundled-sources"]
-
-[[example]]
-name = "fixturegrab"
-required-features = ["bundled-sources"]
-
-[[example]]
-name = "massprobe"
-required-features = ["bundled-sources"]
-
-[[example]]
-name = "searchcheck"
-required-features = ["bundled-sources"]
-
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

@@ -18,23 +18,20 @@ use crate::models::{
 };
 use crate::net;
 use crate::providers::trait_def::MediaProvider;
-#[cfg(feature = "bundled-sources")]
 use crate::providers::{
     animecix::AnimecixProvider, animeizle::AnimeizleProvider, anizm::AnizmProvider,
-    belgeselx::BelgeselxProvider, ddizi::DdiziProvider, diziasya::DiziasyaProvider,
-    dizifilmizle::DizifilmizleProvider, dizifon::DizifonProvider, dizilla::DizillaProvider,
-    dizipal::DizipalProvider, dizipub::DizipubProvider, dizirella::DizirellaProvider,
-    diziyou::DiziyouProvider, drfilm::DrfilmProvider, filmekseni::FilmekseniProvider,
-    filmizle::FilmizleProvider, filmkovasi::FilmkovasiProvider, filmmodu::FilmmoduProvider,
-    fullhdfilm::FullhdfilmProvider, hdfilmcenneti::HdfilmcennetiProvider,
-    hdfilmvip::HdfilmVipProvider, izlemovie::IzleMovieProvider, jetfilm::JetfilmProvider,
-    koreanturk::KoreanturkProvider, kultfilmler::KultfilmlerProvider, rarefilmm::RarefilmmProvider,
-    sinemaizle::SinemaizleProvider, tranimeizle::TranimeizleProvider,
-};
-use crate::providers::{
-    archive::ArchiveProvider, atv::AtvProvider, kanald::KanaldProvider,
-    legal::LegalArchiveProvider, puhutv::PuhutvProvider, showtv::ShowtvProvider,
-    startv::StartvProvider, tv2::Tv2Provider, tv8::Tv8Provider, youtube::YoutubeProvider,
+    archive::ArchiveProvider, atv::AtvProvider, belgeselx::BelgeselxProvider, ddizi::DdiziProvider,
+    diziasya::DiziasyaProvider, dizifilmizle::DizifilmizleProvider, dizifon::DizifonProvider,
+    dizilla::DizillaProvider, dizipal::DizipalProvider, dizipub::DizipubProvider,
+    dizirella::DizirellaProvider, diziyou::DiziyouProvider, drfilm::DrfilmProvider,
+    filmekseni::FilmekseniProvider, filmizle::FilmizleProvider, filmkovasi::FilmkovasiProvider,
+    filmmodu::FilmmoduProvider, fullhdfilm::FullhdfilmProvider,
+    hdfilmcenneti::HdfilmcennetiProvider, hdfilmvip::HdfilmVipProvider,
+    izlemovie::IzleMovieProvider, jetfilm::JetfilmProvider, kanald::KanaldProvider,
+    koreanturk::KoreanturkProvider, kultfilmler::KultfilmlerProvider, legal::LegalArchiveProvider,
+    puhutv::PuhutvProvider, rarefilmm::RarefilmmProvider, showtv::ShowtvProvider,
+    sinemaizle::SinemaizleProvider, startv::StartvProvider, tranimeizle::TranimeizleProvider,
+    tv2::Tv2Provider, tv8::Tv8Provider, youtube::YoutubeProvider,
 };
 use crate::sites::SendSite;
 
@@ -52,10 +49,7 @@ const STREAM_CACHE_TTL: Duration = Duration::from_secs(8 * 60);
 type Provider = Arc<dyn MediaProvider>;
 
 pub struct Aggregator {
-    /// Uygulamayla gelen kaynaklar (yasal çekirdek; `bundled-sources` ile ötekiler).
     providers: Vec<Provider>,
-    /// Kullanıcının eklenti depolarından açtığı kaynaklar (plugins.rs); çalışırken değişir.
-    plugins: std::sync::RwLock<Vec<Provider>>,
     popular_cache: Mutex<Option<(Instant, Vec<MediaItem>)>>,
     /// One front-page round at a time: the startup check and the home page share it.
     popular_lock: Mutex<()>,
@@ -77,29 +71,17 @@ impl Aggregator {
         // Dzen-only / 502 RubyVidHub) are not queried; their code stays in
         // providers/ in case the sites recover.
         let mut providers: Vec<Provider> = vec![
-            #[cfg(feature = "bundled-sources")]
             Arc::new(KultfilmlerProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(JetfilmProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(FilmmoduProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(FullhdfilmProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(HdfilmVipProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(DrfilmProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(FilmkovasiProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(DiziyouProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(FilmizleProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(FilmekseniProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(SinemaizleProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(HdfilmcennetiProvider),
             Arc::new(PuhutvProvider),
             Arc::new(ShowtvProvider),
@@ -108,37 +90,21 @@ impl Aggregator {
             Arc::new(StartvProvider),
             Arc::new(Tv2Provider),
             Arc::new(Tv8Provider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(DizifonProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(DizipubProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(DizillaProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(DizipalProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(DizifilmizleProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(IzleMovieProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(DizirellaProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(DdiziProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(KoreanturkProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(DiziasyaProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(TranimeizleProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(AnimecixProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(AnizmProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(AnimeizleProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(BelgeselxProvider),
-            #[cfg(feature = "bundled-sources")]
             Arc::new(RarefilmmProvider),
             Arc::new(ArchiveProvider),
             Arc::new(LegalArchiveProvider),
@@ -150,7 +116,6 @@ impl Aggregator {
         providers.sort_by_key(|p| p.priority());
         Self {
             providers,
-            plugins: std::sync::RwLock::new(Vec::new()),
             popular_cache: Mutex::new(None),
             popular_lock: Mutex::new(()),
             stream_cache: Mutex::new(HashMap::new()),
@@ -158,36 +123,8 @@ impl Aggregator {
         }
     }
 
-    /// Yerleşik kaynaklar ve açık eklentiler, öncelik sırasıyla.
-    fn list(&self) -> Vec<Provider> {
-        let mut all = self.providers.clone();
-        if let Ok(plugins) = self.plugins.read() {
-            all.extend(plugins.iter().cloned());
-        }
-        all.sort_by_key(|p| p.priority());
-        all
-    }
-
-    /// Eklenti kaynaklarını değiştirir; yerleşik bir kaynakla aynı kimliği taşıyan eklenti alınmaz.
-    pub async fn set_plugins(&self, plugins: Vec<Provider>) {
-        let builtin: HashSet<String> = self
-            .providers
-            .iter()
-            .map(|p| p.id().to_lowercase())
-            .collect();
-        let plugins: Vec<Provider> = plugins
-            .into_iter()
-            .filter(|p| !builtin.contains(&p.id().to_lowercase()))
-            .collect();
-        if let Ok(mut slot) = self.plugins.write() {
-            *slot = plugins;
-        }
-        // Ana sayfa listesi yeni kaynak kümesiyle yeniden toplansın.
-        *self.popular_cache.lock().await = None;
-    }
-
     pub fn provider_infos(&self) -> Vec<ProviderInfo> {
-        self.list()
+        self.providers
             .iter()
             .map(|p| ProviderInfo {
                 id: p.id().into(),
@@ -199,9 +136,10 @@ impl Aggregator {
 
     fn find(&self, id_or_name: &str) -> Option<Provider> {
         let key = id_or_name.trim();
-        self.list()
-            .into_iter()
+        self.providers
+            .iter()
             .find(|p| p.id().eq_ignore_ascii_case(key) || p.name().eq_ignore_ascii_case(key))
+            .cloned()
     }
 
     fn provider_for(&self, provider_id: &str, provider_name: &str) -> Option<Provider> {
@@ -216,25 +154,28 @@ impl Aggregator {
             return Vec::new();
         }
         // Sites resting after repeated failures are not asked (health.rs).
-        let providers = self.list();
-        let tasks = providers.iter().filter(|p| health::allow(p.id())).map(|p| {
-            let p = p.clone();
-            async move {
-                let started = Instant::now();
-                let answer = health::scope(
-                    p.id(),
-                    tokio::time::timeout(SEARCH_TIMEOUT, p.search(query)),
-                )
-                .await;
-                // A search may rightly find nothing; a timeout, or nothing behind a
-                // Cloudflare check, is a failure.
-                let ok = answer
-                    .as_ref()
-                    .is_ok_and(|items| !items.is_empty() || !health::block_seen(p.id()));
-                health::record(p.id(), Kind::Listing, ok, started.elapsed());
-                tag(answer.unwrap_or_default(), &p)
-            }
-        });
+        let tasks = self
+            .providers
+            .iter()
+            .filter(|p| health::allow(p.id()))
+            .map(|p| {
+                let p = p.clone();
+                async move {
+                    let started = Instant::now();
+                    let answer = health::scope(
+                        p.id(),
+                        tokio::time::timeout(SEARCH_TIMEOUT, p.search(query)),
+                    )
+                    .await;
+                    // A search may rightly find nothing; a timeout, or nothing behind a
+                    // Cloudflare check, is a failure.
+                    let ok = answer
+                        .as_ref()
+                        .is_ok_and(|items| !items.is_empty() || !health::block_seen(p.id()));
+                    health::record(p.id(), Kind::Listing, ok, started.elapsed());
+                    tag(answer.unwrap_or_default(), &p)
+                }
+            });
         let query_norm = net::normalize_title(query);
         let lists: Vec<Vec<MediaItem>> = join_all(tasks)
             .await
@@ -271,22 +212,25 @@ impl Aggregator {
                 }
             }
         }
-        let providers = self.list();
-        let tasks = providers.iter().filter(|p| health::allow(p.id())).map(|p| {
-            let p = p.clone();
-            async move {
-                let started = Instant::now();
-                let items = health::scope(
-                    p.id(),
-                    tokio::time::timeout(POPULAR_TIMEOUT, p.get_popular()),
-                )
-                .await
-                .unwrap_or_default();
-                // A front page is never empty: an empty list means the site broke.
-                health::record(p.id(), Kind::Listing, !items.is_empty(), started.elapsed());
-                tag(items, &p)
-            }
-        });
+        let tasks = self
+            .providers
+            .iter()
+            .filter(|p| health::allow(p.id()))
+            .map(|p| {
+                let p = p.clone();
+                async move {
+                    let started = Instant::now();
+                    let items = health::scope(
+                        p.id(),
+                        tokio::time::timeout(POPULAR_TIMEOUT, p.get_popular()),
+                    )
+                    .await
+                    .unwrap_or_default();
+                    // A front page is never empty: an empty list means the site broke.
+                    health::record(p.id(), Kind::Listing, !items.is_empty(), started.elapsed());
+                    tag(items, &p)
+                }
+            });
         let combined = merge_lists(join_all(tasks).await);
         health::save_if_due();
         if !combined.is_empty() {
@@ -543,8 +487,8 @@ impl Aggregator {
         if wanted_variants.is_empty() {
             return None;
         }
-        let providers = self.list();
-        let mut candidates = providers
+        let mut candidates = self
+            .providers
             .iter()
             .filter(|p| {
                 !tried.contains(&p.id().to_lowercase()) && !tried.contains(&p.name().to_lowercase())
@@ -1297,14 +1241,9 @@ mod registry_tests {
             .collect();
         assert!(!provider_ids.iter().any(|id| id == "cizgimax"));
         assert!(!provider_ids.iter().any(|id| id == "hdfilmizle"));
-        assert_eq!(
-            provider_ids.iter().any(|id| id == "fullhdfilm"),
-            cfg!(feature = "bundled-sources")
-        );
+        assert!(provider_ids.iter().any(|id| id == "fullhdfilm"));
         assert!(!provider_ids.iter().any(|id| id == "hdfilmcehennemi"));
         assert!(!provider_ids.iter().any(|id| id == "filmmakinesi"));
-        // Yasal çekirdek her derlemede var.
-        assert!(provider_ids.iter().any(|id| id == "archive"));
     }
 }
 

@@ -29,8 +29,6 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
 }
 
 installTvNavigation();
-// Kaynak eklentileri (yalnız uygulamada; web sürümünde ve geliştirme taklidinde yok).
-if ('__TAURI_INTERNALS__' in window) void import('./plugins/pluginHost').then(m => m.startPluginHost());
 // Telefon kumandasının yön tuşları, OK ve Geri'si (yerel ağ kumanda sunucusu açıkken).
 installPhoneRemoteKeys();
 
