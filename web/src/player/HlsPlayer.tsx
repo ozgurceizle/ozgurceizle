@@ -28,7 +28,7 @@ import { ErrorOverlay, GestureFeedbackView, LoadingOverlay } from './PlayerOverl
 import { useAutoHide } from './useAutoHide.ts';
 import { usePlayerGestures } from './usePlayerGestures.ts';
 import {
-  ARROW_SEEK_STEP, PLAYBACK_RATES, SEEK_STEP, TIME_REPORT_INTERVAL, clamp, cueAt, finiteOr, formatTime,
+  ARROW_SEEK_STEP, PLAYBACK_RATES, SEEK_STEP, TIME_REPORT_INTERVAL, bufferProfile, clamp, cueAt, finiteOr, formatTime,
   isTypingTarget, languageLabel, needsVideoElementFullscreen, parseWebVTT, rateLabel, readStorage, writeStorage,
 } from './playerUtils.ts';
 import type { SubtitleCue } from './playerUtils.ts';
@@ -902,8 +902,10 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       if (HlsClass.isSupported()) {
         /* Özgürce İzle: the local proxy reads segments ahead, so a deeper
            buffer fills fast and rides out slow CDN moments without stalling.
-           Low-memory devices (TV boxes, phones) keep a smaller window. */
-        const lowMemory = isLowMemoryDevice();
+           The buffer is the player's largest share of memory (it is held in
+           the webview, on top of the proxy's read-ahead), so its size follows
+           the device: TV boxes and phones keep a smaller window. */
+        const buffer = bufferProfile(isLowMemoryDevice());
         const loadPolicy = {
           default: {
             maxTimeToFirstByteMs: 12_000,
@@ -918,10 +920,13 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
           lowLatencyMode: false,
           abrEwmaDefaultEstimate: 6_000_000,
           testBandwidth: true,
-          backBufferLength: lowMemory ? 15 : 45,
-          maxBufferLength: lowMemory ? 40 : 90,
-          maxMaxBufferLength: lowMemory ? 60 : 180,
-          maxBufferSize: (lowMemory ? 60 : 160) * 1000 * 1000,
+          backBufferLength: buffer.backSeconds,
+          maxBufferLength: buffer.aheadSeconds,
+          maxMaxBufferLength: buffer.maxAheadSeconds,
+          // Geri sarınca ileride kalan kopuk tampon parçası (eski konumun önü) bırakılır;
+          // yoksa oynatma oraya varana kadar bellekte bekler.
+          frontBufferFlushThreshold: buffer.maxAheadSeconds,
+          maxBufferSize: buffer.megabytes * 1000 * 1000,
           maxBufferHole: 0.5,
           nudgeMaxRetry: 6,
           highBufferWatchdogPeriod: 2,

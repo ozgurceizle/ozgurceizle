@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 
-import {clamp, cueAt, finiteOr, formatTime, parseWebVTT, spokenTime} from './playerUtils';
+import {bufferProfile, clamp, cueAt, finiteOr, formatTime, parseWebVTT, spokenTime} from './playerUtils';
 
 describe('süre biçimleri', () => {
   it('formatTime dakika ve saat olarak yazar', () => {
@@ -20,6 +20,20 @@ describe('süre biçimleri', () => {
     expect(spokenTime(75)).toBe('1 dakika 15 saniye');
     expect(spokenTime(3600)).toBe('1 saat 0 saniye');
     expect(spokenTime(Number.NaN)).toBe('0 saniye');
+  });
+});
+
+describe('tampon profili', () => {
+  it('az bellekli cihazda küçülür, hiçbir kademede taşmaz', () => {
+    const small = bufferProfile(true);
+    const desktop = bufferProfile(false);
+    expect(small.megabytes).toBeLessThan(desktop.megabytes);
+    expect(small.maxAheadSeconds).toBeLessThan(desktop.maxAheadSeconds);
+    expect(small.backSeconds).toBeLessThan(desktop.backSeconds);
+    for (const profile of [small, desktop]) {
+      expect(profile.aheadSeconds).toBeLessThanOrEqual(profile.maxAheadSeconds);
+      expect(profile.megabytes).toBeLessThanOrEqual(100);
+    }
   });
 });
 

@@ -15,6 +15,27 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+export interface BufferProfile {
+  /** Oynatılmış kısımdan bellekte tutulan saniye. */
+  backSeconds: number;
+  /** İleriye doğru her zaman doldurulan saniye. */
+  aheadSeconds: number;
+  /** Bayt sınırı izin verdikçe çıkılabilen en fazla saniye. */
+  maxAheadSeconds: number;
+  /** İleri tamponun bayt sınırı (MB). */
+  megabytes: number;
+}
+
+/**
+ * hls.js tamponu, cihaza göre. Tampon web görünümünün belleğinde durur:
+ * 1080p bir yayında her saniye yaklaşık 1 MB eder. Az bellekli cihazda
+ * (TV kutusu, zayıf telefon) küçük tutulur.
+ */
+export function bufferProfile(isLowMemory: boolean): BufferProfile {
+  if (isLowMemory) return {backSeconds: 15, aheadSeconds: 40, maxAheadSeconds: 60, megabytes: 60};
+  return {backSeconds: 30, aheadSeconds: 60, maxAheadSeconds: 120, megabytes: 100};
+}
+
 export function finiteOr(value: number | undefined | null, fallback = 0): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }

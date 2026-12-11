@@ -627,8 +627,8 @@ fn set_panic_shortcut(
 /// per-request 128-bit random token.
 #[cfg(desktop)]
 mod cf_window {
-    use std::collections::{HashMap, HashSet};
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
@@ -652,7 +652,115 @@ mod cf_window {
     type PendingMap = HashMap<u64, (String, oneshot::Sender<BridgePayload>)>;
 
     static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-    static READY_SITES: Lazy<Mutex<HashSet<String>>> = Lazy::new(Default::default);
+    /// Aynı anda en çok kaç site doğrulama aşamasında (yükleniyor ya da doğrulama bekliyor)
+    /// pencere tutabilir. Doğrulama sayfası açık kaldıkça bellek tüketir; açılışta sekiz
+    /// sitenin penceresi birden açılınca toplam birkaç GB'ı buluyordu.
+    const MAX_VERIFYING: usize = 2;
+    /// Yer açılması en çok bu kadar beklenir; açılmazsa istek sonuçsuz döner (çağıran
+    /// sıradaki kaynağa geçer) ve site `VERIFY_QUEUE_RETRY_AFTER` sonra yeniden denenir.
+    const VERIFY_QUEUE_WAIT: Duration = Duration::from_secs(20);
+    const VERIFY_QUEUE_RETRY_AFTER: Duration = Duration::from_secs(30);
+    /// Hazır (gizli) pencere bu kadar süre kullanılmazsa kapatılır. Çerezler web görünümü
+    /// profilinde kaldığı için sonraki istek pencereyi yeniden açar.
+    const READY_IDLE_CLOSE: Duration = Duration::from_secs(5 * 60);
+    const IDLE_SWEEP_EVERY: Duration = Duration::from_secs(30);
+
+    static VERIFY_SLOTS: Lazy<tokio::sync::Semaphore> =
+        Lazy::new(|| tokio::sync::Semaphore::new(MAX_VERIFYING));
+    static SITES: Lazy<Mutex<SiteWindows>> = Lazy::new(Default::default);
+    static SWEEPER_STARTED: AtomicBool = AtomicBool::new(false);
+
+    /// Hangi sitenin hazır penceresi var, en son ne zaman kullanıldı; hangi site sırada
+    /// yer bulamadığı için kısa süreliğine atlanıyor.
+    #[derive(Default)]
+    struct SiteWindows {
+        ready: HashMap<String, Instant>,
+        queue_skip: HashMap<String, Instant>,
+    }
+
+    impl SiteWindows {
+        /// Hazır pencere varsa kullanım zamanını yeniler.
+        fn checkout(&mut self, site: &str, now: Instant) -> bool {
+            match self.ready.get_mut(site) {
+                Some(used) => {
+                    *used = now;
+                    true
+                }
+                None => false,
+            }
+        }
+
+        fn is_ready(&self, site: &str) -> bool {
+            self.ready.contains_key(site)
+        }
+
+        fn mark_ready(&mut self, site: &str, now: Instant) {
+            self.ready.insert(site.to_string(), now);
+            self.queue_skip.remove(site);
+        }
+
+        fn forget(&mut self, site: &str) {
+            self.ready.remove(site);
+        }
+
+        fn clear(&mut self) {
+            self.ready.clear();
+            self.queue_skip.clear();
+        }
+
+        /// `idle` süresince kullanılmamış siteleri kayıttan çıkarıp döndürür.
+        fn take_idle(&mut self, now: Instant, idle: Duration) -> Vec<String> {
+            let stale: Vec<String> = self
+                .ready
+                .iter()
+                .filter(|(_, used)| now.saturating_duration_since(**used) >= idle)
+                .map(|(site, _)| site.clone())
+                .collect();
+            for site in &stale {
+                self.ready.remove(site);
+            }
+            stale
+        }
+
+        fn skip_queue(&mut self, site: &str, now: Instant) {
+            self.queue_skip.insert(site.to_string(), now);
+        }
+
+        fn is_queue_skipped(&mut self, site: &str, now: Instant, retry_after: Duration) -> bool {
+            self.queue_skip
+                .retain(|_, at| now.saturating_duration_since(*at) < retry_after);
+            self.queue_skip.contains_key(site)
+        }
+    }
+
+    fn sites() -> std::sync::MutexGuard<'static, SiteWindows> {
+        SITES.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Kullanılmayan hazır pencereleri kapatan döngü; ilk pencere hazır olunca bir kez başlar.
+    fn start_idle_sweeper(app: &AppHandle) {
+        if SWEEPER_STARTED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::time::sleep(IDLE_SWEEP_EVERY).await;
+                let idle = sites().take_idle(Instant::now(), READY_IDLE_CLOSE);
+                for site in idle {
+                    // Sitenin kilidi alınır: o sırada pencere yeniden açılıyorsa yenisi kapatılmaz.
+                    let lock = crate::cloudflare::lock_for(&site);
+                    let _guard = lock.lock().await;
+                    if sites().is_ready(&site) {
+                        continue;
+                    }
+                    if let Some(window) = app.get_webview_window(&window_label(&site)) {
+                        let _ = window.close();
+                    }
+                }
+            }
+        });
+    }
     static PENDING: Lazy<Mutex<PendingMap>> = Lazy::new(Default::default);
 
     #[derive(Debug, Deserialize)]
@@ -711,9 +819,7 @@ mod cf_window {
     }
 
     pub fn close_all(app: &AppHandle) {
-        if let Ok(mut ready) = READY_SITES.lock() {
-            ready.clear();
-        }
+        sites().clear();
         for (label, window) in app.webview_windows() {
             if label.starts_with("cf-") {
                 let _ = window.close();
@@ -850,15 +956,9 @@ mod cf_window {
     ) -> Option<WebviewWindow> {
         let label = window_label(site);
 
-        if !force_recreate {
-            let is_ready = READY_SITES
-                .lock()
-                .ok()
-                .is_some_and(|set| set.contains(site));
-            if is_ready {
-                if let Some(win) = app.get_webview_window(&label) {
-                    return Some(win);
-                }
+        if !force_recreate && sites().checkout(site, Instant::now()) {
+            if let Some(win) = app.get_webview_window(&label) {
+                return Some(win);
             }
         }
 
@@ -869,25 +969,30 @@ mod cf_window {
             return None;
         }
 
-        if !force_recreate {
-            let is_ready = READY_SITES
-                .lock()
-                .ok()
-                .is_some_and(|set| set.contains(site));
-            if is_ready {
-                if let Some(win) = app.get_webview_window(&label) {
-                    return Some(win);
-                }
+        if !force_recreate && sites().checkout(site, Instant::now()) {
+            if let Some(win) = app.get_webview_window(&label) {
+                return Some(win);
             }
         }
 
-        if let Ok(mut ready) = READY_SITES.lock() {
-            ready.remove(site);
-        }
+        sites().forget(site);
         if let Some(old) = app.get_webview_window(&label) {
             let _ = old.close();
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
+
+        // Doğrulama aşamasındaki pencere sayısı sınırlıdır; yer, pencere hazır olana ya da
+        // vazgeçilene kadar tutulur (hazır pencere yer tutmaz).
+        if sites().is_queue_skipped(site, Instant::now(), VERIFY_QUEUE_RETRY_AFTER) {
+            return None;
+        }
+        let _slot = match tokio::time::timeout(VERIFY_QUEUE_WAIT, VERIFY_SLOTS.acquire()).await {
+            Ok(Ok(permit)) => permit,
+            _ => {
+                sites().skip_queue(site, Instant::now());
+                return None;
+            }
+        };
 
         let title = format!("{site} — site doğrulaması");
         let (app2, label2, target) = (app.clone(), label.clone(), origin_url.clone());
@@ -919,9 +1024,8 @@ mod cf_window {
                     if shown {
                         let _ = window.hide();
                     }
-                    if let Ok(mut ready) = READY_SITES.lock() {
-                        ready.insert(site.to_string());
-                    }
+                    sites().mark_ready(site, Instant::now());
+                    start_idle_sweeper(app);
                     crate::cloudflare::clear_failed(site);
                     return Some(window);
                 }
@@ -1404,6 +1508,84 @@ mod cf_window {
         };
         res.ensure_primary_source("WebView");
         Some(res)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn idle_ready_windows_are_taken_and_used_ones_kept() {
+            let start = Instant::now();
+            let idle = Duration::from_secs(300);
+            let mut sites = SiteWindows::default();
+            sites.mark_ready("a.example", start);
+            sites.mark_ready("b.example", start);
+
+            // b is used again four minutes in; a is not.
+            assert!(sites.checkout("b.example", start + Duration::from_secs(240)));
+            assert!(!sites.checkout("unknown.example", start));
+
+            let taken = sites.take_idle(start + Duration::from_secs(301), idle);
+            assert_eq!(taken, vec!["a.example".to_string()]);
+            assert!(!sites.is_ready("a.example"));
+            assert!(sites.is_ready("b.example"));
+
+            // Nothing is taken twice, and b goes once it has been idle long enough.
+            assert!(sites
+                .take_idle(start + Duration::from_secs(302), idle)
+                .is_empty());
+            let taken = sites.take_idle(start + Duration::from_secs(541), idle);
+            assert_eq!(taken, vec!["b.example".to_string()]);
+        }
+
+        #[test]
+        fn queue_skip_expires_and_is_cleared_when_ready() {
+            let start = Instant::now();
+            let retry = Duration::from_secs(30);
+            let mut sites = SiteWindows::default();
+            sites.skip_queue("a.example", start);
+            sites.skip_queue("b.example", start);
+
+            assert!(sites.is_queue_skipped("a.example", start + Duration::from_secs(29), retry));
+            assert!(!sites.is_queue_skipped("c.example", start + Duration::from_secs(29), retry));
+
+            sites.mark_ready("b.example", start + Duration::from_secs(10));
+            assert!(!sites.is_queue_skipped("b.example", start + Duration::from_secs(11), retry));
+
+            assert!(!sites.is_queue_skipped("a.example", start + Duration::from_secs(30), retry));
+            assert!(sites.queue_skip.is_empty());
+        }
+
+        #[test]
+        fn forgotten_site_is_not_ready_and_clear_drops_everything() {
+            let start = Instant::now();
+            let mut sites = SiteWindows::default();
+            sites.mark_ready("a.example", start);
+            sites.forget("a.example");
+            assert!(!sites.checkout("a.example", start));
+
+            sites.mark_ready("b.example", start);
+            sites.skip_queue("c.example", start);
+            sites.clear();
+            assert!(!sites.is_ready("b.example"));
+            assert!(!sites.is_queue_skipped("c.example", start, Duration::from_secs(30)));
+        }
+
+        #[tokio::test]
+        async fn verify_slots_admit_only_the_limit_at_once() {
+            let slots = tokio::sync::Semaphore::new(MAX_VERIFYING);
+            let mut held = Vec::new();
+            for _ in 0..MAX_VERIFYING {
+                held.push(slots.acquire().await.unwrap());
+            }
+            // The next one waits and gives up, exactly as a queued site does.
+            let waited = tokio::time::timeout(Duration::from_millis(50), slots.acquire()).await;
+            assert!(waited.is_err());
+            held.pop();
+            let waited = tokio::time::timeout(Duration::from_millis(50), slots.acquire()).await;
+            assert!(waited.is_ok());
+        }
     }
 }
 
