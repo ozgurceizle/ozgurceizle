@@ -1,0 +1,13 @@
+{
+  "name": "Örnek depo",
+  "plugins": [
+    {
+      "id": "ornek-arsiv",
+      "name": "Arşiv (örnek)",
+      "version": "1.0.0",
+      "url": "ornek-arsiv.js",
+      "supportsSeries": false,
+      "description": "Internet Archive'daki kamu malı uzun metrajlar. Eklenti yazmak için örnek."
+    }
+  ]
+}

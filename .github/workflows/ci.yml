@@ -46,6 +46,9 @@ jobs:
       - name: Clippy
         working-directory: src-tauri
         run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Clippy (yalnız yasal çekirdek)
+        working-directory: src-tauri
+        run: cargo clippy --all-targets --locked --no-default-features -- -D warnings
       - name: Tests
         working-directory: src-tauri
         run: cargo test --lib --locked
