@@ -1,7 +1,11 @@
-/* Ayarlar sayfası tam ekran: arkadaki ana sayfa görünmesin. */
+/* Ayarlar penceresi: masaüstünde büyük bir popup, telefonda tam ekran. */
 .page {
   height: 100dvh;
   background: var(--color-background-body);
+}
+
+.page:not([data-compact]) {
+  height: min(880px, 90dvh);
 }
 
 /* Mobil / dar ekranlarda sol 260px panel yerine üstte yatay kaydırılabilir kategori şeridi. */

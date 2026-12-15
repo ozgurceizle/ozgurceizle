@@ -10,6 +10,7 @@ import {useArtwork, useIsDarkLogo} from './artwork';
 import {WATCH_LATER_ID, toggleInList, useListIdsFor} from './lists';
 import {setTaste, useTaste} from './tastes';
 import {useMetaGenres} from './meta';
+import {useTmdbDetails} from './tmdbData';
 import {isTv} from './tv';
 import styles from './preview.module.css';
 
@@ -103,6 +104,17 @@ function PreviewCard({item, rect, onClose, onPlay, onOpen}: PreviewActions & {it
   const [failed, setFailed] = useState(false);
   const image = !failed ? (art?.backdrop ?? item.poster ?? null) : null;
 
+  // Fragman: detaylar geldiyse sessiz, döngüde ve kontroller olmadan oynat.
+  // Kısa gecikme, hızlı fare geçişlerinde boşuna yükleme yapılmasını önler.
+  const details = useTmdbDetails(item);
+  const trailer = details.status === 'ready' ? details.data.videos[0] : undefined;
+  const [showTrailer, setShowTrailer] = useState(false);
+  useEffect(() => {
+    if (!trailer) return;
+    const timer = window.setTimeout(() => setShowTrailer(true), 1200);
+    return () => window.clearTimeout(timer);
+  }, [trailer]);
+
   // Kenardaki kart ekran dışına taşmasın: ilk kart sağa, son kart sola doğru büyür.
   const width = rect.width * SCALE;
   const margin = 12;
@@ -131,12 +143,25 @@ function PreviewCard({item, rect, onClose, onPlay, onOpen}: PreviewActions & {it
       role="dialog"
       aria-label={item.title}>
       <button type="button" className={styles.media} onClick={run(() => onOpen(item))} aria-label={`${item.title}: daha fazla bilgi`}>
-        {image && <img className={styles.image} src={image} alt="" decoding="async" onError={() => setFailed(true)} />}
-        <span className={styles.shade} />
-        {art?.logo ? (
-          <img className={`${styles.logo} ${isDarkLogo ? styles.logoLight : ''}`} src={art.logo} alt={item.title} />
+        {trailer && showTrailer ? (
+          <iframe
+            className={styles.trailer}
+            src={`https://www.youtube.com/embed/${trailer.key}?autoplay=1&mute=1&controls=0&loop=1&playlist=${trailer.key}&rel=0&modestbranding=1&playsinline=1`}
+            title={trailer.name}
+            tabIndex={-1}
+            allow="autoplay; encrypted-media; picture-in-picture"
+            referrerPolicy="strict-origin-when-cross-origin"
+          />
         ) : (
-          <span className={styles.title}>{item.title}</span>
+          <>
+            {image && <img className={styles.image} src={image} alt="" decoding="async" onError={() => setFailed(true)} />}
+            <span className={styles.shade} />
+            {art?.logo ? (
+              <img className={`${styles.logo} ${isDarkLogo ? styles.logoLight : ''}`} src={art.logo} alt={item.title} />
+            ) : (
+              <span className={styles.title}>{item.title}</span>
+            )}
+          </>
         )}
       </button>
       <VStack gap={3} padding={4}>

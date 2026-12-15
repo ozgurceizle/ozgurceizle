@@ -1,7 +1,7 @@
 import {Fragment, useEffect, useMemo, useRef, useState} from 'react';
-import type {ReactNode, RefObject} from 'react';
+import type {RefObject} from 'react';
 import {Card} from '@astryxdesign/core/Card';
-import {Carousel} from '@astryxdesign/core/Carousel';
+import {Rail} from './Rail';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
 import {Heading} from '@astryxdesign/core/Text';
 import {Button} from '@astryxdesign/core/Button';
@@ -112,8 +112,6 @@ export function useContinueRail(catalog: MediaItem[]): Rail | null {
 }
 
 interface DiscoverProps {
-  /** Content robot shown inline (narrow screens / TV) after the first rail. */
-  robot?: ReactNode;
   items: MediaItem[];
   isLoading: boolean;
   busyUrl: string | null;
@@ -280,7 +278,7 @@ export function buildRails(items: MediaItem[]): Rail[] {
   }
 }
 
-export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRetry, onShowAll}: DiscoverProps) {
+export function Discover({items, isLoading, busyUrl, onOpen, onPlay, onRetry, onShowAll}: DiscoverProps) {
   const continueRail = useContinueRail(items);
   const newEpisodesRail = useNewEpisodesRail(items);
   const [railsRef, CARD_WIDTH] = useRowCardWidth();
@@ -344,11 +342,6 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
     ],
     [newEpisodesRail, continueRail, forYouRail, listRails, catalogRails, genreRails, watchedRail],
   );
-  // Robot, kişisel şeritlerden sonraki üçüncü katalog şeridinin altında.
-  const robotAfter = Math.min(
-    (newEpisodesRail ? 1 : 0) + (continueRail ? 1 : 0) + (forYouRail ? 1 : 0) + listRails.length + 2,
-    rails.length - 1,
-  );
   // İlk seçim gün boyunca sabit. Sonraki başlıklar elle değiştirilebilir.
   const featured = useMemo(() => {
     const popular = catalogRails.find(r => r.id === 'popular')?.items ?? items;
@@ -384,11 +377,11 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
           <StackItem size="fill"><Heading level={2}>Bugünün popülerleri</Heading></StackItem>
           <Button label="Tümünü gör" variant="ghost" size="sm" onClick={() => onShowAll('all')} />
         </HStack>
-        <Carousel gap={3} aria-label="Bugünün popülerleri">
+        <Rail gap={3} label="Bugünün popülerleri">
           {top10.map((item, i) => (
             <Top10Card key={item.url} item={item} rank={i + 1} width={Math.round(CARD_WIDTH * .84)} onOpen={onOpen} />
           ))}
-        </Carousel>
+        </Rail>
       </VStack>
     </section>
   );
@@ -421,7 +414,7 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
               <Button label="Tümüne göz at" variant="ghost" size="sm" onClick={() => onShowAll(rail.target as RailTarget)} />
             )}
           </HStack>
-          <Carousel gap={3} aria-label={rail.title}>
+          <Rail gap={3} label={rail.title}>
             {rail.items.map(item =>
               editing === rail.id && rail.onRemove ? (
                 <VStack key={item.url} gap={2} width={CARD_WIDTH}>
@@ -453,15 +446,10 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
                 />
               ),
             )}
-          </Carousel>
+          </Rail>
         </VStack>
         </div>
         {index === top10After && top10Rail}
-        {index === robotAfter && robot && (
-          <Card padding={0} height={560}>
-            {robot}
-          </Card>
-        )}
         </Fragment>
       ))}
     </VStack>

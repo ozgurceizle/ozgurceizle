@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
 import styles from './settings.module.css';
 import type {Icon as PhosphorIcon} from '@phosphor-icons/react';
@@ -102,6 +102,9 @@ export function SettingsDialog({
   onClose: () => void;
 }) {
   const [activeId, setActiveId] = useState('appearance');
+  // Kategori süzgeci: kalabalık gelişmiş modda ayarı adıyla bul.
+  const [filter, setFilter] = useState('');
+  const contentRef = useRef<HTMLDivElement>(null);
   const isCompact = useMediaQuery('(max-width: 720px)', false);
   const settings = useSettings();
   const t = useT();
@@ -519,12 +522,35 @@ export function SettingsDialog({
       : []),
     {id: 'about', label: t('settings.about'), icon: Info, node: section_about},
   ];
-  const active = sections.find(section => section.id === activeId) ?? sections[0]!;
+  const needle = filter.trim().toLocaleLowerCase('tr-TR');
+  const shownSections = needle
+    ? sections.filter(section => `${section.label} ${section.description ?? ''}`.toLocaleLowerCase('tr-TR').includes(needle))
+    : sections;
+  const active = shownSections.find(section => section.id === activeId) ?? shownSections[0] ?? sections[0]!;
 
-  // Masaüstünde solda kategoriler + sağda içerik; mobil/dar ekranda üstte yatay sekmeler + tam genişlik içerik.
+  // Kategori değişince içerik baştan okunsun: kaydırma konumu sıfırlanır.
+  useEffect(() => {
+    let el: HTMLElement | null = contentRef.current?.parentElement ?? null;
+    while (el) {
+      if (el.scrollHeight > el.clientHeight + 1) {
+        el.scrollTo({top: 0});
+        break;
+      }
+      el = el.parentElement;
+    }
+  }, [active.id]);
+
+  // Masaüstünde tam ekran yerine büyük bir pencere; telefonda tam ekran kalır.
   return (
-    <Dialog isOpen variant="fullscreen" padding={0} aria-label={t('settings.title')} onOpenChange={open => !open && onClose()}>
-      <div className={styles.page}>
+    <Dialog
+      isOpen
+      variant={isCompact ? 'fullscreen' : undefined}
+      width={isCompact ? undefined : 1120}
+      maxHeight={isCompact ? undefined : '90dvh'}
+      padding={0}
+      aria-label={t('settings.title')}
+      onOpenChange={open => !open && onClose()}>
+      <div className={styles.page} data-compact={isCompact ? '' : undefined}>
       <Layout
         header={
           <LayoutHeader hasDivider padding={isCompact ? 3 : 4}>
@@ -536,18 +562,30 @@ export function SettingsDialog({
               <IconButton label={t('action.close')} tooltip={`${t('action.close')} (Esc)`} variant="ghost" icon={<Icon icon={X} />} onClick={onClose} />
             </HStack>
             {isCompact && (
-              <div className={styles.mobileTabs} role="tablist" aria-label="Ayar kategorileri">
-                {sections.map(section => (
-                  <Button
-                    key={section.id}
-                    label={section.label}
-                    size="sm"
-                    variant={section.id === active.id ? 'primary' : 'secondary'}
-                    icon={<Icon icon={section.icon} />}
-                    onClick={() => setActiveId(section.id)}
-                  />
-                ))}
-              </div>
+              <>
+                <TextInput
+                  label="Ayar ara"
+                  isLabelHidden
+                  placeholder="Ayar ara…"
+                  value={filter}
+                  onChange={setFilter}
+                  startIcon="search"
+                  hasClear
+                  width="100%"
+                />
+                <div className={styles.mobileTabs} role="tablist" aria-label="Ayar kategorileri">
+                  {shownSections.map(section => (
+                    <Button
+                      key={section.id}
+                      label={section.label}
+                      size="sm"
+                      variant={section.id === active.id ? 'primary' : 'secondary'}
+                      icon={<Icon icon={section.icon} />}
+                      onClick={() => setActiveId(section.id)}
+                    />
+                  ))}
+                </div>
+              </>
             )}
           </LayoutHeader>
         }
@@ -555,7 +593,17 @@ export function SettingsDialog({
           isCompact ? undefined : (
             <LayoutPanel hasDivider width={260} padding={3} label="Ayar kategorileri">
               <VStack gap={1}>
-                {sections.map(section => (
+                <TextInput
+                  label="Ayar ara"
+                  isLabelHidden
+                  placeholder="Ayar ara…"
+                  value={filter}
+                  onChange={setFilter}
+                  startIcon="search"
+                  hasClear
+                  width="100%"
+                />
+                {shownSections.map(section => (
                   <Button
                     key={section.id}
                     label={section.label}
@@ -565,13 +613,18 @@ export function SettingsDialog({
                     onClick={() => setActiveId(section.id)}
                   />
                 ))}
+                {shownSections.length === 0 && (
+                  <Text type="supporting" color="secondary">
+                    Eşleşen ayar yok.
+                  </Text>
+                )}
               </VStack>
             </LayoutPanel>
           )
         }
         content={
           <LayoutContent padding={isCompact ? 4 : 8}>
-            <VStack gap={5} maxWidth={720}>
+            <VStack ref={contentRef} gap={5} maxWidth={720}>
               {active.description && (
                 <Text color="secondary">{active.description}</Text>
               )}

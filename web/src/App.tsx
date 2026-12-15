@@ -17,6 +17,9 @@ import {Button} from '@astryxdesign/core/Button';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {DropdownMenu} from '@astryxdesign/core/DropdownMenu';
 import type {DropdownMenuOption} from '@astryxdesign/core/DropdownMenu';
+import {Dialog, DialogHeader} from '@astryxdesign/core/Dialog';
+import {Layout, LayoutContent} from '@astryxdesign/core/Layout';
+import {List, ListItem} from '@astryxdesign/core/List';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
 import {
   UsersThree,
@@ -70,7 +73,6 @@ import {GENRES, metaOf, useMetaVersion} from './meta';
 import {MediaGrid} from './MediaGrid';
 import {Discover, isAnime, isAnimeOnly, isArchiveItem, isDocumentaryOrArchive} from './Discover';
 import {AppContextMenu} from './ContextMenu';
-import {ContentRobot} from './ContentRobot';
 import {SeriesDialog} from './SeriesDialog';
 import {SourcePicker} from './SourcePicker';
 import {CastBar} from './CastDialog';
@@ -91,7 +93,7 @@ const DetailPage = lazy(() => import('./DetailPage').then(m => ({default: m.Deta
 const PersonPage = lazy(() => import('./PersonPage').then(m => ({default: m.PersonPage})));
 import {PersonCard, matchCatalog} from './TmdbCards';
 import {usePeopleSearch} from './tmdbData';
-import {Carousel} from '@astryxdesign/core/Carousel';
+import {Rail} from './Rail';
 import type {TmdbTitle} from './TmdbCards';
 import type {TmdbRef} from './artwork';
 const TvPageDialog = lazy(() => import('./TvPageDialog').then(m => ({default: m.TvPageDialog})));
@@ -323,7 +325,7 @@ export function App() {
   useEffect(() => {
     const applySpokenQuery = (spoken: string) => {
       setPages([]);
-      setIsSearchOpen(true);
+      setIsSearchOpen(false);
       setQuery(spoken);
       void runSearch(spoken);
     };
@@ -381,12 +383,14 @@ export function App() {
   useEffect(() => setIsEditingList(false), [section]);
   const activeListItems = useMemo(() => (activeList ? listItems(activeList, catalog) : []), [activeList, catalog]);
 
-  // Debounced search as the user types.
+  // Debounced search as the user types on the results page.
   useEffect(() => {
+    // Popup açıkken yazarken ağ araması başlatma; popup Enter'da arar.
+    if (isSearchOpen) return;
     if (query.trim() === activeQuery) return;
     const t = window.setTimeout(() => void runSearch(query), SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(t);
-  }, [query, activeQuery, runSearch]);
+  }, [query, activeQuery, runSearch, isSearchOpen]);
 
   const byProvider = useCallback(
     (item: MediaItem) =>
@@ -425,20 +429,8 @@ export function App() {
     [providers],
   );
 
-  const searchBox = useRef<HTMLElement | null>(null);
-  // Arama kutusu sayfanın en üstünde açılır, imleç içine girer.
-  const [searchFocusTick, setSearchFocusTick] = useState(0);
   const openSettings = useCallback(() => setIsSettingsOpen(true), []);
-  const openSearch = useCallback(() => {
-    setIsSearchOpen(true);
-    setSearchFocusTick(n => n + 1);
-  }, []);
-  // Kutu çizildikten sonra: sayfa başa kayar, imleç kutuya girer.
-  useEffect(() => {
-    if (!searchFocusTick) return;
-    document.getElementById('astryx-app-shell-main')?.scrollTo({top: 0, behavior: 'smooth'});
-    searchBox.current?.querySelector('input')?.focus();
-  }, [searchFocusTick]);
+  const openSearch = useCallback(() => setIsSearchOpen(true), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (player || series) return;
@@ -488,6 +480,21 @@ export function App() {
     setPages([]);
     setQuery(text);
     void runSearch(text);
+  };
+  // Arama popup'ı: yazarken katalogda anında eşleşme; Enter tüm sitelerde arar.
+  const quickResults = useMemo(() => {
+    const needle = fold(query.trim());
+    if (!needle) return [];
+    return catalog.filter(item => fold(`${item.title} ${item.originalTitle ?? ''}`).includes(needle)).slice(0, 6);
+  }, [catalog, query]);
+  const submitSearch = (text: string) => {
+    if (!text.trim()) return;
+    setIsSearchOpen(false);
+    searchFor(text);
+  };
+  const quickPick = (item: MediaItem) => {
+    setIsSearchOpen(false);
+    openDetail(item);
   };
   /** Vitrindeki Oynat: film doğrudan kaynak seçimine, dizi kendi sayfasına. */
   const playOrOpen = (item: MediaItem) => (item.mediaType === 'series' ? openDetail(item) : void openMovie(item));
@@ -658,46 +665,7 @@ export function App() {
         </Navigation>
       )}>
       <VStack gap={6}>
-        {isSearchVisible && (
-          <StackItem ref={searchBox}>
-            <TextInput
-              label={t('search.label')}
-              isLabelHidden
-              type="search"
-              placeholder={t('search.placeholder')}
-              value={query}
-              onChange={setQuery}
-              onEnter={() => void runSearch(query)}
-              onBlur={() => query.length === 0 && !isSearchView && setIsSearchOpen(false)}
-              startIcon="search"
-              hasClear
-              width="100%"
-            />
-          </StackItem>
-        )}
         <CastBar />
-        {isSearchOpen && query.length === 0 && recentSearches.length > 0 && (
-          <HStack gap={2} wrap="wrap" vAlign="center">
-            <Text type="supporting" color="secondary">
-              {t('search.recent')}
-            </Text>
-            {recentSearches.map(q => (
-              <Button
-                key={q}
-                label={q}
-                aria-label={`${t('search.label')}: ${q}`}
-                variant="secondary"
-                size="sm"
-                onMouseDown={e => e.preventDefault()}
-                onClick={() => {
-                  setQuery(q);
-                  void runSearch(q);
-                }}
-              />
-            ))}
-            <Button label={t('search.clear')} variant="ghost" size="sm" onMouseDown={e => e.preventDefault()} onClick={clearRecentSearches} />
-          </HStack>
-        )}
         {error && <Banner status="error" title="İçerikler yüklenemedi" description={error} collapsible={false} />}
         {zs.offlineSince !== null && (
           <Banner
@@ -899,7 +867,6 @@ export function App() {
           />
         ) : showDiscover ? (
           <Discover
-            robot={advanced ? <ContentRobot catalog={catalog} busyUrl={busyUrl} onOpen={openDetail} /> : undefined}
             items={discoverItems}
             isLoading={isLoading}
             busyUrl={busyUrl}
@@ -913,7 +880,7 @@ export function App() {
             {isSearchView && people.length > 0 && (
               <VStack gap={3}>
                 <Heading level={3}>Kişiler</Heading>
-                <Carousel gap={3} aria-label="Kişiler">
+                <Rail gap={3} label="Kişiler">
                   {people.map(person => (
                     <PersonCard
                       key={person.id}
@@ -924,7 +891,7 @@ export function App() {
                       onOpen={id => pushPage({kind: 'person', id})}
                     />
                   ))}
-                </Carousel>
+                </Rail>
               </VStack>
             )}
             <MediaGrid
@@ -938,6 +905,74 @@ export function App() {
           </>
         )}
       </VStack>
+
+      {/* Arama popup'ı: yazarken katalogda anında eşleşme, Enter'da tüm sitelerde arama. */}
+      {isSearchOpen && (
+        <Dialog isOpen onOpenChange={open => !open && setIsSearchOpen(false)} width={640} maxHeight="80dvh">
+          <Layout
+            header={<DialogHeader title={t('search.label')} onOpenChange={open => !open && setIsSearchOpen(false)} />}
+            content={
+              <LayoutContent>
+                <VStack gap={4}>
+                  <TextInput
+                    label={t('search.label')}
+                    isLabelHidden
+                    type="search"
+                    placeholder={t('search.placeholder')}
+                    value={query}
+                    onChange={setQuery}
+                    onEnter={() => submitSearch(query)}
+                    startIcon="search"
+                    hasClear
+                    hasAutoFocus
+                    width="100%"
+                  />
+                  {query.trim() === '' && recentSearches.length > 0 && (
+                    <HStack gap={2} wrap="wrap" vAlign="center">
+                      <Text type="supporting" color="secondary">
+                        {t('search.recent')}
+                      </Text>
+                      {recentSearches.map(q => (
+                        <Button
+                          key={q}
+                          label={q}
+                          aria-label={`${t('search.label')}: ${q}`}
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => submitSearch(q)}
+                        />
+                      ))}
+                      <Button label={t('search.clear')} variant="ghost" size="sm" onClick={clearRecentSearches} />
+                    </HStack>
+                  )}
+                  {quickResults.length > 0 && (
+                    <List hasDividers>
+                      {quickResults.map(item => (
+                        <ListItem
+                          key={item.url}
+                          label={item.title}
+                          description={[item.year, item.mediaType === 'series' ? 'Dizi' : 'Film'].filter(Boolean).join(' · ')}
+                          startContent={<Icon icon={FilmSlate} />}
+                          onClick={() => quickPick(item)}
+                        />
+                      ))}
+                    </List>
+                  )}
+                  <HStack gap={2} hAlign="end">
+                    <Button
+                      label={t('search.label')}
+                      variant="primary"
+                      icon={<Icon icon={MagnifyingGlass} />}
+                      isDisabled={!query.trim()}
+                      onClick={() => submitSearch(query)}
+                    />
+                  </HStack>
+                </VStack>
+              </LayoutContent>
+            }
+          />
+        </Dialog>
+      )}
 
       <Suspense fallback={null}>
         {isPanicOpen && <PanicSettings onClose={() => setIsPanicOpen(false)} />}

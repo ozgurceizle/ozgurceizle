@@ -1,9 +1,10 @@
 import {useState} from 'react';
 import {Dialog, DialogHeader} from '@astryxdesign/core/Dialog';
 import {Layout, LayoutContent, LayoutFooter} from '@astryxdesign/core/Layout';
-import {HStack} from '@astryxdesign/core/Stack';
+import {HStack, VStack} from '@astryxdesign/core/Stack';
 import {Button} from '@astryxdesign/core/Button';
 import {TextInput} from '@astryxdesign/core/TextInput';
+import {Text} from '@astryxdesign/core/Text';
 import {DropdownMenu} from '@astryxdesign/core/DropdownMenu';
 import {Icon} from '@astryxdesign/core/Icon';
 import {useToast} from '@astryxdesign/core/Toast';
@@ -38,14 +39,19 @@ export function ListNameDialog({
         header={<DialogHeader title={title} onOpenChange={open => !open && onClose()} />}
         content={
           <LayoutContent>
-            <TextInput
-              label="Liste adı"
-              value={name}
-              onChange={setName}
-              onEnter={submit}
-              placeholder="Örn. Hafta sonu filmleri"
-              hasAutoFocus
-            />
+            <VStack gap={2}>
+              <Text weight="semibold">Liste adı</Text>
+              <TextInput
+                label="Liste adı"
+                isLabelHidden
+                value={name}
+                onChange={setName}
+                onEnter={submit}
+                placeholder="Örn. Hafta sonu filmleri"
+                hasAutoFocus
+                width="100%"
+              />
+            </VStack>
           </LayoutContent>
         }
         footer={

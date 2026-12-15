@@ -1,7 +1,7 @@
 import {useMemo, useState} from 'react';
 import {Dialog} from '@astryxdesign/core/Dialog';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
-import {Carousel} from '@astryxdesign/core/Carousel';
+import {Rail} from './Rail';
 import {Heading, Text} from '@astryxdesign/core/Text';
 import {Token} from '@astryxdesign/core/Token';
 import {Button} from '@astryxdesign/core/Button';
@@ -225,7 +225,7 @@ function PersonBody({person, catalog, onOpenTitle}: {person: TmdbPerson; catalog
       {knownFor.length > 0 && (
         <VStack gap={3}>
           <Heading level={2}>Bilinen işleri</Heading>
-          <Carousel gap={3} aria-label="Bilinen işleri">
+          <Rail gap={3} label="Bilinen işleri">
             {knownFor.map(c => (
               <TmdbTitleCard
                 key={`${c.type}:${c.id}`}
@@ -236,20 +236,20 @@ function PersonBody({person, catalog, onOpenTitle}: {person: TmdbPerson; catalog
                 onOpen={onOpenTitle}
               />
             ))}
-          </Carousel>
+          </Rail>
         </VStack>
       )}
 
       {person.photos.length > 1 && (
         <VStack gap={3}>
           <Heading level={2}>Fotoğraflar</Heading>
-          <Carousel gap={3} aria-label="Fotoğraflar">
+          <Rail gap={3} label="Fotoğraflar">
             {person.photos.map(p => (
               <div key={p} className={styles.photo}>
                 <img src={tmdbImage(p, 'w185') ?? ''} alt="" loading="lazy" />
               </div>
             ))}
-          </Carousel>
+          </Rail>
         </VStack>
       )}
 

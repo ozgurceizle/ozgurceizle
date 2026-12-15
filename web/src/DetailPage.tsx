@@ -5,7 +5,7 @@ import {Layout, LayoutContent, LayoutFooter} from '@astryxdesign/core/Layout';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
 import {Grid} from '@astryxdesign/core/Grid';
-import {Carousel} from '@astryxdesign/core/Carousel';
+import {Rail as ContentRail} from './Rail';
 import {Heading, Text} from '@astryxdesign/core/Text';
 import {Token} from '@astryxdesign/core/Token';
 import {Button} from '@astryxdesign/core/Button';
@@ -583,9 +583,9 @@ function Rail({title, subtitle, children}: {title: string; subtitle?: string; ch
           </Text>
         )}
       </HStack>
-      <Carousel gap={3} aria-label={title}>
+      <ContentRail gap={3} label={title}>
         {children}
-      </Carousel>
+      </ContentRail>
     </VStack>
   );
 }
