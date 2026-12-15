@@ -12,12 +12,13 @@
   transition: opacity var(--duration-fast) var(--ease-standard);
 }
 
+/* Oklar şeridin içinde durur: taşarsa kapsayıcı kesiyor. */
 .start {
-  left: calc(-1 * var(--spacing-4));
+  left: var(--spacing-1);
 }
 
 .end {
-  right: calc(-1 * var(--spacing-4));
+  right: var(--spacing-1);
 }
 
 /* O yöne kaydırılacak içerik yokken düğme görünmez ve tıklanamaz. */
