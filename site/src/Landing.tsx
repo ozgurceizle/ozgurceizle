@@ -185,9 +185,12 @@ export default function Landing() {
         <VStack hAlign="center">
           <Column top={isNarrow ? 0 : 10} bottom={10}>
             <VStack gap={6} maxWidth={720}>
-              <Text weight="bold" color="accent">
-                Açık kaynak film ve dizi uygulaması{version ? ` · ${version}` : ''}
-              </Text>
+              <HStack gap={3} vAlign="center">
+                <img className={css.ticket} src={`${BASE}ticket.gif`} alt="" width={64} height={64} />
+                <Text weight="bold" color="accent">
+                  Açık kaynak film ve dizi uygulaması{version ? ` · ${version}` : ''}
+                </Text>
+              </HStack>
               <h1 className={css.heroTitle}>
                 Film ve diziler.
                 <br />

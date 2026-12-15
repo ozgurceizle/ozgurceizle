@@ -107,6 +107,12 @@
   max-width: 34rem;
 }
 
+/* Vitrindeki animasyonlu bilet (brand/splash/ticket.gif). */
+.ticket {
+  display: block;
+  flex: none;
+}
+
 .sectionTitle {
   font-family: var(--font-family-heading);
   font-weight: 800;
