@@ -200,35 +200,27 @@
   white-space: nowrap;
 }
 
-/* İlk 10: büyük çerçeveli sıra numarası ve dikey afiş yan yana. */
-.top10 {
-  position: relative;
-  display: flex;
-  align-items: flex-end;
-  aspect-ratio: 16 / 9;
-}
-
 .rank {
-  flex: 1 1 50%;
-  font-size: calc(var(--top10-height, 160px) * 1.05);
-  line-height: 0.8;
-  font-weight: 900;
-  letter-spacing: -0.06em;
-  text-align: right;
-  color: var(--color-background-body, black);
-  -webkit-text-stroke: 3px rgb(255 255 255 / 0.55);
-  paint-order: stroke fill;
-  user-select: none;
-  margin-right: -0.12em;
+  position: absolute;
+  inset: auto 0 0;
+  padding: var(--spacing-2);
+  background: linear-gradient(transparent, rgb(0 0 0 / .86));
+  text-align: left;
+  color: white;
+  font-size: clamp(2.25rem, 4vw, 4.5rem);
+  font-weight: 850;
+  font-style: italic;
+  letter-spacing: -.08em;
+  line-height: 1;
 }
 
 .top10Poster {
   position: relative;
-  flex: 0 0 auto;
-  height: 100%;
+  margin: 0;
+  width: 100%;
   aspect-ratio: 2 / 3;
   overflow: hidden;
-  border-radius: var(--radius-element, 4px);
+  border-radius: var(--radius-element);
   background: var(--color-background-surface);
 }
 
@@ -243,7 +235,12 @@
 .overHero {
   position: relative;
   z-index: 1;
-  margin-top: calc(-1 * clamp(48px, 7vw, 140px));
+  margin-top: calc(-1 * clamp(2rem, 4vw, 5rem));
+  margin-inline: max(0rem, calc(4vw - var(--spacing-6)));
+}
+
+@media (max-width: 45rem) {
+  .overHero { margin: 0; }
 }
 
 /* İlk 10 kartı: kart zemini yok; beyaz çerçeve yalnız afişte. */

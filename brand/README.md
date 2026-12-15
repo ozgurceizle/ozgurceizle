@@ -4,9 +4,8 @@
 
 ## Fikir
 
-İşaret, bir **oynat üçgeni** ile yukarı açılan bir **kanadın** birleşimi. Üçgenin üst kenarı
-kanada dönüşüyor: "izle" ile "özgürce" tek bir şekilde. Kanat reklamsız ve açık kaynak
-olmanın verdiği serbestliği anlatıyor; üçgen her ekranda tanınan oynat düğmesi.
+Yeşil sinema biletinin gözleri, duraklatma simgesini oluşturan iki çizgidir.
+Ana işaret tek renklidir. Açılış ve yükleme animasyonları yalnız simgeyi kullanır.
 
 ## Logo dosyaları
 
@@ -26,7 +25,7 @@ Bütün yazılar path'e çevrilmiştir; font kurulu olmasa da her yerde aynı g�
 
 - İşaretin çevresinde en az **işaret yüksekliğinin %25'i** kadar boşluk bırak.
 - En küçük boyut: işaret tek başına **16 px**, yatay logo **96 px** genişlik.
-- Gradyanı döndürme, renklerini değiştirme, işareti esnetme, gölge ya da parlama ekleme.
+- Sabit simgeye gölge veya parlama ekleme. Açık zeminde siyah sürümü tercih et.
 - Fotoğraf ya da karışık zemin üstünde tek renk (`mark-white`) sürümü kullan.
 - Yazı ile işaret arasındaki oranı değiştirme; yeni boyut gerekiyorsa üreticiyi çalıştır.
 
@@ -36,15 +35,12 @@ Bütün yazılar path'e çevrilmiştir; font kurulu olmasa da her yerde aynı g�
 
 | Ad | Hex | Kullanım |
 | --- | --- | --- |
-| Bordo | `#7A0008` | Gradyanın başı (sol alt) |
-| Kırmızı | `#E50914` | Ana marka rengi, vurgu, düğmeler |
-| Kor | `#FF3B44` | Gradyanın sonu (kanat ucu), küçük vurgular |
+| Orman | `#246238` | Koyu yeşil zemin vurgusu |
+| Bilet | `#A3F635` | Ana simge ve seçili eylemler |
+| Filiz | `#D0FF80` | Açık yeşil vurgu |
 | Siyah | `#000000` | Koyu zemin: açılış ekranı, TV, ikon zemini, uygulama |
 | Kar | `#F5F5F5` | Koyu zeminde yazı |
 | Sis | `#9A9A9A` | İkincil yazı, slogan |
-
-Marka gradyanı: `linear-gradient(45deg, #7A0008 0%, #E50914 36%, #FF3B44 100%)`, sol alttan sağ üste.
-Marka kırmızı-siyahtır (v2); uygulamanın varsayılan görünümü "Özgürce" de aynı kırmızıyı kullanır.
 
 ## Yazı tipi
 
@@ -54,7 +50,7 @@ harf aralığı %-2. Başlıklar 600–700, metin 400–500.
 
 ## Görünümler (temalar)
 
-Ayarlar → Görünüm'de uygulamanın kendi 30 görünümü var (hepsi Host Grotesk). Her biri bir
+Ayarlar → Görünüm'de uygulamanın kendi 31 görünümü var (hepsi Host Grotesk). Her biri bir
 renk ile bir **arayüz karakterini** birleştirir; karakter panelleri, düğmeleri, başlıkları,
 köşeleri ve boşlukları değiştirir:
 
@@ -71,7 +67,7 @@ köşeleri ve boşlukları değiştirir:
 | ferah | büyük köşe, çok geniş aralık, büyük yazı |
 
 Liste ve karakterler `scripts/themes/themes.mjs` içinde; `node scripts/themes/build.mjs` üretir.
-Varsayılan "Özgürce" (kırmızı-siyah, v2) uygulamayla gelir, ötekiler seçilince indirilir.
+Varsayılan "Özgürce" (yeşil ve siyah) uygulamayla gelir, ötekiler seçilince indirilir.
 
 ## Ses tonu
 
@@ -107,16 +103,23 @@ Android başlatıcı ikonları (`mipmap-*`) ve adaptive arka plan rengi doğruda
 
 ## Açılış animasyonu
 
-![Açılış](splash/splash-800x400.gif)
+![Bilet](splash/ticket.gif)
 
-Uygulama açılırken işaret ortada belirir, sola kayar ve "Özgürce İzle" yazısı harf harf
-aşağıdan yükselir (yaklaşık 2,4 sn). Uygulama hâlâ hazır değilse altında ince bir yükleme
-çizgisi akar. Profil ekranı ya da vitrinin ilk içerikleri gelince açılış ekranı yumuşakça
-kaybolur (`web/src/splash.ts`). Hareket azaltma tercihi açıksa animasyonsuz gösterilir.
+Bilet yerine oturur, gözleri sırayla açılır ve bir kez göz kırpar. Uygulamada giriş 1,6 saniye sürer.
+TV, ekran hazır olduğunda animasyonun sonunu beklemez. Hareket azaltma tercihi açıkken
+web uygulamasında sabit simge gösterilir.
 
-- `splash/splash-800x400.gif`: GIF önizleme
-- `splash/splash-1920x1080.mp4`: tanıtım videosu için
-- Uygulamadaki sürüm `web/index.html` içinde satır içi SVG + CSS (JavaScript yüklenmeden görünür).
+| Dosya | Kullanım |
+| --- | --- |
+| `logo/parts/body.png`, `left.png`, `right.png` | Aynı merkezde üst üste yerleştirilen üç 1024 × 1024 katman |
+| `splash/ticket.gif` | Yazısız ve şeffaf 512 × 512 döngü, 60 kare, 2,4 saniye |
+| `splash/ticket-loading.gif` | 256 × 256 yükleme döngüsü, 1,2 saniye |
+| `splash/ticket-loading.svg` | Astryx Spinner için küçük vektör animasyonu |
+| `splash/splash-800x400.gif` | Siyah fonda açılış |
+| `splash/splash-1920x1080.mp4` | Tanıtım videosu |
+
+Web açılışı `web/index.html` içinde satır içi SVG ve CSS kullanır. Android oynatıcının
+bekleme göstergesi aynı yükleme döngüsünden üretilen 24 küçük kareyi kullanır.
 
 ## Yeniden üretme
 

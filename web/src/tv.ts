@@ -89,7 +89,15 @@ function candidates(scope: ParentNode): HTMLElement[] {
     el => isVisible(el) && !el.closest('[inert], [aria-hidden="true"]'),
   );
   // Scroll regions (e.g. a Carousel) are focusable too; land on their items instead.
-  return all.filter(el => !all.some(other => other !== el && el.contains(other)));
+  const controls = new Set(all);
+  const containers = new Set<HTMLElement>();
+  for (const el of all) {
+    for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+      if (controls.has(parent)) containers.add(parent);
+      if (parent === scope) break;
+    }
+  }
+  return all.filter(el => !containers.has(el));
 }
 
 function center(r: DOMRect) {
@@ -158,16 +166,9 @@ function caretAtEdge(el: Element, dir: Direction): boolean {
   return (el.textContent ?? '').length === 0;
 }
 
-/** TV üst menü satırında mı (sekmeler, logo, "Daha fazla", profil)? Satır sekme listesiyle aynı hizadadır. */
+/** Kaydırma sırasında raf kartları sabit menüyle aynı hizaya gelebilir. */
 function inHeaderRow(el: Element | null): boolean {
-  if (!el || el.closest('dialog')) return false;
-  // Astryx TabList'te role="tablist" yok: TvApp sekmeleri kendi işaretiyle sarar.
-  const tablist = document.querySelector('[data-tv-tabs]');
-  if (!tablist || !document.documentElement.hasAttribute('data-tv')) return false;
-  if (tablist.contains(el)) return true;
-  const r = rectFor(el);
-  const t = tablist.getBoundingClientRect();
-  return r.top < t.bottom && r.bottom > t.top;
+  return Boolean(el?.closest('[data-tv-header]'));
 }
 
 /** En son odaklanan içerik öğesi (üst menü ve pencereler dışında): üst menüden inince dönülür. */
@@ -184,12 +185,17 @@ if (typeof document !== 'undefined') {
 function moveFocus(dir: Direction): boolean {
   const current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const scope = activeScope();
-  const list = candidates(scope);
+  // Only measure controls in the relevant rail. A held arrow should not
+  // read the geometry and computed style of every poster in the catalogue.
+  const row = scope === document ? current?.closest('[data-tv-row]') : null;
+  const adjacent = dir === 'up' ? row?.previousElementSibling : row?.nextElementSibling;
+  const rail = dir === 'left' || dir === 'right' ? row : adjacent?.matches('[data-tv-row]') ? adjacent : null;
+  const list = candidates(rail ?? scope);
   if (list.length === 0) return false;
   const inScope = current && current !== document.body && (scope === document || (scope as Element).contains(current));
   // Odak boştayken TV sayfasında ilk içerik kartından başla (logo ya da menü değil).
   const firstCard =
-    scope === document && document.documentElement.hasAttribute('data-tv')
+    !inScope && scope === document && document.documentElement.hasAttribute('data-tv')
       ? list.find(el => el.closest('[data-tv-card], [data-card]'))
       : undefined;
   let target = inScope
@@ -221,12 +227,22 @@ function moveFocus(dir: Direction): boolean {
   target.focus({preventScroll: true, focusVisible: true} as FocusOptions);
   const visual = target.closest('[data-pressable-container]') ?? target;
   const isTvLayout = document.documentElement.hasAttribute('data-tv');
-  const scrollTarget = isTvLayout ? visual.closest('[data-tv-row]') ?? visual : visual;
-  scrollTarget.scrollIntoView({
-    block: isTvLayout ? 'center' : 'nearest',
-    inline: 'nearest',
-    behavior: 'smooth',
-  });
+  const targetRow = isTvLayout && visual.closest('[data-tv-row]');
+  if (targetRow) {
+    // React expands the new poster after focus. Scroll the actual card
+    // after that commit, skipping stale requests during rapid key repeats.
+    requestAnimationFrame(() => {
+      if (document.activeElement !== target || !target.isConnected) return;
+      visual.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'instant'});
+      if (targetRow !== row) targetRow.scrollIntoView({block: 'center', behavior: 'instant'});
+    });
+  } else {
+    visual.scrollIntoView({
+      block: isTvLayout ? 'center' : 'nearest',
+      inline: 'nearest',
+      behavior: isTvLayout ? 'instant' : 'smooth',
+    });
+  }
   return true;
 }
 

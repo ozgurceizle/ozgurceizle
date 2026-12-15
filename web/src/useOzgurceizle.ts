@@ -9,6 +9,7 @@ import {ageLimit, crawlCertifications, isAgeBlocked, limitMessage, useAgeVersion
 import {useMetaVersion} from './meta';
 import {getLiveChannels} from './liveChannels';
 import {playNatively} from './nativePlayer';
+import {deferBackgroundWork} from './background';
 import {checkFollowedSeries} from './follow';
 import {crawlCatalog} from './meta';
 import {useSettings, withoutHiddenProviders} from './settings';
@@ -61,11 +62,17 @@ export interface PickerState {
  * Catalog, search and playback state shared by the desktop and TV layouts.
  * The layouts only decide how things look; this hook talks to the backend.
  */
-export function useOzgurceizle() {
+export function useOzgurceizle(isTvLayout = false) {
   const showToast = useToast();
+  useEffect(() => {
+    if (!isTvLayout) return;
+    window.addEventListener('keydown', deferBackgroundWork, true);
+    return () => window.removeEventListener('keydown', deferBackgroundWork, true);
+  }, [isTvLayout]);
 
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
-  const [catalog, setCatalog] = useState<MediaItem[]>([]);
+  // TV'de ilk kare için ağ turunu bekleme. Aynı profil ve sağlayıcı süzgeçleri uygulanır.
+  const [catalog, setCatalog] = useState<MediaItem[]>(() => isTvLayout ? cachedCatalog()?.items ?? [] : []);
   const [results, setResults] = useState<MediaItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSearching, setIsSearching] = useState(false);
@@ -80,7 +87,9 @@ export function useOzgurceizle() {
   const [picker, setPicker] = useState<PickerState | null>(null);
   const [youtube, setYoutube] = useState<YoutubeVideo | null>(null);
 
-  const requestId = useRef(0);
+  const catalogId = useRef(0);
+  const searchId = useRef(0);
+  const searching = useRef(false);
   const extractId = useRef(0);
 
   // Çevrimdışı: son kaydedilen katalog; bağlantı gelince yeniden denenir.
@@ -90,61 +99,63 @@ export function useOzgurceizle() {
     if (!cache) return false;
     setCatalog(cache.items);
     setOfflineSince(cache.savedAt);
-    setStatus('Çevrimdışı: son kaydedilen liste');
+    if (!searching.current) setStatus('Çevrimdışı: son kaydedilen liste');
     return true;
   };
 
   const loadPopular = useCallback(async (forceRefresh: boolean) => {
-    const id = ++requestId.current;
+    const id = ++catalogId.current;
     setIsLoading(true);
-    setError(null);
-    setStatus(forceRefresh ? 'Sağlayıcılar yenileniyor…' : 'Popüler içerikler yükleniyor…');
+    if (!searching.current) {
+      setError(null);
+      setStatus(forceRefresh ? 'Sağlayıcılar yenileniyor…' : 'Popüler içerikler yükleniyor…');
+    }
     try {
       const list = await api.popular(forceRefresh);
-      if (id !== requestId.current) return;
+      if (id !== catalogId.current) return;
       if (list.length === 0 && showOfflineCatalog()) return;
       setCatalog(list);
       setOfflineSince(null);
       saveCatalog(list);
-      setStatus(`${list.length} içerik hazır`);
+      if (!searching.current) setStatus(`${list.length} içerik hazır`);
     } catch (err) {
-      if (id !== requestId.current) return;
-      if (!showOfflineCatalog()) setError(errorText(err));
+      if (id !== catalogId.current) return;
+      if (!showOfflineCatalog() && !searching.current) setError(errorText(err));
     } finally {
-      if (id === requestId.current) setIsLoading(false);
+      if (id === catalogId.current) setIsLoading(false);
     }
   }, []);
 
   const runSearch = useCallback(async (q: string) => {
     const trimmed = q.trim();
+    const id = ++searchId.current;
+    searching.current = Boolean(trimmed);
     setActiveQuery(trimmed);
     if (!trimmed) {
+      setIsSearching(false);
+      setError(null);
       setResults([]);
       return;
     }
-    const id = ++requestId.current;
     setIsSearching(true);
     setError(null);
     setStatus(`'${trimmed}' tüm sağlayıcılarda aranıyor…`);
     try {
       const list = await api.search(trimmed);
-      if (id !== requestId.current) return;
+      if (id !== searchId.current) return;
       setResults(list);
       if (list.length > 0) rememberSearch(trimmed);
       setStatus(`'${trimmed}' için ${list.length} sonuç`);
     } catch (err) {
-      if (id !== requestId.current) return;
+      if (id !== searchId.current) return;
       setResults([]);
       setError(errorText(err));
     } finally {
-      if (id === requestId.current) setIsSearching(false);
+      if (id === searchId.current) setIsSearching(false);
     }
   }, []);
 
-  const clearSearch = useCallback(() => {
-    setActiveQuery('');
-    setResults([]);
-  }, []);
+  const clearSearch = useCallback(() => { void runSearch(''); }, [runSearch]);
 
   useEffect(() => {
     api.providers().then(setProviders, () => setProviders([]));
@@ -163,13 +174,13 @@ export function useOzgurceizle() {
   const catalogReady = catalog.length > 0;
   // Genres, cast and plots: read from the titles' pages in the background.
   useEffect(() => {
-    if (!catalogReady) return undefined;
+    if (!catalogReady || isLoading) return undefined;
     const probe = navigator as Navigator & {deviceMemory?: number};
-    const lowMemory = (probe.deviceMemory ?? 8) <= 4 || (navigator.hardwareConcurrency ?? 8) <= 4;
+    const lowMemory = isTvLayout || (probe.deviceMemory ?? 8) <= 4 || (navigator.hardwareConcurrency ?? 8) <= 4;
     const work = lowMemory ? catalog.slice(0, 120) : catalog;
     const t = window.setTimeout(() => void crawlCatalog(work), lowMemory ? 10000 : 3000);
     return () => window.clearTimeout(t);
-  }, [catalogReady, catalog]);
+  }, [catalogReady, catalog, isTvLayout, isLoading]);
   const toldNewCount = useRef(0);
   useEffect(() => {
     if (!catalogReady) return undefined;
@@ -561,8 +572,8 @@ export function useOzgurceizle() {
   const visibleCatalog = useStableList(filteredCatalog);
   const visibleResults = useStableList(filteredResults);
   useEffect(() => {
-    if (catalog.length > 0) void crawlCertifications(catalog);
-  }, [catalog]);
+    if (!isLoading && catalog.length > 0) void crawlCertifications(catalog);
+  }, [catalog, isLoading]);
 
   return {
     providers,

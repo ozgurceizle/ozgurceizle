@@ -127,12 +127,12 @@ export function DetailPage(props: DetailPageProps) {
   // ÖzgürceStream: sayfada birkaç saniye kalınca filmin kaynakları arka planda çözülür;
   // "Oynat"a basınca arka ucun akış önbelleğinden (8 dk) hemen gelir. Yalnız uygulamada.
   useEffect(() => {
-    if (!item || item.mediaType !== 'movie' || !isTauriRuntime()) return undefined;
+    if (props.hasPlayFocus || !item || item.mediaType !== 'movie' || !isTauriRuntime()) return undefined;
     const timer = window.setTimeout(() => {
       void api.movieStream(item).catch(() => undefined);
     }, PREFETCH_AFTER_MS);
     return () => window.clearTimeout(timer);
-  }, [item]);
+  }, [item, props.hasPlayFocus]);
 
   // Bilgisayarda Netflix'teki gibi ortada açılan pencere; telefonda ve TV'de tam ekran.
   const isPhone = useMediaQuery('(max-width: 720px)', false);
@@ -272,17 +272,29 @@ function DetailBody({
       : movieProgress > 0
         ? `İzlemeye devam et (%${Math.round(movieProgress * 100)})`
         : t('detail.play');
-  // Kumandayla açıldığında tek OK ile oynatılabilsin diye odak oynat düğmesinde bekler.
+  // Bölümler beklenirken kullanıcı yön tuşuna bastıysa odağı geri alma.
   useEffect(() => {
-    if (!hasPlayFocus || !item) return undefined;
-    const timer = window.setTimeout(() => {
-      const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>(`.${styles.hero} button`));
-      const target = buttons.find(b => !b.disabled && /oynat|devam et|play|continue/i.test(b.textContent ?? ''));
-      target?.focus({preventScroll: true, focusVisible: true} as FocusOptions);
-    }, 150);
-    return () => window.clearTimeout(timer);
-    // Bölüm listesi gelince etiket "Devam et …" olur; düğme aynı düğme.
-  }, [hasPlayFocus, item?.url, isLoadingEpisodes]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!hasPlayFocus) return;
+    const target = document.querySelector<HTMLElement>(`.${styles.actions} button`);
+    if (!target) return;
+    const focus = () => {
+      if (target.matches(':disabled, [aria-disabled="true"]')) return;
+      target.focus({preventScroll: true, focusVisible: true} as FocusOptions);
+      observer.disconnect();
+    };
+    const observer = new MutationObserver(focus);
+    observer.observe(target, {attributeFilter: ['disabled', 'aria-disabled']});
+    const frame = requestAnimationFrame(focus);
+    const cancel = () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+    window.addEventListener('keydown', cancel, {once: true, capture: true});
+    return () => {
+      cancel();
+      window.removeEventListener('keydown', cancel, true);
+    };
+  }, [hasPlayFocus]);
   const isPlayBusy = pendingUrl !== null && (pendingUrl === item?.url || pendingUrl === (resume?.episode ?? episodes[0])?.url);
   const isUpcoming = !isSeries && isFuture(tmdb?.releaseDate);
 
@@ -296,8 +308,8 @@ function DetailBody({
   const overview = tmdb?.overview || item?.description || '';
   // Dizide yaratıcılar (bölüm yönetmenleri çok), filmde yönetmenler.
   const people = isSeries && tmdb?.creators.length ? tmdb.creators : tmdb?.directors ?? [];
-  const related = (tmdb?.recommendations ?? []).map(r => ({...r, match: matchCatalog(catalog, r)}));
-  related.sort((a, b) => Number(!!b.match) - Number(!!a.match));
+  const related = useMemo(() => (tmdb?.recommendations ?? []).map(r => ({...r, match: matchCatalog(catalog, r)}))
+    .sort((a, b) => Number(!!b.match) - Number(!!a.match)), [tmdb, catalog]);
 
   return (
     <VStack gap={0} className={`${styles.page} ${isPopup ? styles.popup : ''}`}>
@@ -375,7 +387,7 @@ function DetailBody({
               </VStack>
             ) : null}
           </VStack>
-          <HStack gap={3} wrap="wrap" vAlign="center">
+          <HStack className={styles.actions} gap={3} wrap="wrap" vAlign="center">
             {item ? (
               <HStack gap={2} wrap="wrap" vAlign="center">
                 <Button
@@ -388,6 +400,19 @@ function DetailBody({
                   isDisabled={isUpcoming || (isSeries && isLoadingEpisodes)}
                   onClick={() => void play()}
                 />
+                {hasPlayFocus && isSeries && episodes.length > 0 && (
+                  <Button
+                    label="Bölümler"
+                    variant="secondary"
+                    size="lg"
+                    icon={<Icon icon={ListBullets} />}
+                    onClick={() => {
+                      const section = document.querySelector<HTMLElement>(`.${styles.episodes}`);
+                      section?.querySelector<HTMLElement>('button:enabled, [role="combobox"]')?.focus({preventScroll: true, focusVisible: true} as FocusOptions);
+                      section?.scrollIntoView({block: 'start', behavior: 'instant'});
+                    }}
+                  />
+                )}
                 {advanced && tmdb && (
                   <Button
                     label={t('detail.wrongMatch')}
@@ -486,6 +511,7 @@ function DetailBody({
           <Episodes
             item={item}
             tmdb={tmdb}
+            isTv={hasPlayFocus}
             episodes={episodes}
             isLoading={isLoadingEpisodes}
             resumeEpisode={resume?.episode ?? null}
@@ -633,6 +659,7 @@ function About({tmdb, isSeries}: {tmdb: TmdbDetails; isSeries: boolean}) {
 
 /** Sezon seçici ve bölümler: TMDB görseli/açıklaması + sağlayıcının oynatılabilir bölümü. */
 function Episodes({
+  isTv,
   item,
   tmdb,
   episodes,
@@ -643,6 +670,7 @@ function Episodes({
 }: {
   item: MediaItem;
   tmdb: TmdbDetails | null;
+  isTv: boolean;
   episodes: EpisodeItem[];
   isLoading: boolean;
   resumeEpisode: EpisodeItem | null;
@@ -662,17 +690,29 @@ function Episodes({
   }, [seasons, resumeEpisode, providerSeasons]);
 
   const tmdbSeason = useTmdbSeason(tmdb ? tmdb.ref.id : null, season);
-  const tmdbEpisodes = tmdbSeason.status === 'ready' ? tmdbSeason.data.episodes : [];
   const rows = useMemo(() => {
     if (season === null) return [];
-    const own = episodes.filter(e => e.season === season);
-    const numbers = [...new Set([...own.map(e => e.episode), ...tmdbEpisodes.map(e => e.episode)])].sort((a, b) => a - b);
-    return numbers.map(n => ({
-      number: n,
-      episode: own.find(e => e.episode === n) ?? null,
-      meta: tmdbEpisodes.find(e => e.episode === n) ?? null,
+    const tmdbEpisodes = tmdbSeason.status === 'ready' ? tmdbSeason.data.episodes : [];
+    const own = new Map<number, EpisodeItem>();
+    for (const ep of episodes) {
+      if (ep.season === season && !own.has(ep.episode)) own.set(ep.episode, ep);
+    }
+    const metadata = new Map(tmdbEpisodes.map(ep => [ep.episode, ep]));
+    const numbers = [...new Set([...own.keys(), ...metadata.keys()])].sort((a, b) => a - b);
+    return numbers.map(number => ({
+      number,
+      episode: own.get(number) ?? null,
+      meta: metadata.get(number) ?? null,
     }));
-  }, [season, episodes, tmdbEpisodes]);
+  }, [season, episodes, tmdbSeason]);
+
+  // Uzun anime sezonlarında D-pad taramasına yüzlerce satır ekleme.
+  const [selectedPage, setSelectedPage] = useState<number | null>(null);
+  const pageSize = 20;
+  const pageCount = Math.ceil(rows.length / pageSize);
+  const resumeIndex = resumeEpisode ? rows.findIndex(row => row.episode?.url === resumeEpisode.url) : -1;
+  const page = Math.max(0, Math.min(pageCount - 1, selectedPage ?? Math.floor(resumeIndex / pageSize)));
+  const visibleRows = isTv ? rows.slice(page * pageSize, (page + 1) * pageSize) : rows;
 
   const seasonInfo = tmdb?.seasons.find(s => s.number === season);
   const options = seasons.map(s => {
@@ -699,7 +739,7 @@ function Episodes({
   }
 
   return (
-    <VStack gap={4}>
+    <VStack gap={4} className={styles.episodes}>
       <HStack gap={4} vAlign="center" wrap="wrap">
         <StackItem size="fill">
           <Heading level={2}>Bölümler</Heading>
@@ -711,8 +751,25 @@ function Episodes({
           width={220}
           options={options}
           value={season !== null ? String(season) : undefined}
-          onChange={v => v && setSeason(Number(v))}
+          onChange={v => {
+            if (v) {
+              setSelectedPage(null);
+              setSeason(Number(v));
+            }
+          }}
         />
+        {isTv && pageCount > 1 && (
+          <Selector
+            label="Bölüm aralığı"
+            isLabelHidden
+            value={String(page)}
+            options={Array.from({length: pageCount}, (_, index) => ({
+              value: String(index),
+              label: `Bölüm ${rows[index * pageSize].number}–${rows[Math.min(rows.length, (index + 1) * pageSize) - 1].number}`,
+            }))}
+            onChange={value => value && setSelectedPage(Number(value))}
+          />
+        )}
         {rows.some(r => r.episode) && (
           <Button
             label="Bu sezonu izlendi işaretle"
@@ -728,7 +785,7 @@ function Episodes({
         </Text>
       )}
       <List hasDividers>
-        {rows.map(({number, episode, meta}) => {
+        {visibleRows.map(({number, episode, meta}) => {
           const progress = episode ? history?.episodes[episodeKey(episode)] : undefined;
           const watched = Boolean(progress?.finished);
           const left = progress && !progress.finished ? remainingLabel(progress) : null;

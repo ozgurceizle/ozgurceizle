@@ -31,9 +31,9 @@ export const STYLES = {
 };
 
 export const THEMES = [
-  // v2 varsayılanı: simsiyah zemin, kırmızı vurgu, üst menüde seçili sekme beyaz hap.
+  // Bilet işaretiyle aynı yeşil, siyah zemin.
   {
-    slug: 'ozgurce', style: 'akis', tr: 'Özgürce', en: 'Özgürce', accent: '#E50914', neutral: '#5c5c5c',
+    slug: 'ozgurce', style: 'akis', tr: 'Özgürce', en: 'Özgürce', accent: '#A3F635', neutral: '#5c5c5c',
     after: [
       ['--color-background-body', '#000000', '--mode', 'dark'],
       ['background-color', '#000000', '--on', 'app-shell', '--mode', 'dark'],

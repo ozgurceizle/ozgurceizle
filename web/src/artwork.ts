@@ -14,6 +14,7 @@ import {isWebApiEnabled, webApiCall} from './webApi';
  * Access Token" olabilir. Anahtar yoksa hiç istek atılmaz, kartlar afişe döner.
  */
 export interface Artwork {
+  poster: string | null;
   backdrop: string | null;
   logo: string | null;
   isUpcoming: boolean;
@@ -103,7 +104,7 @@ export async function testTmdbKey(key: string): Promise<boolean> {
 
 /** Bulunan görsellerin TMDB yolları, ya da bulunamadığı zaman. */
 /** `o`: yapımın orijinal dili ("tr" = yerli); eski kayıtlarda yok. */
-type CacheEntry = {i: number; b: string | null; l: string | null; r: string | null; o?: string; m?: 1} | {miss: number};
+type CacheEntry = {i: number; b: string | null; p?: string; l: string | null; r: string | null; o?: string; m?: 1} | {miss: number};
 
 function readCache(): Record<string, CacheEntry> {
   try {
@@ -152,6 +153,7 @@ interface SearchResult {
   original_title?: string;
   original_name?: string;
   backdrop_path?: string | null;
+  poster_path?: string | null;
   release_date?: string;
   first_air_date?: string;
   original_language?: string;
@@ -265,6 +267,7 @@ async function entryFor(item: MediaItem, hit: SearchResult): Promise<CacheEntry>
   return {
     i: hit.id,
     b: bestBackdrop(images, hit.backdrop_path),
+    p: hit.poster_path ?? undefined,
     l: bestLogo(images),
     r: item.mediaType === 'series' ? null : (hit.release_date ?? null),
     o: hit.original_language ?? '',
@@ -504,6 +507,7 @@ function toArtwork(entry: CacheEntry | null | undefined, size: ArtworkSize): Art
   if (!entry || 'miss' in entry) return null;
   return {
     backdrop: entry.b ? `${IMAGES}/${BACKDROP_SIZES[size]}${entry.b}` : null,
+    poster: tmdbImage(entry.p, 'w300'),
     logo: entry.l ? `${IMAGES}/${LOGO_SIZES[size]}${entry.l}` : null,
     isUpcoming: Boolean(entry.r && /^\d{4}-\d{2}-\d{2}$/.test(entry.r) && new Date(`${entry.r}T00:00:00`) > new Date()),
   };
@@ -513,7 +517,7 @@ function toArtwork(entry: CacheEntry | null | undefined, size: ArtworkSize): Art
  * İçeriğin arka plan görseli ve logosu. `isEnabled` yanlışken istek atılmaz
  * (ekranda görünmeyen kartlar için). Bulunamazsa ya da anahtar yoksa null.
  */
-export function useArtwork(item: MediaItem | null, isEnabled = true, size: ArtworkSize = 'card'): Artwork | null {
+export function useArtwork(item: MediaItem | null, isEnabled = true, size: ArtworkSize = 'card', delayMs = 0): Artwork | null {
   const key = useTmdbKey();
   const version = useMatchVersion();
   const [entry, setEntry] = useState<CacheEntry | null | undefined>(() => (item ? cached(item) : undefined));
@@ -526,13 +530,16 @@ export function useArtwork(item: MediaItem | null, isEnabled = true, size: Artwo
     setEntry(known);
     if (known || !isEnabled || !key) return;
     let isCurrent = true;
-    void resolve(item).then(found => {
+    const load = () => void resolve(item).then(found => {
       if (isCurrent) setEntry(found);
     });
+    const timer = delayMs ? window.setTimeout(load, delayMs) : undefined;
+    if (!delayMs) load();
     return () => {
+      window.clearTimeout(timer);
       isCurrent = false;
     };
-  }, [item, isEnabled, key, version]);
+  }, [item, isEnabled, key, version, delayMs]);
   return toArtwork(entry, size);
 }
 

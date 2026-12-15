@@ -10,7 +10,7 @@
     },
     {
       "thing": "accent",
-      "value": "#E50914",
+      "value": "#A3F635",
       "source": "dial"
     },
     {
@@ -109,6 +109,6 @@
       "mode": "light"
     }
   ],
-  "palette": "c7ace517c026726abd1f99f20bebe402cf3bb1ded2788f07d21b7938a9712246",
+  "palette": "94a90b32c74136c140f972567ba2c9f5469c8780a1a61787c89a19f7c9de71b3",
   "lifted": []
 }

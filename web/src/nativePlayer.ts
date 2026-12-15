@@ -172,7 +172,8 @@ export function playNatively(
   // gelmez; o durumda sayfa yeniden görününce (ya da en geç bir dakika sonra) serbest kalır.
   setBackgroundPaused(true);
   goneTimer = window.setTimeout(release, 60_000);
-  return native.play(JSON.stringify({
+  try {
+    const started = native.play(JSON.stringify({
       title,
       startIndex,
       startAt,
@@ -183,4 +184,10 @@ export function playNatively(
       canRefresh,
       next: next ? episodeTitle(next) : null,
     }));
+    if (!started) release();
+    return started;
+  } catch {
+    release();
+    return false;
+  }
 }

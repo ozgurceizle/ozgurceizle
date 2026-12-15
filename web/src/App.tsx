@@ -2,7 +2,8 @@ import type {ReactNode} from 'react';
 import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {AppShell} from '@astryxdesign/core/AppShell';
 import {Divider} from '@astryxdesign/core/Divider';
-import {BottomNav, BottomNavDivider, BottomNavItem} from './BottomNav';
+import {NavItem, Navigation} from './Navigation';
+import {ProfileNavItem} from './ProfileSwitcher';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
 import {Heading, Text} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
@@ -47,7 +48,7 @@ import {
   SquaresFour,
   Television,
   DotsThreeOutline,
-  UserSwitch,
+  CaretDown,
 } from '@phosphor-icons/react';
 
 import type {MediaItem} from './api';
@@ -68,9 +69,7 @@ import {fold, ratingOf, yearOf} from './robot';
 import {GENRES, metaOf, useMetaVersion} from './meta';
 import {MediaGrid} from './MediaGrid';
 import {Discover, isAnime, isAnimeOnly, isArchiveItem, isDocumentaryOrArchive} from './Discover';
-import {ProfileNavItem} from './ProfileSwitcher';
 import {AppContextMenu} from './ContextMenu';
-import {switchProfile} from './profiles';
 import {ContentRobot} from './ContentRobot';
 import {SeriesDialog} from './SeriesDialog';
 import {SourcePicker} from './SourcePicker';
@@ -196,9 +195,9 @@ type Page =
   | {kind: 'title'; ref: TmdbRef; title: string}
   | {kind: 'person'; id: number};
 
-/** Below this width the top menu shows icons only. */
+/** Dar ekranlarda içerik kenar boşluğu, telefonda gezinme düzeni değişir. */
 const NARROW_QUERY = '(max-width: 900px)';
-const PHONE_QUERY = '(max-width: 560px)';
+const PHONE_QUERY = '(max-width: 45rem)';
 
 export function App() {
   const t = useT();
@@ -223,6 +222,9 @@ export function App() {
   const [section, setSection] = useState<Section>('discover');
   const hasIptv = useIptvConfig().lists.length > 0;
   const [providerFilter, setProviderFilter] = useState('all');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const compactFilters = isPhone && advanced;
+  const filterWidth = (width: number) => isPhone ? 'calc(50% - var(--spacing-2))' : width;
   const [yearFilter, setYearFilter] = useState('all');
   const [ratingFilter, setRatingFilter] = useState('0');
   const [sortOrder, setSortOrder] = useState('default');
@@ -263,6 +265,8 @@ export function App() {
     setLanguageFilter('all');
   }, [advanced]);
   const hasFilters =
+    providerFilter !== 'all' ||
+    sortOrder !== 'default' ||
     yearFilter !== 'all' ||
     ratingFilter !== '0' ||
     multiOnly ||
@@ -422,7 +426,7 @@ export function App() {
   );
 
   const searchBox = useRef<HTMLElement | null>(null);
-  // Alt menüdeki "Ara": arama kutusu sayfanın en üstünde açılır, imleç içine girer.
+  // Arama kutusu sayfanın en üstünde açılır, imleç içine girer.
   const [searchFocusTick, setSearchFocusTick] = useState(0);
   const openSettings = useCallback(() => setIsSettingsOpen(true), []);
   const openSearch = useCallback(() => {
@@ -447,15 +451,17 @@ export function App() {
       }
       if (e.key === '/' && !typing) {
         e.preventDefault();
-        setIsSearchOpen(true);
-        window.setTimeout(() => searchBox.current?.querySelector('input')?.focus(), 0);
+        openSearch();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [player, series]);
+  }, [player, series, openSearch]);
 
   const goTo = (next: Section) => {
+    document.getElementById('astryx-app-shell-main')?.scrollTo({top: 0, behavior: 'instant'});
+    setIsSearchOpen(false);
+    setFiltersOpen(false);
     setSection(next);
     setQuery('');
     clearSearch();
@@ -593,36 +599,64 @@ export function App() {
       : [],
   );
 
-  const bottomSection = (target: BrowseSection, label: string, icon: typeof House) => (
-    <BottomNavItem
-      key={target}
-      label={label}
-      icon={icon}
-      isSelected={section === target && !isSearchView}
-      onClick={() => goTo(target)}
+  const searching = isSearchView || isSearchVisible;
+  const navSection = (target: BrowseSection, icon: typeof House) => (
+    <NavItem label={sectionTitles[target]} icon={isPhone ? icon : undefined}
+      isSelected={section === target && !searching} onClick={() => goTo(target)} />
+  );
+  const searchAction = (
+    <NavItem label={t('search.label')} title={t('search.tooltip')} icon={MagnifyingGlass}
+      isSelected={searching} onClick={openSearch} shortcut={isPhone ? undefined : '/'} />
+  );
+  const primary = (
+    <>
+      {navSection('discover', House)}
+      {navSection('series', Television)}
+      {navSection('movie', FilmSlate)}
+      {isPhone && searchAction}
+      <DropdownMenu
+        items={listMenuItems}
+        placement={isPhone ? 'above' : 'below'}
+        alignment={isPhone ? 'end' : 'start'}
+        menuWidth={240}
+        renderTrigger={props => (
+          <NavItem {...props} label={t('nav.lists')} icon={isPhone ? ListBullets : undefined}
+            isSelected={Boolean(activeList) && !searching} />
+        )}
+      />
+    </>
+  );
+  const moreItems: DropdownMenuOption[] = [
+    {id: 'anime', label: 'Anime', icon: <Icon icon={Sparkle} />, onClick: () => goTo('anime')},
+    {id: 'docs', label: sectionTitles.docs, icon: <Icon icon={Planet} />, onClick: () => goTo('docs')},
+    {id: 'live', label: t('nav.live'), icon: <Icon icon={Broadcast} />, onClick: () => goTo('live')},
+    ...(hasIptv ? [{id: 'iptv', label: sectionTitles.iptv, icon: <Icon icon={FilmReel} />, onClick: () => goTo('iptv')}] : []),
+    {id: 'all', label: t('nav.allTitles'), icon: <Icon icon={SquaresFour} />, onClick: () => goTo('all')},
+    {type: 'divider'},
+    {id: 'random', label: t('action.random'), icon: <Icon icon={Shuffle} />, isDisabled: catalog.length === 0, onClick: () => setIsRandomOpen(true)},
+    {id: 'party', label: t('nav.party'), icon: <Icon icon={UsersThree} />, onClick: () => openWatchTogether()},
+  ];
+  const more = advanced && (
+    <DropdownMenu items={moreItems} alignment="end" menuWidth={248} menuMaxHeight={440}
+      renderTrigger={props => (
+        <NavItem {...props} label={t('nav.more')} icon={isPhone ? DotsThreeOutline : CaretDown}
+          iconOnly={isPhone} isSelected={!searching && moreItems.some(item => 'id' in item && item.id === section)} />
+      )}
     />
   );
-  // Telefonda alt çubuğa sığmayanlar "Daha fazla" menüsünde.
-  const phoneMoreItems: DropdownMenuOption[] = [
-    ...(advanced
-      ? ([
-          {id: 'anime', label: 'Anime', icon: <Icon icon={Sparkle} />, onClick: () => goTo('anime')},
-          {id: 'docs', label: 'Belgesel & NASA', icon: <Icon icon={Planet} />, onClick: () => goTo('docs')},
-          {id: 'live', label: t('nav.live'), icon: <Icon icon={Broadcast} />, onClick: () => goTo('live')},
-          ...(hasIptv ? [{id: 'iptv', label: 'IPTV Arşivi', icon: <Icon icon={FilmReel} />, onClick: () => goTo('iptv')}] : []),
-          {id: 'all', label: t('nav.all'), icon: <Icon icon={SquaresFour} />, onClick: () => goTo('all')},
-          {type: 'divider'},
-          {id: 'random', label: t('action.random'), icon: <Icon icon={Shuffle} />, isDisabled: catalog.length === 0, onClick: () => setIsRandomOpen(true)},
-          {id: 'party', label: 'Birlikte İzle', icon: <Icon icon={UsersThree} />, onClick: () => openWatchTogether()},
-          {type: 'divider'},
-        ] as DropdownMenuOption[])
-      : []),
-    {id: 'profile', label: 'Profil değiştir', icon: <Icon icon={UserSwitch} />, onClick: switchProfile},
-    {id: 'settings', label: t('action.settings'), icon: <Icon icon={GearSix} />, onClick: () => setIsSettingsOpen(true)},
-  ];
 
   return (
-    <AppShell contentPadding={isNarrow ? 3 : 6}>
+    <AppShell contentPadding={isNarrow ? 3 : 6}
+      topNav={!player && (
+        <Navigation label={isPhone ? t('nav.tools') : t('nav.menu')} onHome={() => goTo('discover')}
+          actions={<>
+            {isPhone ? more : searchAction}
+            <NavItem iconOnly label={t('action.settings')} icon={GearSix} onClick={openSettings} />
+            <ProfileNavItem />
+          </>}>
+          {!isPhone && <>{primary}{more}</>}
+        </Navigation>
+      )}>
       <VStack gap={6}>
         {isSearchVisible && (
           <StackItem ref={searchBox}>
@@ -717,24 +751,33 @@ export function App() {
                   ]}
                 />
               )}
-              {advanced && !isOwnPage && (
+              {compactFilters && !isOwnPage && !showList && (
+                <Button
+                  label={filtersOpen ? t('action.done') : t('action.filters')}
+                  aria-expanded={filtersOpen}
+                  variant={hasFilters ? 'primary' : 'secondary'}
+                  size="sm"
+                  onClick={() => setFiltersOpen(open => !open)}
+                />
+              )}
+              {advanced && !isOwnPage && (!compactFilters || filtersOpen || showList) && (
                 <Selector
                   label="Kaynak"
                   isLabelHidden
-                  width={220}
+                  width={isPhone ? '100%' : 220}
                   options={providerOptions}
                   value={providerFilter}
                   onChange={v => setProviderFilter(v ?? 'all')}
                 />
               )}
             </HStack>
-            {!isOwnPage && !showList && (
+            {!isOwnPage && !showList && (!compactFilters || filtersOpen) && (
               <HStack gap={3} vAlign="center" wrap="wrap">
                 {advanced && (
                   <Selector
                     label="Yıl"
                     isLabelHidden
-                    width={190}
+                    width={filterWidth(190)}
                     options={YEAR_FILTERS}
                     value={yearFilter}
                     onChange={v => setYearFilter(v ?? 'all')}
@@ -743,7 +786,7 @@ export function App() {
                 <Selector
                   label="Tür"
                   isLabelHidden
-                  width={170}
+                  width={filterWidth(170)}
                   options={[{value: 'all', label: 'Her tür'}, ...GENRES.map(g => ({value: g, label: g}))]}
                   value={genreFilter}
                   onChange={v => setGenreFilter(v ?? 'all')}
@@ -752,7 +795,7 @@ export function App() {
                   <Selector
                     label="Yapım"
                     isLabelHidden
-                    width={150}
+                    width={filterWidth(150)}
                     options={[
                       {value: 'all', label: 'Yerli ve yabancı'},
                       {value: 'local', label: 'Yerli'},
@@ -766,7 +809,7 @@ export function App() {
                   <Selector
                     label="Orijinal dil"
                     isLabelHidden
-                    width={150}
+                    width={filterWidth(150)}
                     options={LANGUAGE_FILTERS}
                     value={languageFilter}
                     onChange={v => setLanguageFilter(v ?? 'all')}
@@ -776,7 +819,7 @@ export function App() {
                   <Selector
                     label="Süre"
                     isLabelHidden
-                    width={160}
+                    width={filterWidth(160)}
                     options={DURATION_FILTERS}
                     value={durationFilter}
                     onChange={v => setDurationFilter(v ?? 'all')}
@@ -786,7 +829,7 @@ export function App() {
                   <Selector
                     label="IMDb puanı"
                     isLabelHidden
-                    width={150}
+                    width={filterWidth(150)}
                     options={RATING_FILTERS}
                     value={ratingFilter}
                     onChange={v => setRatingFilter(v ?? '0')}
@@ -795,7 +838,7 @@ export function App() {
                 <Selector
                   label="Sıralama"
                   isLabelHidden
-                  width={180}
+                  width={filterWidth(180)}
                   options={SORT_OPTIONS}
                   value={sortOrder}
                   onChange={v => setSortOrder(v ?? 'default')}
@@ -813,6 +856,8 @@ export function App() {
                     variant="ghost"
                     size="sm"
                     onClick={() => {
+                      setProviderFilter('all');
+                      setSortOrder('default');
                       setYearFilter('all');
                       setRatingFilter('0');
                       setMultiOnly(false);
@@ -1058,56 +1103,7 @@ export function App() {
         />
         </Suspense>
       )}
-      {!player && (
-        <BottomNav label={t('nav.menu')}>
-          {bottomSection('discover', t('nav.home'), House)}
-          {bottomSection('series', t('nav.series'), Television)}
-          {bottomSection('movie', t('nav.movies'), FilmSlate)}
-          {advanced && !isPhone && bottomSection('anime', 'Anime', Sparkle)}
-          {advanced && !isPhone && bottomSection('docs', 'Belgesel', Planet)}
-          {advanced && !isPhone && bottomSection('live', t('nav.live'), Broadcast)}
-          {advanced && hasIptv && !isPhone && bottomSection('iptv', 'IPTV Arşivi', FilmReel)}
-          {advanced && !isPhone && !isNarrow && bottomSection('all', t('nav.all'), SquaresFour)}
-          <BottomNavDivider />
-          <BottomNavItem
-            label={t('search.label')}
-            icon={MagnifyingGlass}
-            isSelected={isSearchView || isSearchVisible}
-            onClick={openSearch}
-          />
-          <DropdownMenu
-            items={listMenuItems}
-            placement="above"
-            alignment="center"
-            menuWidth={240}
-            renderTrigger={props => (
-              <BottomNavItem {...props} label={t('nav.lists')} icon={ListBullets} isSelected={Boolean(activeList) && !isSearchView} />
-            )}
-          />
-          {!isPhone && <BottomNavDivider />}
-          {!isPhone && advanced && (
-            <BottomNavItem
-              label={t('action.random')}
-              icon={Shuffle}
-              disabled={catalog.length === 0}
-              onClick={() => setIsRandomOpen(true)}
-            />
-          )}
-          {!isPhone && advanced && <BottomNavItem label="Birlikte" icon={UsersThree} onClick={() => openWatchTogether()} />}
-          {!isPhone && <BottomNavItem label={t('action.settings')} icon={GearSix} onClick={() => setIsSettingsOpen(true)} />}
-          {!isPhone && <ProfileNavItem />}
-          {isPhone && (
-            <DropdownMenu
-              items={phoneMoreItems}
-              placement="above"
-              alignment="end"
-              menuWidth={260}
-              menuMaxHeight={520}
-              renderTrigger={props => <BottomNavItem {...props} label="Daha fazla" icon={DotsThreeOutline} />}
-            />
-          )}
-        </BottomNav>
-      )}
+      {!player && isPhone && <Navigation mobile label={t('nav.menu')}>{primary}</Navigation>}
     </AppShell>
   );
 }

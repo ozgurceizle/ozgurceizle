@@ -31,12 +31,7 @@ html[data-tv] [data-tv-row] {
   }
 }
 
-/* Netflix TV düzeni: odaktaki raf kartı dikey afişten yataya yumuşakça açılır,
-   çerçevesi beyaz; büyütme yerine genişleme odak işaretidir. */
-html[data-tv] [data-tv-card] {
-  transition: width 200ms ease-out;
-}
-
+/* Avoid relayout of the entire carousel on every animation frame. */
 html[data-tv] [data-tv-row] [data-tv-card]:focus-within {
   transform: none;
 }
@@ -44,10 +39,4 @@ html[data-tv] [data-tv-row] [data-tv-card]:focus-within {
 html[data-tv] [data-tv-card] :focus-visible {
   outline-color: white;
   outline-offset: 3px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  html[data-tv] [data-tv-card] {
-    transition: none;
-  }
 }

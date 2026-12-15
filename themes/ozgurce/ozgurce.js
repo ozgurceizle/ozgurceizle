@@ -119,8 +119,8 @@ export const ozgurceTheme = {
     "--color-background-card": "light-dark(#ffffff, #1b1b1b)",
     "--color-background-popover": "light-dark(#ffffff, #1b1b1b)",
     "--color-background-muted": "light-dark(#f1f1f1, #1b1b1b)",
-    "--color-accent": "light-dark(#e50914, #e50914)",
-    "--color-accent-muted": "light-dark(#eecbc6, #8a0006)",
+    "--color-accent": "light-dark(#a3f635, #a3f635)",
+    "--color-accent-muted": "light-dark(#b8fe6c, #315200)",
     "--color-neutral": "light-dark(#0000000F, #ffffff1A)",
     "--color-overlay": "light-dark(#00000080, #000000CC)",
     "--color-overlay-hover": "light-dark(#0000000d, #ffffff0d)",
@@ -128,10 +128,10 @@ export const ozgurceTheme = {
     "--color-text-primary": "light-dark(#000000, #ffffff)",
     "--color-text-secondary": "light-dark(#464646, #9e9e9e)",
     "--color-text-disabled": "light-dark(#919191, #505050)",
-    "--color-text-accent": "light-dark(#b8000a, #ff998c)",
+    "--color-text-accent": "light-dark(#426c00, #a3f635)",
     "--color-on-dark": "light-dark(#ffffff, #ffffff)",
     "--color-on-light": "light-dark(#111111, #111111)",
-    "--color-on-accent": "light-dark(#ffffff, #ffffff)",
+    "--color-on-accent": "light-dark(#111111, #111111)",
     "--color-on-success": "light-dark(#ffffff, #111111)",
     "--color-on-error": "light-dark(#ffffff, #111111)",
     "--color-on-warning": "#111111",
@@ -146,7 +146,7 @@ export const ozgurceTheme = {
     "--color-on-success-muted": "light-dark(#00490b, #90ca90)",
     "--color-on-warning-muted": "light-dark(#4b3900, #eec448)",
     "--color-on-error-muted": "light-dark(#76000c, #ffaea7)",
-    "--color-icon-accent": "light-dark(#b8000a, #ff998c)",
+    "--color-icon-accent": "light-dark(#426c00, #a3f635)",
     "--color-icon-primary": "light-dark(#000000, #ffffff)",
     "--color-icon-secondary": "light-dark(#686868, #9e9e9e)",
     "--color-icon-disabled": "light-dark(#919191, #505050)",
@@ -217,7 +217,7 @@ export const ozgurceTheme = {
     "--shadow-inset-warning": "inset 0px 0px 0px 2px #f8d36a4D",
     "--shadow-inset-error": "inset 0px 0px 0px 2px #de47454D",
     "--color-background-inverted": "light-dark(#1b1b1b, #f1f1f1)",
-    "--focus-outline-color": "light-dark(#e50914, #e50914)"
+    "--focus-outline-color": "light-dark(#629522, #a3f635)"
   },
   localTokens: {
     "--astryx-theme-neutral-color-status-fill-accent": "light-dark(#0074e2, #6d9cfe)"

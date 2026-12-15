@@ -38,11 +38,18 @@ const TILE = 168;
 /** Kumandada ilk açılışta odak ilk profile gelsin. */
 function useFocusFirstTile(deps: unknown[]) {
   useEffect(() => {
-    const t = window.setTimeout(() => {
-      const first = document.querySelector<HTMLElement>('[data-profile-tile] button, [data-profile-tile]');
-      first?.focus({preventScroll: true});
-    }, 80);
-    return () => window.clearTimeout(t);
+    const focus = () => {
+      const first = document.querySelector<HTMLElement>('[data-profile-tile] button');
+      if (document.documentElement.hasAttribute('data-tv') && document.activeElement === document.body) {
+        first?.focus({preventScroll: true, focusVisible: true} as FocusOptions);
+      }
+    };
+    if (document.querySelector('#boot-splash:not(.is-done)')) {
+      window.addEventListener('oz-splash-done', focus, {once: true});
+      return () => window.removeEventListener('oz-splash-done', focus);
+    }
+    const frame = requestAnimationFrame(focus);
+    return () => cancelAnimationFrame(frame);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 }

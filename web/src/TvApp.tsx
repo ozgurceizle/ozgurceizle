@@ -41,13 +41,13 @@ const PersonPage = lazy(() => import('./PersonPage').then(m => ({default: m.Pers
 // Bu modül profil seçildikten sonra yüklenir: o profilin kişisel ayarlarını oku.
 reloadSettings();
 
-/** OK basılı tutulunca açılan sayfalar: içerik, kataloğda olmayan yapım, kişi. */
+/** OK ile açılan sayfalar: içerik, katalogda olmayan yapım, kişi. */
 type TvPage = {kind: 'item'; item: MediaItem} | {kind: 'title'; ref: TmdbRef; title: string} | {kind: 'person'; id: number};
 import cardStyles from './card.module.css';
 import tvStyles from './tvcard.module.css';
 import {buildRails, isAnime, isAnimeOnly, useContinueRail, useGenreRails, useNewEpisodesRail} from './Discover';
 import {SeriesDialog} from './SeriesDialog';
-import {Player} from './Player';
+const Player = lazy(() => import('./Player').then(m => ({default: m.Player})));
 import {SourcePicker} from './SourcePicker';
 import {CastBar} from './CastDialog';
 import {resumePosition} from './history';
@@ -67,7 +67,7 @@ type View = 'home' | 'movie' | 'series' | 'anime' | 'live' | 'search';
 /** Yatay (arka plan görselli) kart genişliği. */
 const CARD_WIDTH = 220;
 const SEARCH_DEBOUNCE_MS = 600;
-/** Bu süreden uzun basılan OK, oynatmak yerine seçenekleri açar. */
+/** Bu süreden uzun basılan OK, doğrudan oynatır. */
 const LONG_PRESS_MS = 550;
 
 /** TV raf kartının yüksekliği: dikey afiş 2:3, odaktaki kart aynı boyda 16:9. */
@@ -79,7 +79,9 @@ function TvRow({
   captions,
   busyUrl,
   onOpen,
+  onApproach,
 }: {
+  onApproach?: () => void;
   title: string;
   subtitle?: string;
   items: MediaItem[];
@@ -89,37 +91,56 @@ function TvRow({
 }) {
   // Kumanda bu raftayken odaktaki kart yatay açılır, künyesi altında görünür.
   const [activeUrl, setActiveUrl] = useState<string | null>(null);
+  const rowRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const row = rowRef.current;
+    if (!onApproach || !row || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) onApproach();
+    });
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [onApproach]);
+  const focusItem = useCallback((item: MediaItem) => {
+    setActiveUrl(item.url);
+    onApproach?.();
+  }, [onApproach]);
   const active = activeUrl ? items.find(i => i.url === activeUrl) ?? null : null;
   return (
-    <div
+    <section
       className={cardStyles.rail}
+      ref={rowRef}
       data-tv-row=""
       data-active={active ? '' : undefined}
       onBlur={event => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setActiveUrl(null);
       }}>
-    <VStack gap={2}>
-      <Heading level={3}>{title}</Heading>
-      <Carousel gap={2} hasButtons={false} hasEdgeFade={false} aria-label={title}>
-        {items.map(item => (
-          <TvPosterCard
-            key={item.url}
-            item={item}
-            height={ROW_CARD_HEIGHT}
-            isActive={item.url === activeUrl}
-            isBusy={busyUrl === item.url}
-            caption={captions?.[item.url]}
-            onOpen={onOpen}
-            onFocusItem={i => setActiveUrl(i.url)}
-          />
-        ))}
-      </Carousel>
-      {active && <TvRowInfo item={active} caption={captions?.[active.url]} />}
-    </VStack>
-    </div>
+      <VStack gap={2}>
+        <HStack gap={4} vAlign="center">
+          <Heading level={3}>{title}</Heading>
+          {active && <Text>OK · Ayrıntılar  •  Basılı tut · Oynat</Text>}
+        </HStack>
+        <Carousel gap={2} hasButtons={false} hasEdgeFade={false} aria-label={title}>
+          {items.map(item => (
+            <TvPosterCard
+              key={item.url}
+              item={item}
+              height={ROW_CARD_HEIGHT}
+              isActive={item.url === activeUrl}
+              isBusy={busyUrl === item.url}
+              caption={captions?.[item.url]}
+              onOpen={onOpen}
+              onFocusItem={focusItem}
+            />
+          ))}
+        </Carousel>
+        {active && <TvRowInfo item={active} caption={captions?.[active.url]} />}
+      </VStack>
+    </section>
   );
 }
 
+const RAIL_STEP = 5;
 const GRID_STEP = 36;
 
 function TvGrid({
@@ -154,13 +175,13 @@ function TvGrid({
  * Android TV layout: simple top navigation and content rows, driven by D-pad.
  */
 export function TvApp() {
-  const zs = useOzgurceizle();
+  const zs = useOzgurceizle(true);
   const {catalog, results, isLoading, isSearching, error, activeQuery, busyUrl, playDirect} = zs;
   // Vitrinin ilk içerikleri gelince (ya da hata çıkınca) açılış ekranı kalkar.
   useEffect(() => {
     if (!isLoading || catalog.length > 0) hideSplash();
   }, [isLoading, catalog.length]);
-  // OK basılı tutulunca: içerik sayfası (arka plan, "Devam et", bölümler, oyuncular).
+  // OK ile: içerik sayfası (arka plan, "Devam et", bölümler, oyuncular).
   const [pages, setPages] = useState<TvPage[]>([]);
   const topPage = pages[pages.length - 1] ?? null;
   const pushPage = (page: TvPage) => setPages(stack => [...stack, page].slice(-8));
@@ -169,7 +190,7 @@ export function TvApp() {
     const match = matchCatalog(catalog, title);
     pushPage(match ? {kind: 'item', item: match} : {kind: 'title', ref: {id: title.id, type: title.type}, title: title.title});
   };
-  /** Kartta OK: kaynak seçici olmadan doğrudan oynat (kaldığı yerden / sıradaki bölüm). */
+  /** Kartta uzun OK: kaynak seçici olmadan doğrudan oynat (kaldığı yerden / sıradaki bölüm). */
   const play = useCallback((item: MediaItem) => void playDirect(item), [playDirect]);
   const {tvLayout} = useSettings();
   const translate = useT();
@@ -216,11 +237,20 @@ export function TvApp() {
     [newEpisodesRail, continueRail, listRails, catalogRails, genreRails],
   );
 
-  // OK'u basılı tutmak (kartta): dizide bölüm penceresi, filmde kaynak seçici.
-  // Kısa basış oynatır. Tarayıcı Enter'da tıklamayı keydown'da ürettiği için
-  // tuş burada yakalanır ve karar tuş bırakılınca (ya da süre dolunca) verilir.
-  const itemsByUrl = useRef(new Map<string, MediaItem>());
-  itemsByUrl.current = new Map([...catalog, ...results].map(i => [i.url, i]));
+  // Kumanda veya kaydırma sondan ikinci rafa yaklaşınca yeni rafları bağla.
+  const [railLimit, setRailLimit] = useState(RAIL_STEP);
+  const moreRails = useCallback(() => setRailLimit(n => Math.max(n, railLimit + RAIL_STEP)), [railLimit]);
+  const visibleRails = useMemo(() => rails.slice(0, railLimit), [rails, railLimit]);
+
+  // Kısa OK ayrıntıları açar, uzun OK doğrudan oynatır.
+  const itemsByUrl = useMemo(() => {
+    const index = new Map<string, MediaItem>();
+    for (const rail of visibleRails) for (const item of rail.items) index.set(item.url, item);
+    for (const item of view === 'search' ? results : catalog) index.set(item.url, item);
+    return index;
+  }, [visibleRails, catalog, results, view]);
+  const actions = useRef({itemsByUrl, play});
+  actions.current = {itemsByUrl, play};
   useEffect(() => {
     let pressedUrl: string | null = null;
     let longFired = false;
@@ -234,13 +264,13 @@ export function TvApp() {
       if (!url) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (pressedUrl) return; // basılı tutarken gelen tekrarlar
+      if (pressedUrl || e.repeat) return; // basılı tutarken gelen tekrarlar
       pressedUrl = url;
       longFired = false;
       timer = window.setTimeout(() => {
         longFired = true;
-        const item = itemsByUrl.current.get(url);
-        if (item) openItem(item);
+        const item = actions.current.itemsByUrl.get(url);
+        if (item && cardUrl() === url) actions.current.play(item);
       }, LONG_PRESS_MS);
     };
     const onUp = (e: KeyboardEvent) => {
@@ -251,17 +281,23 @@ export function TvApp() {
       const url = pressedUrl;
       pressedUrl = null;
       if (longFired) return;
-      const item = itemsByUrl.current.get(url);
-      if (item) play(item);
+      const item = actions.current.itemsByUrl.get(url);
+      if (item && cardUrl() === url) openItem(item);
     };
+    const cancel = () => {
+      window.clearTimeout(timer);
+      pressedUrl = null;
+    };
+    window.addEventListener('blur', cancel);
     window.addEventListener('keydown', onDown, true);
     window.addEventListener('keyup', onUp, true);
     return () => {
       window.clearTimeout(timer);
+      window.removeEventListener('blur', cancel);
       window.removeEventListener('keydown', onDown, true);
       window.removeEventListener('keyup', onUp, true);
     };
-  }, [openItem, play]);
+  }, [openItem]);
 
   // Like a TV launcher, start on the first poster. The Android WebView focuses
   // its first element (the "Ana sayfa" tab) by itself when the view gains
@@ -271,7 +307,7 @@ export function TvApp() {
     let touched = false;
     const toFirstCard = () => {
       if (touched || remoteNavigated) return;
-      const card = document.querySelector<HTMLElement>('[data-pressable-container] button[aria-label]');
+      const card = document.querySelector<HTMLElement>('[data-tv-card] button[aria-label], [data-card] button[aria-label]');
       card?.focus({preventScroll: true, focusVisible: true} as FocusOptions);
     };
     const onPointer = () => {
@@ -307,7 +343,7 @@ export function TvApp() {
     if (view !== 'search' || query.trim() === activeQuery) return;
     const t = window.setTimeout(() => void zs.runSearch(query), SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(t);
-  }, [view, query, activeQuery, zs]);
+  }, [view, query, activeQuery, zs.runSearch]);
 
   // Gerçek TV'de açılışta, içerikler gelince: "Kontrolleri elinde tutmak ister misin?" (telefon kumandası QR'ı).
   // Bilgisayarda TV düzeni açıkken otomatik çıkmaz; üst menüdeki telefon düğmesiyle açılır.
@@ -331,15 +367,16 @@ export function TvApp() {
   } else if (view === 'home') {
     body = (
       <VStack gap={6}>
-        {rails.map(rail => (
+        {visibleRails.map((rail, index) => (
           <TvRow
             key={rail.id}
+            onApproach={index === railLimit - 2 && rails.length > railLimit ? moreRails : undefined}
             title={rail.title}
             subtitle={rail.subtitle}
             items={rail.items}
             captions={rail.captions}
             busyUrl={busyUrl}
-            onOpen={play}
+            onOpen={openItem}
           />
         ))}
       </VStack>
@@ -349,7 +386,7 @@ export function TvApp() {
       <TvGrid
         items={view === 'movie' ? movies : view === 'series' ? series : anime}
         busyUrl={busyUrl}
-        onOpen={play}
+        onOpen={openItem}
       />
     );
   } else if (view === 'live') {
@@ -377,7 +414,7 @@ export function TvApp() {
             description={`“${activeQuery}” için hiçbir kaynakta eşleşme yok.`}
           />
         ) : (
-          <TvGrid items={results} busyUrl={busyUrl} onOpen={play} />
+          <TvGrid items={results} busyUrl={busyUrl} onOpen={openItem} />
         )}
       </VStack>
     );
@@ -391,7 +428,7 @@ export function TvApp() {
         header={
           <LayoutHeader padding={3}>
             {/* Sade TV üst menüsü: solda logo, ortada sekmeler, sağda araçlar menüsü ve profil. */}
-            <HStack gap={2} vAlign="center">
+            <HStack gap={2} vAlign="center" data-tv-header="">
               <StackItem size="fill">
                 <img src="./logo.svg" alt="Özgürce İzle" width={36} height={36} />
               </StackItem>
@@ -527,24 +564,26 @@ export function TvApp() {
       )}
 
       {zs.player && (
-        <Player
-          key={`${zs.player.episode?.url ?? zs.player.title}|${zs.player.stream.streamUrl}`}
-          title={zs.player.title}
-          mediaUrl={zs.player.mediaUrl}
-          stream={zs.player.stream}
-          series={zs.player.series}
-          episode={zs.player.episode}
-          historyItem={zs.player.item}
-          initialIndex={zs.player.startIndex}
-          randomStart={zs.player.randomStart}
-          onShuffle={zs.player.randomStart ? () => void zs.playRandom(zs.player?.item?.url) : undefined}
-          isShuffling={zs.isRandomLoading}
-          onChannelStep={zs.player.isLive ? zs.stepChannel : undefined}
-          isLive={zs.player.isLive}
-          loadingEpisodeUrl={zs.loadingEpisodeUrl}
-          onEpisodeSelect={ep => zs.player?.series && void zs.playEpisode(zs.player.series, ep, true)}
-          onClose={() => zs.setPlayer(null)}
-        />
+        <Suspense fallback={<Spinner label="Oynatıcı hazırlanıyor…" />}>
+          <Player
+            key={`${zs.player.episode?.url ?? zs.player.title}|${zs.player.stream.streamUrl}`}
+            title={zs.player.title}
+            mediaUrl={zs.player.mediaUrl}
+            stream={zs.player.stream}
+            series={zs.player.series}
+            episode={zs.player.episode}
+            historyItem={zs.player.item}
+            initialIndex={zs.player.startIndex}
+            randomStart={zs.player.randomStart}
+            onShuffle={zs.player.randomStart ? () => void zs.playRandom(zs.player?.item?.url) : undefined}
+            isShuffling={zs.isRandomLoading}
+            onChannelStep={zs.player.isLive ? zs.stepChannel : undefined}
+            isLive={zs.player.isLive}
+            loadingEpisodeUrl={zs.loadingEpisodeUrl}
+            onEpisodeSelect={ep => zs.player?.series && void zs.playEpisode(zs.player.series, ep, true)}
+            onClose={() => zs.setPlayer(null)}
+          />
+        </Suspense>
       )}
     </AppShell>
   );

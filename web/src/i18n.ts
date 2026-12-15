@@ -10,6 +10,9 @@ import type {Language} from './settings';
 const TR = {
   // Ana gezinme
   'nav.menu': 'Ana menü',
+  'nav.more': 'Diğer',
+  'nav.party': 'Birlikte İzle',
+  'nav.tools': 'Araçlar',
   'nav.home': 'Ana sayfa',
   'nav.movies': 'Filmler',
   'nav.series': 'Diziler',
@@ -47,6 +50,7 @@ const TR = {
   'action.done': 'Bitti',
   'action.edit': 'Düzenle',
   'action.clearFilters': 'Filtreleri temizle',
+  'action.filters': 'Filtreler',
   'action.itemsCount': 'içerik',
 
   // Ayarlar penceresi
@@ -141,6 +145,9 @@ export type TranslationKey = keyof typeof TR;
 const EN: Record<TranslationKey, string> = {
   // Main navigation
   'nav.menu': 'Main menu',
+  'nav.more': 'More',
+  'nav.party': 'Watch together',
+  'nav.tools': 'Tools',
   'nav.home': 'Home',
   'nav.movies': 'Movies',
   'nav.series': 'Series',
@@ -178,6 +185,7 @@ const EN: Record<TranslationKey, string> = {
   'action.done': 'Done',
   'action.edit': 'Edit',
   'action.clearFilters': 'Clear filters',
+  'action.filters': 'Filters',
   'action.itemsCount': 'titles',
 
   // Settings dialog

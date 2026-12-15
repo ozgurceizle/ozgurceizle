@@ -1,0 +1,140 @@
+.header, .bottom {
+  display: flex;
+  align-items: center;
+  color: var(--color-text-primary);
+  background: var(--color-background-body);
+}
+
+.header {
+  min-height: 4.25rem;
+  padding-inline: max(var(--spacing-6), 4vw);
+  padding-top: env(safe-area-inset-top);
+  gap: clamp(var(--spacing-3), 1.8vw, var(--spacing-8));
+}
+
+.brand, .item {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-height: 2.75rem;
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.brand {
+  margin-inline-end: var(--spacing-4);
+  letter-spacing: -0.045em;
+}
+
+.item {
+  position: relative;
+  font-size: .94rem;
+  font-weight: 550;
+  color: var(--color-text-secondary);
+  transition: color 120ms ease;
+}
+
+.item[aria-current], .item[aria-expanded="true"], .item:hover {
+  color: var(--color-text-primary);
+}
+
+.item[aria-current]::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: var(--spacing-0-5, .125rem);
+  background: var(--color-accent, var(--color-text-accent));
+  border-radius: var(--radius-full);
+}
+
+.item:focus-visible, .brand:focus-visible {
+  outline: .125rem solid currentColor;
+  outline-offset: .125rem;
+  border-radius: var(--radius-element);
+}
+
+.tools {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+
+.tools .item { min-width: 2.75rem; }
+.tools .item:hover, .tools .item[aria-expanded="true"] {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  border-radius: var(--radius-element);
+}
+
+.item[aria-keyshortcuts] {
+  padding-inline: var(--spacing-3);
+  margin-inline-end: var(--spacing-2);
+}
+
+.item kbd {
+  border: thin solid currentColor;
+  border-radius: var(--radius-small, .25rem);
+  font: inherit;
+  font-size: .8rem;
+  line-height: 1.15rem;
+  min-width: 1.15rem;
+  opacity: .7;
+}
+
+.header > .item[aria-haspopup] svg { order: 1; width: .9rem; }
+
+.bottom {
+  --bar-height: 3.75rem;
+  position: fixed;
+  z-index: 30;
+  inset-inline: 0;
+  bottom: 0;
+  padding-bottom: env(safe-area-inset-bottom);
+  border-top: thin solid color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.bottom .item {
+  flex: 1 1 0;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  min-height: var(--bar-height);
+  font-size: clamp(.67rem, 3vw, .78rem);
+  font-weight: 600;
+}
+
+.bottom .item svg { width: 1.375rem; height: 1.375rem; }
+.bottom .item[aria-current]::after { top: 0; bottom: auto; inset-inline: 28%; }
+.bottom .item:focus-visible { outline-offset: -.2rem; }
+
+:global(#astryx-app-shell-main):has(.bottom) {
+  padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 45.01rem) and (max-width: 64rem) {
+  .header { padding-inline: var(--spacing-4); gap: var(--spacing-4); }
+  .brand { margin-inline-end: 0; }
+  .brand > :not(img), .item kbd { display: none; }
+  .item[aria-keyshortcuts] { margin: 0; padding-inline: var(--spacing-1); }
+}
+
+@media (min-width: 45.01rem) {
+  :global(html[data-billboard]:not([data-scrolled])) .header:not(:has([aria-keyshortcuts][aria-current])) {
+    background: transparent;
+  }
+}
+
+@media (max-width: 45rem) {
+  .header { min-height: 3.5rem; padding-inline: var(--spacing-3); gap: 0; }
+  .brand { margin: 0; gap: var(--spacing-1); }
+  .brand img { width: 2rem; height: 2rem; }
+  .tools { gap: 0; }
+}

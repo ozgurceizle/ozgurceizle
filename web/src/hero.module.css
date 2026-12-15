@@ -129,19 +129,28 @@
   min-width: 0;
 }
 
-.posterMobile {
-  width: 128px;
-  margin: 0 auto;
-  border-radius: var(--radius-element, 8px);
-  overflow: hidden;
-  box-shadow: 0 14px 36px rgb(0 0 0 / 0.6);
+.mobileActions.mobileActions {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
 }
 
-.posterMobile img {
-  display: block;
-  width: 100%;
-  aspect-ratio: 2 / 3;
-  object-fit: cover;
+@media (max-width: 45rem) {
+  .hero:not(.tv) {
+    display: flex;
+    align-items: flex-end;
+    min-height: clamp(19rem, 49svh, 28rem);
+  }
+  .hero:not(.tv) .shade {
+    background: linear-gradient(to top, var(--color-background-body), color-mix(in srgb, var(--color-background-body) 86%, transparent) 32%, transparent 74%);
+  }
+  .mobileBody.mobileBody { padding-top: 8rem; }
+}
+
+@media (min-width: 45.01rem) and (max-width: 56.25rem) {
+  .hero.billboard {
+    margin-inline: calc(-1 * var(--spacing-3));
+    margin-top: calc(-1 * var(--spacing-3));
+  }
 }
 
 /* Koyu logo: koyu zeminde okunmadığı için beyaza çevrilir. */
@@ -156,17 +165,18 @@
   margin-inline: calc(-1 * var(--spacing-6));
   margin-top: calc(-1 * var(--spacing-6));
   border-radius: 0;
-  height: clamp(460px, 56.25vw, 90vh);
-  min-height: 0;
+  height: auto;
+  min-height: clamp(29rem, 48vw, 76vh);
+  padding-top: 4rem;
   display: flex;
   align-items: flex-end;
   padding-left: calc(4vw - var(--spacing-8));
-  padding-bottom: clamp(72px, 11vw, 220px);
+  padding-bottom: clamp(4rem, 7vw, 8rem);
   background: var(--color-background-body);
 }
 
 .billboard.hasBackdrop {
-  min-height: 0;
+  min-height: clamp(29rem, 48vw, 76vh);
 }
 
 .billboard .backdropImage {
@@ -175,14 +185,14 @@
 
 .billboard .shade {
   background:
-    linear-gradient(77deg, rgb(0 0 0 / 0.72) 0%, rgb(0 0 0 / 0.3) 38%, rgb(0 0 0 / 0) 78%),
+    linear-gradient(77deg, rgb(0 0 0 / 0.9) 0%, rgb(0 0 0 / 0.54) 38%, rgb(0 0 0 / 0) 78%),
     linear-gradient(180deg, rgb(0 0 0 / 0.5) 0%, rgb(0 0 0 / 0) 16%),
     linear-gradient(0deg, var(--color-background-body) 0%, rgb(0 0 0 / 0) 26%);
 }
 
 .billboard .logo {
   max-width: min(520px, 34vw);
-  max-height: min(220px, 24vh);
+  max-height: min(9rem, 18vh);
 }
 
 .billboard .description {
@@ -198,17 +208,7 @@
   opacity: 0.45;
 }
 
-/* Oynat beyaz zeminli, "Daha fazla bilgi" yarı saydam gri. */
-.billboard .actions > :first-child {
-  background: white !important;
-  color: black !important;
-  border-color: white !important;
-}
-
-.billboard .actions > :first-child:hover {
-  background: rgb(255 255 255 / 0.78) !important;
-}
-
+/* Bilgi düğmesi, görselden bağımsız olarak okunur. */
 .billboard .actions > :nth-child(2) {
   background: rgb(109 109 110 / 0.7) !important;
   color: white !important;
@@ -220,7 +220,8 @@
 }
 
 /* Üst menü vitrinin üstüne biner: önce saydam, sayfa kayınca koyu zemin. */
-:global(html[data-billboard]) :global(.astryx-app-shell-header) {
+@media (min-width: 45.01rem) {
+:global(html[data-billboard]) :global(.astryx-app-shell-header):not(:has([aria-keyshortcuts][aria-current])) {
   position: absolute;
   top: 0;
   left: 0;
@@ -239,4 +240,89 @@
 
 :global(html[data-billboard][data-scrolled]) :global(.astryx-app-shell-header) {
   background-color: var(--color-background-body);
+}
+}
+
+.showcase {
+  position: relative;
+  touch-action: pan-y pinch-zoom;
+}
+
+.choices {
+  display: flex;
+  position: absolute;
+  right: max(0rem, calc(4vw - var(--spacing-6)));
+  bottom: clamp(5rem, 9vw, 10rem);
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.choice {
+  position: relative;
+  width: clamp(3.4rem, 6vw, 7.5rem);
+  padding: 0;
+  border-radius: var(--radius-element);
+  aspect-ratio: 1.65;
+  overflow: hidden;
+  border: none;
+  background: var(--color-background-surface);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  opacity: .7;
+}
+
+.choice img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.choice[aria-pressed="true"], .choice:hover, .choice:focus-visible {
+  opacity: 1;
+  outline: .125rem solid var(--color-text-primary);
+  outline-offset: .125rem;
+}
+
+.choice[aria-pressed="true"] {
+  outline-color: var(--color-accent);
+}
+
+@media (min-width: 60.01rem) {
+  .billboard .actions { max-width: 50vw; }
+}
+
+@media (max-width: 60rem) {
+  .choices {
+    inset: auto 0 4vw;
+    justify-content: center;
+    gap: 0;
+  }
+
+  .choice {
+    width: 2.75rem;
+    height: 2.75rem;
+    background: transparent;
+    opacity: 1;
+  }
+
+  .choice::before {
+    content: '';
+    position: absolute;
+    inset: 46% var(--spacing-1);
+    border-radius: var(--radius-full);
+    background: color-mix(in srgb, var(--color-text-primary) 38%, transparent);
+  }
+
+  .choice[aria-pressed="true"]::before { background: var(--color-accent); }
+  .choice:not(:focus-visible) { outline: none; }
+}
+
+@media (max-width: 45rem) {
+  .choices { position: static; }
+  .mobileBody.mobileBody { padding-top: 7rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .showcase .backdropImage { animation: none; }
 }

@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useRef, useState} from 'react';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
 import {Heading, Text} from '@astryxdesign/core/Text';
 import {Button} from '@astryxdesign/core/Button';
@@ -14,6 +14,7 @@ import {continueEpisode, progressRatio, useHistoryEntry} from './history';
 import {FAVORITES_ID, WATCH_LATER_ID, toggleInList, useListIdsFor} from './lists';
 import {useArtwork, useIsDarkLogo} from './artwork';
 import {useSettings} from './settings';
+import {useMetaGenres} from './meta';
 import styles from './hero.module.css';
 
 /**
@@ -35,7 +36,62 @@ function heroMeta(item: MediaItem, withSource: boolean): string {
     .join(' • ');
 }
 
-export function FeaturedHero({
+function SceneChoice({item, selected, choose}: {item: MediaItem; selected: boolean; choose: () => void}) {
+  const compact = useMediaQuery('(max-width: 60rem)', false);
+  const art = useArtwork(item, !compact, 'small');
+  const [failed, setFailed] = useState(false);
+  const src = art?.backdrop || item.poster;
+  return (
+    <button type="button" className={styles.choice} aria-pressed={selected} aria-label={item.title}
+      title={item.title} onClick={choose}>
+      {!compact && (src && !failed
+        ? <img src={src} alt="" decoding="async" onError={() => setFailed(true)} />
+        : <Text type="supporting" maxLines={2}>{item.title}</Text>)}
+    </button>
+  );
+}
+
+export function FeaturedHero({choices, busyUrl, onOpen, onInfo}: {
+  choices: MediaItem[];
+  busyUrl: string | null;
+  onOpen: (item: MediaItem) => void;
+  onInfo: (item: MediaItem) => void;
+}) {
+  const [chosen, choose] = useState('');
+  const index = Math.max(0, choices.findIndex(item => item.url === chosen));
+  const item = choices[index];
+  const start = useRef<{x: number; y: number} | null>(null);
+  if (!item) return null;
+  return (
+    <section className={styles.showcase} aria-label="Öne çıkanlar"
+      onTouchStart={event => {
+        const point = event.touches[0];
+        start.current = event.touches.length === 1 ? {x: point.clientX, y: point.clientY} : null;
+      }}
+      onTouchCancel={() => { start.current = null; }}
+      onTouchEnd={event => {
+        const origin = start.current;
+        start.current = null;
+        if (!origin || !event.changedTouches.length) return;
+        const dx = event.changedTouches[0].clientX - origin.x;
+        const dy = event.changedTouches[0].clientY - origin.y;
+        if (Math.abs(dx) > Math.max(46, Math.abs(dy) * 1.6)) {
+          choose(choices[(index + (dx < 0 ? 1 : -1) + choices.length) % choices.length].url);
+        }
+      }}>
+      <HeroSlide key={item.url} item={item} isBusy={busyUrl === item.url} onOpen={onOpen} onInfo={onInfo} />
+      {choices.length > 1 && (
+        <nav className={styles.choices} aria-label="Vitrin seçimi">
+          {choices.map((choice, i) => (
+            <SceneChoice key={choice.url} item={choice} selected={index === i} choose={() => choose(choice.url)} />
+          ))}
+        </nav>
+      )}
+    </section>
+  );
+}
+
+function HeroSlide({
   item,
   isBusy,
   onOpen,
@@ -61,6 +117,7 @@ export function FeaturedHero({
   const listIds = useListIdsFor(item);
   const history = useHistoryEntry(item);
   const isSeries = item.mediaType === 'series';
+  const genres = useMetaGenres(item, 2);
   const inWatchlist = listIds.has(WATCH_LATER_ID);
   const inFavorites = listIds.has(FAVORITES_ID);
 
@@ -84,15 +141,15 @@ export function FeaturedHero({
       className={`${styles.hero} ${variant === 'tv' ? styles.tv : ''} ${backdrop ? styles.hasBackdrop : ''} ${
         variant === 'desktop' && !isCompact ? styles.billboard : ''
       }`}>
-      {backdrop ? (
+      {backdrop || (item.poster && failed.backdrop !== item.poster) ? (
         <img
           key={backdrop}
           className={styles.backdropImage}
-          src={backdrop}
+          src={backdrop || item.poster}
           alt=""
           decoding="async"
           fetchPriority="high"
-          onError={() => setFailed(f => ({...f, backdrop}))}
+          onError={() => setFailed(f => ({...f, backdrop: backdrop || item.poster}))}
         />
       ) : (
         item.poster && <div className={styles.backdrop} style={{backgroundImage: `url("${item.poster}")`}} />
@@ -100,11 +157,6 @@ export function FeaturedHero({
       <div className={styles.shade} />
       {isCompact ? (
         <VStack gap={3} padding={4} className={styles.mobileBody}>
-          {item.poster && !backdrop && (
-            <div className={styles.posterMobile}>
-              <img src={item.poster} alt={item.title} />
-            </div>
-          )}
           <VStack gap={2}>
             {logo ? (
               <img
@@ -138,7 +190,7 @@ export function FeaturedHero({
                 </Text>
               </HStack>
             ) : (
-              <VStack gap={2}>
+              <VStack gap={2} className={advanced || resumeEpisode || progress > 0 ? undefined : styles.mobileActions}>
                 <Button
                   label={playLabel}
                   variant="primary"
@@ -196,9 +248,10 @@ export function FeaturedHero({
           )}
           <StackItem size="fill">
             <VStack gap={variant === 'tv' ? 2 : 4}>
-              <Text type="supporting" color="accent" weight="bold">
-                {isSeries ? 'ÖZGÜRCE DİZİ' : 'ÖZGÜRCE FİLM'}
-              </Text>
+              <HStack gap={2} vAlign="center">
+                <img src="./logo.svg" width={26} height={26} alt="" />
+                <Text type="supporting" weight="bold">GÜNÜN SEÇKİSİ</Text>
+              </HStack>
               {logo ? (
                 <img
                   key={logo}
@@ -214,7 +267,7 @@ export function FeaturedHero({
                 </Heading>
               )}
               <Text type="body" weight="semibold" maxLines={1}>
-                {heroMeta(item, advanced)}
+                {[heroMeta(item, advanced), genres].filter(Boolean).join(' • ')}
               </Text>
               {item.description && (
                 <div className={styles.description}>

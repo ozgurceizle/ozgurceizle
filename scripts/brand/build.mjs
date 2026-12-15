@@ -6,7 +6,7 @@
 //   node scripts/brand/build.mjs
 //
 // Kaynaklar:
-//   brand/source/mark-path.txt  Logo işaretinin SVG path'i (çizim alanı 1254×1254)
+//   brand/source/mark-path.txt  Logo işaretinin SVG path'i (çizim alanı merkezi 0,0)
 //   brand/source/text.json      Host Grotesk harf path'leri (scripts/brand/extract-text.py üretir)
 // GIF/MP4 için PATH'te ffmpeg olmalı; yoksa o adım atlanır.
 
@@ -21,11 +21,11 @@ const MARK_D = fs.readFileSync(path.join(BRAND, 'source/mark-path.txt'), 'utf8')
 const TEXT = JSON.parse(fs.readFileSync(path.join(BRAND, 'source/text.json'), 'utf8'));
 
 // ---------------------------------------------------------------- renkler
-// v2: kırmızı-siyah marka. Anahtar adları üreticinin geri kalanı için korunur.
+// Bilet: yeşil-siyah marka. Anahtar adları üreticinin geri kalanı için korunur.
 export const COLORS = {
-  violet: '#7A0008', // Koyu kırmızı (Bordo): gradyanın başı
-  blue: '#E50914', // Kırmızı: ana marka rengi
-  cyan: '#FF3B44', // Açık kırmızı (Kor): kanat ucu
+  violet: '#246238', // Orman
+  blue: '#A3F635', // Bilet yeşili
+  cyan: '#D0FF80', // Açık yeşil
   night: '#000000', // Siyah: koyu zemin
   snow: '#F5F5F5', // Kar: koyu zeminde yazı
   mist: '#9A9A9A', // Sis: ikincil yazı
@@ -33,7 +33,7 @@ export const COLORS = {
 const C = COLORS;
 
 // İşaretin kendi koordinatlarındaki sınır kutusu ve merkezi.
-const MB = {x: 266, y: 208, w: 838, h: 884};
+const MB = {x: 200, y: 320, w: 960, h: 660};
 const MC = {x: MB.x + MB.w / 2, y: MB.y + MB.h / 2};
 
 const n = v => +v.toFixed(2);
@@ -46,8 +46,16 @@ function gradient(id) {
 
 /** İşaretin kendisi, işaret koordinatlarında. fill: 'grad' ya da renk. */
 function markPath(fill, gid = 'oi-g', attrs = '') {
-  const f = fill === 'grad' ? `url(#${gid})` : fill;
-  return `<path${attrs} fill="${f}" fill-rule="evenodd" d="${MARK_D}"/>`;
+  // Gözler arka plan renginden bağımsız, saydam kesikler.
+  const f = fill === 'grad' ? C.blue : fill;
+  return `<g${attrs} transform="translate(${MC.x} ${MC.y}) rotate(-10)"><path fill="${f}" fill-rule="evenodd" d="${MARK_D} ${eyePath(-104)} ${eyePath(104)}"/></g>`;
+}
+
+function eyePath(cx) {
+  const dx = 38, dy = 84, r = 54;
+  const x = n(r * dy / Math.hypot(dx, dy));
+  const y = n(r * dx / Math.hypot(dx, dy));
+  return `M${cx+dx-x} ${-dy-y}a${r} ${r} 0 0 1 ${2*x} ${2*y}l${-2*dx} ${2*dy}a${r} ${r} 0 0 1 ${-2*x} ${-2*y}Z`;
 }
 
 /** Bir yazıyı (text.json anahtarı) taban çizgisi (x, y) olacak şekilde, büyük harf yüksekliği cap birimle çizer. */
@@ -65,7 +73,7 @@ const H = (() => {
   const k = cap / TEXT.wordmark.capHeight;
   const gap = 170;
   const x = MB.x + MB.w + gap;
-  const baseline = 877;
+  const baseline = MC.y + cap / 2;
   const width = TEXT.wordmark.width * k;
   return {cap, k, x, baseline, box: {x: MB.x, y: MB.y, w: x + width - MB.x, h: MB.h}};
 })();
@@ -249,99 +257,79 @@ function paletteSvg() {
 }
 svgAndPng('brand/palette', paletteSvg(), [1200]);
 
-// ------------------------------------------------------------ açılış (splash)
-// v2 "yuvarlanan işaret": parlak kırmızı işaret ortada sallanarak belirir, sonra
-// küçülerek sağa yuvarlanır; arkasında "Özgürce İzle" harfleri soldan sağa,
-// alttan yükselerek açılır. Sonunda işaret yazının sonunda bir nokta gibi durur
-// ve uygulama yüklenirken hafifçe nefes alır.
-// Zaman çizelgesi (ms). index.html'deki CSS ve GIF aynı değerleri kullanır.
-const T = {
-  popAt: 100, popDur: 800,
-  moveAt: 950, moveDur: 900,
-  lettersAt: 1050, letterStep: 60, letterDur: 450,
-};
-const SPLASH_GLYPHS = TEXT.wordmark.glyphs.length;
-export const SPLASH_DONE_MS = T.lettersAt + (SPLASH_GLYPHS - 1) * T.letterStep + T.letterDur; // ≈2.1 sn
-const BREATHE_MS = 1600;
-
-// Sahne (yazı birimi, büyük harf yüksekliği = 700). viewBox 0 0'dan başlar ki CSS
-// dönüşümleri (transform-box: view-box) kök koordinatlarda çalışsın.
-const W_CAP = TEXT.wordmark.capHeight;
-const W_WIDTH = TEXT.wordmark.width;
-const RISE = 1100; // harflerin alttan yükselme mesafesi
-const FINAL_S = (0.95 * W_CAP) / MB.h; // yazının sonundaki küçük işaretin ölçeği
-const START_S = (2.4 * W_CAP) / MB.h; // ortadaki büyük işaretin ölçeği
-const GAP = 0.3 * W_CAP;
-const LOCK_W = W_WIDTH + GAP + MB.w * FINAL_S;
-const PAD_X = 520;
-const SCENE = {w: Math.ceil(LOCK_W + 2 * PAD_X), h: Math.ceil(MB.h * START_S + 900)};
-const WORD = {x: PAD_X, baseline: SCENE.h / 2 + W_CAP / 2};
-const MARK_Y = SCENE.h / 2;
-const MARK_X0 = PAD_X + LOCK_W / 2; // başta lokup'un ortasında
-const MARK_X1 = PAD_X + W_WIDTH + GAP + (MB.w * FINAL_S) / 2; // sonda yazının sağında
-const GLOW_R = MB.w * 0.75;
-
-/** İşaret (merkezi 0,0'da): arkada kırmızı ışık, üstünde parlaklık. */
-function glossyMark() {
-  const shift = `translate(${-MC.x} ${-MC.y})`;
-  return `<circle cx="0" cy="0" r="${n(GLOW_R)}" fill="url(#bs-glow)"/>` +
-    `<g transform="${shift}">${markPath('grad', 'bs-g')}` +
-    `<g clip-path="url(#bs-mclip)"><rect x="${MB.x}" y="${MB.y}" width="${MB.w}" height="${MB.h}" fill="url(#bs-gloss)"/></g></g>`;
+// Aynı geometriden açılış, yükleme döngüsü ve ayrı PNG katmanları.
+const eyeXs = [-104, 104];
+const eye = (i, fill = C.night, scale = 1, shift = 0) =>
+  `<g transform="translate(${eyeXs[i]} ${shift})"><g class="eye eye-${i}" transform="scale(1 ${scale})"><path fill="${fill}" d="${eyePath(0)}"/></g></g>`;
+const paper = `<path fill="${C.blue}" d="${MARK_D}"/>`;
+const ticket = (parts, angle = -10) => `<g transform="rotate(${angle})">${parts}</g>`;
+const square = parts => svgDoc(1024, 1024, `<g transform="translate(512 512)">${parts}</g>`);
+for (const [name,part] of [['body',paper],['left',eye(0)],['right',eye(1)]]) {
+  svgAndPng('brand/logo/parts/' + name, square(ticket(part)), [1024]);
 }
 
-function splashDefs() {
-  const t = TEXT.wordmark;
-  return gradient('bs-g') +
-    `<radialGradient id="bs-glow"><stop offset="0" stop-color="${C.blue}" stop-opacity="0.45"/>` +
-    `<stop offset="0.5" stop-color="${C.violet}" stop-opacity="0.18"/><stop offset="1" stop-color="${C.violet}" stop-opacity="0"/></radialGradient>` +
-    `<radialGradient id="bs-gloss" cx="0.32" cy="0.22" r="0.62"><stop offset="0" stop-color="#fff" stop-opacity="0.55"/>` +
-    `<stop offset="0.35" stop-color="#fff" stop-opacity="0.12"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>` +
-    `<clipPath id="bs-mclip"><path clip-rule="evenodd" d="${MARK_D}"/></clipPath>` +
-    `<clipPath id="bs-clip"><rect x="${n(WORD.x - 40)}" y="${n(WORD.baseline - 1100)}" width="${n(t.width + 80)}" height="${n(1100 - t.descender)}"/></clipPath>`;
+// Bilet havada dönüp yere oturur. İki göz sırayla açılır, sonra sağ göz kırpılır.
+// Aynı anahtar kareler SVG, GIF ve MP4'te kullanılır. Son çıkış yalnız döngü içindir.
+export const SPLASH_DONE_MS = 1600;
+const cycleMs = 2400;
+// Zaman, merkez yüksekliği, dönüş, yatay ve dikey ölçek.
+const bounce = [
+  [0, 200, -42, .001, .001], [270, -100, 6, .94, 1.04],
+  [470, 54, -6, 1.1, .82], [650, -22, -14, .97, 1.05],
+  [820, 0, -10, 1, 1], [980, 0, -10, 1, 1],
+  [1140, 28, -14, 1.05, .91], [1320, -62, -3, .97, 1.04],
+  [1490, 17, -11, 1.02, .96], [1600, 0, -10, 1, 1],
+  [2020, 0, -10, 1, 1], [2180, -36, -15, 1.03, 1.03],
+  [2400, 200, -42, .001, .001],
+];
+const gaze = i => [
+  [0, .001], [320 + i * 110, .001], [490 + i * 110, 1.12], [670 + i * 110, 1],
+  [1030, 1], [1120, i ? .12 : .92], [1180, i ? .12 : .92], [1320, 1], [1600, 1],
+];
+function sample(keys, ms) {
+  const k = keys.findIndex(([time]) => time > ms);
+  if (k < 0) return keys.at(-1).slice(1);
+  const [from, ...values] = keys[Math.max(k-1, 0)];
+  const [to, ...end] = keys[k];
+  const t = (ms-from) / (to-from || 1);
+  const eased = t*t*(3-2*t);
+  return values.map((v,i) => v + (end[i]-v)*eased);
+}
+function pose(ms) {
+  const [y, angle, sx, sy] = sample(bounce,ms);
+  return `<g transform="translate(0 ${y}) rotate(${angle}) scale(${sx} ${sy})">${paper}` +
+    eyeXs.map((_,i) => eye(i,C.night,sample(gaze(i),ms)[0])).join('') + '</g>';
+}
+function splashFrame(ms, w, h) {
+  const scale = Math.min(w,h) * .52 / 1024;
+  return svgDoc(w,h,`<rect width="${w}" height="${h}" fill="${C.night}"/><g transform="translate(${w/2} ${h/2}) scale(${scale})">${pose(ms)}</g>`);
 }
 
-function splashBody({move, pop, breathe, letter}) {
-  const word = textGroup('wordmark', {
-    x: WORD.x, y: WORD.baseline, cap: W_CAP, fill: C.snow,
-    perGlyph: (g, i) => letter(g, i),
-  }).svg;
-  return `<g clip-path="url(#bs-clip)">${word}</g>` +
-    `<g class="bs-move"${move}><g class="bs-pop"${pop}><g class="bs-breathe"${breathe}>${glossyMark()}</g></g></g>`;
-}
-
-const viewBox = `0 0 ${SCENE.w} ${SCENE.h}`;
-const moveTransform = (x, s) => `translate(${n(x)} ${n(MARK_Y)}) scale(${n(s * 1e4) / 1e4})`;
-
-// -- uygulama içi (index.html): CSS animasyonlu satır içi SVG
 function splashHtml() {
-  const body = splashBody({
-    move: '', pop: '', breathe: '',
-    letter: (g, i) => `<path class="bs-l" style="--i:${i}" d="${g.d}"/>`,
-  });
-  const svg = `<svg viewBox="${viewBox}" aria-hidden="true"><defs>${splashDefs()}</defs>${body}</svg>`;
-  const ms = v => `${v}ms`;
-  const mv = (x, s) => `translate(${n(x)}px,${n(MARK_Y)}px) scale(${n(s * 1e4) / 1e4})`;
+  const frames = (keys, transform) => keys.filter(([ms]) => ms <= SPLASH_DONE_MS)
+    .map(([ms,...v]) => `${100*ms/SPLASH_DONE_MS}%{transform:${transform(...v)}}`).join('');
+  const body = frames(bounce, (y,r,x,h) => `translateY(${y}px) rotate(${r}deg) scale(${x},${h})`);
+  const eyes = eyeXs.map((_,i) => `@keyframes ticket-eye-${i}{${frames(gaze(i), h => `scaleY(${h})`)}}`).join('\n');
   const css = `
-      #boot-splash{position:fixed;inset:0;z-index:2147483000;margin:0;display:grid;place-items:center;background:${C.night};transition:opacity .45s ease,visibility .45s}
+      #boot-splash{position:fixed;inset:0;z-index:2147483000;margin:0;display:grid;place-items:center;background:${C.night};transition:opacity .3s ease,visibility .3s}
       #boot-splash.is-done{opacity:0;visibility:hidden;pointer-events:none}
-      /* Arkadaki uygulama açılış bitene kadar gizli: Astryx'in top layer'da (popover) çizdiği
-         kaydırma okları gibi öğeler hiçbir z-index ile örtülemez. */
       #boot-splash:not(.is-done)~#root{visibility:hidden}
-      #boot-splash svg{width:min(84vw,1.9*70vh,820px);height:auto;overflow:visible}
-      #boot-splash .bs-move{transform-box:view-box;transform-origin:0 0;transform:${mv(MARK_X0, START_S)};animation:bs-move ${ms(T.moveDur)} cubic-bezier(.65,0,.35,1) ${ms(T.moveAt)} forwards}
-      #boot-splash .bs-pop,#boot-splash .bs-breathe{transform-box:fill-box;transform-origin:center}
-      #boot-splash .bs-pop{animation:bs-pop ${ms(T.popDur)} cubic-bezier(.22,1,.36,1) ${ms(T.popAt)} both}
-      #boot-splash .bs-breathe{animation:bs-breathe ${BREATHE_MS}ms ease-in-out ${ms(SPLASH_DONE_MS)} infinite}
-      #boot-splash .bs-l{animation:bs-rise ${ms(T.letterDur)} cubic-bezier(.22,1,.36,1) calc(${ms(T.lettersAt)} + var(--i) * ${ms(T.letterStep)}) both}
-      @keyframes bs-move{from{transform:${mv(MARK_X0, START_S)}}to{transform:${mv(MARK_X1, FINAL_S)}}}
-      @keyframes bs-pop{0%{opacity:0;transform:scale(0) rotate(-24deg)}35%{opacity:1}60%{transform:scale(1.08) rotate(7deg)}80%{transform:scale(.97) rotate(-3deg)}100%{transform:none}}
-      @keyframes bs-breathe{50%{transform:scale(1.07)}}
-      @keyframes bs-rise{from{transform:translateY(${RISE}px);opacity:0}to{transform:none;opacity:1}}
-      @media (prefers-reduced-motion:reduce){#boot-splash .bs-move{animation:none;transform:${mv(MARK_X1, FINAL_S)}}#boot-splash .bs-pop,#boot-splash .bs-breathe,#boot-splash .bs-l{animation:none}}`;
+      #boot-splash svg{width:clamp(7rem,31vmin,18rem);height:auto;overflow:visible}
+      #boot-splash .ticket{transform:rotate(-10deg)}
+      @media (prefers-reduced-motion:no-preference){
+        #boot-splash .ticket{animation:ticket-in ${SPLASH_DONE_MS}ms ease-in-out both}
+        #boot-splash .eye{animation:ticket-eye-0 ${SPLASH_DONE_MS}ms ease-in-out both}
+        #boot-splash .eye-1{animation-name:ticket-eye-1}
+        #boot-splash .idle{animation:ticket-idle 1.8s ${SPLASH_DONE_MS}ms ease-in-out infinite}
+      }
+      @keyframes ticket-in{${body}}
+      ${eyes}
+      @keyframes ticket-idle{50%{transform:translateY(-24px) rotate(4deg)}}`;
+  const svg = `<svg viewBox="0 0 1024 1024" aria-hidden="true"><g transform="translate(512 512)"><g class="idle"><g class="ticket">${paper}${eye(0)}${eye(1)}</g></g></g></svg>`;
   return `<!-- splash:start (scripts/brand/build.mjs üretir, elle düzenleme) -->
     <style>${css}
     </style>
-  <!-- splash:end -->` + `\n@@BODY@@<figure id="boot-splash" role="status" aria-label="Özgürce İzle açılıyor">${svg}</figure>`;
+  <!-- splash:end -->\n@@BODY@@<figure id="boot-splash" role="status" aria-label="Özgürce İzle açılıyor">${svg}</figure>`;
 }
 
 function injectSplash() {
@@ -357,53 +345,31 @@ function injectSplash() {
 }
 injectSplash();
 
-// -- GIF / MP4: aynı zaman çizelgesi, kare kare
-const clamp = v => Math.min(1, Math.max(0, v));
-const lerp = (a, b, t) => a + (b - a) * t;
-const outQuint = t => 1 - (1 - t) ** 5;
-const outCubic = t => 1 - (1 - t) ** 3;
-const inOutCubic = t => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
-const progress = (ms, at, dur) => clamp((ms - at) / dur);
-
-/** CSS'teki bs-pop anahtar kareleri: [konum, ölçek, açı]. */
-const POP_KEYS = [[0, 0, -24], [0.6, 1.08, 7], [0.8, 0.97, -3], [1, 1, 0]];
-function popAt(p) {
-  for (let i = 1; i < POP_KEYS.length; i++) {
-    const [p1, s1, r1] = POP_KEYS[i];
-    const [p0, s0, r0] = POP_KEYS[i - 1];
-    if (p <= p1) {
-      const t = outCubic((p - p0) / (p1 - p0));
-      return {s: lerp(s0, s1, t), r: lerp(r0, r1, t)};
-    }
-  }
-  return {s: 1, r: 0};
+// Küçük ekranlarda da aynı ritim: gözler sırayla kırpılır.
+function loaderFrame(phase) {
+  const blink = i => n(1 - .9 * Math.max(0, 1 - Math.abs(phase - .38 - .10 * i) / .12));
+  return square(ticket(paper + eye(0,C.night,blink(0)) + eye(1,C.night,blink(1)), -10 + 5 * Math.sin(phase * 2 * Math.PI)));
 }
-
-function splashFrame(ms, W, Hh) {
-  const pp = progress(ms, T.popAt, T.popDur);
-  const pop = popAt(pp);
-  const popOp = clamp(pp / 0.35);
-  const mp = inOutCubic(progress(ms, T.moveAt, T.moveDur));
-  const x = lerp(MARK_X0, MARK_X1, mp);
-  const sc = lerp(START_S, FINAL_S, mp);
-  const after = ms - SPLASH_DONE_MS;
-  const br = after > 0 ? 1 + 0.07 * (1 - Math.cos((2 * Math.PI * after) / BREATHE_MS)) / 2 : 1;
-  const body = splashBody({
-    move: ` transform="${moveTransform(x, sc)}"`,
-    pop: ` opacity="${n(popOp)}" transform="rotate(${n(pop.r)}) scale(${n(Math.max(pop.s, 0.0001) * 1e4) / 1e4})"`,
-    breathe: ` transform="scale(${n(br * 1e4) / 1e4})"`,
-    letter: (g, i) => {
-      const r = progress(ms, T.lettersAt + i * T.letterStep, T.letterDur);
-      if (r <= 0) return '';
-      const e = outQuint(r);
-      return `<path transform="translate(0 ${n((1 - e) * RISE)})" opacity="${n(e)}" d="${g.d}"/>`;
-    },
-  });
-  const scale = Math.min(W / SCENE.w, Hh / SCENE.h) * 0.96;
-  const tx = (W - SCENE.w * scale) / 2;
-  const ty = (Hh - SCENE.h * scale) / 2;
-  return svgDoc(W, Hh, `<rect width="${W}" height="${Hh}" fill="${C.night}"/><g transform="translate(${n(tx)} ${n(ty)}) scale(${n(scale * 1e5) / 1e5})">${body}</g>`, splashDefs());
-}
+const loadSvg = square(`<style>
+@media (prefers-reduced-motion:no-preference){
+ .tilt{animation:tilt 1.2s ease-in-out infinite}
+ .eye{animation:blink 1.2s ease-in-out infinite}
+ .eye-1{animation-delay:.12s}
+ @keyframes tilt{0%,100%{transform:rotate(-10deg)}25%{transform:rotate(-5deg)}75%{transform:rotate(-15deg)}}
+ @keyframes blink{0%,26%,50%,100%{transform:scaleY(1)}38%{transform:scaleY(.1)}}
+}</style><g class="tilt" transform="rotate(-10)">${paper}${eye(0)}${eye(1)}</g>`);
+write('web/public/ticket-loading.svg', loadSvg);
+write('brand/splash/ticket-loading.svg', loadSvg);
+const loaderCount = 24;
+const framesXml = Array.from({length: loaderCount}, (_, i) => {
+  const name = 'ticket_load_' + i;
+  write(`${ANDROID_RES}/drawable-nodpi/${name}.png`, png(loaderFrame(i / loaderCount), 112));
+  return `  <item android:drawable="@drawable/${name}" android:duration="50"/>`;
+});
+write(`${ANDROID_RES}/drawable/ticket_loading.xml`, `<animation-list xmlns:android="http://schemas.android.com/apk/res/android" android:oneshot="false">
+${framesXml.join('\n')}
+</animation-list>
+`);
 
 function renderSplashVideo() {
   const ff = spawnSync('ffmpeg', ['-version'], {stdio: 'ignore'});
@@ -412,8 +378,7 @@ function renderSplashVideo() {
     return;
   }
   const FPS = 30;
-  const HOLD = 1500;
-  const total = SPLASH_DONE_MS + HOLD;
+  const total = cycleMs;
   const tmp = fs.mkdtempSync(path.join(ROOT, 'brand/.frames-'));
   try {
     const frames = Math.ceil((total / 1000) * FPS);
@@ -429,13 +394,25 @@ function renderSplashVideo() {
       const r = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', ...args], {stdio: 'inherit'});
       if (r.status !== 0) throw new Error(`ffmpeg hata verdi: ${args.join(' ')}`);
     };
+    for (let f=0; f<cycleMs/40; f++) {
+      fs.writeFileSync(path.join(tmp, `icon-${f}.png`), png(square(pose(f*40)), 512));
+    }
+    run(['-framerate','25','-i',path.join(tmp,'icon-%d.png'),'-vf',
+      'split[a][b];[a]palettegen=reserve_transparent=1[p];[b][p]paletteuse=alpha_threshold=128:dither=none',
+      '-loop','0',path.join(BRAND,'splash/ticket.gif')]);
+    for (let f=0; f<loaderCount; f++) {
+      fs.writeFileSync(path.join(tmp, `load-${f}.png`), png(loaderFrame(f/loaderCount), 256));
+    }
+    run(['-framerate','20','-i',path.join(tmp,'load-%d.png'),'-vf',
+      'split[a][b];[a]palettegen=reserve_transparent=1[p];[b][p]paletteuse=alpha_threshold=128:dither=none',
+      '-loop','0',path.join(BRAND,'splash/ticket-loading.gif')]);
     run(['-framerate', String(FPS), '-i', path.join(tmp, 'gif-%04d.png'),
       '-vf', 'fps=25,split[a][b];[a]palettegen=max_colors=128:stats_mode=full[p];[b][p]paletteuse=dither=sierra2_4a', '-loop', '0', gif]);
     run(['-framerate', String(FPS), '-i', path.join(tmp, 'mp4-%04d.png'),
       '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18', '-movflags', '+faststart', mp4]);
     written.push('brand/splash/splash-800x400.gif', 'brand/splash/splash-1920x1080.mp4');
     // Son kare (afiş / önizleme için)
-    write('brand/splash/splash-final-1920x1080.png', png(splashFrame(total, 1920, 1080), 1920));
+    write('brand/splash/splash-final-1920x1080.png', png(splashFrame(SPLASH_DONE_MS, 1920, 1080), 1920));
   } finally {
     fs.rmSync(tmp, {recursive: true, force: true});
   }

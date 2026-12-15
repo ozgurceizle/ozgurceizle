@@ -27,6 +27,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.ImageButton
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.OptIn
@@ -94,6 +95,16 @@ class PlayerActivity : Activity() {
 
   /** True while the user is holding DPAD_LEFT / DPAD_RIGHT for progressive seek. */
   private var isHoldingSeek = false
+  // Matches res/layout-television. Phones keep their touch controls.
+  private val tvControls: Boolean by lazy {
+    (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+  }
+  private var pendingSeekMs: Long? = null
+  private val commitSeek = Runnable {
+    pendingSeekMs?.let { player?.seekTo(it) }
+    pendingSeekMs = null
+    isHoldingSeek = false
+  }
   private val hideSeekBadge = Runnable {
     seekBadge?.visibility = View.GONE
   }
@@ -143,7 +154,7 @@ class PlayerActivity : Activity() {
   private val supportsPip: Boolean by lazy {
     Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
       packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) &&
-      !packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+      !tvControls && !packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
   }
 
   /** Every few seconds while on screen, the position goes back to the app's watch history. */
@@ -183,6 +194,12 @@ class PlayerActivity : Activity() {
     }
 
     playerView = PlayerView(this).apply {
+      if (tvControls) setControllerAnimationEnabled(false)
+      findViewById<ProgressBar>(androidx.media3.ui.R.id.exo_buffering)?.apply {
+        indeterminateTintList = null
+        indeterminateDrawable = ContextCompat.getDrawable(context, R.drawable.ticket_loading)
+      }
+      setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
       setShowSubtitleButton(true)
       setShowNextButton(false)
       setShowPreviousButton(false)
@@ -398,22 +415,40 @@ class PlayerActivity : Activity() {
 
   private fun performAcceleratedSeek(forward: Boolean, repeatCount: Int) {
     val exo = player ?: return
+    if (tvControls && !exo.isCurrentMediaItemSeekable) {
+      isHoldingSeek = false
+      playerView.showController()
+      return
+    }
     val stepMs = seekStepMs(repeatCount)
     val delta = if (forward) stepMs else -stepMs
     val duration = exo.duration
-    val target = (exo.currentPosition + delta).let { pos ->
+    val target = ((pendingSeekMs ?: exo.currentPosition) + delta).let { pos ->
       if (duration != C.TIME_UNSET && duration > 0) pos.coerceIn(0L, duration) else pos.coerceAtLeast(0L)
     }
-    exo.seekTo(target)
+    // One decoder flush and one HLS request on release, even on a long hold.
+    // A timeout covers remotes that drop ACTION_UP.
+    if (tvControls) {
+      pendingSeekMs = target
+      handler.removeCallbacks(commitSeek)
+      handler.postDelayed(commitSeek, 650L)
+    } else {
+      exo.seekTo(target)
+    }
 
     val stepSec = stepMs / 1_000L
     seekBadge?.apply {
-      text = if (forward) "+${stepSec} sn »" else "« -${stepSec} sn"
+      text = when {
+        tvControls -> android.text.format.DateUtils.formatElapsedTime(target / 1000L)
+        forward -> "+${stepSec} sn »"
+        else -> "« -${stepSec} sn"
+      }
       visibility = View.VISIBLE
     }
     handler.removeCallbacks(hideSeekBadge)
     handler.postDelayed(hideSeekBadge, SEEK_BADGE_HIDE_MS)
     playerView.showController()
+    if (tvControls) playPauseButton?.requestFocus()
   }
 
   private fun parseSources(arr: JSONArray?): List<Source> {
@@ -462,8 +497,13 @@ class PlayerActivity : Activity() {
     // of 1080p is over 100 MB: TV boxes and sticks (128–256 MB heap) spent their time in
     // garbage collection, which shows as a picture that freezes while the sound goes on.
     val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-    val smallHeap = activityManager == null || activityManager.isLowRamDevice || activityManager.memoryClass <= SMALL_HEAP_MB ||
+    val smallHeap = tvControls || activityManager == null || activityManager.isLowRamDevice || activityManager.memoryClass <= SMALL_HEAP_MB ||
       packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    val targetBytes = when {
+      tvControls -> ((activityManager?.memoryClass ?: 128) / 5).coerceIn(16, 32) * 1024 * 1024
+      smallHeap -> SMALL_HEAP_BUFFER_BYTES
+      else -> C.LENGTH_UNSET
+    }
     val loadControl = DefaultLoadControl.Builder()
       .setBufferDurationsMs(
         if (smallHeap) 15_000 else 30_000,
@@ -473,7 +513,7 @@ class PlayerActivity : Activity() {
         2_500,
         8_000,
       )
-      .setTargetBufferBytes(if (smallHeap) SMALL_HEAP_BUFFER_BYTES else C.LENGTH_UNSET)
+      .setTargetBufferBytes(targetBytes)
       .setPrioritizeTimeOverSizeThresholds(false)
       .build()
     // A hardware decoder that fails to start hands over to the next one instead of ending playback.
@@ -494,6 +534,9 @@ class PlayerActivity : Activity() {
       .setPreferredAudioLanguages("tr")
       .setPreferredTextLanguages("tr")
     if (maxHeight > 0) params.setMaxVideoSize(Int.MAX_VALUE, maxHeight)
+    else if (tvControls && (activityManager?.isLowRamDevice == true || (activityManager?.memoryClass ?: 128) <= SMALL_HEAP_MB)) {
+      params.setMaxVideoSize(1920, 1080)
+    }
     exo.trackSelectionParameters = params.build()
     if (nightMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
       // Our own session id, so the effect is attached before the first sound.
@@ -548,6 +591,9 @@ class PlayerActivity : Activity() {
   }
 
   private fun play(i: Int, startMs: Long) {
+    handler.removeCallbacks(commitSeek)
+    pendingSeekMs = null
+    isHoldingSeek = false
     val exo = player ?: return
     index = i
     retriedSame = false
@@ -592,7 +638,8 @@ class PlayerActivity : Activity() {
       (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) &&
       isHoldingSeek
     ) {
-      isHoldingSeek = false
+      handler.removeCallbacks(commitSeek)
+      commitSeek.run()
       return true
     }
 
@@ -610,9 +657,23 @@ class PlayerActivity : Activity() {
         KeyEvent.KEYCODE_MEDIA_NEXT -> { goNext(); return true }
         KeyEvent.KEYCODE_MENU -> { if (sources.size > 1) showSourceMenu(); return true }
       }
+      if (tvControls) {
+        when (event.keyCode) {
+          KeyEvent.KEYCODE_BACK -> if (playerView.isControllerFullyVisible) {
+            playerView.hideController()
+            return true
+          }
+          KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> if (!playerView.isControllerFullyVisible) {
+            playerView.showController()
+            playPauseButton?.requestFocus()
+            if (event.repeatCount == 0) playPauseButton?.performClick()
+            return true
+          }
+        }
+      }
       // Holding DPAD Left/Right while watching (or continuing a hold) accelerates seeking:
       // 10s -> 20s -> 30s -> 60s.
-      if ((!playerView.isControllerFullyVisible || isHoldingSeek) &&
+      if ((!playerView.isControllerFullyVisible || isHoldingSeek || (tvControls && playPauseButton?.hasFocus() == true)) &&
         (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
       ) {
         isHoldingSeek = true
@@ -631,7 +692,9 @@ class PlayerActivity : Activity() {
         }
       }
     }
-    return playerView.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
+    // The activity already routes keys through the focused PlayerView.
+    return if (tvControls) super.dispatchKeyEvent(event)
+    else playerView.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -648,6 +711,8 @@ class PlayerActivity : Activity() {
   override fun onStop() {
     super.onStop()
     stopped = true
+    handler.removeCallbacks(commitSeek)
+    pendingSeekMs = null
     isHoldingSeek = false
     cancelAutoNext()
     player?.pause()

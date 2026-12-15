@@ -26,7 +26,7 @@ import {useHoverPreview} from './HoverPreview';
 import {useEpisodeStill} from './tmdbData';
 import {useMetaGenres} from './meta';
 import {isTv} from './tv';
-import {useCardSizes} from './settings';
+import {useCardSizes, useSettings} from './settings';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
 import {CardFallback} from './CardFallback';
 import styles from './card.module.css';
@@ -46,9 +46,13 @@ interface MediaGridProps {
 }
 
 export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry, onRemove, removeLabel}: MediaGridProps) {
-  const isPhone = useMediaQuery('(max-width: 560px)', false);
+  const isPhone = useMediaQuery('(max-width: 45rem)', false);
+  const fitsPair = useMediaQuery('(min-width: 22rem)', false);
+  const {density} = useSettings();
   const sizes = useCardSizes();
-  const GRID_COLUMNS = {minWidth: sizes.gridMin, max: sizes.gridMax};
+  const GRID_COLUMNS = isPhone && fitsPair && density !== 'roomy'
+    ? 2
+    : {minWidth: sizes.gridMin, max: sizes.gridMax};
   const [visibleLimit, setVisibleLimit] = useState(isPhone ? 60 : 180);
   useEffect(() => setVisibleLimit(isPhone ? 60 : 180), [isPhone, items]);
 
@@ -396,7 +400,7 @@ function watchState(entry: HistoryEntry | null): {progress: Progress | null; isW
 }
 
 /**
- * "İlk 10" rafının kartı: solda büyük çerçeveli sıra numarası, sağda dikey
+ * "İlk 10" rafının kartı: sıra numaralı dikey
  * afiş (akış platformlarındaki gibi). Üzerine gelince önizleme açılır.
  */
 export const Top10Card = memo(function Top10Card({
@@ -411,9 +415,10 @@ export const Top10Card = memo(function Top10Card({
   onOpen: (item: MediaItem) => void;
 }) {
   const hover = useHoverPreview();
-  const [failedPoster, setFailedPoster] = useState<string | null>(null);
-  const poster = item.poster && failedPoster !== item.poster ? item.poster : null;
-  const height = Math.round((width * 9) / 16);
+  const [ref, near] = useNearViewport<HTMLElement>();
+  const art = useArtwork(item, near, 'small');
+  const [failed, setFailed] = useState<string[]>([]);
+  const poster = [item.poster, art?.poster, art?.backdrop].find(url => url && !failed.includes(url));
   return (
     <ClickableCard
       data-card=""
@@ -425,18 +430,22 @@ export const Top10Card = memo(function Top10Card({
       data-media-url={item.url}
       onMouseEnter={hover ? (event: MouseEvent<HTMLElement>) => hover.enter(item, event.currentTarget) : undefined}
       onMouseLeave={hover ? hover.leave : undefined}>
-      <div className={styles.top10} style={{['--top10-height' as string]: `${height}px`}}>
-        <span className={styles.rank} aria-hidden="true">
-          {rank}
-        </span>
-        <div className={styles.top10Poster}>
+      <VStack gap={2}>
+        <figure ref={ref} className={styles.top10Poster}>
           {poster ? (
-            <img src={poster} alt="" loading="lazy" decoding="async" onError={() => setFailedPoster(poster)} />
+            <img src={poster} alt="" loading="lazy" decoding="async" onError={() => setFailed(old => [...old, poster])} />
           ) : (
             <CardFallback title={item.title} isFilling />
           )}
-        </div>
-      </div>
+          <strong className={styles.rank} aria-hidden="true">{rank}</strong>
+        </figure>
+        <VStack gap={0.5}>
+          <Text weight="semibold" maxLines={1}>{item.title}</Text>
+          <Text type="supporting" color="secondary" maxLines={1}>
+            {[item.year, item.mediaType === 'series' ? 'Dizi' : 'Film', item.rating && `★ ${item.rating}`].filter(Boolean).join('  ·  ')}
+          </Text>
+        </VStack>
+      </VStack>
     </ClickableCard>
   );
 });

@@ -203,7 +203,7 @@
                 android:nextFocusUp="@id/exo_play_pause"
                 app:bar_height="4dp"
                 app:buffered_color="#80FFFFFF"
-                app:played_color="#FFE50914"
+                app:played_color="@color/tv_played"
                 app:scrubber_color="#FFFFFFFF"
                 app:scrubber_dragged_size="18dp"
                 app:scrubber_enabled_size="14dp"

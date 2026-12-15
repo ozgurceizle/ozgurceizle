@@ -34,7 +34,8 @@ export const TvPosterCard = memo(function TvPosterCard({
   onFocusItem: (item: MediaItem) => void;
 }) {
   // Afiş her zaman; yatay görsel yalnız odakta (TV kutularında bellek dar).
-  const art = useArtwork(item, isActive, 'card');
+  // Hızlı geçilen kartlarda ağ isteği başlatma. Önbellekteki görsel hemen gelir.
+  const art = useArtwork(item, isActive, 'card', 180);
   const [failed, setFailed] = useState<Record<string, true>>({});
   const poster = item.poster && !failed[item.poster] ? item.poster : null;
   const backdrop = isActive && art?.backdrop && !failed[art.backdrop] ? art.backdrop : null;

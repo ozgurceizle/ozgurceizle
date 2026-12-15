@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Özgürce İzle"><title>Özgürce İzle</title><g transform="translate(512 512)"><style>
+@media (prefers-reduced-motion:no-preference){
+ .tilt{animation:tilt 1.2s ease-in-out infinite}
+ .eye{animation:blink 1.2s ease-in-out infinite}
+ .eye-1{animation-delay:.12s}
+ @keyframes tilt{0%,100%{transform:rotate(-10deg)}25%{transform:rotate(-5deg)}75%{transform:rotate(-15deg)}}
+ @keyframes blink{0%,26%,50%,100%{transform:scaleY(1)}38%{transform:scaleY(.1)}}
+}</style><g class="tilt" transform="rotate(-10)"><path fill="#A3F635" d="M-390 -260H390Q450 -260 450 -200V-96A96 96 0 0 0 450 96V200Q450 260 390 260H-390Q-450 260 -450 200V96A96 96 0 0 0-450 -96V-200Q-450 -260 -390 -260Z"/><g transform="translate(-104 0)"><g class="eye eye-0" transform="scale(1 1)"><path fill="#000000" d="M-11.200000000000003 -106.26a54 54 0 0 1 98.4 44.52l-76 168a54 54 0 0 1 -98.4 -44.52Z"/></g></g><g transform="translate(104 0)"><g class="eye eye-1" transform="scale(1 1)"><path fill="#000000" d="M-11.200000000000003 -106.26a54 54 0 0 1 98.4 44.52l-76 168a54 54 0 0 1 -98.4 -44.52Z"/></g></g></g></g></svg>

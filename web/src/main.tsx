@@ -2,7 +2,7 @@ import '@astryxdesign/core/reset.css';
 import '@astryxdesign/core/astryx.css';
 import './tv.css';
 
-import {StrictMode, Suspense, lazy, useEffect, useState} from 'react';
+import {StrictMode, Suspense, lazy, useEffect, useMemo, useState} from 'react';
 import type {ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Theme} from '@astryxdesign/core/theme';
@@ -40,10 +40,19 @@ if (isTvForced || getSettings().tvLayout) document.documentElement.dataset.tv = 
 await loadLook(getSettings().look);
 
 /** Ayarlardaki görünümü ve temayı (açık / koyu / sistem) uygular. */
+function TicketSpinner() {
+  return <img src={`${import.meta.env.BASE_URL}ticket-loading.svg`} alt="" aria-hidden="true"
+    style={{width: '100%', height: '100%', objectFit: 'contain'}} />;
+}
+
 function ThemedRoot({children}: {children: ReactNode}) {
   const mode = useThemeMode();
   const {look, tvLayout} = useSettings();
   const [theme, setTheme] = useState(() => loadedLook(look) ?? DEFAULT_THEME);
+  const branded = useMemo(() => ({
+    ...theme,
+    indicators: {...theme.indicators, spinner: TicketSpinner},
+  }), [theme]);
   useEffect(() => {
     let isCurrent = true;
     void loadLook(look).then(next => {
@@ -59,7 +68,7 @@ function ThemedRoot({children}: {children: ReactNode}) {
     else delete document.documentElement.dataset.tv;
   }, [useTvLayout]);
   return (
-    <Theme theme={theme} mode={mode}>
+    <Theme theme={branded} mode={mode}>
       {children}
     </Theme>
   );

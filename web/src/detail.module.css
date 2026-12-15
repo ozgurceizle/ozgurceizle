@@ -103,6 +103,54 @@
   font-style: italic;
 }
 
+/* TV'de geniş görsel alanını sağda tut, odak değiştiğinde kaydırma birikmesin. */
+html[data-tv] .page {
+  scroll-behavior: auto;
+  scroll-padding-block: 6vh;
+}
+
+html[data-tv] .hero {
+  min-height: 83vh;
+}
+
+html[data-tv] .heroImage {
+  animation: none;
+  object-position: center 30%;
+}
+
+html[data-tv] .heroShade {
+  background:
+    linear-gradient(90deg, var(--color-background-body), transparent 88%),
+    linear-gradient(0deg, var(--color-background-body), transparent 80%);
+}
+
+html[data-tv] .logo {
+  max-height: 16vh;
+  max-width: 42vw;
+}
+
+html[data-tv] .logo:not(.logoLight) {
+  filter: none;
+}
+
+html[data-tv] .heroText {
+  max-width: 54vw;
+}
+
+html[data-tv] .heroText > * {
+  font-size: max(1rem, 1.4vw);
+  line-height: 1.4;
+}
+
+html[data-tv] .actions button {
+  min-height: max(3rem, 6vh);
+  scroll-margin-block: 10vh;
+}
+
+html[data-tv] .episodes {
+  scroll-margin-block-start: var(--spacing-4);
+}
+
 .still {
   position: relative;
   flex: none;

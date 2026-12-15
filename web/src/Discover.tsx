@@ -5,6 +5,8 @@ import {Carousel} from '@astryxdesign/core/Carousel';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
 import {Heading} from '@astryxdesign/core/Text';
 import {Button} from '@astryxdesign/core/Button';
+import {Center} from '@astryxdesign/core/Center';
+import {Spinner} from '@astryxdesign/core/Spinner';
 
 import type {MediaItem} from './api';
 import {BackdropCard, MediaGrid, Top10Card} from './MediaGrid';
@@ -146,7 +148,7 @@ function isSideCatalogItem(item: MediaItem): boolean {
   return isArchiveItem(item) || item.providerId === YOUTUBE_PROVIDER;
 }
 
-export type RailTarget = 'movie' | 'series' | 'anime';
+export type RailTarget = 'movie' | 'series' | 'anime' | 'all';
 
 const ANIME_PROVIDERS = new Set(['tranimeizle', 'anizm', 'animeizle']);
 
@@ -336,7 +338,7 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
       ...(continueRail ? [continueRail] : []),
       ...(forYouRail ? [forYouRail] : []),
       ...listRails,
-      ...catalogRails,
+      ...catalogRails.filter(rail => rail.id !== 'popular'),
       ...genreRails,
       ...(watchedRail ? [watchedRail] : []),
     ],
@@ -347,47 +349,54 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
     (newEpisodesRail ? 1 : 0) + (continueRail ? 1 : 0) + (forYouRail ? 1 : 0) + listRails.length + 2,
     rails.length - 1,
   );
-  // Vitrin: popüler film ve dizilerden (NASA/arşiv klipleri hariç) afişi olan en popüler 12'den gün boyu sabit seçim.
+  // İlk seçim gün boyunca sabit. Sonraki başlıklar elle değiştirilebilir.
   const featured = useMemo(() => {
     const popular = catalogRails.find(r => r.id === 'popular')?.items ?? items;
     const candidates = popular.filter(i => i.poster && !isSideCatalogItem(i));
     const pool = candidates.length > 0 ? candidates : popular.filter(i => i.poster);
-    if (pool.length === 0) return null;
-    const top = pool.slice(0, 12);
-    return top[todaySeed() % top.length] ?? top[0] ?? null;
+    const top = (pool.length ? pool : popular).slice(0, 12);
+    const offset = todaySeed() % Math.max(1, top.length);
+    const ordered = [...top.slice(offset), ...top.slice(0, offset), ...popular];
+    return Array.from(new Map(ordered.map(item => [item.url, item])).values()).slice(0, 5);
   }, [catalogRails, items]);
 
   // İlk 10: popüler rafın ilk on içeriği, büyük sıra numaralarıyla.
   const top10 = useMemo(() => {
     const popular = catalogRails.find(r => r.id === 'popular')?.items ?? [];
-    return popular.filter(i => i.poster && !isSideCatalogItem(i)).slice(0, 10);
+    return popular.slice(0, 10);
   }, [catalogRails]);
   // İlk 10, kişisel raflardan ("Devam et", "Sana özel"…) hemen sonra.
   const top10After = (newEpisodesRail ? 1 : 0) + (continueRail ? 1 : 0) + (forYouRail ? 1 : 0) - 1;
   const play = onPlay ?? onOpen;
-  useBillboardShell(Boolean(featured) && !isLoading && items.length > 0);
+  useBillboardShell(featured.length > 0 && !isLoading && items.length > 0);
 
-  if (isLoading || items.length === 0) {
+  if (isLoading && items.length === 0) {
+    return <Center minHeight="60dvh"><Spinner size="xl" aria-label="İçerikler yükleniyor" /></Center>;
+  }
+  if (items.length === 0) {
     return <MediaGrid items={items} isLoading={isLoading} busyUrl={busyUrl} query="" onOpen={onOpen} onRetry={onRetry} />;
   }
 
-  const top10Rail = top10.length >= 5 && (
-    <div className={`${cardStyles.rail} ${cardStyles.top10Rail}`}>
-      <VStack gap={2}>
-        <Heading level={3}>Bugün en popüler 10 içerik</Heading>
-        <Carousel gap={1.5} aria-label="Bugün en popüler 10 içerik">
+  const top10Rail = top10.length > 0 && (
+    <section className={`${cardStyles.rail} ${cardStyles.top10Rail}`}>
+      <VStack gap={3}>
+        <HStack gap={3} vAlign="center">
+          <StackItem size="fill"><Heading level={2}>Bugünün popülerleri</Heading></StackItem>
+          <Button label="Tümünü gör" variant="ghost" size="sm" onClick={() => onShowAll('all')} />
+        </HStack>
+        <Carousel gap={3} aria-label="Bugünün popülerleri">
           {top10.map((item, i) => (
-            <Top10Card key={item.url} item={item} rank={i + 1} width={CARD_WIDTH} onOpen={onOpen} />
+            <Top10Card key={item.url} item={item} rank={i + 1} width={Math.round(CARD_WIDTH * .84)} onOpen={onOpen} />
           ))}
         </Carousel>
       </VStack>
-    </div>
+    </section>
   );
 
   return (
     <HoverPreviewProvider onPlay={play} onOpen={onOpen}>
-    {featured && <FeaturedHero item={featured} isBusy={busyUrl === featured.url} onOpen={play} onInfo={onOpen} />}
-    <div ref={railsRef} className={featured ? cardStyles.overHero : undefined}>
+    {featured.length > 0 && <FeaturedHero choices={featured} busyUrl={busyUrl} onOpen={play} onInfo={onOpen} />}
+    <div ref={railsRef} className={featured.length ? cardStyles.overHero : undefined}>
     <VStack gap={8}>
       {top10After < 0 && top10Rail}
       {rails.map((rail, index) => (
@@ -412,7 +421,7 @@ export function Discover({robot, items, isLoading, busyUrl, onOpen, onPlay, onRe
               <Button label="Tümüne göz at" variant="ghost" size="sm" onClick={() => onShowAll(rail.target as RailTarget)} />
             )}
           </HStack>
-          <Carousel gap={1.5} aria-label={rail.title}>
+          <Carousel gap={3} aria-label={rail.title}>
             {rail.items.map(item =>
               editing === rail.id && rail.onRemove ? (
                 <VStack key={item.url} gap={2} width={CARD_WIDTH}>
@@ -479,7 +488,7 @@ function useRowCardWidth(): [RefObject<HTMLDivElement | null>, number] {
   });
   const base = width >= 1280 ? 6 : width >= 1000 ? 5 : width >= 760 ? 4 : width >= 480 ? 3 : 2;
   const count = Math.max(2, base + (density === 'compact' ? 1 : density === 'roomy' ? -1 : 0));
-  const gap = 6;
+  const gap = 12;
   const peek = 0.22;
   const cardWidth = width > 0 ? Math.floor((width - gap * count) / (count + peek)) : 300;
   return [ref, cardWidth];
