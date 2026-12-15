@@ -60,6 +60,7 @@ import {LiveTvRows} from './LiveTv';
 import {TransferDialog} from './TransferDialog';
 import {ProfileSwitcher} from './ProfileSwitcher';
 import {AppContextMenu} from './ContextMenu';
+import {indexTvItemsByUrl} from './tvItems';
 
 /** Listeler ve robotun seçkisi ana sayfada şerit; ayrı sekmeleri yok. */
 type View = 'home' | 'movie' | 'series' | 'anime' | 'live' | 'search';
@@ -243,12 +244,10 @@ export function TvApp() {
   const visibleRails = useMemo(() => rails.slice(0, railLimit), [rails, railLimit]);
 
   // Kısa OK ayrıntıları açar, uzun OK doğrudan oynatır.
-  const itemsByUrl = useMemo(() => {
-    const index = new Map<string, MediaItem>();
-    for (const rail of visibleRails) for (const item of rail.items) index.set(item.url, item);
-    for (const item of view === 'search' ? results : catalog) index.set(item.url, item);
-    return index;
-  }, [visibleRails, catalog, results, view]);
+  const itemsByUrl = useMemo(
+    () => indexTvItemsByUrl(view === 'search' ? results : catalog, ...visibleRails.map(rail => rail.items)),
+    [visibleRails, catalog, results, view],
+  );
   const actions = useRef({itemsByUrl, play});
   actions.current = {itemsByUrl, play};
   useEffect(() => {
