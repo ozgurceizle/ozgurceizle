@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
 import {Dialog, DialogHeader} from '@astryxdesign/core/Dialog';
 import {Layout, LayoutContent, LayoutFooter} from '@astryxdesign/core/Layout';
@@ -31,6 +31,8 @@ import {
   MagnifyingGlass,
   Play,
   PlayCircle,
+  SpeakerHigh,
+  SpeakerSlash,
   Star,
   Television,
   UsersThree,
@@ -40,6 +42,7 @@ import {
 
 import {api, episodeTitle, errorText, providerSummary} from './api';
 import {useSettings} from './settings';
+import {isTvForced} from './tv';
 import type {EpisodeItem, MediaItem} from './api';
 import {useT} from './i18n';
 import {currentTmdbId, isManualMatch, searchTmdbCandidates, setTmdbMatch, tmdbImage, useArtwork, useIsDarkLogo} from './artwork';
@@ -186,6 +189,14 @@ function DetailBody({
   const fail = (url: string | null) => url && setFailedImages(list => [...list, url]);
   const isDarkLogo = useIsDarkLogo(logo);
   const [trailer, setTrailer] = useState<Video | null>(null);
+  // Vitrin arkasında sessiz oynayan fragman; ses düğmesi YouTube iframe'ine
+  // komut göndererek sesi açar/kapatır (kullanıcı tıklaması otomatik oynatma
+  // kuralını karşılar). TV'de gömülü oynatıcı güvenilir değil: kapalı.
+  const heroTrailer = isTvForced ? undefined : tmdb?.videos[0];
+  const [isTrailerMuted, setIsTrailerMuted] = useState(true);
+  const trailerFrame = useRef<HTMLIFrameElement>(null);
+  const trailerCommand = (func: 'mute' | 'unMute') =>
+    trailerFrame.current?.contentWindow?.postMessage(JSON.stringify({event: 'command', func, args: []}), '*');
   const [isMatchOpen, setIsMatchOpen] = useState(false);
   // Yaş işareti bir kez öğrenilince çocuk profillerinde süzmek için saklanır.
   useEffect(() => {
@@ -315,7 +326,17 @@ function DetailBody({
     <VStack gap={0} className={`${styles.page} ${isPopup ? styles.popup : ''}`}>
       {/* ── Vitrin ── */}
       <div className={styles.hero}>
-        {backdrop ? (
+        {heroTrailer ? (
+          <iframe
+            ref={trailerFrame}
+            className={styles.heroTrailer}
+            src={`https://www.youtube.com/embed/${heroTrailer.key}?autoplay=1&mute=1&controls=0&loop=1&playlist=${heroTrailer.key}&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&iv_load_policy=3&disablekb=1`}
+            title={heroTrailer.name}
+            tabIndex={-1}
+            allow="autoplay; encrypted-media"
+            referrerPolicy="strict-origin-when-cross-origin"
+          />
+        ) : backdrop ? (
           <img key={backdrop} className={styles.heroImage} src={backdrop} alt="" onError={() => fail(backdrop)} />
         ) : (
           item?.poster && <div className={styles.heroBlur} style={{backgroundImage: `url("${item.poster}")`}} />
@@ -334,14 +355,28 @@ function DetailBody({
           ) : (
             <span />
           )}
-          <IconButton
-            label={t('action.close')}
-            tooltip={`${t('action.close')} (Esc)`}
-            aria-label={t('action.close')}
-            variant="secondary"
-            icon={<Icon icon={X} />}
-            onClick={onClose}
-          />
+          <HStack gap={2}>
+            {heroTrailer && (
+              <IconButton
+                label={isTrailerMuted ? 'Fragman sesini aç' : 'Fragman sesini kapat'}
+                tooltip={isTrailerMuted ? 'Fragman sesini aç' : 'Fragman sesini kapat'}
+                variant="secondary"
+                icon={<Icon icon={isTrailerMuted ? SpeakerSlash : SpeakerHigh} />}
+                onClick={() => {
+                  trailerCommand(isTrailerMuted ? 'unMute' : 'mute');
+                  setIsTrailerMuted(muted => !muted);
+                }}
+              />
+            )}
+            <IconButton
+              label={t('action.close')}
+              tooltip={`${t('action.close')} (Esc)`}
+              aria-label={t('action.close')}
+              variant="secondary"
+              icon={<Icon icon={X} />}
+              onClick={onClose}
+            />
+          </HStack>
         </div>
         <VStack gap={4} paddingInline={8} paddingBlockEnd={8} paddingBlockStart={10}>
           {logo ? (

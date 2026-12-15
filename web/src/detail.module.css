@@ -50,6 +50,17 @@
   animation: fadeIn 400ms ease;
 }
 
+/* Vitrin arkasındaki fragman: tıklamayı engellemez, görselin katmanında. */
+.heroTrailer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  z-index: -2;
+  pointer-events: none;
+}
+
 .heroBlur {
   position: absolute;
   inset: -40px;
