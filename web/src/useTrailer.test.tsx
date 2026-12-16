@@ -5,7 +5,7 @@ import {expect, it, vi} from 'vitest';
 import {trailerStart, useTrailer} from './useTrailer';
 
 it('skips intros without jumping past short clips', () => {
-  expect([12, 60, 120, 300].map(trailerStart)).toEqual([0, 25, 50, 65]);
+  expect([12, 60, 120, 300].map(trailerStart)).toEqual([0, 25, 32, 32]);
 });
 
 it('accepts only the active embed, seeks once, and recovers from blocked autoplay', () => {
@@ -27,6 +27,8 @@ it('accepts only the active embed, seeks once, and recovers from blocked autopla
     receive('onReady', {}, 'https://example.org');
     expect(send).not.toHaveBeenCalled();
     receive('initialDelivery', {duration: 120});
+    expect(commands()).not.toContain('seekTo');
+    receive('onStateChange', 1);
     receive('infoDelivery', {duration: 120});
     expect(commands()).toContain('unMute');
     expect(commands().filter(f => f === 'seekTo')).toHaveLength(1);

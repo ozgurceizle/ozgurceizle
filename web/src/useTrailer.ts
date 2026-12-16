@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from 'react';
 
 export function trailerStart(seconds: number) {
-  return seconds < 25 ? 0 : Math.min(65, Math.floor(seconds * 0.42));
+  return seconds < 25 ? 0 : Math.min(32, Math.floor(seconds * 0.42));
 }
 
 export function useTrailer(key?: string, dialog = false) {
@@ -30,6 +30,8 @@ export function useTrailer(key?: string, dialog = false) {
     wantsSound.current = true;
     setMuted(false);
     let ready = false;
+    let duration = 0;
+    let playing = false;
     let start: number | undefined;
     // Keep third-party scripts inside the iframe, outside the Tauri app.
     const listen = () => frame.current?.contentWindow?.postMessage(
@@ -57,10 +59,14 @@ export function useTrailer(key?: string, dialog = false) {
       }
       if (data.event === 'initialDelivery' || data.event === 'infoDelivery') {
         if (typeof info?.muted === 'boolean') setMuted(info.muted || info.volume === 0);
-        if (start === undefined && Number.isFinite(info?.duration) && info.duration > 0) {
-          start = trailerStart(info.duration);
-          command('seekTo', start, true);
-        }
+        if (Number.isFinite(info?.duration) && info.duration > 0) duration = info.duration;
+        if (info?.playerState === 1) playing = true;
+      }
+      if (data.event === 'onStateChange' && info === 1) playing = true;
+      // Seeking during initialDelivery can stall YouTube before it loads media.
+      if (start === undefined && playing && duration) {
+        start = trailerStart(duration);
+        if (start) command('seekTo', start, true);
       }
       if (!dialog && data.event === 'onStateChange' && info === 0) {
         command('seekTo', start ?? 0, true);
