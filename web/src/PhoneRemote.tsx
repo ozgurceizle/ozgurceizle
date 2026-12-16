@@ -70,7 +70,7 @@ export function PhoneRemoteDialog({onClose}: {onClose: () => void}) {
               <Banner
                 status="warning"
                 title="Telefon kumandası başlatılamadı"
-                description={`${error} bu cihaz ile telefonun aynı Wi-Fi ağında olduğundan emin ol; kumandayla kullanmaya devam edebilirsin.`}
+                description={`${error}. Bu cihaz ile telefonun aynı Wi-Fi ağında olduğundan emin ol; kumandayla kullanmaya devam edebilirsin.`}
                 collapsible={false}
               />
             ) : !info ? (
@@ -91,7 +91,7 @@ export function PhoneRemoteDialog({onClose}: {onClose: () => void}) {
                       <Text type="supporting" color="secondary">
                         Okutamazsan tarayıcıda aç
                       </Text>
-                      <Text type="large" weight="semibold">
+                      <Text type="large" weight="semibold" wordBreak="break-all">
                         http://{info.address}
                       </Text>
                     </VStack>

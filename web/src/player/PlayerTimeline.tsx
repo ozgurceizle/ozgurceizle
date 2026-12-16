@@ -124,7 +124,7 @@ function PlayerTimeline({
   const style = {
     '--progress': `${(ratio * 100).toFixed(3)}%`,
     '--buffered': `${(bufferedRatio * 100).toFixed(3)}%`,
-    '--preview-left': preview ? `clamp(var(--spacing-8), ${(preview.ratio * 100).toFixed(2)}%, calc(100% - var(--spacing-8)))` : undefined,
+    '--preview-left': preview ? `clamp(var(--preview-edge), ${(preview.ratio * 100).toFixed(2)}%, calc(100% - var(--preview-edge)))` : undefined,
   } as CSSProperties;
 
   return (
@@ -141,6 +141,7 @@ function PlayerTimeline({
       aria-valuenow={Math.round(shown)}
       aria-valuetext={`${spokenTime(shown)} / ${spokenTime(total)}`}
       data-dragging={dragTime != null}
+      data-has-thumbnail={Boolean(thumbnail && preview && !disabled)}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={(event) => finish(event, true)}

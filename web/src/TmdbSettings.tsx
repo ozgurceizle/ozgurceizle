@@ -8,6 +8,7 @@ import {TextInput} from '@astryxdesign/core/TextInput';
 import {SegmentedControl, SegmentedControlItem} from '@astryxdesign/core/SegmentedControl';
 import {useToast} from '@astryxdesign/core/Toast';
 
+import {errorText} from './api';
 import {hasBuiltInTmdbKey, setTmdbKey, testTmdbKey} from './artwork';
 import {openSubtitlesKey, setOpenSubtitlesKey, testOpenSubtitlesKey} from './opensubtitles';
 import {DEBRID_SERVICES, debridConfig, setDebrid, testDebrid} from './debrid';
@@ -36,7 +37,7 @@ export function TmdbSettings({onClose}: {onClose: () => void}) {
   const [debrid, setDebridDraft] = useState(debridConfig);
   const [debridError, setDebridError] = useState<string | null>(null);
 
-  const save = async () => {
+  const saveAll = async () => {
     const trimmed = key.trim();
     // Değişmeyen anahtar yeniden sorulmaz: geçersizleşmiş bir TMDB anahtarı YouTube ayarını kilitlemesin.
     const isTmdbChanged = trimmed !== readStoredKey();
@@ -92,7 +93,7 @@ export function TmdbSettings({onClose}: {onClose: () => void}) {
             return;
           }
         } catch (e) {
-          setDebridError(`Anahtar doğrulanamadı: ${String(e)}`);
+          setDebridError(`Anahtar doğrulanamadı: ${errorText(e)}`);
           return;
         } finally {
           setIsChecking(false);
@@ -113,8 +114,21 @@ export function TmdbSettings({onClose}: {onClose: () => void}) {
     onClose();
   };
 
+  // Enter ile art arda kaydetme aynı denetimi iki kez başlatmasın; beklenmeyen bir hata da
+  // "Kaydet" düğmesini sonsuza dek yükleniyor durumunda bırakmasın.
+  const save = async () => {
+    if (isChecking) return;
+    try {
+      await saveAll();
+    } catch (e) {
+      showToast({body: `Kaydedilemedi: ${errorText(e)}`, uniqueID: 'api-keys-error'});
+    } finally {
+      setIsChecking(false);
+    }
+  };
+
   return (
-    <Dialog isOpen onOpenChange={open => !open && onClose()} width={520}>
+    <Dialog isOpen purpose="form" onOpenChange={open => !open && onClose()} width={520}>
       <Layout
         header={<DialogHeader title="API anahtarları" onOpenChange={open => !open && onClose()} />}
         content={

@@ -193,7 +193,7 @@
   transform: translateX(-50%);
   padding: 2px var(--spacing-2);
   border-radius: var(--radius-element, 4px) var(--radius-element, 4px) 0 0;
-  background: var(--color-accent, #e50914);
+  background: var(--color-accent);
   color: white;
   font-size: var(--font-size-sm, 0.8125rem);
   font-weight: 700;

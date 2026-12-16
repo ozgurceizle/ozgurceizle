@@ -434,8 +434,10 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (player || series) return;
+      // Ctrl/Cmd kısayolları ve başka bileşenin işlediği tuşlar karışmasın (AltGr ile yazılan karakterler serbest).
+      if (e.defaultPrevented || e.metaKey || (e.ctrlKey && !e.getModifierState('AltGraph'))) return;
       const target = e.target as HTMLElement | null;
-      const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || Boolean(target?.isContentEditable);
+      const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT' || Boolean(target?.isContentEditable);
       if (e.key === '?' && !typing) {
         e.preventDefault();
         setIsShortcutsOpen(true);
@@ -688,7 +690,7 @@ export function App() {
             <HStack gap={3} vAlign="center" wrap="wrap">
               <StackItem size="fill">
                 <HStack gap={3} vAlign="center">
-                  <Heading level={1}>{heading}</Heading>
+                  <Heading level={1} maxLines={2} wordBreak="break-word">{heading}</Heading>
                   {!busy && !isOwnPage && <Token label={`${count} ${t('action.itemsCount')}`} size="sm" />}
                 </HStack>
               </StackItem>

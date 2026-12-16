@@ -133,7 +133,14 @@ export function CsvImportDialog({catalog, onClose}: {catalog: MediaItem[]; onClo
     if (!file) return;
     setError(null);
     setResult(null);
-    const parsed = readRows(await file.text(), file.name);
+    let text: string;
+    try {
+      text = await file.text();
+    } catch {
+      setError('Dosya okunamadı. Başka bir konuma kopyalayıp yeniden dene.');
+      return;
+    }
+    const parsed = readRows(text, file.name);
     if (!parsed) {
       setError('Bu dosya tanınmadı. Letterboxd’den “watchlist.csv”, “watched.csv”, “ratings.csv” ya da IMDb’den dışa aktarılan CSV olmalı.');
       return;

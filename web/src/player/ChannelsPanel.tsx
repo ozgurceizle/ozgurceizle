@@ -26,7 +26,7 @@ function ChannelRow({
   const guide = useNowNext(channel.id);
   const [logoFailed, setLogoFailed] = useState(false);
   return (
-    <button ref={rowRef} type="button" className={styles.row} aria-current={isCurrent || undefined} onClick={onSelect}>
+    <button ref={rowRef} type="button" className={styles.row} aria-current={isCurrent || undefined} title={channel.name} onClick={onSelect}>
       <span className={`${styles.still} ${styles.logoBox}`}>
         {channel.logo && !logoFailed ? (
           <img src={channel.logo} alt="" loading="lazy" decoding="async" onError={() => setLogoFailed(true)} />
@@ -77,10 +77,15 @@ export function ChannelsPanel({
   );
 
   const currentRow = useRef<HTMLButtonElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     currentRow.current?.scrollIntoView({block: 'center'});
     currentRow.current?.focus();
   }, [group]);
+  // Açık kanal listede yoksa (kumanda/klavye) odak ilk kanala otursun; panelin arkasında kalmasın.
+  useEffect(() => {
+    if (!currentRow.current) listRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
+  }, []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
@@ -107,7 +112,8 @@ export function ChannelsPanel({
           ))}
         </div>
       )}
-      <div className={styles.list}>
+      <div ref={listRef} className={styles.list}>
+        {rows.length === 0 && <span className={styles.overview}>Bu grupta kanal yok</span>}
         {rows.map(({channel, number}) => {
           const isCurrent = Boolean(current && channel.id === current.id && channel.url === current.url);
           return (

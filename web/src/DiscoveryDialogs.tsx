@@ -257,10 +257,14 @@ export function CalendarDialog({onOpen, onClose}: {onOpen: (item: MediaItem) => 
     for (const airing of airings ?? []) groups.set(airing.airDate, [...(groups.get(airing.airDate) ?? []), airing]);
     return [...groups.entries()];
   }, [airings]);
-  const today = new Date().toISOString().slice(0, 10);
+  // Yerel tarih: toISOString UTC verir, gece yarısından sonra "Bugün" bir gün kayardı.
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const dayLabel = (date: string) => {
     const diff = Math.round((new Date(`${date}T00:00:00`).getTime() - new Date(`${today}T00:00:00`).getTime()) / 86_400_000);
-    const weekday = new Date(`${date}T00:00:00`).toLocaleDateString('tr-TR', {weekday: 'long'});
+    const weekdayRaw = new Date(`${date}T00:00:00`).toLocaleDateString('tr-TR', {weekday: 'long'});
+    // "Bugün" / "Yarın" ile tutarlı olsun: "perşembe" → "Perşembe".
+    const weekday = weekdayRaw.charAt(0).toLocaleUpperCase('tr-TR') + weekdayRaw.slice(1);
     const prefix = diff === 0 ? 'Bugün' : diff === 1 ? 'Yarın' : diff > 1 && diff < 7 ? weekday : null;
     return [prefix, formatDate(date)].filter(Boolean).join(' • ');
   };
@@ -620,7 +624,10 @@ export function RemoteControlDialog({onClose}: {onClose: () => void}) {
         if (!cancelled) setInfo(status);
       })
       .catch(err => {
-        if (!cancelled) setError(errorText(err));
+        if (cancelled) return;
+        setError(errorText(err));
+        // Durum okunamazsa sonsuz yükleme yerine "Sunucuyu başlat" düğmesi görünsün.
+        setInfo({running: false, url: '', address: '', pin: '', port: 0});
       });
     return () => {
       cancelled = true;

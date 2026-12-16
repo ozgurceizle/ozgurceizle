@@ -41,8 +41,17 @@
   transition: color 120ms ease;
 }
 
-.item[aria-current], .item[aria-expanded="true"], .item:hover {
+.item[aria-current], .item[aria-expanded="true"] {
   color: var(--color-text-primary);
+}
+
+/* Dokunmatik ekranda :hover parmak kalktıktan sonra da takılı kalır; yalnız fareli cihazda. */
+@media (hover: hover) {
+  .item:hover { color: var(--color-text-primary); }
+  .tools .item:hover {
+    background: color-mix(in srgb, currentColor 9%, transparent);
+    border-radius: var(--radius-element);
+  }
 }
 
 .item[aria-current]::after {
@@ -69,7 +78,7 @@
 }
 
 .tools .item { min-width: 2.75rem; }
-.tools .item:hover, .tools .item[aria-expanded="true"] {
+.tools .item[aria-expanded="true"] {
   background: color-mix(in srgb, currentColor 9%, transparent);
   border-radius: var(--radius-element);
 }
@@ -86,6 +95,8 @@
   font-size: .8rem;
   line-height: 1.15rem;
   min-width: 1.15rem;
+  padding-inline: var(--spacing-0-5, .125rem);
+  text-align: center;
   opacity: .7;
 }
 
@@ -120,7 +131,14 @@
 }
 
 @media (min-width: 45.01rem) and (max-width: 64rem) {
-  .header { padding-inline: var(--spacing-4); gap: var(--spacing-4); }
+  /* Sekmeler sığmazsa sayfa yana taşmasın; başlık kendi içinde kayar. */
+  .header {
+    padding-inline: var(--spacing-4);
+    gap: var(--spacing-3);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .header::-webkit-scrollbar { display: none; }
   .brand { margin-inline-end: 0; }
   .brand > :not(img), .item kbd { display: none; }
   .item[aria-keyshortcuts] { margin: 0; padding-inline: var(--spacing-1); }

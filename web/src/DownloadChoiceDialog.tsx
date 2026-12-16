@@ -44,6 +44,11 @@ export function DownloadChoiceDialog({
   const [variant, setVariant] = useState('');
   const [audio, setAudio] = useState<string[]>([]);
   const [subs, setSubs] = useState<string[]>([]);
+  // Oynatıcı her karede yeni bir altyazı dizisi verir; içerik değişmedikçe aynı
+  // diziyi kullan ki seçenekler yeniden okunup kullanıcının seçimleri sıfırlanmasın.
+  const sidecarKey = sidecarSubtitles.map(s => `${s.file}\u0000${s.label}\u0000${s.language}`).join('\n');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const sidecar = useMemo(() => sidecarSubtitles, [sidecarKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -55,7 +60,7 @@ export function DownloadChoiceDialog({
         // Ses: hepsi (dublaj + orijinal) seçili gelir; dosyada ses parçası olarak durur.
         setAudio(opts.audio.map(a => a.url));
         // Altyazı: Türkçe olanlar seçili gelir.
-        const all = [...opts.subtitles.map(s => ({url: s.url, lang: s.language, name: s.name})), ...sidecarSubtitles.map(s => ({url: s.file, lang: s.language, name: s.label}))];
+        const all = [...opts.subtitles.map(s => ({url: s.url, lang: s.language, name: s.name})), ...sidecar.map(s => ({url: s.file, lang: s.language, name: s.label}))];
         setSubs(all.filter(s => /^tr|türk/i.test(`${s.lang} ${s.name}`)).map(s => s.url));
       },
       err => !cancelled && setError(errorText(err)),
@@ -63,15 +68,15 @@ export function DownloadChoiceDialog({
     return () => {
       cancelled = true;
     };
-  }, [streamUrl, referer, sidecarSubtitles]);
+  }, [streamUrl, referer, sidecar]);
 
   const subtitleChoices = useMemo(() => {
     const fromHls = options?.subtitles.map(s => ({url: s.url, name: s.name, language: s.language})) ?? [];
-    const fromStream = sidecarSubtitles
+    const fromStream = sidecar
       .filter(s => !fromHls.some(h => h.url === s.file))
       .map(s => ({url: s.file, name: s.label || 'Altyazı', language: s.language}));
     return [...fromHls, ...fromStream];
-  }, [options, sidecarSubtitles]);
+  }, [options, sidecar]);
 
   const estimate = (bandwidth: number) =>
     durationSec && bandwidth > 0 ? `≈ ${formatBytes((bandwidth / 8) * durationSec)}` : undefined;
@@ -139,7 +144,7 @@ export function DownloadChoiceDialog({
         }
         footer={
           <LayoutFooter>
-            <HStack gap={2} hAlign="end">
+            <HStack gap={2} hAlign="end" wrap="wrap">
               <Button label="Vazgeç" variant="ghost" onClick={onClose} />
               <Button
                 label="İndir"

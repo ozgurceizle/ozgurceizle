@@ -8,6 +8,7 @@ import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Selector} from '@astryxdesign/core/Selector';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
+import {Center} from '@astryxdesign/core/Center';
 import {useToast} from '@astryxdesign/core/Toast';
 import {ArrowsOut, SpeakerHigh, X} from '@phosphor-icons/react';
 import type Hls from 'hls.js';
@@ -92,11 +93,13 @@ export function GuideDialog({
         content={
           <LayoutContent padding={0}>
             {rows.length === 0 ? (
-              <EmptyState
-                isCompact
-                title="Rehber bilgisi yok"
-                description="Listelerinde yayın rehberi (XMLTV) adresi yoksa “Listeler” penceresinden ekleyebilirsin."
-              />
+              <Center padding={6}>
+                <EmptyState
+                  isCompact
+                  title="Rehber bilgisi yok"
+                  description="Listelerinde yayın rehberi (XMLTV) adresi yoksa “Listeler” penceresinden ekleyebilirsin."
+                />
+              </Center>
             ) : (
               <div className={styles.guide}>
                 <div className={styles.guideInner} style={{width: width + 180}}>

@@ -189,7 +189,9 @@ html[data-tv] .episodes {
   transition: opacity 150ms ease;
 }
 
-.episode:hover .stillOverlay,
+/* Bölüm satırının üzerine gelince ya da klavye/kumanda odağında oynat simgesi görünür. */
+.episodes li:hover .stillOverlay,
+.episodes li:has(:focus-visible) .stillOverlay,
 .stillOverlay[data-visible='true'] {
   opacity: 1;
 }
@@ -199,10 +201,6 @@ html[data-tv] .episodes {
   left: 0;
   right: 0;
   bottom: 0;
-}
-
-.episode {
-  display: block;
 }
 
 .dimmed {
@@ -258,7 +256,7 @@ html[data-tv] .episodes {
   /* Kısa pencerede başlık + video sığsın: video küçülür, kesilmez. */
   max-height: calc(92dvh - 120px);
   border: 0;
-  border-radius: var(--radius-element, 8px);
+  border-radius: var(--radius-element);
   display: block;
   margin-top: var(--spacing-2);
   background: black;

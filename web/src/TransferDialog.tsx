@@ -328,9 +328,10 @@ export function QrCodeSvg({value, label, size: side = 176}: {value: string; labe
   return (
     <div
       style={{
+        // Beyaz zemin bilerek sabit: karanlık temada da karekod okunabilsin.
         background: '#ffffff',
-        padding: 10,
-        borderRadius: 12,
+        padding: 'var(--spacing-2)',
+        borderRadius: 'var(--radius-container, 12px)',
         display: 'inline-flex',
         lineHeight: 0,
       }}>
@@ -382,15 +383,19 @@ export function TransferDialog({onClose, defaultTab = 'receive'}: {onClose: () =
         if (!alive) return;
         setReceive(info);
         poll = window.setInterval(() => {
-          void transferApi.receivePoll().then(raw => {
-            if (!alive || !raw) return;
-            window.clearInterval(poll);
-            try {
-              setReceived(applyPacket(raw));
-            } catch (err) {
-              setError(errorText(err));
-            }
-          });
+          void transferApi
+            .receivePoll()
+            .then(raw => {
+              if (!alive || !raw) return;
+              window.clearInterval(poll);
+              try {
+                setReceived(applyPacket(raw));
+              } catch (err) {
+                setError(errorText(err));
+              }
+            })
+            // Tek bir yoklama hatası (ağ kopması) aktarımı bozmasın: sonraki turda yeniden denenir.
+            .catch(() => undefined);
         }, 1500);
       })
       .catch(err => {
@@ -404,10 +409,12 @@ export function TransferDialog({onClose, defaultTab = 'receive'}: {onClose: () =
   }, [tab, received]);
 
   const send = async () => {
+    const trimmed = code.trim();
+    if (!trimmed || isBusy) return;
     setIsBusy(true);
     setError(null);
     try {
-      await transferApi.send(code);
+      await transferApi.send(trimmed);
       setSent(true);
     } catch (err) {
       setError(errorText(err));

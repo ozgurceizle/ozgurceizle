@@ -5,7 +5,12 @@
 html[data-tv] :focus-visible {
   outline: 4px solid var(--color-text-primary, #fff);
   outline-offset: 4px;
-  border-radius: 10px;
+  border-radius: var(--radius-element, 10px);
+}
+
+/* Üst menüdeki hap sekmeler odakta da yuvarlak kalsın (yukarıdaki kural köşeleri düzleştiriyordu). */
+html[data-tv] [data-tv-tabs] :focus-visible {
+  border-radius: var(--radius-full, 999px);
 }
 
 html[data-tv] [data-card]:focus-within,

@@ -21,7 +21,7 @@ function ListTarget({list}: {list: UserList}) {
       <HStack gap={3} vAlign="center">
         <Icon icon={list.id === FAVORITES_ID ? Heart : BookmarkSimple} />
         <VStack gap={0}>
-          <Text weight="semibold">{list.name}</Text>
+          <Text weight="semibold" maxLines={1}>{list.name}</Text>
           <Text type="supporting" color="secondary">{`${list.entries.length} içerik`}</Text>
         </VStack>
       </HStack>

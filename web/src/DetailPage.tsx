@@ -197,6 +197,14 @@ function DetailBody({
   const trailerFrame = useRef<HTMLIFrameElement>(null);
   const trailerCommand = (func: 'mute' | 'unMute') =>
     trailerFrame.current?.contentWindow?.postMessage(JSON.stringify({event: 'command', func, args: []}), '*');
+  // Fragman penceresi ya da oynatıcı açılınca arkadaki fragmanın sesi üst üste binmesin.
+  const muteHeroTrailer = () => {
+    if (isTrailerMuted) return;
+    trailerCommand('mute');
+    setIsTrailerMuted(true);
+  };
+  const isNarrow = useMediaQuery('(max-width: 720px)', false);
+  const pagePadding = isNarrow ? 4 : 8;
   const [isMatchOpen, setIsMatchOpen] = useState(false);
   // Yaş işareti bir kez öğrenilince çocuk profillerinde süzmek için saklanır.
   useEffect(() => {
@@ -256,6 +264,7 @@ function DetailBody({
 
   const playEpisode = async (ep: EpisodeItem) => {
     if (!item) return;
+    muteHeroTrailer();
     setPendingUrl(ep.url);
     await onPlayEpisode(item, ep);
     setPendingUrl(null);
@@ -267,6 +276,7 @@ function DetailBody({
       const target = resume?.episode ?? episodes[0];
       if (target) return playEpisode(target);
     }
+    muteHeroTrailer();
     setPendingUrl(item.url);
     await onPlayMovie(item);
     setPendingUrl(null);
@@ -378,7 +388,7 @@ function DetailBody({
             />
           </HStack>
         </div>
-        <VStack gap={4} paddingInline={8} paddingBlockEnd={8} paddingBlockStart={10}>
+        <VStack gap={4} paddingInline={pagePadding} paddingBlockEnd={8} paddingBlockStart={10}>
           {logo ? (
             <img key={logo} className={`${styles.logo} ${isDarkLogo ? styles.logoLight : ''}`} src={logo} alt={title} onError={() => fail(logo)} />
           ) : (
@@ -485,7 +495,10 @@ function DetailBody({
                 variant="secondary"
                 size="lg"
                 icon={<Icon icon={YoutubeLogo} />}
-                onClick={() => setTrailer(tmdb.videos[0])}
+                onClick={() => {
+                  muteHeroTrailer();
+                  setTrailer(tmdb.videos[0]);
+                }}
               />
             )}
             {item && <AddToListButton item={item} />}
@@ -519,7 +532,7 @@ function DetailBody({
         </VStack>
       </div>
 
-      <VStack gap={10} paddingInline={8} paddingBlockEnd={10} paddingBlockStart={2}>
+      <VStack gap={10} paddingInline={pagePadding} paddingBlockEnd={10} paddingBlockStart={2}>
         {/* ── Kısa bilgiler ── */}
         {(tmdb?.cast.length || people.length || item) && (
           <Grid columns={{minWidth: 260, max: 3}} gap={6}>

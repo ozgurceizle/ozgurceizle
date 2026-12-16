@@ -116,7 +116,7 @@ export function SourcePicker({title, stream, isLoading, item, castStartAt = 0, o
                       .join(' • ')}
                     startContent={<Icon icon={PlayCircle} color={i === 0 ? 'accent' : 'secondary'} />}
                     endContent={
-                      <HStack gap={1}>
+                      <HStack gap={1} wrap="wrap" hAlign="end">
                         {i === 0 && <Token label="Önerilen" size="sm" color="green" />}
                         {audio && <Token label={audio} size="sm" color={audio === 'Dublaj' ? 'purple' : 'blue'} />}
                         {provider && <Token label={provider} size="sm" />}

@@ -68,21 +68,22 @@ export const TmdbTitleCard = memo(function TmdbTitleCard({
   width?: number;
   onOpen: (title: TmdbTitle) => void;
 }) {
-  const wantedImage = tmdbImage(title.backdropPath, 'w780') ?? tmdbImage(title.posterPath, 'w500');
-  const [failedImage, setFailedImage] = useState<string | null>(null);
-  const image = wantedImage && failedImage !== wantedImage ? wantedImage : null;
+  // Arka plan yüklenemezse afişe, o da olmazsa renkli yedek yüze düşülür.
+  const backdropImage = tmdbImage(title.backdropPath, 'w780');
+  const [failed, setFailed] = useState<string[]>([]);
+  const image = [backdropImage, tmdbImage(title.posterPath, 'w500')].find(url => url && !failed.includes(url)) ?? null;
   return (
     <ClickableCard label={title.title} padding={0} width={width} onClick={() => onOpen(title)}>
       <VStack gap={0}>
         <div className={cardStyles.frame}>
           {image ? (
             <img
-              className={`${cardStyles.image} ${title.backdropPath ? '' : cardStyles.poster}`}
+              className={`${cardStyles.image} ${image === backdropImage ? '' : cardStyles.poster}`}
               src={image}
               alt=""
               loading="lazy"
               decoding="async"
-              onError={() => setFailedImage(image)}
+              onError={() => setFailed(old => [...old, image])}
             />
           ) : (
             <CardFallback title={title.title} />
@@ -131,13 +132,15 @@ export const PersonCard = memo(function PersonCard({
   width?: number;
   onOpen: (id: number) => void;
 }) {
-  const image = tmdbImage(profilePath, 'w185');
+  const wantedImage = tmdbImage(profilePath, 'w185');
+  const [failedImage, setFailedImage] = useState<string | null>(null);
+  const image = wantedImage && failedImage !== wantedImage ? wantedImage : null;
   return (
     <ClickableCard label={name} padding={0} width={width} onClick={() => onOpen(id)}>
       <VStack gap={0}>
         <div className={styles.person}>
           {image ? (
-            <img src={image} alt="" loading="lazy" decoding="async" />
+            <img src={image} alt="" loading="lazy" decoding="async" onError={() => setFailedImage(image)} />
           ) : (
             <Center height="100%">
               <Icon icon={User} size="lg" color="tertiary" />

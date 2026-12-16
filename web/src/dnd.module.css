@@ -1,14 +1,16 @@
 /* "Listeye bırak" çekmecesi: sürükleme sürerken sağ kenarda. */
 .drawer {
   position: fixed;
-  top: 72px;
-  right: 16px;
-  bottom: 16px;
-  width: 280px;
+  /* Üst menünün (4.25rem + çentik) altında başlar; dar ekranda ekrana sığar. */
+  top: calc(4.25rem + env(safe-area-inset-top) + var(--spacing-1));
+  right: max(var(--spacing-4), env(safe-area-inset-right));
+  bottom: max(var(--spacing-4), env(safe-area-inset-bottom));
+  width: min(17.5rem, calc(100vw - 2 * var(--spacing-4)));
   z-index: 50;
   overflow-y: auto;
-  padding: 16px;
-  border-radius: 14px;
+  overscroll-behavior: contain;
+  padding: var(--spacing-4);
+  border-radius: var(--radius-container, .875rem);
   background: var(--color-background-surface);
   border: 1px solid var(--color-border-emphasized);
   box-shadow: 0 12px 40px var(--color-shadow);
@@ -16,8 +18,8 @@
 }
 
 .target {
-  padding: 12px;
-  border-radius: 10px;
+  padding: var(--spacing-3);
+  border-radius: var(--radius-element, .625rem);
   border: 2px dashed var(--color-border-emphasized);
   transition: background 100ms, border-color 100ms;
 }

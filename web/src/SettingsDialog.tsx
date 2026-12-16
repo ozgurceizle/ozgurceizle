@@ -562,7 +562,7 @@ export function SettingsDialog({
               <IconButton label={t('action.close')} tooltip={`${t('action.close')} (Esc)`} variant="ghost" icon={<Icon icon={X} />} onClick={onClose} />
             </HStack>
             {isCompact && (
-              <>
+              <VStack gap={3} paddingBlockStart={3}>
                 <TextInput
                   label="Ayar ara"
                   isLabelHidden
@@ -573,19 +573,26 @@ export function SettingsDialog({
                   hasClear
                   width="100%"
                 />
-                <div className={styles.mobileTabs} role="tablist" aria-label="Ayar kategorileri">
-                  {shownSections.map(section => (
-                    <Button
-                      key={section.id}
-                      label={section.label}
-                      size="sm"
-                      variant={section.id === active.id ? 'primary' : 'secondary'}
-                      icon={<Icon icon={section.icon} />}
-                      onClick={() => setActiveId(section.id)}
-                    />
-                  ))}
-                </div>
-              </>
+                {shownSections.length > 0 ? (
+                  <div className={styles.mobileTabs} role="group" aria-label="Ayar kategorileri">
+                    {shownSections.map(section => (
+                      <Button
+                        key={section.id}
+                        label={section.label}
+                        size="sm"
+                        variant={section.id === active.id ? 'primary' : 'secondary'}
+                        icon={<Icon icon={section.icon} />}
+                        aria-current={section.id === active.id ? 'true' : undefined}
+                        onClick={() => setActiveId(section.id)}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <Text type="supporting" color="secondary">
+                    Eşleşen ayar yok.
+                  </Text>
+                )}
+              </VStack>
             )}
           </LayoutHeader>
         }
@@ -609,6 +616,7 @@ export function SettingsDialog({
                     label={section.label}
                     variant={section.id === active.id ? 'primary' : 'ghost'}
                     icon={<Icon icon={section.icon} />}
+                    aria-current={section.id === active.id ? 'true' : undefined}
                     width="100%"
                     onClick={() => setActiveId(section.id)}
                   />

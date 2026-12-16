@@ -39,7 +39,9 @@ export function TvPageSetup() {
             <Text type="supporting" color="secondary">
               Televizyonun tarayıcısında bu adresi aç ve web servisi ya da yer imi olarak kaydet:
             </Text>
-            <Heading level={3}>{tv.url}</Heading>
+            <Heading level={3} wordBreak="break-all">
+              {tv.url}
+            </Heading>
             <Text type="supporting" color="secondary">
               Sayfa açık kaldıkça televizyon aşağıdaki listede görünür. Adres, bu bilgisayarın ağ adresi değişirse
               değişebilir. Televizyon sayfayı açamazsa bilgisayardaki güvenlik duvarı (Windows ya da antivirüsün, ör. Kaspersky) bu ağdan gelen bağlantıyı engelliyor olabilir; ağı “yerel/özel ağ” yap ya da Özgürce İzle’ye izin ver.
@@ -97,6 +99,8 @@ export function CastDialog({
   }, [tv.enabled]);
 
   const start = async (target: CastTarget, id: string) => {
+    // Bir cihaza gönderilirken ikinci bir tıklama yeni bir yayın başlatmasın.
+    if (busyId) return;
     setBusyId(id);
     setError(null);
     try {

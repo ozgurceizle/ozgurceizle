@@ -44,10 +44,15 @@ export function EpisodesPanel({
 
   // Açılınca oynayan bölüm görünür olsun; Esc paneli kapatır (oynatıcıyı değil).
   const currentRow = useRef<HTMLButtonElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     currentRow.current?.scrollIntoView({block: 'center'});
     currentRow.current?.focus();
   }, [season]);
+  // Oynayan bölüm listede yoksa (kumanda/klavye) odak ilk bölüme otursun; panelin arkasında kalmasın.
+  useEffect(() => {
+    if (!currentRow.current) listRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
+  }, []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
@@ -62,7 +67,7 @@ export function EpisodesPanel({
   return (
     <div className={styles.panel} role="dialog" aria-label="Bölümler">
       <div className={styles.header}>
-        <strong>{series.title}</strong>
+        <strong title={series.title}>{series.title}</strong>
         <IconButton label="Bölümleri kapat" tooltip="Kapat (Esc)" variant="ghost" icon={<Icon icon={X} />} onClick={onClose} />
       </div>
       {seasons.length > 1 && (
@@ -80,7 +85,7 @@ export function EpisodesPanel({
           ))}
         </div>
       )}
-      <div className={styles.list}>
+      <div ref={listRef} className={styles.list}>
         {rows.map(episode => {
           const info = metaEpisodes.find(m => m.episode === episode.episode) ?? null;
           const image = tmdbImage(info?.stillPath, 'w300');
@@ -95,13 +100,19 @@ export function EpisodesPanel({
               type="button"
               className={styles.row}
               aria-current={isCurrent || undefined}
-              disabled={loadingUrl !== null}
-              onClick={() => (isCurrent ? onClose() : onSelect(episode))}>
+              // `disabled` odaktaki satırı düşürür (kumandada odak kaybolur); bunun yerine aria-disabled.
+              aria-disabled={loadingUrl !== null || undefined}
+              aria-busy={loadingUrl === episode.url || undefined}
+              onClick={() => {
+                if (loadingUrl !== null) return;
+                if (isCurrent) onClose();
+                else onSelect(episode);
+              }}>
               <span className={styles.still}>
                 {image ? <img src={image} alt="" loading="lazy" decoding="async" /> : <Television aria-hidden="true" />}
                 {loadingUrl === episode.url && (
                   <span className={styles.busy}>
-                    <Spinner size="md" shade="onMedia" />
+                    <Spinner size="md" shade="onMedia" aria-label="Bölüm yükleniyor" />
                   </span>
                 )}
                 {ratio > 0 && <span className={styles.progress} style={{width: `${Math.round(ratio * 100)}%`}} />}

@@ -1393,7 +1393,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
               </VStack>
             </Card>
           ) : inCredits && nextEpisode ? (
-            <Card padding={0} width="min(320px, calc(100vw - 32px))">
+            <Card padding={0} width="min(20rem, calc(100vw - var(--spacing-8)))">
               {nextEpisodeStill && !nextStillFailed && (
                 <AspectRatio ratio={16 / 9} fit="cover">
                   <img

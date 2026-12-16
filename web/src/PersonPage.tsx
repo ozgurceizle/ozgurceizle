@@ -261,6 +261,9 @@ function PersonBody({person, catalog, onOpenTitle}: {person: TmdbPerson; catalog
           {counts.tv > 0 && <Tab value="tv" label={`Diziler (${counts.tv})`} />}
           {counts.crew > 0 && <Tab value="crew" label={`Ekip (${counts.crew})`} />}
         </TabList>
+        {filtered.length === 0 && (
+          <EmptyState isCompact title="Kayıtlı yapım yok" description="TMDB'de bu kişi için yapım bilgisi bulunmuyor." />
+        )}
         <List hasDividers density="compact">
           {filtered.map(c => (
             <ListItem

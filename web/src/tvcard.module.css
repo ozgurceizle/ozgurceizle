@@ -64,7 +64,7 @@
   position: absolute;
   right: var(--spacing-3);
   bottom: var(--spacing-4);
-  padding: 2px var(--spacing-2);
+  padding: var(--spacing-0-5) var(--spacing-2);
   border-radius: var(--radius-element, 4px);
   background: rgb(0 0 0 / 0.7);
   color: white;
@@ -101,7 +101,7 @@
 
 /* Üst menü: sekmeler ortada, seçili sekme beyaz hap (Netflix TV düzeni). */
 .tabs :global(.astryx-tab) {
-  border-radius: 999px;
+  border-radius: var(--radius-full, 999px);
   padding-inline: var(--spacing-4);
 }
 

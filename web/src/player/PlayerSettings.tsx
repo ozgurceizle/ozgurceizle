@@ -86,7 +86,7 @@ export default function PlayerSettings({
     const optionList = (section: SettingsSection) => (
       <>
         {section.hint && (
-          <div style={{ padding: '0 16px 8px' }}>
+          <div className={styles.sheetHint}>
             <Text type="supporting" color="secondary">{section.hint}</Text>
           </div>
         )}

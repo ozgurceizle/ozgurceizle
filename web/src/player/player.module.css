@@ -353,6 +353,9 @@
 /* ------------------------------------------------------- ilerleme çubuğu */
 
 .timeline {
+  /* Önizleme kutusu kenara yaklaşınca kırpılmasın: yarı genişliği kadar içeride kalır. */
+  --preview-thumb-width: 12rem;
+  --preview-edge: var(--spacing-8);
   position: relative;
   width: 100%;
   height: var(--spacing-11);
@@ -363,6 +366,16 @@
   outline: none;
   --progress: 0%;
   --buffered: 0%;
+}
+
+.timeline[data-has-thumbnail='true'] {
+  --preview-edge: calc(var(--preview-thumb-width) / 2 + var(--spacing-2));
+}
+
+@media (max-width: 560px) {
+  .timeline {
+    --preview-thumb-width: 8rem;
+  }
 }
 
 .timeline[aria-disabled='true'] {
@@ -694,6 +707,10 @@
   padding: 0 var(--spacing-3) var(--spacing-1);
 }
 
+.sheetHint {
+  padding: 0 var(--spacing-4) var(--spacing-2);
+}
+
 /* Bağlantı alanı: düğme küçülmesin, alan esnesin. */
 .urlRow {
   display: flex;
@@ -711,12 +728,26 @@
   flex: 0 0 auto;
 }
 
-/* Özgürce İzle: "Girişi atla" gibi düğmeler için sağ alt köşe. */
+/* Özgürce İzle: "Girişi atla" gibi düğmeler için sağ alt köşe.
+   Kontrol katmanıyla (z 6) aynı düzeyde olunca sonra çizilen katmanın altında kalıyordu. */
 .overlaySlot {
   position: absolute;
-  right: 24px;
-  bottom: 104px;
-  z-index: 6;
+  right: max(var(--spacing-6), env(safe-area-inset-right));
+  bottom: calc(var(--spacing-12) * 2 + var(--spacing-2));
+  z-index: 7;
+  max-width: calc(100% - var(--spacing-6) * 2);
+  max-height: calc(100% - var(--spacing-12) * 2 - var(--spacing-6));
+  overflow-y: auto;
+}
+
+/* Telefonda dikey oynatıcı kısa: kart alt çubuğun hemen üstüne iner, kenara yaklaşır. */
+@media (max-width: 560px) {
+  .overlaySlot {
+    right: var(--spacing-3);
+    bottom: calc(var(--spacing-12) + var(--spacing-8));
+    max-width: calc(100% - var(--spacing-3) * 2);
+    max-height: calc(100% - var(--spacing-12) - var(--spacing-8) - var(--spacing-3));
+  }
 }
 
 /* ------------------------------------------- Özgürce İzle: oynatıcı eklentileri */
@@ -775,6 +806,11 @@
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
   line-height: 1.55;
+  /* Uzun özetler oynatıcı yüksekliğini aşıp başlığı yukarıdan kırpmasın. */
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .surface[data-pause-info='true'] .chrome,
@@ -865,6 +901,18 @@
 }
 
 @media (max-width: 560px) {
+  .pauseInfo {
+    padding: var(--spacing-6) var(--spacing-4);
+  }
+
+  .pauseInfoText {
+    max-width: 100%;
+  }
+
+  .pauseInfoDescription {
+    -webkit-line-clamp: 3;
+  }
+
   .avPanel {
     grid-template-columns: minmax(0, 1fr);
     max-height: none;
@@ -902,7 +950,7 @@
 }
 .thumbnail {
   display: block;
-  width: 192px;
+  width: var(--preview-thumb-width);
   aspect-ratio: 16 / 9;
   border-radius: var(--radius-inner);
   object-fit: cover;
@@ -939,7 +987,10 @@
   animation: sidePanelIn var(--duration-medium, 300ms) ease;
 }
 @keyframes sidePanelIn {
-  from { transform: translateX(24px); opacity: 0; }
+  from { transform: translateX(var(--spacing-6)); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidePanel { animation: none; }
 }
 .centerOverlay {
   position: absolute;

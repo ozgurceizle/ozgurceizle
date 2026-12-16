@@ -11,6 +11,7 @@ import {Icon} from '@astryxdesign/core/Icon';
 import {Grid} from '@astryxdesign/core/Grid';
 import {ArrowsClockwise, Lock, PencilSimple, Plus, Trash} from '@phosphor-icons/react';
 import {Selector} from '@astryxdesign/core/Selector';
+import {useMediaQuery} from '@astryxdesign/core/hooks';
 
 import {avatarChoices, useAvatarUri} from './avatars';
 import {hideSplash} from './splash';
@@ -34,6 +35,9 @@ import {
 import type {AvatarStyle, Profile} from './profiles';
 
 const TILE = 168;
+/** Telefonda iki profil yan yana sığsın. */
+const TILE_PHONE = 128;
+const PHONE_QUERY = '(max-width: 45rem)';
 
 /** Kumandada ilk açılışta odak ilk profile gelsin. */
 function useFocusFirstTile(deps: unknown[]) {
@@ -59,17 +63,19 @@ function ProfileTile({
   image,
   name,
   badge,
+  size = TILE,
   onClick,
 }: {
   label: string;
   image: ReactNode;
   name: string;
   badge?: ReactNode;
+  size?: number;
   onClick: () => void;
 }) {
   return (
-    <VStack gap={3} width={TILE} data-profile-tile="">
-      <ClickableCard label={label} padding={0} width={TILE} variant="transparent" onClick={onClick}>
+    <VStack gap={3} width={size} data-profile-tile="">
+      <ClickableCard label={label} padding={0} width={size} variant="transparent" onClick={onClick}>
         <AspectRatio ratio={1} fit="cover">
           {image}
         </AspectRatio>
@@ -99,6 +105,7 @@ function ProfileEditor({profile, onDone}: {profile: Profile | null; onDone: () =
   const [pin, setPin] = useState('');
   const [removePin, setRemovePin] = useState(false);
   const pinError = pin.length > 0 && !/^\d{4,8}$/.test(pin) ? 'PIN 4–8 rakam olmalı' : null;
+  const isPhone = useMediaQuery(PHONE_QUERY, false);
 
   const save = async () => {
     if (pinError) return;
@@ -114,7 +121,7 @@ function ProfileEditor({profile, onDone}: {profile: Profile | null; onDone: () =
   };
 
   return (
-    <Center minHeight="100dvh" padding={8}>
+    <Center minHeight="100dvh" padding={isPhone ? 4 : 8}>
       <VStack gap={6} maxWidth={760} width="100%">
         <Heading level={1} type="display-3">
           {profile ? 'Profili düzenle' : 'Profil ekle'}
@@ -265,7 +272,10 @@ function ProfileEditor({profile, onDone}: {profile: Profile | null; onDone: () =
 function PinPrompt({profile, reason, onOk, onCancel}: {profile: Profile; reason: string; onOk: () => void; onCancel: () => void}) {
   const [pin, setPin] = useState('');
   const [isWrong, setIsWrong] = useState(false);
+  const isPhone = useMediaQuery(PHONE_QUERY, false);
   const check = async () => {
+    // Enter, düğme kapalıyken de buraya gelir: eksik PIN'i yanlış sayma.
+    if (pin.length < 4) return;
     if ((await hashPin(pin)) === profile.pin) onOk();
     else {
       setIsWrong(true);
@@ -273,7 +283,7 @@ function PinPrompt({profile, reason, onOk, onCancel}: {profile: Profile; reason:
     }
   };
   return (
-    <Center minHeight="100dvh" padding={8}>
+    <Center minHeight="100dvh" padding={isPhone ? 4 : 8}>
       <VStack gap={5} width={360} maxWidth="100%" hAlign="center">
         <Icon icon={Lock} size="lg" color="secondary" />
         <Heading level={1} type="display-3">
@@ -314,6 +324,8 @@ export function ProfileGate({children}: {children: () => ReactNode}) {
   const [editing, setEditing] = useState<Profile | null | 'new'>(null);
   const [asking, setAsking] = useState<{profile: Profile; reason: string; then: () => void} | null>(null);
   useFocusFirstTile([isManaging, editing, profiles.length, asking]);
+  const isPhone = useMediaQuery(PHONE_QUERY, false);
+  const tile = isPhone ? TILE_PHONE : TILE;
   // Profil seçilmemişse "Kim izliyor?" ekranı hazır demektir.
   useEffect(() => {
     if (!active) hideSplash();
@@ -354,18 +366,19 @@ export function ProfileGate({children}: {children: () => ReactNode}) {
   }
 
   return (
-    <Center minHeight="100dvh" padding={8}>
-      <VStack gap={10} hAlign="center">
+    <Center minHeight="100dvh" padding={isPhone ? 4 : 8}>
+      <VStack gap={isPhone ? 6 : 10} hAlign="center">
         <VStack gap={2} hAlign="center">
           <Heading level={1} type="display-2">
             {isManaging ? 'Profilleri yönet' : 'Kim izliyor?'}
           </Heading>
           {isManaging && <Text color="secondary">Düzenlemek istediğin profili seç.</Text>}
         </VStack>
-        <HStack gap={6} wrap="wrap" hAlign="center">
+        <HStack gap={isPhone ? 4 : 6} wrap="wrap" hAlign="center">
           {profiles.map(profile => (
             <ProfileTile
               key={profile.id}
+              size={tile}
               label={isManaging ? `${profile.name} profilini düzenle` : `${profile.name} olarak izle`}
               name={profile.name}
               image={<AvatarImage style={profile.avatarStyle} seed={profile.avatarSeed} alt="" />}
@@ -382,6 +395,7 @@ export function ProfileGate({children}: {children: () => ReactNode}) {
           {profiles.length < MAX_PROFILES && (
             <ProfileTile
               label="Profil ekle"
+              size={tile}
               name="Profil ekle"
               image={
                 <Center>

@@ -1,5 +1,4 @@
-import {Fragment, useEffect, useMemo, useRef, useState} from 'react';
-import type {RefObject} from 'react';
+import {Fragment, useEffect, useMemo, useState} from 'react';
 import {Card} from '@astryxdesign/core/Card';
 import {Rail} from './Rail';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
@@ -284,9 +283,9 @@ export function Discover({items, isLoading, busyUrl, onOpen, onPlay, onRetry, on
   const [railsRef, CARD_WIDTH] = useRowCardWidth();
   // Süreler okundukça "Kısa filmler" dolar.
   const metaVersion = useMetaVersion();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   // Yerli bilgisi TMDB'den de gelir; eşleşmeler tamamlandıkça şerit dolar.
   const lookupVersion = useTmdbLookupVersion();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const catalogRails = useMemo(() => buildRails(items), [items, metaVersion, lookupVersion]);
   // The user's own lists right under "Devam et": on a phone the sidebar with
   // "Listelerim" sits behind the menu button, so they would be easy to miss.
@@ -400,7 +399,7 @@ export function Discover({items, isLoading, busyUrl, onOpen, onPlay, onRetry, on
           <HStack gap={3} vAlign="end">
             <StackItem size="fill">
               {/* v2: akış platformlarındaki gibi raf başlığı tek başına, açıklamasız. */}
-              <Heading level={3}>{rail.title}</Heading>
+              <Heading level={3} accessibilityLevel={2} maxLines={1}>{rail.title}</Heading>
             </StackItem>
             {rail.onRemove && (
               <Button
@@ -411,7 +410,7 @@ export function Discover({items, isLoading, busyUrl, onOpen, onPlay, onRetry, on
               />
             )}
             {rail.target && (
-              <Button label="Tümüne göz at" variant="ghost" size="sm" onClick={() => onShowAll(rail.target as RailTarget)} />
+              <Button label="Tümünü gör" variant="ghost" size="sm" onClick={() => onShowAll(rail.target as RailTarget)} />
             )}
           </HStack>
           <Rail gap={3} label={rail.title}>
@@ -463,21 +462,22 @@ export function Discover({items, isLoading, busyUrl, onOpen, onPlay, onRetry, on
  * 6 / 5 / 4 / 3 / 2 kart sığar, bir sonrakinin ucu görünür. Ayarlardaki kart
  * boyu bir kart azaltır ya da artırır.
  */
-function useRowCardWidth(): [RefObject<HTMLDivElement | null>, number] {
-  const ref = useRef<HTMLDivElement | null>(null);
+function useRowCardWidth(): [(el: HTMLDivElement | null) => void, number] {
+  // Callback ref: kapsayıcı yüklenme ekranından sonra bağlanır; gözlemci her
+  // çizimde yeniden kurulmaz, yalnız öğe değişince kurulur.
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
   const {density} = useSettings();
   const [width, setWidth] = useState(0);
   useEffect(() => {
-    const el = ref.current;
     if (!el) return;
     const observer = new ResizeObserver(([entry]) => setWidth(Math.round(entry?.contentRect.width ?? 0)));
     observer.observe(el);
     return () => observer.disconnect();
-  });
+  }, [el]);
   const base = width >= 1280 ? 6 : width >= 1000 ? 5 : width >= 760 ? 4 : width >= 480 ? 3 : 2;
   const count = Math.max(2, base + (density === 'compact' ? 1 : density === 'roomy' ? -1 : 0));
   const gap = 12;
   const peek = 0.22;
   const cardWidth = width > 0 ? Math.floor((width - gap * count) / (count + peek)) : 300;
-  return [ref, cardWidth];
+  return [setEl, cardWidth];
 }

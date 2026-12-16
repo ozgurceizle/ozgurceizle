@@ -15,6 +15,7 @@ import {Spinner} from '@astryxdesign/core/Spinner';
 import {Skeleton} from '@astryxdesign/core/Skeleton';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {useToast} from '@astryxdesign/core/Toast';
+import {useMediaQuery} from '@astryxdesign/core/hooks';
 import {CheckCircle, PlayCircle, Play, Star, Television} from '@phosphor-icons/react';
 
 import {api, episodeTitle, errorText, providerSummary} from './api';
@@ -47,6 +48,8 @@ export function SeriesDialog({
   const [isLoading, setIsLoading] = useState(item.episodes.length === 0);
   const [season, setSeason] = useState<string>('');
   const [pendingUrl, setPendingUrl] = useState<string | null>(null);
+  // Telefonda afiş küçülür; yanındaki açıklama ve düğmeler dar sütuna sıkışmasın.
+  const isNarrow = useMediaQuery('(max-width: 560px)', false);
 
   // Load seasons and episodes once per series URL.
   useEffect(() => {
@@ -130,10 +133,10 @@ export function SeriesDialog({
   return (
     <Dialog isOpen onOpenChange={open => !open && onClose()} width={960} maxHeight="88dvh">
       <DialogHeader title={item.title} subtitle={subtitle} onOpenChange={open => !open && onClose()} />
-      <Section variant="transparent" paddingInline={6} paddingBlockStart={5} paddingBlockEnd={6}>
+      <Section variant="transparent" paddingInline={isNarrow ? 4 : 6} paddingBlockStart={5} paddingBlockEnd={6}>
         <VStack gap={6}>
-          <HStack gap={6} vAlign="start">
-            <VStack width={176}>
+          <HStack gap={isNarrow ? 4 : 6} vAlign="start">
+            <VStack width={isNarrow ? 96 : 176}>
               <Card padding={0}>
                 <AspectRatio ratio={2 / 3} fit="cover">
                   {item.poster ? (

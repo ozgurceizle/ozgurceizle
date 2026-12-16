@@ -56,11 +56,15 @@ export function AppContextMenu({onSearch, onSettings}: {onSearch?: () => void; o
   const [menu, setMenu] = useState<{x: number; y: number; entries: Entry[][]} | null>(null);
   const ref = useRef<HTMLElement>(null);
   const [pos, setPos] = useState<{left: number; top: number} | null>(null);
+  // Menü kapanınca odak, açılmadan önceki öğeye döner (klavye / kumanda çıkmaza düşmesin).
+  const returnFocus = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const onContext = (e: MouseEvent) => {
       e.preventDefault();
       const target = e.target as Element | null;
+      // Açık menünün üstünde sağ tık yeni bir menü açmasın.
+      if (target && ref.current?.contains(target)) return;
       const groups: Entry[][] = [];
 
       const field = editableOf(target);
@@ -128,8 +132,18 @@ export function AppContextMenu({onSearch, onSettings}: {onSearch?: () => void; o
       if (onSettings) app.push({label: 'Ayarlar', icon: GearSix, run: onSettings});
       groups.push(app);
 
+      // Klavyeden (Menü tuşu / Shift+F10) açılınca fare konumu 0,0 gelir: odaklı öğenin yanında aç.
+      let x = e.clientX;
+      let y = e.clientY;
+      if (x === 0 && y === 0 && target instanceof HTMLElement && target !== document.body) {
+        const r = target.getBoundingClientRect();
+        x = Math.round(r.left + Math.min(r.width / 2, 24));
+        y = Math.round(r.top + Math.min(r.height / 2, 24));
+      }
+      const active = document.activeElement;
+      returnFocus.current = active instanceof HTMLElement && active !== document.body ? active : null;
       setPos(null);
-      setMenu({x: e.clientX, y: e.clientY, entries: groups});
+      setMenu({x, y, entries: groups});
     };
     document.addEventListener('contextmenu', onContext, true);
     return () => document.removeEventListener('contextmenu', onContext, true);
@@ -149,6 +163,10 @@ export function AppContextMenu({onSearch, onSettings}: {onSearch?: () => void; o
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(null);
+    const closeAndRestore = () => {
+      close();
+      returnFocus.current?.focus({preventScroll: true});
+    };
     const onDown = (e: PointerEvent) => {
       if (!ref.current?.contains(e.target as Node)) close();
     };
@@ -156,15 +174,24 @@ export function AppContextMenu({onSearch, onSettings}: {onSearch?: () => void; o
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        close();
+        closeAndRestore();
         return;
       }
-      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        closeAndRestore();
+        return;
+      }
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
       e.preventDefault();
       e.stopPropagation();
       const items = [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+      if (items.length === 0) return;
       const i = items.indexOf(document.activeElement as HTMLElement);
-      const next = items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length];
+      const next =
+        e.key === 'Home' ? items[0]
+        : e.key === 'End' ? items[items.length - 1]
+        : items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length];
       next?.focus();
     };
     document.addEventListener('pointerdown', onDown, true);
@@ -200,6 +227,7 @@ export function AppContextMenu({onSearch, onSettings}: {onSearch?: () => void; o
               className={styles.item}
               onClick={() => {
                 setMenu(null);
+                returnFocus.current?.focus({preventScroll: true});
                 entry.run();
               }}>
               <Icon icon={entry.icon} size="sm" />

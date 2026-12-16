@@ -35,6 +35,7 @@ export function StatsDialog({onClose}: {onClose: () => void}) {
   const s = useMemo(() => summarize(stats), [stats]);
   const kindTotal = s.byKind.movie + s.byKind.series + s.byKind.live;
   const busiest = Math.max(1, ...s.recent.map(d => d.seconds));
+  const recentDays = useMemo(() => s.recent.filter(d => d.seconds > 0), [s]);
   const favoriteKind = (Object.keys(s.byKind) as (keyof typeof s.byKind)[]).sort((a, b) => s.byKind[b] - s.byKind[a])[0];
 
   return (
@@ -83,28 +84,32 @@ export function StatsDialog({onClose}: {onClose: () => void}) {
 
                 <VStack gap={3}>
                   <Heading level={3}>Son 14 gün</Heading>
-                  {s.recent
-                    .filter(d => d.seconds > 0)
-                    .map(d => (
-                      <HStack key={d.day} gap={3} vAlign="center">
-                        <StackItem size="fill">
-                          <ProgressBar
-                            label={new Date(`${d.day}T12:00:00`).toLocaleDateString('tr-TR', {
-                              weekday: 'short',
-                              day: 'numeric',
-                              month: 'short',
-                            })}
-                            value={Math.round((d.seconds / busiest) * 100)}
-                            max={100}
-                          />
-                        </StackItem>
-                        <Text type="supporting" color="secondary" hasTabularNumbers>
-                          {durationLabel(d.seconds)}
-                        </Text>
-                      </HStack>
-                    ))}
+                  {recentDays.length === 0 && (
+                    <Text type="supporting" color="secondary">
+                      Son 14 günde izleme yok.
+                    </Text>
+                  )}
+                  {recentDays.map(d => (
+                    <HStack key={d.day} gap={3} vAlign="center">
+                      <StackItem size="fill">
+                        <ProgressBar
+                          label={new Date(`${d.day}T12:00:00`).toLocaleDateString('tr-TR', {
+                            weekday: 'short',
+                            day: 'numeric',
+                            month: 'short',
+                          })}
+                          value={Math.round((d.seconds / busiest) * 100)}
+                          max={100}
+                        />
+                      </StackItem>
+                      <Text type="supporting" color="secondary" hasTabularNumbers>
+                        {durationLabel(d.seconds)}
+                      </Text>
+                    </HStack>
+                  ))}
                 </VStack>
 
+                {s.top.length > 0 && (
                 <VStack gap={2}>
                   <Heading level={3}>En çok izlediklerin</Heading>
                   <List hasDividers density="compact">
@@ -122,6 +127,7 @@ export function StatsDialog({onClose}: {onClose: () => void}) {
                     ))}
                   </List>
                 </VStack>
+                )}
 
                 <Text type="supporting" color="secondary">
                   Yalnızca oynayan süre sayılır, ileri sarılan kısımlar sayılmaz. Veriler yalnızca bu cihazda tutulur.

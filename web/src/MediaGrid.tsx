@@ -107,7 +107,7 @@ export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry, on
       {visibleLimit < items.length && (
         <Center>
           <Button
-            label={`Daha fazla göster (${Math.min(isPhone ? 60 : 180, items.length - visibleLimit)}+)`}
+            label={`Daha fazla göster (${items.length - visibleLimit > (isPhone ? 60 : 180) ? `${isPhone ? 60 : 180}+` : items.length - visibleLimit})`}
             variant="secondary"
             onClick={() => setVisibleLimit(limit => limit + (isPhone ? 60 : 180))}
           />
@@ -287,7 +287,10 @@ export const BackdropCard = memo(function BackdropCard({
       label={item.title}
       padding={0}
       width={width}
-      onClick={() => onOpen(item)}
+      onClick={() => {
+        hover?.leave();
+        onOpen(item);
+      }}
       {...dragItemProps(item)}
       data-media-url={item.url}
       onFocus={onFocusItem ? () => onFocusItem(item) : undefined}
@@ -425,7 +428,10 @@ export const Top10Card = memo(function Top10Card({
       label={`${rank}. ${item.title}`}
       padding={0}
       width={width}
-      onClick={() => onOpen(item)}
+      onClick={() => {
+        hover?.leave();
+        onOpen(item);
+      }}
       {...dragItemProps(item)}
       data-media-url={item.url}
       onMouseEnter={hover ? (event: MouseEvent<HTMLElement>) => hover.enter(item, event.currentTarget) : undefined}

@@ -56,12 +56,14 @@ function NoteImage({url, alt}: {url: string; alt: string}) {
     <img
       src={url}
       alt={alt}
+      loading="lazy"
+      decoding="async"
       onError={() => setFailed(true)}
       style={{
         width: '100%',
         height: 'auto',
         display: 'block',
-        borderRadius: 'var(--radius-medium)',
+        borderRadius: 'var(--radius-element)',
       }}
     />
   );

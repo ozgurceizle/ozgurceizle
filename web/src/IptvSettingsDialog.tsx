@@ -1,7 +1,7 @@
 import {useState} from 'react';
 import {Dialog, DialogHeader} from '@astryxdesign/core/Dialog';
 import {Layout, LayoutContent, LayoutFooter} from '@astryxdesign/core/Layout';
-import {HStack, VStack} from '@astryxdesign/core/Stack';
+import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
 import {Card} from '@astryxdesign/core/Card';
 import {Heading, Text} from '@astryxdesign/core/Text';
 import {Button} from '@astryxdesign/core/Button';
@@ -199,7 +199,7 @@ export function IptvSettingsDialog({onClose}: {onClose: () => void}) {
     l.kind === 'xtream' ? `Xtream • ${l.server.replace(/^https?:\/\//i, '')}` : l.url ? l.url : 'Yapıştırılan liste';
 
   return (
-    <Dialog isOpen onOpenChange={open => !open && onClose()} width={640} maxHeight="88dvh">
+    <Dialog isOpen purpose="form" onOpenChange={open => !open && onClose()} width={640} maxHeight="88dvh">
       <Layout
         header={
           <DialogHeader
@@ -241,14 +241,16 @@ export function IptvSettingsDialog({onClose}: {onClose: () => void}) {
                         endContent={
                           <HStack gap={1}>
                             <IconButton
-                              label="Düzenle"
+                              label={`"${l.name}" listesini düzenle`}
+                              tooltip="Düzenle"
                               variant="ghost"
                               size="sm"
                               icon={<Icon icon={PencilSimple} />}
                               onClick={() => setEditing(toDraft(l))}
                             />
                             <IconButton
-                              label="Sil"
+                              label={`"${l.name}" listesini sil`}
+                              tooltip="Sil"
                               variant="ghost"
                               size="sm"
                               icon={<Icon icon={Trash} />}
@@ -286,14 +288,17 @@ export function IptvSettingsDialog({onClose}: {onClose: () => void}) {
                 />
                 {config.showPublic && (
                   <HStack gap={2} vAlign="end">
-                    <TextInput
-                      label="Yayın rehberi adresi"
-                      isOptional
-                      type="url"
-                      placeholder="https://…/rehber.xml.gz"
-                      value={publicEpg}
-                      onChange={setPublicEpg}
-                    />
+                    <StackItem size="fill">
+                      <TextInput
+                        label="Yayın rehberi adresi"
+                        isOptional
+                        type="url"
+                        placeholder="https://…/rehber.xml.gz"
+                        value={publicEpg}
+                        onChange={setPublicEpg}
+                        width="100%"
+                      />
+                    </StackItem>
                     <Button
                       label="Kaydet"
                       variant="secondary"

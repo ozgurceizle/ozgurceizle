@@ -16,6 +16,17 @@
   font-size: var(--font-size-lg, 1.125rem);
 }
 
+.header strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.header > :last-child {
+  flex: none;
+}
+
 .seasons {
   display: flex;
   gap: var(--spacing-1);
@@ -81,7 +92,8 @@
   background: var(--color-overlay-pressed, var(--color-overlay-hover));
 }
 
-.row:disabled {
+.row:disabled,
+.row[aria-disabled='true'] {
   cursor: progress;
   opacity: 0.7;
 }
@@ -133,6 +145,11 @@
   align-items: center;
   gap: var(--spacing-1);
   font-weight: var(--font-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.name > svg {
+  flex: none;
 }
 
 .now {
@@ -201,22 +218,13 @@
   padding: var(--spacing-1);
 }
 
-/* Kanal listesi: logo küçük ve kırpılmadan. */
-.logoBox {
-  width: 72px;
-}
+/* Dar ekranda görsel küçülür, metne yer kalır. */
+@media (max-width: 480px) {
+  .still {
+    width: 104px;
+  }
 
-.logoBox img {
-  object-fit: contain;
-  padding: var(--spacing-1);
-}
-
-/* Kanal listesi: logo küçük ve kırpılmadan. */
-.logoBox {
-  width: 72px;
-}
-
-.logoBox img {
-  object-fit: contain;
-  padding: var(--spacing-1);
+  .logoBox {
+    width: 56px;
+  }
 }

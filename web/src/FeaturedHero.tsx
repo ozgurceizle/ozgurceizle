@@ -227,6 +227,7 @@ function HeroSlide({
                   {advanced && (
                   <Button
                     label={inFavorites ? 'Favorilerden çıkar' : 'Favorilere ekle'}
+                    tooltip={inFavorites ? 'Favorilerden çıkar' : 'Favorilere ekle'}
                     variant={inFavorites ? 'primary' : 'secondary'}
                     size="md"
                     isIconOnly
@@ -326,6 +327,7 @@ function HeroSlide({
                   {advanced && (
                   <Button
                     label={inFavorites ? 'Favorilerden çıkar' : 'Favorilere ekle'}
+                    tooltip={inFavorites ? 'Favorilerden çıkar' : 'Favorilere ekle'}
                     variant={inFavorites ? 'primary' : 'ghost'}
                     size="lg"
                     isIconOnly

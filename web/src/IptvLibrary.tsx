@@ -1,6 +1,6 @@
 import {useMemo, useState} from 'react';
 import {HStack, VStack} from '@astryxdesign/core/Stack';
-import {Text} from '@astryxdesign/core/Text';
+import {Center} from '@astryxdesign/core/Center';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Spinner} from '@astryxdesign/core/Spinner';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
@@ -75,7 +75,11 @@ export function IptvLibrary({busyUrl, onOpen}: IptvLibraryProps) {
   }
 
   if (isLoading && items.length === 0) {
-    return <Spinner size="lg" label="Filmler ve diziler getiriliyor (büyük listelerde biraz sürebilir)…" />;
+    return (
+      <Center padding={10}>
+        <Spinner size="lg" label="Filmler ve diziler getiriliyor (büyük listelerde biraz sürebilir)…" />
+      </Center>
+    );
   }
 
   if (items.length === 0) {
@@ -129,6 +133,8 @@ export function IptvLibrary({busyUrl, onOpen}: IptvLibraryProps) {
           placeholder={type === 'movie' ? 'Film adı…' : 'Dizi adı…'}
           value={filter}
           onChange={setFilter}
+          startIcon="search"
+          hasClear
         />
         {config.lists.length > 1 && (
           <Selector
@@ -164,7 +170,7 @@ export function IptvLibrary({busyUrl, onOpen}: IptvLibraryProps) {
         <Button label="Listeler" variant="secondary" icon={<Icon icon={ListPlus} />} onClick={() => setIsSettingsOpen(true)} />
       </HStack>
       {shown.length === 0 ? (
-        <Text color="secondary">Aramana uyan bir şey yok.</Text>
+        <EmptyState isCompact title="Sonuç yok" description="Aramana ya da seçtiğin kategoriye uyan bir şey yok." />
       ) : (
         <MediaGrid items={shown} isLoading={false} busyUrl={busyUrl} query={filter} onOpen={onOpen} onRetry={reload} />
       )}

@@ -1,4 +1,4 @@
-import {createContext, useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
+import {createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
 import {Text} from '@astryxdesign/core/Text';
@@ -62,7 +62,11 @@ export function HoverPreviewProvider({children, onPlay, onOpen}: PreviewActions 
         ? {
             enter: (item, element) => {
               clear();
-              timer.current = window.setTimeout(() => setOpen({item, rect: element.getBoundingClientRect()}), OPEN_DELAY_MS);
+              timer.current = window.setTimeout(() => {
+                timer.current = null;
+                // Kart bu arada tıklanıp sayfa değiştiyse (kart söküldüyse) önizleme açılmaz.
+                if (element.isConnected) setOpen({item, rect: element.getBoundingClientRect()});
+              }, OPEN_DELAY_MS);
             },
             leave: clear,
           }
@@ -76,11 +80,16 @@ export function HoverPreviewProvider({children, onPlay, onOpen}: PreviewActions 
   useEffect(() => {
     if (!open) return;
     const onScroll = () => setOpen(null);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(null);
+    };
     window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', onScroll);
+    window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', onScroll);
+      window.removeEventListener('keydown', onKey);
     };
   }, [open]);
 
@@ -123,6 +132,17 @@ function PreviewCard({item, rect, onClose, onPlay, onOpen}: PreviewActions & {it
   const origin = left === margin ? 'left' : left + width >= window.innerWidth - margin ? 'right' : 'center';
   const top = Math.max(margin, rect.top - (rect.height * SCALE - rect.height) / 2);
 
+  // Ekranın altındaki raflarda önizleme pencereden taşmasın: yüksekliği
+  // ölçülüp gerekirse yukarı kaydırılır (künye satırları gelince yeniden).
+  const box = useRef<HTMLDivElement>(null);
+  const [lift, setLift] = useState(0);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const overflow = top + el.offsetHeight - (window.innerHeight - margin);
+    setLift(overflow > 0 ? Math.min(overflow, top - margin) : 0);
+  }, [top, genres, details.status]);
+
   const run = (action: () => void) => () => {
     onClose();
     action();
@@ -136,9 +156,10 @@ function PreviewCard({item, rect, onClose, onPlay, onOpen}: PreviewActions & {it
 
   return (
     <div
+      ref={box}
       className={styles.preview}
       data-origin={origin}
-      style={{left, top, width}}
+      style={{left, top: top - lift, width}}
       onMouseLeave={onClose}
       role="dialog"
       aria-label={item.title}>
