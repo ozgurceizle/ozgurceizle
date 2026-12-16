@@ -93,6 +93,12 @@ export function UpdateNotice() {
   const apkName = useRef<string>('');
   const androidAsset = useRef<ReleaseAsset | null>(null);
   const busy = useRef(false);
+  // Android indirme ilerlemesi yoklayıcısı: "Tekrar dene" ikinci bir yoklayıcı açmasın, kapanınca da sızmasın.
+  const pollTimer = useRef<number | undefined>(undefined);
+  // Masaüstünde indirme sürerken "Tekrar dene"ye art arda basmak aynı dosyayı iki kez indirmesin.
+  const downloading = useRef(false);
+
+  useEffect(() => () => window.clearInterval(pollTimer.current), []);
 
   const patch = useCallback((next: Partial<UpdateState>) => setState(s => (s ? {...s, ...next} : s)), []);
 
@@ -100,6 +106,7 @@ export function UpdateNotice() {
     (asset: ReleaseAsset) => {
       const native = bridge();
       if (!native) return;
+      window.clearInterval(pollTimer.current);
       if (!native.canInstall()) {
         patch({phase: 'permission'});
         return;
@@ -124,14 +131,16 @@ export function UpdateNotice() {
           patch({progress: p});
         }
       }, 700);
+      pollTimer.current = timer;
     },
     [patch],
   );
 
   const startDesktop = useCallback(async () => {
     const update = desktopUpdate.current;
-    if (!update) return;
-    patch({phase: 'downloading', progress: 0});
+    if (!update || downloading.current) return;
+    downloading.current = true;
+    patch({phase: 'downloading', progress: 0, error: undefined});
     let total = 0;
     let done = 0;
     try {
@@ -145,6 +154,8 @@ export function UpdateNotice() {
       patch({phase: 'ready', progress: 100});
     } catch (err) {
       patch({phase: 'error', error: `Güncelleme indirilemedi: ${String(err)}`});
+    } finally {
+      downloading.current = false;
     }
   }, [patch]);
 

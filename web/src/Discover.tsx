@@ -188,9 +188,12 @@ export function buildRails(items: MediaItem[]): Rail[] {
     const general = items.filter(i => !isAnimeOnly(i));
     const mainCatalog = general.some(i => !isSideCatalogItem(i)) ? general.filter(i => !isSideCatalogItem(i)) : general;
     const anime = items.filter(isAnime);
+    // Puanlar bir kez hesaplanır: sıralama karşılaştırıcısında her çağrıda
+    // yeniden hesaplamak büyük katalogda n·log n kez meta/puan okuyordu.
+    const scores = new Map(mainCatalog.map(i => [i, popularityScore(i, currentYear)]));
     const popularSorted = mainCatalog
       .slice()
-      .sort((a, b) => popularityScore(b, currentYear) - popularityScore(a, currentYear));
+      .sort((a, b) => (scores.get(b) ?? 0) - (scores.get(a) ?? 0));
     const movies = mainCatalog.filter(i => i.mediaType === 'movie');
     const series = mainCatalog.filter(i => i.mediaType === 'series');
     const list: Rail[] = [
@@ -321,6 +324,18 @@ export function Discover({items, isLoading, busyUrl, onOpen, onPlay, onRetry, on
     [finished],
   );
   const [editing, setEditing] = useState<string | null>(null);
+  // Düzenleme modunda Esc ile çıkılır (odak bir metin alanındaysa dokunulmaz).
+  useEffect(() => {
+    if (!editing) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+      setEditing(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [editing]);
   const forYou = useForYou(items, RAIL_SIZE);
   const forYouRail = useMemo<Rail | null>(
     () =>
@@ -338,9 +353,19 @@ export function Discover({items, isLoading, busyUrl, onOpen, onPlay, onRetry, on
       ...catalogRails.filter(rail => rail.id !== 'popular'),
       ...genreRails,
       ...(watchedRail ? [watchedRail] : []),
-    ],
+    ].map(rail => {
+      // Aynı içerik bir rafta iki kez görünmesin (yinelenen React anahtarı da olur).
+      const seen = new Set<string>();
+      const items = rail.items.filter(item => !seen.has(item.url) && !!seen.add(item.url));
+      return items.length === rail.items.length ? rail : {...rail, items};
+    }),
     [newEpisodesRail, continueRail, forYouRail, listRails, catalogRails, genreRails, watchedRail],
   );
+  // Düzenlenen raf boşalıp kaybolursa düzenleme modu kapanır; raf yeniden
+  // dolduğunda "Kaldır" düğmeleriyle açılmaz.
+  useEffect(() => {
+    if (editing && !rails.some(rail => rail.id === editing)) setEditing(null);
+  }, [editing, rails]);
   // İlk seçim gün boyunca sabit. Sonraki başlıklar elle değiştirilebilir.
   const featured = useMemo(() => {
     const popular = catalogRails.find(r => r.id === 'popular')?.items ?? items;

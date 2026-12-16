@@ -118,6 +118,8 @@ function catalogGenre(tmdbName: string): string | null {
  */
 /** Sayfada bu kadar kalınca kaynaklar önceden çözülür. */
 const PREFETCH_AFTER_MS = 2500;
+/** vitrin fragmanı youtube.com'dan gömülür; komutlar yalnız oraya gönderilir. */
+const YOUTUBE_ORIGIN = 'https://www.youtube.com';
 
 export function DetailPage(props: DetailPageProps) {
   const {item, tmdbRef, fallbackTitle, onClose} = props;
@@ -186,7 +188,7 @@ function DetailBody({
   const backdropCandidate = art?.backdrop ?? tmdbImage(tmdb?.backdropPath, 'w1280');
   const backdrop = backdropCandidate && !failedImages.includes(backdropCandidate) ? backdropCandidate : null;
   const logo = art?.logo && !failedImages.includes(art.logo) ? art.logo : null;
-  const fail = (url: string | null) => url && setFailedImages(list => [...list, url]);
+  const fail = (url: string | null) => url && setFailedImages(list => (list.includes(url) ? list : [...list, url]));
   const isDarkLogo = useIsDarkLogo(logo);
   const [trailer, setTrailer] = useState<Video | null>(null);
   // Vitrin arkasında sessiz oynayan fragman; ses düğmesi YouTube iframe'ine
@@ -196,7 +198,7 @@ function DetailBody({
   const [isTrailerMuted, setIsTrailerMuted] = useState(true);
   const trailerFrame = useRef<HTMLIFrameElement>(null);
   const trailerCommand = (func: 'mute' | 'unMute') =>
-    trailerFrame.current?.contentWindow?.postMessage(JSON.stringify({event: 'command', func, args: []}), '*');
+    trailerFrame.current?.contentWindow?.postMessage(JSON.stringify({event: 'command', func, args: []}), YOUTUBE_ORIGIN);
   // Fragman penceresi ya da oynatıcı açılınca arkadaki fragmanın sesi üst üste binmesin.
   const muteHeroTrailer = () => {
     if (isTrailerMuted) return;
@@ -266,8 +268,12 @@ function DetailBody({
     if (!item) return;
     muteHeroTrailer();
     setPendingUrl(ep.url);
-    await onPlayEpisode(item, ep);
-    setPendingUrl(null);
+    try {
+      await onPlayEpisode(item, ep);
+    } finally {
+      // Oynatma hata verse de düğme sonsuza dek "yükleniyor"da kalmasın.
+      setPendingUrl(null);
+    }
   };
   const play = async () => {
     if (!item) return;
@@ -278,8 +284,11 @@ function DetailBody({
     }
     muteHeroTrailer();
     setPendingUrl(item.url);
-    await onPlayMovie(item);
-    setPendingUrl(null);
+    try {
+      await onPlayMovie(item);
+    } finally {
+      setPendingUrl(null);
+    }
   };
 
   const playLabel = !item
@@ -725,6 +734,7 @@ function Episodes({
   pendingUrl: string | null;
   onPlay: (ep: EpisodeItem) => void;
 }) {
+  const showToast = useToast();
   const history = useHistoryEntry(item);
   const providerSeasons = useMemo(() => [...new Set(episodes.map(e => e.season))], [episodes]);
   const seasons = useMemo(() => {
@@ -763,11 +773,23 @@ function Episodes({
   const visibleRows = isTv ? rows.slice(page * pageSize, (page + 1) * pageSize) : rows;
 
   const seasonInfo = tmdb?.seasons.find(s => s.number === season);
-  const options = seasons.map(s => {
-    const info = tmdb?.seasons.find(x => x.number === s);
-    const count = episodes.filter(e => e.season === s).length || info?.episodeCount || 0;
-    return {value: String(s), label: `${info?.name && s === 0 ? info.name : `${s}. Sezon`}${count ? ` (${count} bölüm)` : ''}`};
-  });
+  const options = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const e of episodes) counts.set(e.season, (counts.get(e.season) ?? 0) + 1);
+    return seasons.map(s => {
+      const info = tmdb?.seasons.find(x => x.number === s);
+      const count = counts.get(s) || info?.episodeCount || 0;
+      return {value: String(s), label: `${info?.name && s === 0 ? info.name : `${s}. Sezon`}${count ? ` (${count} bölüm)` : ''}`};
+    });
+  }, [seasons, episodes, tmdb]);
+  const rangeOptions = useMemo(
+    () =>
+      Array.from({length: pageCount}, (_, index) => ({
+        value: String(index),
+        label: `Bölüm ${rows[index * pageSize].number}–${rows[Math.min(rows.length, (index + 1) * pageSize) - 1].number}`,
+      })),
+    [rows, pageCount],
+  );
 
   if (isLoading && seasons.length === 0) {
     return (
@@ -811,10 +833,7 @@ function Episodes({
             label="Bölüm aralığı"
             isLabelHidden
             value={String(page)}
-            options={Array.from({length: pageCount}, (_, index) => ({
-              value: String(index),
-              label: `Bölüm ${rows[index * pageSize].number}–${rows[Math.min(rows.length, (index + 1) * pageSize) - 1].number}`,
-            }))}
+            options={rangeOptions}
             onChange={value => value && setSelectedPage(Number(value))}
           />
         )}
@@ -823,7 +842,11 @@ function Episodes({
             label="Bu sezonu izlendi işaretle"
             variant="ghost"
             size="sm"
-            onClick={() => markWatched(item, rows.flatMap(r => (r.episode ? [r.episode] : [])))}
+            onClick={() => {
+              const list = rows.flatMap(r => (r.episode ? [r.episode] : []));
+              markWatched(item, list);
+              showToast({body: `${season === 0 ? 'Özel bölümler' : `${season}. Sezon`}: ${list.length} bölüm izlendi işaretlendi`, uniqueID: 'season-watched'});
+            }}
           />
         )}
       </HStack>

@@ -1,4 +1,4 @@
-import { memo, useCallback, useRef, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, PointerEvent } from 'react';
 import { ARROW_SEEK_STEP, SEEK_STEP, clamp, finiteOr, formatTime, spokenTime } from './playerUtils.ts';
 import { useThumbnail } from './thumbnails.ts';
@@ -72,7 +72,10 @@ function PlayerTimeline({
 
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const next = timeAt(event.clientX);
-    if (event.pointerType === 'mouse' && !disabled) setHover(next);
+    // Fare her pikselde değil, önizleme gözle görülür kaydığında çizimi yeniler.
+    if (event.pointerType === 'mouse' && !disabled) {
+      setHover((prev) => (prev && Math.abs(prev.ratio - next.ratio) < 0.0005 ? prev : next));
+    }
     const drag = dragRef.current;
     if (!drag || drag.id !== event.pointerId) return;
     drag.time = next.time;
@@ -111,7 +114,8 @@ function PlayerTimeline({
 
   const preview = dragTime != null ? { time: dragTime, ratio } : hover;
   const thumbnail = useThumbnail(thumbnailSource ?? null, preview && !disabled ? preview.time : null);
-  const shownMarks = total > 0
+  // Çubuk her zaman güncellemesinde çizilir; işaretler yalnızca süre ya da işaret değişince hesaplanır.
+  const shownMarks = useMemo(() => (total > 0
     ? (marks ?? []).flatMap((mark) => {
       const start = mark.fromEnd != null ? total - mark.fromEnd : mark.start ?? 0;
       const end = mark.fromEnd != null ? total : mark.end ?? start;
@@ -120,7 +124,7 @@ function PlayerTimeline({
       const width = Math.max(0, clamp(end / total, 0, 1) * 100 - left);
       return [{ kind: mark.kind, label: mark.label, left, width }];
     })
-    : [];
+    : []), [marks, total]);
   const style = {
     '--progress': `${(ratio * 100).toFixed(3)}%`,
     '--buffered': `${(bufferedRatio * 100).toFixed(3)}%`,

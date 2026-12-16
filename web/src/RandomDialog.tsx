@@ -15,6 +15,13 @@ import {GENRES, useMetaVersion} from './meta';
 import {DEFAULT_RANDOM_FILTERS, getRandomFilters, randomPool, setRandomFilters} from './randomFilters';
 import type {RandomFilters} from './randomFilters';
 
+const GENRE_OPTIONS = [{value: 'all', label: 'Her tür'}, ...GENRES.map(g => ({value: g, label: g}))];
+const ORIGIN_OPTIONS = [
+  {value: 'all', label: 'Yerli ve yabancı'},
+  {value: 'local', label: 'Yerli'},
+  {value: 'foreign', label: 'Yabancı'},
+];
+
 const YEARS = [
   {value: 'all', label: 'Her yıl'},
   {value: '2020', label: '2020 ve sonrası'},
@@ -70,17 +77,13 @@ export function RandomDialog({
               <Text color="secondary">Uygun filmlerden biri rastgele bir yerinden açılır.</Text>
               <Selector
                 label="Tür"
-                options={[{value: 'all', label: 'Her tür'}, ...GENRES.map(g => ({value: g, label: g}))]}
+                options={GENRE_OPTIONS}
                 value={f.genre}
                 onChange={v => set({genre: v ?? 'all'})}
               />
               <Selector
                 label="Yapım"
-                options={[
-                  {value: 'all', label: 'Yerli ve yabancı'},
-                  {value: 'local', label: 'Yerli'},
-                  {value: 'foreign', label: 'Yabancı'},
-                ]}
+                options={ORIGIN_OPTIONS}
                 value={f.origin}
                 onChange={v => set({origin: (v as RandomFilters['origin'] | null) ?? 'all'})}
               />

@@ -100,14 +100,33 @@ function readRows(text: string, fileName: string): {rows: Row[]; kind: Kind; sou
   return null;
 }
 
-function findInCatalog(catalog: MediaItem[], row: Row): MediaItem | null {
-  const wanted = fold(row.title).replace(/[^a-z0-9]+/g, ' ').trim();
+const cleanTitle = (text: string | null | undefined) => fold(text ?? '').replace(/[^a-z0-9]+/g, ' ').trim();
+
+/**
+ * Katalog bir kez sadeleştirilmiş başlığa göre dizinlenir; her satır için tüm
+ * kataloğu baştan katlamak (binlerce satır × binlerce içerik) arayüzü kilitliyordu.
+ */
+function indexCatalog(catalog: MediaItem[]): Map<string, MediaItem[]> {
+  const index = new Map<string, MediaItem[]>();
+  const add = (key: string, item: MediaItem) => {
+    if (!key) return;
+    const bucket = index.get(key);
+    if (!bucket) index.set(key, [item]);
+    else if (!bucket.includes(item)) bucket.push(item);
+  };
+  for (const item of catalog) {
+    add(cleanTitle(item.title), item);
+    add(cleanTitle(item.originalTitle), item);
+  }
+  return index;
+}
+
+function findInCatalog(index: Map<string, MediaItem[]>, row: Row): MediaItem | null {
+  const wanted = cleanTitle(row.title);
   if (!wanted) return null;
-  const clean = (text: string | null | undefined) => fold(text ?? '').replace(/[^a-z0-9]+/g, ' ').trim();
   return (
-    catalog.find(item => {
+    index.get(wanted)?.find(item => {
       if (row.type && item.mediaType !== row.type) return false;
-      if (clean(item.title) !== wanted && clean(item.originalTitle) !== wanted) return false;
       const year = parseInt(item.year ?? '', 10) || 0;
       return !row.year || !year || Math.abs(year - row.year) <= 1;
     }) ?? null
@@ -128,17 +147,21 @@ export function CsvImportDialog({catalog, onClose}: {catalog: MediaItem[]; onClo
   const input = useRef<HTMLInputElement | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
 
   const load = async (file: File | undefined) => {
-    if (!file) return;
+    if (!file || isBusy) return;
     setError(null);
     setResult(null);
     let text: string;
+    setIsBusy(true);
     try {
       text = await file.text();
     } catch {
       setError('Dosya okunamadı. Başka bir konuma kopyalayıp yeniden dene.');
       return;
+    } finally {
+      setIsBusy(false);
     }
     const parsed = readRows(text, file.name);
     if (!parsed) {
@@ -148,8 +171,9 @@ export function CsvImportDialog({catalog, onClose}: {catalog: MediaItem[]; onClo
     let matched = 0;
     let liked = 0;
     let disliked = 0;
+    const index = indexCatalog(catalog);
     for (const row of parsed.rows) {
-      const item = findInCatalog(catalog, row);
+      const item = findInCatalog(index, row);
       if (!item) continue;
       matched += 1;
       if (parsed.kind === 'watchlist') {
@@ -198,7 +222,7 @@ export function CsvImportDialog({catalog, onClose}: {catalog: MediaItem[]; onClo
                   label="CSV dosyası seç"
                   variant="primary"
                   icon={<Icon icon={UploadSimple} />}
-                  isDisabled={catalog.length === 0}
+                  isDisabled={catalog.length === 0 || isBusy}
                   onClick={() => input.current?.click()}
                 />
               </HStack>

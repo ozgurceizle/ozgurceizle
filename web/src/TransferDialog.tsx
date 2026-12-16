@@ -382,11 +382,19 @@ export function TransferDialog({onClose, defaultTab = 'receive'}: {onClose: () =
       .then(info => {
         if (!alive) return;
         setReceive(info);
+        // Yavaş bir yoklama sürerken yenisi başlamasın (istekler üst üste binip paket iki kez işlenmesin).
+        let inFlight = false;
         poll = window.setInterval(() => {
+          if (inFlight) return;
+          inFlight = true;
           void transferApi
             .receivePoll()
+            .finally(() => {
+              inFlight = false;
+            })
             .then(raw => {
               if (!alive || !raw) return;
+              alive = false;
               window.clearInterval(poll);
               try {
                 setReceived(applyPacket(raw));

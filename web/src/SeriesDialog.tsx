@@ -108,12 +108,16 @@ export function SeriesDialog({
     setSeason(prev => (prev && seasons.includes(Number(prev)) ? prev : wanted));
   }, [seasons, episodes, currentEpisodeUrl, resume]);
 
-  const seasonEpisodes = episodes.filter(e => String(e.season) === season);
+  const seasonEpisodes = useMemo(() => episodes.filter(e => String(e.season) === season), [episodes, season]);
 
   const play = async (ep: EpisodeItem) => {
+    if (pendingUrl) return; // çift tıklamada aynı bölüm iki kez açılmasın
     setPendingUrl(ep.url);
-    await onPlayEpisode(item, ep);
-    setPendingUrl(null);
+    try {
+      await onPlayEpisode(item, ep);
+    } finally {
+      setPendingUrl(null);
+    }
   };
 
   const playFirst = async () => {
@@ -121,9 +125,13 @@ export function SeriesDialog({
       await play(episodes[0]);
       return;
     }
+    if (pendingUrl) return;
     setPendingUrl(item.url);
-    await onPlayWhole(item);
-    setPendingUrl(null);
+    try {
+      await onPlayWhole(item);
+    } finally {
+      setPendingUrl(null);
+    }
   };
 
   const subtitle = isLoading
@@ -231,7 +239,7 @@ export function SeriesDialog({
               {seasons.length > 1 && (
                 <TabList value={season} onChange={setSeason} hasDivider>
                   {seasons.map(s => (
-                    <Tab key={s} value={String(s)} label={`${s}. Sezon`} />
+                    <Tab key={s} value={String(s)} label={s === 0 ? 'Özel bölümler' : `${s}. Sezon`} />
                   ))}
                 </TabList>
               )}

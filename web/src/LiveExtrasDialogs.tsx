@@ -173,6 +173,11 @@ function Tile({
 }) {
   const video = useRef<HTMLVideoElement | null>(null);
   const [hasFailed, setHasFailed] = useState(false);
+  // Seçici ilk 500 kanalı listeler; bu pencerenin kanalı o listede yoksa başa eklenir (yoksa seçici boş görünür).
+  const tileOptions = useMemo(
+    () => (options.some(o => o.value === channel.id) ? options : [{value: channel.id, label: channel.name}, ...options]),
+    [options, channel.id, channel.name],
+  );
 
   useEffect(() => {
     const element = video.current;
@@ -206,7 +211,15 @@ function Tile({
   return (
     <div className={styles.tile} data-active={isActive}>
       {/* Ses yalnızca seçili pencereden gelir. */}
-      <video ref={video} className={styles.tileVideo} muted={!isActive} playsInline autoPlay onClick={onActivate} />
+      <video
+        ref={video}
+        className={styles.tileVideo}
+        muted={!isActive}
+        playsInline
+        autoPlay
+        onClick={onActivate}
+        onError={() => setHasFailed(true)}
+      />
       {hasFailed && <span className={styles.tileError}>Yayın açılmadı</span>}
       <div className={styles.tileBar}>
         {isActive && <Icon icon={SpeakerHigh} size="sm" />}
@@ -215,7 +228,7 @@ function Tile({
             label="Kanal"
             isLabelHidden
             size="sm"
-            options={options}
+            options={tileOptions}
             value={channel.id}
             onChange={value => value && onChange(value)}
           />
@@ -263,9 +276,10 @@ export function MultiViewDialog({
     return () => window.clearInterval(timer);
   }, []);
   const options = useMemo(() => channels.slice(0, 500).map(c => ({value: c.id, label: c.name})), [channels]);
+  const byId = useMemo(() => new Map(channels.map(c => [c.id, c])), [channels]);
   const tiles = ids
     .slice(0, count)
-    .map(id => channels.find(c => c.id === id))
+    .map(id => byId.get(id))
     .filter((c): c is LiveChannel => Boolean(c));
 
   return (

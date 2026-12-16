@@ -299,13 +299,27 @@ function videosOf(raw: Raw): Video[] {
 
 // ── İstekler ───────────────────────────────────────────────────────────
 
+// Uzun oturumda bellek şişmesin: en eski sonuçlar atılır (en son kullanılan sona taşınır).
+const MEMO_LIMIT = 300;
 const memo = new Map<string, Promise<unknown>>();
 function once<T>(key: string, load: () => Promise<T>): Promise<T> {
   let pending = memo.get(key) as Promise<T> | undefined;
-  if (!pending) {
-    pending = load();
+  if (pending) {
+    memo.delete(key);
     memo.set(key, pending);
-    pending.catch(() => memo.delete(key));
+    return pending;
+  }
+  pending = load();
+  const own = pending;
+  memo.set(key, own);
+  // Yalnızca kendi kaydını sil: arada aynı anahtara yeni istek konduysa ona dokunma.
+  own.catch(() => {
+    if (memo.get(key) === own) memo.delete(key);
+  });
+  while (memo.size > MEMO_LIMIT) {
+    const oldest = memo.keys().next().value;
+    if (oldest === undefined) break;
+    memo.delete(oldest);
   }
   return pending;
 }

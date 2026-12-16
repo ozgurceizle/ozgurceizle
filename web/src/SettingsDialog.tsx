@@ -41,6 +41,17 @@ import {
 import type {TraktDeviceCode} from './trakt';
 import {providerDisplayName} from './sourceNames';
 
+// Ayarlar yeniden açıldığında son bakılan kategoriden devam edilsin.
+const LAST_TAB_KEY = 'ozgurceizle:settings-tab';
+
+function readLastTab(): string {
+  try {
+    return localStorage.getItem(LAST_TAB_KEY) || 'appearance';
+  } catch {
+    return 'appearance';
+  }
+}
+
 const LANGUAGES: {value: Language; label: string}[] = [
   {value: 'tr', label: 'Türkçe'},
   {value: 'en', label: 'English'},
@@ -101,10 +112,11 @@ export function SettingsDialog({
   onOpenParty?: () => void;
   onClose: () => void;
 }) {
-  const [activeId, setActiveId] = useState('appearance');
+  const [activeId, setActiveId] = useState(readLastTab);
   // Kategori süzgeci: kalabalık gelişmiş modda ayarı adıyla bul.
   const [filter, setFilter] = useState('');
   const contentRef = useRef<HTMLDivElement>(null);
+  const mobileTabsRef = useRef<HTMLDivElement>(null);
   const isCompact = useMediaQuery('(max-width: 720px)', false);
   const settings = useSettings();
   const t = useT();
@@ -540,6 +552,23 @@ export function SettingsDialog({
     }
   }, [active.id]);
 
+  // Son kategori hatırlanır; telefonda / TV'de seçili sekme şeritte görünür kalır.
+  useEffect(() => {
+    try {
+      localStorage.setItem(LAST_TAB_KEY, active.id);
+    } catch {
+      // Depolama kapalıysa hatırlamadan devam.
+    }
+    const tab = mobileTabsRef.current?.querySelector<HTMLElement>('[aria-current="true"]');
+    tab?.scrollIntoView({block: 'nearest', inline: 'nearest'});
+  }, [active.id]);
+
+  // Aramada Enter: ilk eşleşen kategoriye geç.
+  const pickFirstMatch = () => {
+    const first = shownSections[0];
+    if (first) setActiveId(first.id);
+  };
+
   // Masaüstünde tam ekran yerine büyük bir pencere; telefonda tam ekran kalır.
   return (
     <Dialog
@@ -569,12 +598,13 @@ export function SettingsDialog({
                   placeholder="Ayar ara…"
                   value={filter}
                   onChange={setFilter}
+                  onEnter={pickFirstMatch}
                   startIcon="search"
                   hasClear
                   width="100%"
                 />
                 {shownSections.length > 0 ? (
-                  <div className={styles.mobileTabs} role="group" aria-label="Ayar kategorileri">
+                  <div ref={mobileTabsRef} className={styles.mobileTabs} role="group" aria-label="Ayar kategorileri">
                     {shownSections.map(section => (
                       <Button
                         key={section.id}
@@ -606,6 +636,7 @@ export function SettingsDialog({
                   placeholder="Ayar ara…"
                   value={filter}
                   onChange={setFilter}
+                  onEnter={pickFirstMatch}
                   startIcon="search"
                   hasClear
                   width="100%"

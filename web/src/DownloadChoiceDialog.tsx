@@ -17,6 +17,17 @@ import {errorText} from './api';
 import {formatBytes, getDownloadOptions} from './downloads';
 import type {DownloadChoice, DownloadOptions} from './downloads';
 
+/** Son seçilen indirme kalitesi (ör. "1080p"); bir dahaki indirmede o seçili gelir. */
+const QUALITY_KEY = 'ozgurceizle.downloadQuality';
+
+function readSavedQuality(): string {
+  try {
+    return window.localStorage.getItem(QUALITY_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
 /**
  * İndirmeden önce: kalite, ses (dublaj / orijinal) ve altyazı seçimi.
  * Yayının kendi altyazıları (`sidecarSubtitles`) da listelenir.
@@ -56,7 +67,9 @@ export function DownloadChoiceDialog({
       opts => {
         if (cancelled) return;
         setOptions(opts);
-        setVariant(opts.variants[0]?.url ?? '');
+        const saved = readSavedQuality();
+        const preferred = (saved && opts.variants.find(v => v.label === saved)) || opts.variants[0];
+        setVariant(preferred?.url ?? '');
         // Ses: hepsi (dublaj + orijinal) seçili gelir; dosyada ses parçası olarak durur.
         setAudio(opts.audio.map(a => a.url));
         // Altyazı: Türkçe olanlar seçili gelir.
@@ -84,6 +97,13 @@ export function DownloadChoiceDialog({
   const confirm = () => {
     if (!options) return;
     const v = options.variants.find(x => x.url === variant);
+    if (v?.label && options.variants.length > 1) {
+      try {
+        window.localStorage.setItem(QUALITY_KEY, v.label);
+      } catch {
+        // Depolama kapalıysa seçim yalnızca bu indirme için geçerli olur.
+      }
+    }
     onConfirm({
       variantUrl: options.kind === 'hls' ? variant || undefined : undefined,
       quality: v?.label,

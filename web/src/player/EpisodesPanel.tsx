@@ -38,9 +38,13 @@ export function EpisodesPanel({
   const current = episodes.find(e => e.url === currentUrl) ?? null;
   const [season, setSeason] = useState(current?.season ?? seasons[0] ?? 1);
   const meta = useTmdbSeason(tvId, season);
-  const metaEpisodes = meta.status === 'ready' ? meta.data.episodes : [];
+  // Bölüm başına `find` yerine tek seferlik sözlük.
+  const metaByEpisode = useMemo(
+    () => new Map((meta.status === 'ready' ? meta.data.episodes : []).map(m => [m.episode, m] as const)),
+    [meta],
+  );
   const history = useHistoryEntry(series);
-  const rows = episodes.filter(e => e.season === season);
+  const rows = useMemo(() => episodes.filter(e => e.season === season), [episodes, season]);
 
   // Açılınca oynayan bölüm görünür olsun; Esc paneli kapatır (oynatıcıyı değil).
   const currentRow = useRef<HTMLButtonElement | null>(null);
@@ -71,7 +75,23 @@ export function EpisodesPanel({
         <IconButton label="Bölümleri kapat" tooltip="Kapat (Esc)" variant="ghost" icon={<Icon icon={X} />} onClick={onClose} />
       </div>
       {seasons.length > 1 && (
-        <div className={styles.seasons} role="tablist" aria-label="Sezon">
+        <div
+          className={styles.seasons}
+          role="tablist"
+          aria-label="Sezon"
+          // Sezon sekmesindeyken ←/→ önceki / sonraki sezona geçer (WAI-ARIA sekme düzeni).
+          onKeyDown={event => {
+            // TV gezinmesi oku zaten işlediyse (defaultPrevented) karışma.
+            if (event.defaultPrevented || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+            const index = seasons.indexOf(season);
+            const nextSeason = seasons[index + (event.key === 'ArrowRight' ? 1 : -1)];
+            if (nextSeason === undefined) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setSeason(nextSeason);
+            const tabs = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+            tabs[seasons.indexOf(nextSeason)]?.focus();
+          }}>
           {seasons.map(s => (
             <button
               key={s}
@@ -87,7 +107,7 @@ export function EpisodesPanel({
       )}
       <div ref={listRef} className={styles.list}>
         {rows.map(episode => {
-          const info = metaEpisodes.find(m => m.episode === episode.episode) ?? null;
+          const info = metaByEpisode.get(episode.episode) ?? null;
           const image = tmdbImage(info?.stillPath, 'w300');
           const progress = history?.episodes[episodeKey(episode)];
           const ratio = progress && !progress.finished && progress.duration ? progress.position / progress.duration : 0;

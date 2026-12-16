@@ -36,6 +36,19 @@ function normalize(text: string): string {
     .trim();
 }
 
+// Katalog öğelerinin normalleştirilmiş adları: kişi/benzerler sayfaları yüzlerce yapımı
+// binlerce öğelik katalogda arar; her aramada tüm adları yeniden normalleştirmek pahalı.
+const normalizedNames = new WeakMap<MediaItem, {title: string; original: string | null}>();
+
+function itemNames(item: MediaItem): {title: string; original: string | null} {
+  let names = normalizedNames.get(item);
+  if (!names) {
+    names = {title: normalize(item.title), original: item.originalTitle ? normalize(item.originalTitle) : null};
+    normalizedNames.set(item, names);
+  }
+  return names;
+}
+
 /**
  * TMDB yapımını uygulamanın kataloğunda bulur: tür aynı, adlardan biri
  * birebir ve yıl ±1 (yıl bilinmiyorsa yalnızca ad).
@@ -47,7 +60,8 @@ export function matchCatalog(catalog: MediaItem[], title: TmdbTitle): MediaItem 
   return (
     catalog.find(item => {
       if (item.mediaType !== type) return false;
-      if (!names.has(normalize(item.title)) && !(item.originalTitle && names.has(normalize(item.originalTitle)))) return false;
+      const own = itemNames(item);
+      if (!names.has(own.title) && !(own.original && names.has(own.original))) return false;
       const itemYear = parseInt(item.year ?? '', 10) || 0;
       return !year || !itemYear || Math.abs(itemYear - year) <= 1;
     }) ?? null
@@ -83,7 +97,7 @@ export const TmdbTitleCard = memo(function TmdbTitleCard({
               alt=""
               loading="lazy"
               decoding="async"
-              onError={() => setFailed(old => [...old, image])}
+              onError={() => setFailed(old => (old.includes(image) ? old : [...old, image]))}
             />
           ) : (
             <CardFallback title={title.title} />

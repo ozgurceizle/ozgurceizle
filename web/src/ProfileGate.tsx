@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
 import {Center} from '@astryxdesign/core/Center';
 import {HStack, VStack} from '@astryxdesign/core/Stack';
@@ -106,14 +106,23 @@ function ProfileEditor({profile, onDone}: {profile: Profile | null; onDone: () =
   const [removePin, setRemovePin] = useState(false);
   const pinError = pin.length > 0 && !/^\d{4,8}$/.test(pin) ? 'PIN 4–8 rakam olmalı' : null;
   const isPhone = useMediaQuery(PHONE_QUERY, false);
+  // PIN özeti beklenirken ikinci bir tık / Enter aynı profili iki kez oluşturmasın.
+  const isSaving = useRef(false);
 
   const save = async () => {
-    if (pinError) return;
+    if (pinError || isSaving.current) return;
+    isSaving.current = true;
+    let hashed: string | undefined;
+    try {
+      hashed = pin ? await hashPin(pin) : undefined;
+    } finally {
+      isSaving.current = false;
+    }
     const extras = {
       maxAge: Number(maxAge) || undefined,
       dailyMinutes: Number(dailyMinutes) || undefined,
       bedtime: bedtime || undefined,
-      pin: pin ? await hashPin(pin) : removePin ? undefined : profile?.pin,
+      pin: pin ? hashed : removePin ? undefined : profile?.pin,
     };
     if (profile) updateProfile(profile.id, {name, avatarStyle: pick.style, avatarSeed: pick.seed, ...extras});
     else createProfile(name, pick.style, pick.seed, extras);
@@ -273,6 +282,17 @@ function PinPrompt({profile, reason, onOk, onCancel}: {profile: Profile; reason:
   const [pin, setPin] = useState('');
   const [isWrong, setIsWrong] = useState(false);
   const isPhone = useMediaQuery(PHONE_QUERY, false);
+  // Kumandanın Geri / klavyenin Esc tuşu PIN ekranından çıkarır.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'GoBack' || e.key === 'BrowserBack') {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onCancel]);
   const check = async () => {
     // Enter, düğme kapalıyken de buraya gelir: eksik PIN'i yanlış sayma.
     if (pin.length < 4) return;

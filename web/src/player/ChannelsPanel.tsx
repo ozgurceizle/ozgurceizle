@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Broadcast, X} from '@phosphor-icons/react';
@@ -9,8 +9,28 @@ import styles from './episodes.module.css';
 
 /** Çok büyük listelerde bir grupta en çok bu kadar satır çizilir. */
 const MAX_ROWS = 400;
+/** Son seçilen kanal grubu; panel yeniden açılınca aynı grupla başlar. */
+const GROUP_KEY = 'ozgurce.player.channelGroup';
 
-function ChannelRow({
+function readGroup(): string {
+  try {
+    return window.localStorage.getItem(GROUP_KEY) || 'all';
+  } catch {
+    return 'all';
+  }
+}
+
+function saveGroup(group: string) {
+  try {
+    if (group === 'all') window.localStorage.removeItem(GROUP_KEY);
+    else window.localStorage.setItem(GROUP_KEY, group);
+  } catch {
+    /* depolama kapalı */
+  }
+}
+
+/** Satırlar memo'lu: oynatıcı yeniden çizildiğinde yüzlerce kanalın rehberi yeniden okunmaz. */
+const ChannelRow = memo(function ChannelRow({
   channel,
   number,
   isCurrent,
@@ -21,12 +41,12 @@ function ChannelRow({
   number: number;
   isCurrent: boolean;
   rowRef?: React.Ref<HTMLButtonElement>;
-  onSelect: () => void;
+  onSelect: (channel: LiveChannel, isCurrent: boolean) => void;
 }) {
   const guide = useNowNext(channel.id);
   const [logoFailed, setLogoFailed] = useState(false);
   return (
-    <button ref={rowRef} type="button" className={styles.row} aria-current={isCurrent || undefined} title={channel.name} onClick={onSelect}>
+    <button ref={rowRef} type="button" className={styles.row} aria-current={isCurrent || undefined} title={channel.name} onClick={() => onSelect(channel, isCurrent)}>
       <span className={`${styles.still} ${styles.logoBox}`}>
         {channel.logo && !logoFailed ? (
           <img src={channel.logo} alt="" loading="lazy" decoding="async" onError={() => setLogoFailed(true)} />
@@ -48,7 +68,7 @@ function ChannelRow({
       </span>
     </button>
   );
-}
+});
 
 /**
  * Canlı yayında oynatıcının sağında açılan kanal listesi: grup sekmeleri ve
@@ -66,14 +86,20 @@ export function ChannelsPanel({
   onClose: () => void;
 }) {
   const groups = useMemo(() => [...new Set(channels.map(c => c.group).filter(Boolean))], [channels]);
-  const [group, setGroup] = useState<string>('all');
+  const [group, setGroupState] = useState<string>(readGroup);
+  const setGroup = useCallback((next: string) => {
+    setGroupState(next);
+    saveGroup(next);
+  }, []);
+  // Hatırlanan grup bu listede yoksa (başka liste / kaynak) tümü gösterilir.
+  const activeGroup = groups.length > 1 && groups.includes(group) ? group : 'all';
   const rows = useMemo(
     () =>
       channels
         .map((channel, index) => ({channel, number: index + 1}))
-        .filter(row => group === 'all' || row.channel.group === group)
+        .filter(row => activeGroup === 'all' || row.channel.group === activeGroup)
         .slice(0, MAX_ROWS),
-    [channels, group],
+    [channels, activeGroup],
   );
 
   const currentRow = useRef<HTMLButtonElement | null>(null);
@@ -81,11 +107,15 @@ export function ChannelsPanel({
   useEffect(() => {
     currentRow.current?.scrollIntoView({block: 'center'});
     currentRow.current?.focus();
-  }, [group]);
+  }, [activeGroup]);
   // Açık kanal listede yoksa (kumanda/klavye) odak ilk kanala otursun; panelin arkasında kalmasın.
   useEffect(() => {
     if (!currentRow.current) listRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
   }, []);
+  const selectRow = useCallback(
+    (channel: LiveChannel, isCurrent: boolean) => (isCurrent ? onClose() : onSelect(channel)),
+    [onClose, onSelect],
+  );
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
@@ -106,7 +136,7 @@ export function ChannelsPanel({
       {groups.length > 1 && (
         <div className={styles.seasons} role="tablist" aria-label="Grup">
           {['all', ...groups].map(g => (
-            <button key={g} type="button" role="tab" className={styles.season} aria-selected={g === group} onClick={() => setGroup(g)}>
+            <button key={g} type="button" role="tab" className={styles.season} aria-selected={g === activeGroup} onClick={() => setGroup(g)}>
               {g === 'all' ? 'Tümü' : g}
             </button>
           ))}
@@ -123,7 +153,7 @@ export function ChannelsPanel({
               number={number}
               isCurrent={isCurrent}
               rowRef={isCurrent ? currentRow : undefined}
-              onSelect={() => (isCurrent ? onClose() : onSelect(channel))}
+              onSelect={selectRow}
             />
           );
         })}

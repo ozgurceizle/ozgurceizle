@@ -165,6 +165,11 @@ export function Player({
   const playerRef = useRef<PlayerHandle | null>(null);
   const stageRef = useRef<HTMLElement | null>(null);
   usePanicPause(playerRef);
+  // Bölümler sezon/bölüm sırasıyla; medya tuşları, sonraki bölüm ve kumanda bunu paylaşır.
+  const sortedEpisodes = useMemo(
+    () => (series ? [...series.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode) : []),
+    [series],
+  );
 
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
@@ -190,7 +195,7 @@ export function Player({
       session.setActionHandler('previoustrack', () => onChannelStep(-1));
       session.setActionHandler('nexttrack', () => onChannelStep(1));
     } else if (series && episode) {
-      const sorted = [...series.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode);
+      const sorted = sortedEpisodes;
       const index = sorted.findIndex(e => e.url === episode.url);
       session.setActionHandler('previoustrack', index > 0 ? () => onEpisodeSelect(sorted[index - 1]) : null);
       session.setActionHandler('nexttrack', index >= 0 && index + 1 < sorted.length ? () => onEpisodeSelect(sorted[index + 1]) : null);
@@ -201,7 +206,7 @@ export function Player({
         session.setActionHandler(action, null);
       }
     };
-  }, [title, episode, series, historyItem, isLive, onChannelStep, onEpisodeSelect]);
+  }, [title, episode, series, sortedEpisodes, historyItem, isLive, onChannelStep, onEpisodeSelect]);
 
   const firstIndex = Math.min(Math.max(initialIndex, 0), Math.max(sources.length - 1, 0));
   const [variantIndex, setVariantIndex] = useState(firstIndex);
@@ -306,10 +311,9 @@ export function Player({
   const [inCredits, setInCredits] = useState(false);
   const nextEpisode = useMemo(() => {
     if (!series || !episode) return null;
-    const sorted = [...series.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode);
-    const idx = sorted.findIndex(e => e.url === episode.url);
-    return idx >= 0 ? sorted[idx + 1] ?? null : null;
-  }, [series, episode]);
+    const idx = sortedEpisodes.findIndex(e => e.url === episode.url);
+    return idx >= 0 ? sortedEpisodes[idx + 1] ?? null : null;
+  }, [series, episode, sortedEpisodes]);
   // TMDB: arka plan / logo (yükleme ekranı), bölüm adı ve açıklaması (duraklatma ekranı, bölümler paneli).
   const artItem = series ?? historyItem;
   const art = useArtwork(isLive ? null : artItem, true, 'hero');
@@ -368,10 +372,13 @@ export function Player({
   const [isEpisodesOpen, setIsEpisodesOpen] = useState(false);
   const hasChannelList = Boolean(isLive && onLiveSelect && liveList && liveList.length > 1);
   const [isChannelsOpen, setIsChannelsOpenState] = useState(() => channelsPanelOpen && hasChannelList);
-  const setIsChannelsOpen = (open: boolean) => {
+  const setIsChannelsOpen = useCallback((open: boolean) => {
     channelsPanelOpen = open;
     setIsChannelsOpenState(open);
-  };
+  }, []);
+  // Panellerin Esc dinleyicisi her oynatıcı çiziminde yeniden kurulmasın diye sabit.
+  const closeChannels = useCallback(() => setIsChannelsOpen(false), [setIsChannelsOpen]);
+  const closeEpisodes = useCallback(() => setIsEpisodesOpen(false), []);
   // Zaman çizelgesi işaretleri: kalınan yer (açılıştaki), giriş ve son jenerik.
   const openedAt = useRef(resumeAt);
   // Çocuk profili: günlük süre dolunca ya da yatma saati gelince oynatma durur.
@@ -726,7 +733,7 @@ export function Player({
   // Film / dizi: kumandanın ⏭ / ⏮ (ve Kanal +/−) tuşları sonraki / önceki bölüm.
   useEffect(() => {
     if (onChannelStep || !series || !episode) return undefined;
-    const sorted = [...series.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode);
+    const sorted = sortedEpisodes;
     const idx = sorted.findIndex(e => e.url === episode.url);
     const onKey = (e: KeyboardEvent) => {
       const step =
@@ -739,7 +746,7 @@ export function Player({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [onChannelStep, series, episode, onEpisodeSelect]);
+  }, [onChannelStep, series, episode, sortedEpisodes, onEpisodeSelect]);
 
   // Live TV: the remote's channel keys (and Page Up / Down on a keyboard) switch channels.
   useEffect(() => {
@@ -757,11 +764,10 @@ export function Player({
 
   // Sleep timer: checked every few seconds; the header shows what is left.
   const sleep = useSleepTimer();
-  const [, setClock] = useState(0);
+  // Kalan süre ekranda gösterilmiyor; her 5 sn'de tüm oynatıcıyı yeniden çizmeye gerek yok.
   useEffect(() => {
     if (sleep.mode !== 'time') return undefined;
     const t = window.setInterval(() => {
-      setClock(c => c + 1);
       if (Date.now() < sleep.until) return;
       playerRef.current?.pause();
       setSleepTimer({mode: 'off'});
@@ -1354,7 +1360,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
               channels={liveList}
               current={liveList[liveIndex] ?? null}
               onSelect={onLiveSelect}
-              onClose={() => setIsChannelsOpen(false)}
+              onClose={closeChannels}
             />
           ) : isEpisodesOpen && series ? (
             <EpisodesPanel
@@ -1363,7 +1369,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
               currentUrl={episode?.url ?? null}
               loadingUrl={loadingEpisodeUrl}
               onSelect={onEpisodeSelect}
-              onClose={() => setIsEpisodesOpen(false)}
+              onClose={closeEpisodes}
             />
           ) : undefined
         }

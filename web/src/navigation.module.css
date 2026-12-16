@@ -41,6 +41,10 @@
   transition: color 120ms ease;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .item { transition: none; }
+}
+
 .item[aria-current], .item[aria-expanded="true"] {
   color: var(--color-text-primary);
 }
@@ -90,7 +94,7 @@
 
 .item kbd {
   border: thin solid currentColor;
-  border-radius: var(--radius-small, .25rem);
+  border-radius: var(--radius-inner);
   font: inherit;
   font-size: .8rem;
   line-height: 1.15rem;

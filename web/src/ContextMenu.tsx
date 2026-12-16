@@ -8,6 +8,7 @@ import {
   ClipboardText,
   Copy,
   GearSix,
+  LinkSimple,
   MagnifyingGlass,
   Scissors,
   TextAa,
@@ -58,6 +59,10 @@ export function AppContextMenu({onSearch, onSettings}: {onSearch?: () => void; o
   const [pos, setPos] = useState<{left: number; top: number} | null>(null);
   // Menü kapanınca odak, açılmadan önceki öğeye döner (klavye / kumanda çıkmaza düşmesin).
   const returnFocus = useRef<HTMLElement | null>(null);
+  // Geri çağrılar ref'te tutulur: üst bileşen her çizimde yeni fonksiyon verse de
+  // belge düzeyindeki dinleyici yeniden kurulmaz.
+  const actions = useRef({onSearch, onSettings});
+  actions.current = {onSearch, onSettings};
 
   useEffect(() => {
     const onContext = (e: MouseEvent) => {
@@ -111,6 +116,13 @@ export function AppContextMenu({onSearch, onSettings}: {onSearch?: () => void; o
         groups.push([{label: 'Kopyala', icon: Copy, shortcut: 'Ctrl+C', run: () => void navigator.clipboard?.writeText(selection)}]);
       }
 
+      // Dış bağlantının üstünde: adresi panoya kopyala.
+      const link = target?.closest<HTMLAnchorElement>('a[href^="http"]');
+      if (link) {
+        const href = link.href;
+        groups.push([{label: 'Bağlantıyı kopyala', icon: LinkSimple, run: () => void navigator.clipboard?.writeText(href)}]);
+      }
+
       const card = target?.closest<HTMLElement>('[data-card], [data-tv-card]');
       if (card) {
         const opener = card.querySelector<HTMLElement>('button, a, [role="button"]') ?? card;
@@ -118,7 +130,8 @@ export function AppContextMenu({onSearch, onSettings}: {onSearch?: () => void; o
       }
 
       const app: Entry[] = [];
-      if (onSearch) app.push({label: 'Ara', icon: MagnifyingGlass, run: onSearch});
+      const {onSearch: search, onSettings: settings} = actions.current;
+      if (search) app.push({label: 'Ara', icon: MagnifyingGlass, run: search});
       const isFull = Boolean(document.fullscreenElement);
       app.push({
         label: isFull ? 'Tam ekrandan çık' : 'Tam ekran',
@@ -129,7 +142,7 @@ export function AppContextMenu({onSearch, onSettings}: {onSearch?: () => void; o
         },
       });
       app.push({label: 'Yenile', icon: ArrowClockwise, run: () => window.location.reload()});
-      if (onSettings) app.push({label: 'Ayarlar', icon: GearSix, run: onSettings});
+      if (settings) app.push({label: 'Ayarlar', icon: GearSix, run: settings});
       groups.push(app);
 
       // Klavyeden (Menü tuşu / Shift+F10) açılınca fare konumu 0,0 gelir: odaklı öğenin yanında aç.
@@ -147,7 +160,7 @@ export function AppContextMenu({onSearch, onSettings}: {onSearch?: () => void; o
     };
     document.addEventListener('contextmenu', onContext, true);
     return () => document.removeEventListener('contextmenu', onContext, true);
-  }, [onSearch, onSettings]);
+  }, []);
 
   // Ekrandan taşmasın: sağ/alt kenara yakınsa sola/yukarı açılır.
   useLayoutEffect(() => {

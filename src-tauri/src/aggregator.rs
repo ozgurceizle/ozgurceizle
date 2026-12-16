@@ -45,6 +45,14 @@ const MAX_MERGED_PROVIDERS: usize = 4;
 const RESOLVE_GRACE: Duration = Duration::from_millis(2500);
 /// Resolved streams are reused this long (source picker, reopening, next episode).
 const STREAM_CACHE_TTL: Duration = Duration::from_secs(8 * 60);
+/// At most this many resolved streams are kept (prefetches add up quickly).
+const STREAM_CACHE_MAX: usize = 48;
+/// The same search (going back to the results, retyping) reuses the answer
+/// this long instead of asking every site again.
+const SEARCH_CACHE_TTL: Duration = Duration::from_secs(3 * 60);
+const SEARCH_CACHE_MAX: usize = 24;
+/// Longer queries are cut: no title is this long and sites reject huge URLs.
+const MAX_QUERY_CHARS: usize = 120;
 
 type Provider = Arc<dyn MediaProvider>;
 
@@ -53,6 +61,7 @@ pub struct Aggregator {
     popular_cache: Mutex<Option<(Instant, Vec<MediaItem>)>>,
     /// One front-page round at a time: the startup check and the home page share it.
     popular_lock: Mutex<()>,
+    search_cache: Mutex<HashMap<String, (Instant, Vec<MediaItem>)>>,
     stream_cache: Mutex<HashMap<String, (Instant, StreamResult)>>,
     /// One resolve per stream at a time: a prefetch and a click on "Oynat"
     /// share the work instead of asking every site twice.
@@ -118,6 +127,7 @@ impl Aggregator {
             providers,
             popular_cache: Mutex::new(None),
             popular_lock: Mutex::new(()),
+            search_cache: Mutex::new(HashMap::new()),
             stream_cache: Mutex::new(HashMap::new()),
             stream_locks: Mutex::new(HashMap::new()),
         }
@@ -149,9 +159,20 @@ impl Aggregator {
     // ---------------------------------------------------------------- listing
 
     pub async fn search_all(&self, query: &str) -> Vec<MediaItem> {
-        let query = query.trim();
+        let query = clamp_query(query);
         if query.is_empty() {
             return Vec::new();
+        }
+        let query_norm = net::normalize_title(query);
+        let cache_key = if query_norm.is_empty() {
+            query.to_lowercase()
+        } else {
+            query_norm.clone()
+        };
+        if let Some((at, items)) = self.search_cache.lock().await.get(&cache_key) {
+            if at.elapsed() < SEARCH_CACHE_TTL {
+                return items.clone();
+            }
         }
         // Sites resting after repeated failures are not asked (health.rs).
         let tasks = self
@@ -176,7 +197,6 @@ impl Aggregator {
                     tag(answer.unwrap_or_default(), &p)
                 }
             });
-        let query_norm = net::normalize_title(query);
         let lists: Vec<Vec<MediaItem>> = join_all(tasks)
             .await
             .into_iter()
@@ -196,6 +216,13 @@ impl Aggregator {
                 })
                 .collect();
             merged.retain(|i| relevance(i, &query_norm) <= 2 || !front.contains(i.url.as_str()));
+        }
+        // Nothing found may be a passing network failure: only answers are kept.
+        if !merged.is_empty() {
+            let mut cache = self.search_cache.lock().await;
+            cache.retain(|_, (at, _)| at.elapsed() < SEARCH_CACHE_TTL);
+            evict_oldest(&mut cache, SEARCH_CACHE_MAX);
+            cache.insert(cache_key, (Instant::now(), merged.clone()));
         }
         merged
     }
@@ -233,9 +260,16 @@ impl Aggregator {
             });
         let combined = merge_lists(join_all(tasks).await);
         health::save_if_due();
-        if !combined.is_empty() {
-            *self.popular_cache.lock().await = Some((Instant::now(), combined.clone()));
+        let mut cache = self.popular_cache.lock().await;
+        if combined.is_empty() {
+            // Every site failed (offline, a refresh during a network blip): an
+            // older front page beats an empty home screen.
+            return cache
+                .as_ref()
+                .map(|(_, items)| items.clone())
+                .unwrap_or_default();
         }
+        *cache = Some((Instant::now(), combined.clone()));
         combined
     }
 
@@ -449,6 +483,7 @@ impl Aggregator {
     async fn store_stream(&self, key: String, res: &StreamResult) {
         let mut cache = self.stream_cache.lock().await;
         cache.retain(|_, (at, _)| at.elapsed() < STREAM_CACHE_TTL);
+        evict_oldest(&mut cache, STREAM_CACHE_MAX);
         cache.insert(key, (Instant::now(), res.clone()));
     }
 
@@ -499,13 +534,13 @@ impl Aggregator {
             .collect::<Vec<_>>();
         // Best-known sites first: the first hits are the ones kept.
         candidates.sort_by(|a, b| health::score(b.id()).total_cmp(&health::score(a.id())));
+        let title = strip_trailing_year(&item.title);
+        let (title, wanted_variants) = (&title, &wanted_variants);
         let searches = candidates.into_iter().map(|p| {
-            let wanted_variants = wanted_variants.clone();
-            let item_ref = item.clone();
-            let title = strip_trailing_year(&item.title);
+            let item_ref = item;
             let media_type = item.media_type;
             async move {
-                let list = tokio::time::timeout(SEARCH_TIMEOUT, p.search(&title))
+                let list = tokio::time::timeout(SEARCH_TIMEOUT, p.search(title))
                     .await
                     .unwrap_or_default();
                 // Strict match: same media type, compatible release year, and matching title variant.
@@ -515,7 +550,7 @@ impl Aggregator {
                     .iter()
                     .find(|x| {
                         x.media_type == media_type
-                            && years_compatible(&item_ref, x)
+                            && years_compatible(item_ref, x)
                             && title_variants(x)
                                 .iter()
                                 .any(|v| wanted_variants.contains(v))
@@ -884,10 +919,50 @@ fn is_filler(list: &[MediaItem], query_norm: &str) -> bool {
 /// only noise, so they go. With no match at all everything stays: a site may
 /// only know the Turkish title ("Baba" for "The Godfather").
 fn drop_unrelated(items: &mut Vec<MediaItem>, query_norm: &str) {
-    if query_norm.is_empty() || !items.iter().any(|i| relevance(i, query_norm) <= 2) {
+    if query_norm.is_empty() {
         return;
     }
-    items.retain(|i| relevance(i, query_norm) <= 2);
+    // Scored once: `relevance` builds every title variant of the card.
+    let related: Vec<bool> = items
+        .iter()
+        .map(|i| relevance(i, query_norm) <= 2)
+        .collect();
+    if !related.contains(&true) {
+        return;
+    }
+    let mut keep = related.into_iter();
+    items.retain(|_| keep.next().unwrap_or(false));
+}
+
+/// Trims the query and cuts it at `MAX_QUERY_CHARS` (on a char boundary).
+fn clamp_query(query: &str) -> &str {
+    let q = query.trim();
+    match q.char_indices().nth(MAX_QUERY_CHARS) {
+        Some((at, _)) => q[..at].trim_end(),
+        None => q,
+    }
+}
+
+/// Drops the oldest entries until there is room for one more.
+fn evict_oldest<V>(cache: &mut HashMap<String, (Instant, V)>, max: usize) {
+    while cache.len() >= max {
+        let Some(oldest) = cache
+            .iter()
+            .min_by_key(|(_, (at, _))| *at)
+            .map(|(k, _)| k.clone())
+        else {
+            break;
+        };
+        cache.remove(&oldest);
+    }
+}
+
+/// The same page written two ways ("…/film/" and "…/film#izle", any case)
+/// is one card.
+fn url_key(url: &str) -> String {
+    let u = url.trim();
+    let u = u.split_once('#').map_or(u, |(base, _)| base);
+    u.trim_end_matches('/').to_lowercase()
 }
 
 /// Stable-sorts search results so matches come before the filler some sites
@@ -921,7 +996,7 @@ fn merge_lists(lists: Vec<Vec<MediaItem>>) -> Vec<MediaItem> {
             progressed = true;
             if item.title.trim().is_empty()
                 || item.url.is_empty()
-                || !seen_urls.insert(item.url.to_lowercase())
+                || !seen_urls.insert(url_key(&item.url))
             {
                 continue;
             }
@@ -1217,6 +1292,34 @@ mod filler_tests {
         drop_unrelated(&mut list, &q);
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].title, "Kuruluş Osman");
+    }
+
+    #[test]
+    fn same_url_written_twice_is_one_card() {
+        let mut a = item("Dune");
+        a.url = "https://site/film/dune/".into();
+        let mut b = item("Dune");
+        b.url = "https://SITE/film/dune#izle".into();
+        assert_eq!(merge_lists(vec![vec![a], vec![b]]).len(), 1);
+    }
+
+    #[test]
+    fn long_queries_are_cut_on_a_char_boundary() {
+        let q = "ş".repeat(MAX_QUERY_CHARS + 20);
+        assert_eq!(clamp_query(&q).chars().count(), MAX_QUERY_CHARS);
+        assert_eq!(clamp_query("  Dune  "), "Dune");
+    }
+
+    #[test]
+    fn evict_oldest_keeps_the_newest() {
+        let mut cache: HashMap<String, (Instant, ())> = HashMap::new();
+        let now = Instant::now();
+        for i in 0..5u64 {
+            cache.insert(format!("k{i}"), (now + Duration::from_millis(i), ()));
+        }
+        evict_oldest(&mut cache, 3);
+        assert_eq!(cache.len(), 2);
+        assert!(cache.contains_key("k4") && cache.contains_key("k3"));
     }
 
     #[test]

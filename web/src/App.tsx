@@ -165,6 +165,22 @@ const LANGUAGE_FILTERS = [
   {value: 'es', label: 'İspanyolca'},
   {value: 'fr', label: 'Fransızca'},
 ];
+const GENRE_OPTIONS = [{value: 'all', label: 'Her tür'}, ...GENRES.map(g => ({value: g, label: g}))];
+const ORIGIN_OPTIONS = [
+  {value: 'all', label: 'Yerli ve yabancı'},
+  {value: 'local', label: 'Yerli'},
+  {value: 'foreign', label: 'Yabancı'},
+];
+/** Son seçilen sıralama cihazda hatırlanır. */
+const SORT_KEY = 'ozgurceizle.sortOrder';
+function readSortOrder(): string {
+  try {
+    const saved = window.localStorage.getItem(SORT_KEY);
+    return saved && SORT_OPTIONS.some(o => o.value === saved) ? saved : 'default';
+  } catch {
+    return 'default';
+  }
+}
 const TMDB_ARTWORK_CACHE_KEY = 'ozgurceizle:tmdb-artwork:v3';
 
 function normalizeArtworkKey(text: string): string {
@@ -229,7 +245,15 @@ export function App() {
   const filterWidth = (width: number) => isPhone ? 'calc(50% - var(--spacing-2))' : width;
   const [yearFilter, setYearFilter] = useState('all');
   const [ratingFilter, setRatingFilter] = useState('0');
-  const [sortOrder, setSortOrder] = useState('default');
+  const [sortOrder, setSortOrder] = useState(readSortOrder);
+  useEffect(() => {
+    try {
+      if (sortOrder === 'default') window.localStorage.removeItem(SORT_KEY);
+      else window.localStorage.setItem(SORT_KEY, sortOrder);
+    } catch {
+      /* gizli mod / kota */
+    }
+  }, [sortOrder]);
   const [multiOnly, setMultiOnly] = useState(false);
   const [genreFilter, setGenreFilter] = useState('all');
   const [durationFilter, setDurationFilter] = useState('all');
@@ -340,8 +364,11 @@ export function App() {
   const hasCatalog = catalog.length > 0;
   useEffect(() => {
     if (!hasCatalog) return undefined;
+    let isCurrent = true;
     const timer = window.setTimeout(() => {
       void checkFollowedPeople(catalog).then(found => {
+        // Profil değişip uygulama kapandıysa eski sonuç bildirilmesin.
+        if (!isCurrent) return;
         for (const hit of found.slice(0, 3)) {
           const body = `${hit.person}: “${hit.item.title}” artık kaynaklarda`;
           showToast({body, uniqueID: `person-${hit.item.url}`});
@@ -349,7 +376,10 @@ export function App() {
         }
       });
     }, 12_000);
-    return () => window.clearTimeout(timer);
+    return () => {
+      isCurrent = false;
+      window.clearTimeout(timer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasCatalog]);
   // Program hatırlatıcıları: başlamadan 5 dakika önce (uygulama açıkken).
@@ -412,11 +442,13 @@ export function App() {
       return byProvider(item) && byFilters(item);
     });
     if (sortOrder === 'default') return filtered;
+    // Ada göre sıralamada her başlık bir kez katlanır (karşılaştırma başına değil).
+    const folded = sortOrder === 'title' ? new Map(filtered.map(item => [item, fold(item.title)])) : null;
     return [...filtered].sort((a, b) => {
       if (sortOrder === 'newest') return (yearOf(b) || 0) - (yearOf(a) || 0);
       if (sortOrder === 'oldest') return (yearOf(a) || 9999) - (yearOf(b) || 9999);
       if (sortOrder === 'rating') return ratingOf(b) - ratingOf(a);
-      return fold(a.title).localeCompare(fold(b.title), 'tr');
+      return folded!.get(a)!.localeCompare(folded!.get(b)!, 'tr');
     });
   }, [isSearchView, results, catalog, section, byProvider, byFilters, sortOrder]);
   const discoverItems = useMemo(() => catalog.filter(byProvider), [catalog, byProvider]);
@@ -484,11 +516,21 @@ export function App() {
     void runSearch(text);
   };
   // Arama popup'ı: yazarken katalogda anında eşleşme; Enter tüm sitelerde arar.
+  // Katalog başlıkları bir kez katlanır; her tuş vuruşunda yeniden hesaplanmaz.
+  const foldedCatalog = useMemo(
+    () => (isSearchOpen ? catalog.map(item => ({item, text: fold(`${item.title} ${item.originalTitle ?? ''}`)})) : []),
+    [catalog, isSearchOpen],
+  );
   const quickResults = useMemo(() => {
     const needle = fold(query.trim());
     if (!needle) return [];
-    return catalog.filter(item => fold(`${item.title} ${item.originalTitle ?? ''}`).includes(needle)).slice(0, 6);
-  }, [catalog, query]);
+    const out: MediaItem[] = [];
+    for (const entry of foldedCatalog) {
+      if (entry.text.includes(needle)) out.push(entry.item);
+      if (out.length >= 6) break;
+    }
+    return out;
+  }, [foldedCatalog, query]);
   const submitSearch = (text: string) => {
     if (!text.trim()) return;
     setIsSearchOpen(false);
@@ -757,7 +799,7 @@ export function App() {
                   label="Tür"
                   isLabelHidden
                   width={filterWidth(170)}
-                  options={[{value: 'all', label: 'Her tür'}, ...GENRES.map(g => ({value: g, label: g}))]}
+                  options={GENRE_OPTIONS}
                   value={genreFilter}
                   onChange={v => setGenreFilter(v ?? 'all')}
                 />
@@ -766,11 +808,7 @@ export function App() {
                     label="Yapım"
                     isLabelHidden
                     width={filterWidth(150)}
-                    options={[
-                      {value: 'all', label: 'Yerli ve yabancı'},
-                      {value: 'local', label: 'Yerli'},
-                      {value: 'foreign', label: 'Yabancı'},
-                    ]}
+                    options={ORIGIN_OPTIONS}
                     value={originFilter}
                     onChange={v => setOriginFilter((v as 'all' | 'local' | 'foreign' | null) ?? 'all')}
                   />

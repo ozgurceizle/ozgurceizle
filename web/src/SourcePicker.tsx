@@ -1,4 +1,4 @@
-import {useMemo, useState} from 'react';
+import {useEffect, useMemo, useState} from 'react';
 import {Dialog, DialogHeader} from '@astryxdesign/core/Dialog';
 import {Section} from '@astryxdesign/core/Section';
 import {HStack, VStack} from '@astryxdesign/core/Stack';
@@ -51,10 +51,26 @@ export function SourcePicker({title, stream, isLoading, item, castStartAt = 0, o
   const [isCastOpen, setIsCastOpen] = useState(false);
   const sources = useMemo(() => playableSources(stream), [stream]);
 
+  // Kısayol: 1–9 tuşları listedeki o sıradaki kaynağı açar (TV kumandasında da rakamlar var).
+  useEffect(() => {
+    if (isLoading || isCastOpen || sources.length === 0) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+      const index = Number(event.key) - 1;
+      if (!Number.isInteger(index) || index < 0 || index >= Math.min(9, sources.length)) return;
+      event.preventDefault();
+      onChoose(index);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isLoading, isCastOpen, sources.length, onChoose]);
+
   const subtitle = isLoading
     ? 'Kaynaklar aranıyor ve test ediliyor…'
     : sources.length > 0
-      ? `${sources.length} çalışan kaynak • izlemek istediğini seç`
+      ? `${sources.length} çalışan kaynak • izlemek istediğini seç${sources.length > 1 ? ` (1–${Math.min(9, sources.length)} tuşları)` : ''}`
       : 'Çalışan kaynak bulunamadı';
 
   return (
@@ -105,7 +121,7 @@ export function SourcePicker({title, stream, isLoading, item, castStartAt = 0, o
                 const subs = s.subtitles.length;
                 return (
                   <ListItem
-                    key={s.streamUrl}
+                    key={`${i}:${s.streamUrl}`}
                     label={sourceDisplayName(s.label, i)}
                     description={[
                       s.quality || 'HD',

@@ -1,4 +1,5 @@
-import {useRef, useState} from 'react';
+import {memo, useRef, useState} from 'react';
+import type {KeyboardEvent} from 'react';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
 import {Heading, Text} from '@astryxdesign/core/Text';
 import {Button} from '@astryxdesign/core/Button';
@@ -36,20 +37,26 @@ function heroMeta(item: MediaItem, withSource: boolean): string {
     .join(' • ');
 }
 
-function SceneChoice({item, selected, choose}: {item: MediaItem; selected: boolean; choose: () => void}) {
+// memo: seçim değişince yalnız seçili durumu değişen iki küçük resim yeniden çizilir.
+const SceneChoice = memo(function SceneChoice({item, selected, choose}: {
+  item: MediaItem;
+  selected: boolean;
+  choose: (url: string) => void;
+}) {
   const compact = useMediaQuery('(max-width: 60rem)', false);
   const art = useArtwork(item, !compact, 'small');
   const [failed, setFailed] = useState(false);
   const src = art?.backdrop || item.poster;
   return (
+    // Gezgin odak: Tab ile yalnız seçili küçük resme gelinir, oklar aralarında gezdirir.
     <button type="button" className={styles.choice} aria-pressed={selected} aria-label={item.title}
-      title={item.title} onClick={choose}>
+      title={item.title} tabIndex={selected ? 0 : -1} onClick={() => choose(item.url)}>
       {!compact && (src && !failed
         ? <img src={src} alt="" decoding="async" onError={() => setFailed(true)} />
         : <Text type="supporting" maxLines={2}>{item.title}</Text>)}
     </button>
   );
-}
+});
 
 export function FeaturedHero({choices, busyUrl, onOpen, onInfo}: {
   choices: MediaItem[];
@@ -81,9 +88,21 @@ export function FeaturedHero({choices, busyUrl, onOpen, onInfo}: {
       }}>
       <HeroSlide key={item.url} item={item} isBusy={busyUrl === item.url} onOpen={onOpen} onInfo={onInfo} />
       {choices.length > 1 && (
-        <nav className={styles.choices} aria-label="Vitrin seçimi">
+        <nav className={styles.choices} aria-label="Vitrin seçimi" onKeyDown={(event: KeyboardEvent<HTMLElement>) => {
+          // Sol/sağ ok, Home/End: vitrindeki başlıklar arasında klavyeyle gezinme.
+          const last = choices.length - 1;
+          const next = event.key === 'ArrowRight' ? (index === last ? 0 : index + 1)
+            : event.key === 'ArrowLeft' ? (index === 0 ? last : index - 1)
+              : event.key === 'Home' ? 0
+                : event.key === 'End' ? last
+                  : -1;
+          if (next < 0) return;
+          event.preventDefault();
+          choose(choices[next].url);
+          event.currentTarget.querySelectorAll<HTMLButtonElement>('button')[next]?.focus();
+        }}>
           {choices.map((choice, i) => (
-            <SceneChoice key={choice.url} item={choice} selected={index === i} choose={() => choose(choice.url)} />
+            <SceneChoice key={choice.url} item={choice} selected={index === i} choose={choose} />
           ))}
         </nav>
       )}

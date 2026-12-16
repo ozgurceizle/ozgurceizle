@@ -27,6 +27,8 @@ import type {TmdbTitle} from './TmdbCards';
 import styles from './detail.module.css';
 
 type CreditTab = 'all' | 'movie' | 'tv' | 'crew';
+/** Filmografide bir seferde gösterilen satır sayısı. */
+const FILMOGRAPHY_PAGE = 60;
 
 /** Oyuncu / yönetmen sayfası: fotoğraf, biyografi, bilinen işleri, filmografi. */
 export function PersonPage({
@@ -105,12 +107,20 @@ function PersonBody({person, catalog, onOpenTitle}: {person: TmdbPerson; catalog
     );
     return list.sort((a, b) => (b.year ?? '9999').localeCompare(a.year ?? '9999') || b.popularity - a.popularity);
   }, [credits, tab]);
-  const counts = {
-    movie: credits.filter(c => c.type === 'movie' && c.department === 'Acting').length,
-    tv: credits.filter(c => c.type === 'tv' && c.department === 'Acting').length,
-    crew: credits.filter(c => c.department !== 'Acting').length,
-    inApp: credits.filter(c => c.match).length,
-  };
+  // Sayılar tek geçişte ve yalnızca künye değişince hesaplanır (sekme / biyografi açılınca değil).
+  const counts = useMemo(() => {
+    const out = {movie: 0, tv: 0, crew: 0, inApp: 0};
+    for (const c of credits) {
+      if (c.department !== 'Acting') out.crew += 1;
+      else if (c.type === 'movie') out.movie += 1;
+      else if (c.type === 'tv') out.tv += 1;
+      if (c.match) out.inApp += 1;
+    }
+    return out;
+  }, [credits]);
+  // Uzun filmografiler (yüzlerce satır) bir kerede çizilmesin: parça parça açılır.
+  const [shown, setShown] = useState(FILMOGRAPHY_PAGE);
+  const visible = filtered.length > shown ? filtered.slice(0, shown) : filtered;
 
   const links = (
     [
@@ -255,7 +265,13 @@ function PersonBody({person, catalog, onOpenTitle}: {person: TmdbPerson; catalog
 
       <VStack gap={3}>
         <Heading level={2}>Filmografi</Heading>
-        <TabList value={tab} onChange={v => setTab(v as CreditTab)} hasDivider>
+        <TabList
+          value={tab}
+          onChange={v => {
+            setTab(v as CreditTab);
+            setShown(FILMOGRAPHY_PAGE);
+          }}
+          hasDivider>
           <Tab value="all" label={`Tümü (${credits.length})`} />
           {counts.movie > 0 && <Tab value="movie" label={`Filmler (${counts.movie})`} />}
           {counts.tv > 0 && <Tab value="tv" label={`Diziler (${counts.tv})`} />}
@@ -265,7 +281,7 @@ function PersonBody({person, catalog, onOpenTitle}: {person: TmdbPerson; catalog
           <EmptyState isCompact title="Kayıtlı yapım yok" description="TMDB'de bu kişi için yapım bilgisi bulunmuyor." />
         )}
         <List hasDividers density="compact">
-          {filtered.map(c => (
+          {visible.map(c => (
             <ListItem
               key={`${c.type}:${c.id}:${c.department}`}
               onClick={() => onOpenTitle(toTitle(c))}
@@ -287,6 +303,15 @@ function PersonBody({person, catalog, onOpenTitle}: {person: TmdbPerson; catalog
             />
           ))}
         </List>
+        {filtered.length > visible.length && (
+          <HStack>
+            <Button
+              label={`Daha fazla göster (${filtered.length - visible.length} yapım daha)`}
+              variant="secondary"
+              onClick={() => setShown(n => n + FILMOGRAPHY_PAGE)}
+            />
+          </HStack>
+        )}
       </VStack>
     </VStack>
   );

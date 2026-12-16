@@ -280,30 +280,53 @@ function cleanTitle(text: string | null | undefined): string {
     .trim();
 }
 
-function matchTraktItem(catalog: MediaItem[], stub: TraktMediaStub | undefined, mediaType: 'movie' | 'series'): MediaItem | null {
-  if (!stub) return null;
-  const tmdbId = stub.ids?.tmdb ?? null;
-  if (tmdbId) {
-    const byId = catalog.find(item => item.mediaType === mediaType && currentTmdbId(item) === tmdbId);
-    if (byId) return byId;
+/**
+ * Trakt kaydını katalogdaki içerikle eşleştirir. Katalog bir kez dizinlenir:
+ * her kayıt için tüm kataloğu (ve TMDB kimliklerini) yeniden taramak yerine.
+ */
+function traktMatcher(catalog: MediaItem[]) {
+  const byTmdb = new Map<string, MediaItem>();
+  const byTitle = new Map<string, MediaItem[]>();
+  for (const item of catalog) {
+    const tmdbId = currentTmdbId(item);
+    const idKey = tmdbId ? `${item.mediaType}:${tmdbId}` : '';
+    if (idKey && !byTmdb.has(idKey)) byTmdb.set(idKey, item);
+    const titles = new Set([cleanTitle(item.title), cleanTitle(item.originalTitle)]);
+    for (const title of titles) {
+      if (!title) continue;
+      const key = `${item.mediaType}:${title}`;
+      const list = byTitle.get(key);
+      if (list) list.push(item);
+      else byTitle.set(key, [item]);
+    }
   }
-  const wanted = cleanTitle(stub.title);
-  if (!wanted) return null;
-  const stubYear = stub.year ?? 0;
-  return (
-    catalog.find(item => {
-      if (item.mediaType !== mediaType) return false;
-      if (cleanTitle(item.title) !== wanted && cleanTitle(item.originalTitle) !== wanted) return false;
-      const itemYear = parseInt(item.year ?? '', 10) || 0;
-      return !stubYear || !itemYear || Math.abs(itemYear - stubYear) <= 1;
-    }) ?? null
-  );
+  return (stub: TraktMediaStub | undefined, mediaType: 'movie' | 'series'): MediaItem | null => {
+    if (!stub) return null;
+    const tmdbId = stub.ids?.tmdb ?? null;
+    if (tmdbId) {
+      const byId = byTmdb.get(`${mediaType}:${tmdbId}`);
+      if (byId) return byId;
+    }
+    const wanted = cleanTitle(stub.title);
+    if (!wanted) return null;
+    const stubYear = stub.year ?? 0;
+    return (
+      byTitle.get(`${mediaType}:${wanted}`)?.find(item => {
+        const itemYear = parseInt(item.year ?? '', 10) || 0;
+        return !stubYear || !itemYear || Math.abs(itemYear - stubYear) <= 1;
+      }) ?? null
+    );
+  };
 }
+
+/** Trakt yanıt vermezse istek sonsuza dek beklemesin. */
+const TRAKT_TIMEOUT_MS = 20000;
 
 async function traktGet<T>(path: string, clientId: string, accessToken: string): Promise<T> {
   const res = await fetch(`${TRAKT_API}${path}`, {
     method: 'GET',
     headers: traktHeaders(clientId, accessToken),
+    signal: AbortSignal.timeout(TRAKT_TIMEOUT_MS),
   });
   if (res.status === 401) {
     throw new Error('Trakt oturumu geçersiz veya süresi dolmuş. Yeniden bağlan.');
@@ -329,16 +352,17 @@ export async function importTraktLibrary(catalog: MediaItem[]): Promise<TraktImp
     traktGet<TraktWatchlistItem[]>('/sync/watchlist/shows', clientId, token.accessToken),
   ]);
 
+  const matchTraktItem = traktMatcher(catalog);
   let watchedMatched = 0;
   for (const row of watchedMovies) {
-    const match = matchTraktItem(catalog, row.movie, 'movie');
+    const match = matchTraktItem(row.movie, 'movie');
     if (match) {
       markWatched(match);
       watchedMatched += 1;
     }
   }
   for (const row of watchedShows) {
-    const match = matchTraktItem(catalog, row.show, 'series');
+    const match = matchTraktItem(row.show, 'series');
     if (match) {
       markWatched(match);
       watchedMatched += 1;
@@ -347,14 +371,14 @@ export async function importTraktLibrary(catalog: MediaItem[]): Promise<TraktImp
 
   let watchlistMatched = 0;
   for (const row of watchlistMovies) {
-    const match = matchTraktItem(catalog, row.movie, 'movie');
+    const match = matchTraktItem(row.movie, 'movie');
     if (match) {
       addToList(WATCH_LATER_ID, match);
       watchlistMatched += 1;
     }
   }
   for (const row of watchlistShows) {
-    const match = matchTraktItem(catalog, row.show, 'series');
+    const match = matchTraktItem(row.show, 'series');
     if (match) {
       addToList(WATCH_LATER_ID, match);
       watchlistMatched += 1;
@@ -405,6 +429,7 @@ async function sendScrobble(
       method: 'POST',
       headers: traktHeaders(clientId, token.accessToken),
       body: JSON.stringify(scrobblePayload(item, progressPercent, episode)),
+      signal: AbortSignal.timeout(TRAKT_TIMEOUT_MS),
     });
     return res.ok;
   } catch {

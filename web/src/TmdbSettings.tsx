@@ -191,6 +191,7 @@ export function TmdbSettings({onClose}: {onClose: () => void}) {
                   </SegmentedControl>
                   <TextInput
                     label="Debrid API anahtarı (isteğe bağlı)"
+                    type="password"
                     value={debrid.token}
                     onChange={v => {
                       setDebridDraft(d => ({...d, token: v}));

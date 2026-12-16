@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {Dialog, DialogHeader} from '@astryxdesign/core/Dialog';
 import {Layout, LayoutContent, LayoutFooter} from '@astryxdesign/core/Layout';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
@@ -72,13 +72,25 @@ export function CastDialog({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Yeniden aramada eski taramanın geç gelen sonucu yenisinin yerine geçmesin;
+  // pencere kapandıktan sonra gelen yanıtlar da durumu değiştirmesin.
+  const scanRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const scan = useCallback(() => {
+    const id = ++scanRef.current;
     setDevices(null);
     setError(null);
     castApi
       .discover()
-      .then(setDevices)
-      .catch(() => setDevices([]));
+      .then(list => mountedRef.current && id === scanRef.current && setDevices(list))
+      .catch(() => mountedRef.current && id === scanRef.current && setDevices([]));
   }, []);
   useEffect(() => scan(), [scan]);
 
@@ -89,7 +101,14 @@ export function CastDialog({
       return undefined;
     }
     let alive = true;
-    const load = () => void castApi.tvClients().then(list => alive && setTvClients(list)).catch(() => {});
+    // Liste değişmediyse durum güncellenmez: iki saniyede bir boşuna yeniden çizim olmasın.
+    const sameClients = (a: TvClient[], b: TvClient[]) =>
+      a.length === b.length && a.every((c, i) => c.id === b[i].id && c.name === b[i].name);
+    const load = () =>
+      void castApi
+        .tvClients()
+        .then(list => alive && setTvClients(prev => (sameClients(prev, list) ? prev : list)))
+        .catch(() => {});
     load();
     const t = window.setInterval(load, 2000);
     return () => {
@@ -105,12 +124,13 @@ export function CastDialog({
     setError(null);
     try {
       await castApi.play(target, request);
+      if (!mountedRef.current) return;
       onStarted?.(target);
       onClose();
     } catch (err) {
-      setError(errorText(err));
+      if (mountedRef.current) setError(errorText(err));
     } finally {
-      setBusyId(null);
+      if (mountedRef.current) setBusyId(null);
     }
   };
 

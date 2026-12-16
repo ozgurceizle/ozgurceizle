@@ -849,6 +849,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     clearTimeout(recoveryTimerRef.current);
 
     let cancelled = false;
+    /* Rastgele mod için süre beklenirken eklenen dinleyici; kaynak değişince sökülür. */
+    let durationRetry: (() => void) | undefined;
     const ready = () => {
       if (cancelled) return;
       setStatus('ready');
@@ -864,7 +866,10 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
           return true;
         };
         if (!jump()) {
-          const retry = () => { if (!cancelled && jump()) element.removeEventListener('durationchange', retry); };
+          const retry = () => {
+            if (cancelled || jump()) { element.removeEventListener('durationchange', retry); durationRetry = undefined; }
+          };
+          durationRetry = retry;
           element.addEventListener('durationchange', retry);
         }
       }
@@ -889,6 +894,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         cancelled = true;
         element.removeEventListener('loadedmetadata', ready);
         element.removeEventListener('error', onFileError);
+        if (durationRetry) element.removeEventListener('durationchange', durationRetry);
         element.removeAttribute('src');
         element.load();
       };
@@ -896,6 +902,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
 
     let stallTimer: ReturnType<typeof setInterval> | undefined;
     let onOnline: (() => void) | undefined;
+    let onOffline: (() => void) | undefined;
+    const sourceUrl = media.playbackUrl;
     /* hls.js ~400 KB; yalnızca gerçekten bir yayın açıldığında indirilir. */
     import('hls.js').then(({ default: HlsClass }) => {
       if (cancelled) return;
@@ -939,7 +947,14 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
           keyLoadPolicy: loadPolicy,
         });
         hlsRef.current = hls;
-        hls.loadSource(media.playbackUrl);
+        /* Yüklemeyi kalınan yerden sürdür; ana liste hiç gelmediyse (seviye yok)
+           startLoad işe yaramaz, listeyi baştan iste. */
+        const resumeLoad = () => {
+          if (cancelled) return;
+          if (!hls.levels?.length) hls.loadSource(sourceUrl);
+          else hls.startLoad(element.currentTime || -1);
+        };
+        hls.loadSource(sourceUrl);
         hls.attachMedia(element);
         hls.on(HlsClass.Events.MANIFEST_PARSED, (_event, data) => {
           setQualityLevels((data.levels || []).map((level, index) => ({
@@ -965,12 +980,18 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         });
         hls.on(HlsClass.Events.ERROR, (_event, data) => {
           if (!data.fatal) return;
+          /* Cihaz çevrimdışıyken deneme hakkı harcama: bağlantı gelince `online` sürdürür. */
+          if (data.type === HlsClass.ErrorTypes.NETWORK_ERROR && typeof navigator !== 'undefined' && navigator.onLine === false) {
+            clearTimeout(recoveryTimerRef.current);
+            setStatus('buffering');
+            return;
+          }
           if (data.type === HlsClass.ErrorTypes.NETWORK_ERROR && recoveryRef.current.network < 5) {
             recoveryRef.current.network += 1;
             setStatus('buffering');
             clearTimeout(recoveryTimerRef.current);
             const delay = Math.min(8_000, 500 * 2 ** (recoveryRef.current.network - 1));
-            recoveryTimerRef.current = setTimeout(() => hls.startLoad(element.currentTime || -1), delay);
+            recoveryTimerRef.current = setTimeout(resumeLoad, delay);
             return;
           }
           if (data.type === HlsClass.ErrorTypes.MEDIA_ERROR && recoveryRef.current.media < 3) {
@@ -994,7 +1015,9 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         let lastTime = -1;
         let stuckFor = 0;
         stallTimer = setInterval(() => {
-          if (element.paused || element.seeking || element.ended || !element.currentSrc) { stuckFor = 0; lastTime = element.currentTime; return; }
+          if (element.paused || element.seeking || element.ended || !element.currentSrc || statusRef.current === 'error' || navigator.onLine === false) {
+            stuckFor = 0; lastTime = element.currentTime; return;
+          }
           if (Math.abs(element.currentTime - lastTime) > 0.05) { stuckFor = 0; lastTime = element.currentTime; return; }
           stuckFor += STALL_TICK_MS;
           if (stuckFor < 10_000) return;
@@ -1012,10 +1035,14 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         /* İnternet koptu ve geri geldi: kalınan yerden yüklemeye devam et. */
         onOnline = () => {
           recoveryRef.current.network = 0;
-          hls.startLoad(element.currentTime || -1);
-          if (statusRef.current === 'error') setRetryNonce((n) => n + 1);
+          clearTimeout(recoveryTimerRef.current);
+          if (statusRef.current === 'error') { setRetryNonce((n) => n + 1); return; }
+          resumeLoad();
+          flashPill('Bağlantı geri geldi', 1600);
         };
+        onOffline = () => { if (!element.paused) flashPill('Bağlantı koptu — geri gelince kaldığı yerden sürecek', 3500); };
         window.addEventListener('online', onOnline);
+        window.addEventListener('offline', onOffline);
       } else if (element.canPlayType('application/vnd.apple.mpegurl')) {
         element.addEventListener('loadedmetadata', ready, { once: true });
         element.src = media.playbackUrl;
@@ -1029,6 +1056,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       clearTimeout(recoveryTimerRef.current);
       clearInterval(stallTimer);
       if (onOnline) window.removeEventListener('online', onOnline);
+      if (onOffline) window.removeEventListener('offline', onOffline);
+      if (durationRetry) element.removeEventListener('durationchange', durationRetry);
       element.removeEventListener('loadedmetadata', ready);
       hlsRef.current?.destroy();
       hlsRef.current = null;

@@ -83,13 +83,22 @@ export function HoverPreviewProvider({children, onPlay, onOpen}: PreviewActions 
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setOpen(null);
     };
+    // Pencereden çıkılınca (Alt+Tab, başka sekme) fare kartın dışında kalır ama
+    // mouseleave gelmez; önizleme açık kalıp fragmanı arka planda oynatmasın.
+    const onHidden = () => {
+      if (document.hidden) setOpen(null);
+    };
     window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', onScroll);
     window.addEventListener('keydown', onKey);
+    window.addEventListener('blur', onScroll);
+    document.addEventListener('visibilitychange', onHidden);
     return () => {
       window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', onScroll);
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('blur', onScroll);
+      document.removeEventListener('visibilitychange', onHidden);
     };
   }, [open]);
 
@@ -105,13 +114,16 @@ export function HoverPreviewProvider({children, onPlay, onOpen}: PreviewActions 
 
 function PreviewCard({item, rect, onClose, onPlay, onOpen}: PreviewActions & {item: MediaItem; rect: DOMRect; onClose: () => void}) {
   const art = useArtwork(item, true, 'card');
-  const isDarkLogo = useIsDarkLogo(art?.logo ?? null);
   const listIds = useListIdsFor(item);
   const inList = listIds.has(WATCH_LATER_ID);
   const taste = useTaste(item);
   const genres = useMetaGenres(item);
-  const [failed, setFailed] = useState(false);
-  const image = !failed ? (art?.backdrop ?? item.poster ?? null) : null;
+  // Arka plan yüklenemezse afişe düşülür; ikisi de olmazsa yalnız ad/logo kalır.
+  const [failed, setFailed] = useState<string[]>([]);
+  const image = [art?.backdrop, item.poster].find(url => url && !failed.includes(url)) ?? null;
+  const [failedLogo, setFailedLogo] = useState<string | null>(null);
+  const logo = art?.logo && art.logo !== failedLogo ? art.logo : null;
+  const isDarkLogo = useIsDarkLogo(logo);
 
   // Fragman: detaylar geldiyse sessiz, döngüde ve kontroller olmadan oynat.
   // Kısa gecikme, hızlı fare geçişlerinde boşuna yükleme yapılmasını önler.
@@ -175,10 +187,24 @@ function PreviewCard({item, rect, onClose, onPlay, onOpen}: PreviewActions & {it
           />
         ) : (
           <>
-            {image && <img className={styles.image} src={image} alt="" decoding="async" onError={() => setFailed(true)} />}
+            {image && (
+              <img
+                className={styles.image}
+                src={image}
+                alt=""
+                decoding="async"
+                onError={() => setFailed(old => (old.includes(image) ? old : [...old, image]))}
+              />
+            )}
             <span className={styles.shade} />
-            {art?.logo ? (
-              <img className={`${styles.logo} ${isDarkLogo ? styles.logoLight : ''}`} src={art.logo} alt={item.title} />
+            {logo ? (
+              <img
+                className={`${styles.logo} ${isDarkLogo ? styles.logoLight : ''}`}
+                src={logo}
+                alt={item.title}
+                decoding="async"
+                onError={() => setFailedLogo(logo)}
+              />
             ) : (
               <span className={styles.title}>{item.title}</span>
             )}

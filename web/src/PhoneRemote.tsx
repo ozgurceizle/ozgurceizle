@@ -37,10 +37,12 @@ export function shouldOfferPhoneRemote(): boolean {
 export function PhoneRemoteDialog({onClose}: {onClose: () => void}) {
   const [info, setInfo] = useState<RemoteInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     shownThisSession = true;
     let cancelled = false;
+    setError(null);
     // Sunucu açıksa aynı adres ve PIN kullanılır; telefon yeniden okutmadan bağlı kalır.
     void remoteStatus()
       .then(status => (status.running ? status : remoteStart()))
@@ -49,7 +51,7 @@ export function PhoneRemoteDialog({onClose}: {onClose: () => void}) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [attempt]);
 
   const neverAgain = () => {
     try {
@@ -111,6 +113,7 @@ export function PhoneRemoteDialog({onClose}: {onClose: () => void}) {
           <LayoutFooter>
             <HStack gap={2} hAlign="end">
               <Button label="Bir daha gösterme" variant="ghost" size="lg" onClick={neverAgain} />
+              {error && <Button label="Tekrar dene" variant="secondary" size="lg" onClick={() => setAttempt(a => a + 1)} />}
               <Button label="Kumandayla devam et" variant="primary" size="lg" onClick={onClose} />
             </HStack>
           </LayoutFooter>

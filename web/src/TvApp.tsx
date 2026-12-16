@@ -159,10 +159,16 @@ function TvGrid({
   // sayfa ve kumanda odağı korunur.
   const itemsKey = useMemo(() => items.map(item => item.url).join('\n'), [items]);
   useEffect(() => setLimit(GRID_STEP), [itemsKey]);
-  const visible = items.slice(0, limit);
-  const onFocus = (item: MediaItem) => {
-    if (visible.indexOf(item) >= visible.length - 12 && limit < items.length) setLimit(l => l + GRID_STEP);
-  };
+  const visible = useMemo(() => items.slice(0, limit), [items, limit]);
+  // Kararlı odak işleyicisi: her çizimde yeni fonksiyon memo'lu kartların hepsini yeniden çizdiriyordu.
+  const paging = useRef({visible, total: items.length});
+  paging.current = {visible, total: items.length};
+  const onFocus = useCallback((item: MediaItem) => {
+    const {visible: shown, total} = paging.current;
+    if (shown.indexOf(item) >= shown.length - 12 && shown.length < total) {
+      setLimit(l => Math.min(total, Math.max(l, shown.length + GRID_STEP)));
+    }
+  }, []);
   return (
     <Grid columns={{minWidth: CARD_WIDTH, max: 6}} gap={4}>
       {visible.map(item => (
@@ -186,7 +192,12 @@ export function TvApp() {
   const [pages, setPages] = useState<TvPage[]>([]);
   const topPage = pages[pages.length - 1] ?? null;
   const pushPage = (page: TvPage) => setPages(stack => [...stack, page].slice(-8));
-  const openItem = useCallback((item: MediaItem) => setPages([{kind: 'item', item}]), []);
+  // Sayfa kapanınca kumanda odağı açıldığı karta dönsün (fullscreen sayfa odağı kaybettiriyordu).
+  const openerUrl = useRef<string | null>(null);
+  const openItem = useCallback((item: MediaItem) => {
+    openerUrl.current = item.url;
+    setPages([{kind: 'item', item}]);
+  }, []);
   const openTitle = (title: TmdbTitle) => {
     const match = matchCatalog(catalog, title);
     pushPage(match ? {kind: 'item', item: match} : {kind: 'title', ref: {id: title.id, type: title.type}, title: title.title});
@@ -301,8 +312,10 @@ export function TvApp() {
   // Like a TV launcher, start on the first poster. The Android WebView focuses
   // its first element (the "Ana sayfa" tab) by itself when the view gains
   // focus; until the remote has moved focus, such a jump is undone.
+  // Yalnız ilk içerik gelince: katalog her yenilendiğinde 3 sn'lik odak denemesi yeniden başlamasın.
+  const catalogReady = catalog.length > 0;
   useEffect(() => {
-    if (catalog.length === 0) return;
+    if (!catalogReady) return;
     let touched = false;
     const toFirstCard = () => {
       if (touched || remoteNavigated) return;
@@ -332,7 +345,22 @@ export function TvApp() {
       window.removeEventListener('pointerdown', onPointer, true);
       document.removeEventListener('focusin', onFocusIn);
     };
-  }, [catalog]);
+  }, [catalogReady]);
+  const hasOverlay = pages.length > 0 || Boolean(zs.player);
+  useEffect(() => {
+    if (hasOverlay || !openerUrl.current) return;
+    const url = openerUrl.current;
+    const frame = requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body && active.isConnected) return;
+      const card = document.querySelector<HTMLElement>(`[data-media-url="${CSS.escape(url)}"] button, [data-media-url="${CSS.escape(url)}"]`);
+      if (!card) return;
+      card.focus({preventScroll: true, focusVisible: true} as FocusOptions);
+      (card.closest('[data-pressable-container]') ?? card).scrollIntoView({block: 'center', inline: 'nearest', behavior: 'instant'});
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [hasOverlay]);
+
   const movies = useMemo(() => catalog.filter(i => i.mediaType === 'movie' && !isAnimeOnly(i)), [catalog]);
   const series = useMemo(() => catalog.filter(i => i.mediaType === 'series' && !isAnimeOnly(i)), [catalog]);
   const anime = useMemo(() => catalog.filter(isAnime), [catalog]);
@@ -355,6 +383,42 @@ export function TvApp() {
   const changeView = (next: string) => {
     setView(next as View);
   };
+
+  // Kumandanın Geri tuşu (Escape): açık pencere yoksa ve başka sekmedeysen önce ana sayfaya dön,
+  // uygulamadan çıkma. Pencereler Escape'i kendileri işler (defaultPrevented).
+  const backState = useRef({view, blocked: false});
+  backState.current = {
+    view,
+    blocked:
+      pages.length > 0 ||
+      Boolean(zs.player || zs.picker || zs.series || zs.youtube) ||
+      isTransferOpen ||
+      isPhoneRemoteOpen,
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const {view: current, blocked} = backState.current;
+      if (blocked || current === 'home') return;
+      // Arama kutusunda yazı varken Geri önce kutuyu temizlesin; sekmeden atma.
+      const field = document.activeElement;
+      if (field instanceof HTMLInputElement && field.value) return;
+      if (document.querySelector('dialog[open], [role="menu"]')) return;
+      e.preventDefault();
+      setView('home');
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          const active = document.activeElement;
+          if (active && active !== document.body && active.isConnected && !active.closest('[data-tv-tabs]')) return;
+          document
+            .querySelector<HTMLElement>('[data-tv-card] button[aria-label], [data-card] button[aria-label]')
+            ?.focus({preventScroll: true, focusVisible: true} as FocusOptions);
+        }),
+      );
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   let body;
   if (isLoading && catalog.length === 0) {
@@ -381,13 +445,17 @@ export function TvApp() {
       </VStack>
     );
   } else if (view === 'movie' || view === 'series' || view === 'anime') {
-    body = (
-      <TvGrid
-        items={view === 'movie' ? movies : view === 'series' ? series : anime}
-        busyUrl={busyUrl}
-        onOpen={openItem}
-      />
-    );
+    const gridItems = view === 'movie' ? movies : view === 'series' ? series : anime;
+    body =
+      gridItems.length === 0 ? (
+        <EmptyState
+          icon={<Icon icon={MagnifyingGlass} size="lg" />}
+          title="Burada henüz içerik yok"
+          description="Kaynaklardan yeni içerikler geldikçe bu bölüm dolacak. Arama sekmesinden de bulabilirsin."
+        />
+      ) : (
+        <TvGrid items={gridItems} busyUrl={busyUrl} onOpen={openItem} />
+      );
   } else if (view === 'live') {
     body = <LiveTvRows onPlay={zs.playLive} cardWidth={CARD_WIDTH + 60} />;
   } else {

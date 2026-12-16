@@ -117,17 +117,29 @@ function readCache(): Record<string, CacheEntry> {
 
 const cache = readCache();
 let saveTimer: number | undefined;
-function saveCache() {
+function writeCache() {
   window.clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(() => {
-    try {
-      const keys = Object.keys(cache);
-      for (const key of keys.slice(0, Math.max(0, keys.length - MAX_CACHE_ENTRIES))) delete cache[key];
-      localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
-    } catch {
-      // Depolama dolu ya da kapalı: önbellek yalnızca bu oturumda kalır.
-    }
-  }, 1000);
+  saveTimer = undefined;
+  try {
+    const keys = Object.keys(cache);
+    for (const key of keys.slice(0, Math.max(0, keys.length - MAX_CACHE_ENTRIES))) delete cache[key];
+    localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
+  } catch {
+    // Depolama dolu ya da kapalı: önbellek yalnızca bu oturumda kalır.
+  }
+}
+/**
+ * En çok saniyede bir yazar. Zamanlayıcı her çağrıda baştan kurulmaz: art arda
+ * gelen eşleşmeler (uzun şeritler) yazmayı sonsuza dek ertelemesin.
+ */
+function saveCache() {
+  if (saveTimer === undefined) saveTimer = window.setTimeout(writeCache, 1000);
+}
+// Uygulama kapanırken bekleyen yazma kaybolmasın.
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => {
+    if (saveTimer !== undefined) writeCache();
+  });
 }
 
 function normalize(text: string): string {

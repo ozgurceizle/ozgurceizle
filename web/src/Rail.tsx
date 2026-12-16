@@ -24,6 +24,7 @@ export function Rail({
   const root = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLElement | null>(null);
   const [edges, setEdges] = useState({start: false, end: false});
+  const frame = useRef(0);
 
   // Kaydırma alanını bir kez bul, ölçümü onun gerçek genişliklerinden yap.
   // (Carousel'in imperative sorgusu yerleşim oturmadan false dönebiliyor.)
@@ -41,22 +42,43 @@ export function Rail({
     setEdges(previous => (previous.start === start && previous.end === end ? previous : {start, end}));
   }, []);
 
+  // Kaydırma, gözlemciler ve DOM değişiklikleri kare başına tek ölçüme
+  // indirgenir: kaydırma alanı yokken her olayda tüm alt öğeleri getComputedStyle
+  // ile taramak pahalıydı.
+  const schedule = useCallback(() => {
+    if (frame.current) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0;
+      measure();
+    });
+  }, [measure]);
+
   useEffect(() => {
     const el = root.current;
     if (!el) return;
     measure();
-    window.addEventListener('resize', measure);
-    const resize = new ResizeObserver(measure);
+    window.addEventListener('resize', schedule);
+    const resize = new ResizeObserver(schedule);
     resize.observe(el);
     // Kartlar yüklenince/azalınca kenarlar değişir.
-    const mutations = new MutationObserver(measure);
+    const mutations = new MutationObserver(schedule);
     mutations.observe(el, {childList: true, subtree: true});
     return () => {
-      window.removeEventListener('resize', measure);
+      window.removeEventListener('resize', schedule);
       resize.disconnect();
       mutations.disconnect();
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
     };
-  }, [measure]);
+  }, [measure, schedule]);
+
+  const page = useCallback((direction: 1 | -1) => {
+    const box = scroller.current;
+    if (!box) return;
+    // Hareket azaltma tercihinde kayma animasyonsuz yapılır.
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    box.scrollBy({left: direction * box.clientWidth * 0.9, behavior: reduce ? 'auto' : 'smooth'});
+  }, []);
 
   return (
     <div
@@ -64,7 +86,7 @@ export function Rail({
       className={styles.rail}
       data-start={edges.start ? '' : undefined}
       data-end={edges.end ? '' : undefined}
-      onScrollCapture={measure}>
+      onScrollCapture={schedule}>
       <Carousel gap={gap} hasButtons={false} aria-label={label}>
         {children}
       </Carousel>
@@ -79,7 +101,7 @@ export function Rail({
               label="Geri kaydır"
               icon={<Icon icon="chevronLeft" size="md" />}
               isDisabled={!edges.start}
-              onClick={() => scroller.current?.scrollBy({left: -scroller.current.clientWidth * 0.9, behavior: 'smooth'})}
+              onClick={() => page(-1)}
             />
           </div>
           <div className={`${styles.nav} ${styles.end}`}>
@@ -91,7 +113,7 @@ export function Rail({
               label="İleri kaydır"
               icon={<Icon icon="chevronRight" size="md" />}
               isDisabled={!edges.end}
-              onClick={() => scroller.current?.scrollBy({left: scroller.current.clientWidth * 0.9, behavior: 'smooth'})}
+              onClick={() => page(1)}
             />
           </div>
         </>

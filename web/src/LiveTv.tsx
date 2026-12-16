@@ -1,4 +1,4 @@
-import {Suspense, lazy, memo, useEffect, useMemo, useState} from 'react';
+import {Suspense, lazy, memo, useCallback, useDeferredValue, useEffect, useMemo, useState} from 'react';
 import {Grid} from '@astryxdesign/core/Grid';
 import {ClickableCard} from '@astryxdesign/core/ClickableCard';
 import {AspectRatio} from '@astryxdesign/core/AspectRatio';
@@ -41,6 +41,29 @@ export type PlayChannel = (channel: LiveChannel, list: LiveChannel[]) => void;
 const GROUP_ORDER = ['Genel', 'Haber', 'Spor', 'Film ve dizi', 'Çocuk', 'Belgesel', 'Müzik', 'Ekonomi', 'Dini', 'Eğitim', 'Meclis'];
 /** Cards drawn at once; big subscription lists have thousands of channels. */
 const PAGE = 120;
+
+/** Son seçilen liste ve grup bu cihazda hatırlanır (sayfaya dönünce aynı süzgeç). */
+const FILTER_KEY = 'ozgurce.live.filter';
+function readSavedFilter(): {source: string; group: string} {
+  try {
+    const raw = JSON.parse(localStorage.getItem(FILTER_KEY) ?? 'null') as {source?: unknown; group?: unknown} | null;
+    return {
+      source: typeof raw?.source === 'string' ? raw.source : 'all',
+      group: typeof raw?.group === 'string' ? raw.group : 'all',
+    };
+  } catch {
+    return {source: 'all', group: 'all'};
+  }
+}
+
+/** Kimlikten kanala hızlı erişim (favoriler / son izlenenler her çizimde tüm listeyi taramasın). */
+function useChannelIndex(channels: LiveChannel[]): Map<string, LiveChannel> {
+  return useMemo(() => new Map(channels.map(c => [c.id, c])), [channels]);
+}
+
+function pickChannels(ids: readonly string[], index: Map<string, LiveChannel>): LiveChannel[] {
+  return ids.map(id => index.get(id)).filter((c): c is LiveChannel => Boolean(c));
+}
 
 function sortedGroups(channels: LiveChannel[], hidden: string[]): string[] {
   const present = new Set(channels.map(c => c.group));
@@ -98,7 +121,7 @@ export const ChannelCard = memo(function ChannelCard({
   width,
   isFavorite,
   isHidden = false,
-  onMove,
+  canMove = false,
   onPlay,
 }: {
   channel: LiveChannel;
@@ -106,8 +129,8 @@ export const ChannelCard = memo(function ChannelCard({
   isFavorite: boolean;
   /** Gizlenmiş kanal ("Gizlenenler" açıkken görünür). */
   isHidden?: boolean;
-  /** Favoriler sekmesi: kanalı sola / sağa taşı. */
-  onMove?: (delta: -1 | 1) => void;
+  /** Favoriler sekmesi: kanalı sola / sağa taşıma düğmeleri. */
+  canMove?: boolean;
   onPlay: (channel: LiveChannel) => void;
 }) {
   const [logoFailed, setLogoFailed] = useState(false);
@@ -139,13 +162,13 @@ export const ChannelCard = memo(function ChannelCard({
             </Text>
             <HStack gap={1} vAlign="center">
               {channel.isPartTime && <Token label="Saatli" size="sm" />}
-              {onMove && (
+              {canMove && (
                 <>
-                  <IconButton label="Sola taşı" tooltip="Sola taşı" variant="ghost" size="sm" icon={<CaretLeft />} onClick={() => onMove(-1)} />
-                  <IconButton label="Sağa taşı" tooltip="Sağa taşı" variant="ghost" size="sm" icon={<CaretRight />} onClick={() => onMove(1)} />
+                  <IconButton label="Sola taşı" tooltip="Sola taşı" variant="ghost" size="sm" icon={<CaretLeft />} onClick={() => moveFavorite(channel.id, -1)} />
+                  <IconButton label="Sağa taşı" tooltip="Sağa taşı" variant="ghost" size="sm" icon={<CaretRight />} onClick={() => moveFavorite(channel.id, 1)} />
                 </>
               )}
-              {!onMove && (
+              {!canMove && (
                 <IconButton
                   label={isHidden ? 'Kanalı yeniden göster' : 'Kanalı gizle'}
                   tooltip={isHidden ? 'Yeniden göster' : 'Gizle'}
@@ -194,9 +217,19 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
   const favoriteIds = useFavoriteIds();
   const last = useLastPlayed();
   const [tab, setTab] = useState(() => (favoriteIds.length > 0 ? 'fav' : 'all'));
-  const [group, setGroup] = useState('all');
-  const [source, setSource] = useState('all');
+  const [saved] = useState(readSavedFilter);
+  const [group, setGroup] = useState(saved.group);
+  const [source, setSource] = useState(saved.source);
   const [filter, setFilter] = useState('');
+  // Binlerce kanalda yazarken giriş takılmasın: süzme bir sonraki boş karede yapılır.
+  const deferredFilter = useDeferredValue(filter);
+  useEffect(() => {
+    try {
+      localStorage.setItem(FILTER_KEY, JSON.stringify({source, group}));
+    } catch {
+      /* depolama kapalıysa hatırlanmaz */
+    }
+  }, [source, group]);
   const [shown, setShown] = useState(PAGE);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isGuideOpen, setIsGuideOpen] = useState(false);
@@ -208,27 +241,23 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
     if (hiddenIds.length === 0) setShowHidden(false);
   }, [hiddenIds.length]);
   const recentIds = useRecentChannelIds();
-  const recent = useMemo(
-    () =>
-      [...recentIds]
-        .reverse()
-        .map(id => channels.find(c => c.id === id))
-        .filter((c): c is LiveChannel => Boolean(c))
-        .slice(0, 8),
-    [recentIds, channels],
-  );
+  const channelIndex = useChannelIndex(channels);
+  const recent = useMemo(() => pickChannels([...recentIds].reverse(), channelIndex).slice(0, 8), [recentIds, channelIndex]);
 
   const hidden = config.hiddenGroups;
+  // Kaldırılmış bir liste hatırlanmışsa "Tüm listeler"e düş (yoksa ekran boş kalırdı).
+  const sourceExists =
+    source === 'all' || (source === PUBLIC_SOURCE ? config.showPublic : config.lists.some(l => l.id === source));
+  const activeSource = sourceExists ? source : 'all';
   const inSource = useMemo(
-    () => (source === 'all' ? channels : channels.filter(c => (c.source || PUBLIC_SOURCE) === source)),
-    [channels, source],
+    () => (activeSource === 'all' ? channels : channels.filter(c => (c.source || PUBLIC_SOURCE) === activeSource)),
+    [channels, activeSource],
   );
   const groups = useMemo(() => sortedGroups(inSource, hidden), [inSource, hidden]);
   // Favoriler kullanıcının sırasıyla (yıldızlanma sırası; oklarla değiştirilir).
-  const favorites = useMemo(
-    () => favoriteIds.map(id => channels.find(c => c.id === id)).filter((c): c is LiveChannel => Boolean(c)),
-    [channels, favoriteIds],
-  );
+  const favorites = useMemo(() => pickChannels(favoriteIds, channelIndex), [channelIndex, favoriteIds]);
+  const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
+  const hiddenSet = useMemo(() => new Set(hiddenIds), [hiddenIds]);
 
   // Son favori çıkarılınca (ya da favoriler henüz yüklenmemişken) "Favoriler" sekmesi kaybolur: "Tümü"ne düş.
   const activeTab = tab === 'fav' && favorites.length === 0 ? 'all' : tab;
@@ -236,16 +265,24 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
     if (tab === 'fav' && favorites.length === 0 && channels.length > 0 && !isLoading) setTab('all');
   }, [tab, favorites.length, channels.length, isLoading]);
 
+  // Hatırlanan grup artık yoksa (liste değişti / grup gizlendi) "Tüm gruplar" geçerli olsun.
+  const activeGroup = groups.includes(group) ? group : 'all';
   const visible = useMemo(() => {
-    const needle = fold(filter.trim());
-    const pool = activeTab === 'fav' ? favorites.filter(c => source === 'all' || (c.source || PUBLIC_SOURCE) === source) : inSource;
+    const needle = fold(deferredFilter.trim());
+    const hiddenGroupSet = new Set(hidden);
+    const pool =
+      activeTab === 'fav'
+        ? favorites.filter(c => activeSource === 'all' || (c.source || PUBLIC_SOURCE) === activeSource)
+        : inSource;
     return pool.filter(
       c =>
-        (activeTab === 'fav' || (!hidden.includes(c.group) && (showHidden ? hiddenIds.includes(c.id) : !hiddenIds.includes(c.id)))) &&
-        (group === 'all' || c.group === group) &&
+        (activeTab === 'fav' || (!hiddenGroupSet.has(c.group) && hiddenSet.has(c.id) === showHidden)) &&
+        (activeGroup === 'all' || c.group === activeGroup) &&
         (!needle || fold(c.name).includes(needle) || (c.chno != null && String(c.chno) === needle)),
     );
-  }, [inSource, favorites, source, activeTab, group, filter, hidden, hiddenIds, showHidden]);
+  }, [inSource, favorites, activeSource, activeTab, activeGroup, deferredFilter, hidden, hiddenSet, showHidden]);
+  // Sabit geri çağrı: memo'lu kanal kartları her tuş vuruşunda yeniden çizilmesin.
+  const playFromVisible = useCallback((channel: LiveChannel) => onPlay(channel, visible), [onPlay, visible]);
 
   const sourceOptions = [
     {value: 'all', label: 'Tüm listeler'},
@@ -312,7 +349,7 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
             isLabelHidden
             width={190}
             options={sourceOptions}
-            value={source}
+            value={activeSource}
             onChange={v => {
               setSource(v ?? 'all');
               setGroup('all');
@@ -326,18 +363,18 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
           width={200}
           hasSearch={groups.length > 12}
           options={[{value: 'all', label: 'Tüm gruplar'}, ...groups.map(g => ({value: g, label: g}))]}
-          value={groups.includes(group) ? group : 'all'}
+          value={activeGroup}
           onChange={v => {
             setGroup(v ?? 'all');
             setShown(PAGE);
           }}
         />
-        {group !== 'all' && groups.includes(group) && (
+        {activeGroup !== 'all' && (
           <Button
             label="Bu grubu gizle"
             variant="ghost"
             onClick={() => {
-              setGroupHidden(group, true);
+              setGroupHidden(activeGroup, true);
               setGroup('all');
             }}
           />
@@ -427,10 +464,10 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
               <ChannelCard
                 key={c.id + c.url}
                 channel={c}
-                isFavorite={favoriteIds.includes(c.id)}
-                isHidden={hiddenIds.includes(c.id)}
-                onMove={activeTab === 'fav' && !filter ? delta => moveFavorite(c.id, delta) : undefined}
-                onPlay={ch => onPlay(ch, visible)}
+                isFavorite={favoriteSet.has(c.id)}
+                isHidden={hiddenSet.has(c.id)}
+                canMove={activeTab === 'fav' && !filter}
+                onPlay={playFromVisible}
               />
             ))}
           </Grid>
@@ -471,23 +508,39 @@ export function LiveTvRows({onPlay, cardWidth}: {onPlay: PlayChannel; cardWidth:
   const [groupLimit, setGroupLimit] = useState(GROUP_STEP);
   const [expanded, setExpanded] = useState<Record<string, true>>({});
   const settings = isSettingsOpen && <IptvSettingsDialog onClose={() => setIsSettingsOpen(false)} />;
+  const channelIndex = useChannelIndex(channels);
+  const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
+  const deferredFilter = useDeferredValue(filter);
   const rows = useMemo(() => {
-    const visible = channels.filter(c => !config.hiddenGroups.includes(c.group));
+    const hiddenGroupSet = new Set(config.hiddenGroups);
+    const visible = channels.filter(c => !hiddenGroupSet.has(c.group));
     // Arama: ad ya da kanal numarası; sonuçlar tek satırda.
-    const needle = fold(filter.trim());
+    const needle = fold(deferredFilter.trim());
     if (needle) {
       const found = visible.filter(c => fold(c.name).includes(needle) || (c.chno != null && String(c.chno) === needle));
-      return found.length > 0 ? [{group: `“${filter.trim()}” için ${found.length} kanal`, items: found, limit: SEARCH_LIMIT}] : [];
+      return found.length > 0 ? [{group: `“${deferredFilter.trim()}” için ${found.length} kanal`, items: found, limit: SEARCH_LIMIT}] : [];
+    }
+    // Kanalları tek geçişte gruplara ayır (grup başına tüm listeyi taramak yerine).
+    const byGroup = new Map<string, LiveChannel[]>();
+    for (const c of visible) {
+      const list = byGroup.get(c.group);
+      if (list) list.push(c);
+      else byGroup.set(c.group, [c]);
     }
     return [
       // Favoriler kullanıcının sırasıyla (masaüstündeki gibi).
       {
         group: 'Favoriler',
-        items: favoriteIds.map(id => channels.find(c => c.id === id)).filter((c): c is LiveChannel => Boolean(c)),
+        items: pickChannels(favoriteIds, channelIndex),
       },
-      ...sortedGroups(visible, config.hiddenGroups).map(g => ({group: g, items: visible.filter(c => c.group === g)})),
+      ...sortedGroups(visible, config.hiddenGroups).map(g => ({group: g, items: byGroup.get(g) ?? []})),
     ].filter(r => r.items.length > 0);
-  }, [channels, favoriteIds, config.hiddenGroups, filter]);
+  }, [channels, channelIndex, favoriteIds, config.hiddenGroups, deferredFilter]);
+  // Satır başına sabit oynatma geri çağrısı: memo'lu kartlar arama dışı güncellemelerde yeniden çizilmesin.
+  const rowPlayers = useMemo(
+    () => new Map(rows.map(r => [r.items, (ch: LiveChannel) => onPlay(ch, r.items)] as const)),
+    [rows, onPlay],
+  );
 
   if (isLoading && channels.length === 0) {
     return (
@@ -515,6 +568,7 @@ export function LiveTvRows({onPlay, cardWidth}: {onPlay: PlayChannel; cardWidth:
     );
   }
   const shownRows = rows.slice(0, groupLimit);
+  const playRow = (items: LiveChannel[]) => rowPlayers.get(items) ?? ((ch: LiveChannel) => onPlay(ch, items));
   return (
     <VStack gap={6}>
       <HStack gap={3} vAlign="center" wrap="wrap">
@@ -553,8 +607,8 @@ export function LiveTvRows({onPlay, cardWidth}: {onPlay: PlayChannel; cardWidth:
                 <ChannelCard
                   key={c.id + c.url}
                   channel={c}
-                  isFavorite={favoriteIds.includes(c.id)}
-                  onPlay={ch => onPlay(ch, row.items)}
+                  isFavorite={favoriteSet.has(c.id)}
+                  onPlay={playRow(row.items)}
                 />
               ))}
             </Grid>

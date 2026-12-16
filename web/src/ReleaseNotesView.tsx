@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useMemo, useState} from 'react';
 import {VStack} from '@astryxdesign/core/Stack';
 import {Text} from '@astryxdesign/core/Text';
 
@@ -70,8 +70,10 @@ function NoteImage({url, alt}: {url: string; alt: string}) {
 }
 
 export function ReleaseNotesView({notes, compact = false}: {notes: string; compact?: boolean}) {
-  const blocks = parseReleaseNotes(notes);
+  // İlerleme çubuğu her güncellendiğinde notlar yeniden ayrıştırılmasın.
+  const blocks = useMemo(() => parseReleaseNotes(notes), [notes]);
   const visible = compact ? blocks.slice(0, 7) : blocks;
+  const hiddenCount = blocks.length - visible.length;
 
   return (
     <VStack gap={2}>
@@ -99,6 +101,11 @@ export function ReleaseNotesView({notes, compact = false}: {notes: string; compa
           </Text>
         );
       })}
+      {hiddenCount > 0 && (
+        <Text type="supporting" color="secondary">
+          {`…ve ${hiddenCount} madde daha`}
+        </Text>
+      )}
     </VStack>
   );
 }

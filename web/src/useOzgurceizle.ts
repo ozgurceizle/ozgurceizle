@@ -72,7 +72,7 @@ export function useOzgurceizle(isTvLayout = false) {
 
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   // TV'de ilk kare için ağ turunu bekleme. Aynı profil ve sağlayıcı süzgeçleri uygulanır.
-  const [catalog, setCatalog] = useState<MediaItem[]>(() => isTvLayout ? cachedCatalog()?.items ?? [] : []);
+  const [catalog, setCatalog] = useState<MediaItem[]>(() => isTvLayout ? uniqueByUrl(cachedCatalog()?.items ?? []) : []);
   const [results, setResults] = useState<MediaItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSearching, setIsSearching] = useState(false);
@@ -97,7 +97,7 @@ export function useOzgurceizle(isTvLayout = false) {
   const showOfflineCatalog = () => {
     const cache = cachedCatalog();
     if (!cache) return false;
-    setCatalog(cache.items);
+    setCatalog(uniqueByUrl(cache.items));
     setOfflineSince(cache.savedAt);
     if (!searching.current) setStatus('Çevrimdışı: son kaydedilen liste');
     return true;
@@ -111,7 +111,7 @@ export function useOzgurceizle(isTvLayout = false) {
       setStatus(forceRefresh ? 'Sağlayıcılar yenileniyor…' : 'Popüler içerikler yükleniyor…');
     }
     try {
-      const list = await api.popular(forceRefresh);
+      const list = uniqueByUrl(await api.popular(forceRefresh));
       if (id !== catalogId.current) return;
       if (list.length === 0 && showOfflineCatalog()) return;
       setCatalog(list);
@@ -141,7 +141,7 @@ export function useOzgurceizle(isTvLayout = false) {
     setError(null);
     setStatus(`'${trimmed}' tüm sağlayıcılarda aranıyor…`);
     try {
-      const list = await api.search(trimmed);
+      const list = uniqueByUrl(await api.search(trimmed));
       if (id !== searchId.current) return;
       setResults(list);
       if (list.length > 0) rememberSearch(trimmed);
@@ -575,6 +575,18 @@ export function useOzgurceizle(isTvLayout = false) {
     if (!isLoading && catalog.length > 0) void crawlCertifications(catalog);
   }, [catalog, isLoading]);
 
+  const closeYoutube = useCallback(() => setYoutube(null), []);
+  /** Live TV: next (+1) or previous (-1) channel, wrapping around. */
+  const stepChannel = useCallback(
+    (delta: number) => {
+      const list = player?.liveList;
+      if (!player?.isLive || !list || list.length < 2) return;
+      const next = list[((player.liveIndex ?? 0) + delta + list.length) % list.length];
+      playLive(next, list);
+    },
+    [player, playLive],
+  );
+
   return {
     providers,
     catalog: visibleCatalog,
@@ -596,7 +608,7 @@ export function useOzgurceizle(isTvLayout = false) {
     setPlayer,
     picker,
     youtube,
-    closeYoutube: () => setYoutube(null),
+    closeYoutube,
     chooseSource,
     playMovieDirect,
     closePicker,
@@ -607,14 +619,26 @@ export function useOzgurceizle(isTvLayout = false) {
     playRandom,
     isRandomLoading,
     playLive,
-    /** Live TV: next (+1) or previous (-1) channel, wrapping around. */
-    stepChannel: (delta: number) => {
-      const list = player?.liveList;
-      if (!player?.isLive || !list || list.length < 2) return;
-      const next = list[((player.liveIndex ?? 0) + delta + list.length) % list.length];
-      playLive(next, list);
-    },
+    stepChannel,
   };
+}
+
+/**
+ * Aynı adresli içeriği bir kez bırakır (ilk geleni). Sağlayıcılar bazen aynı
+ * başlığı iki kez döndürüyor; şeritlerde yinelenen React anahtarlarına yol açıyordu.
+ */
+function uniqueByUrl(list: MediaItem[]): MediaItem[] {
+  const seen = new Set<string>();
+  let hasDuplicate = false;
+  const out = list.filter(item => {
+    if (seen.has(item.url)) {
+      hasDuplicate = true;
+      return false;
+    }
+    seen.add(item.url);
+    return true;
+  });
+  return hasDuplicate ? out : list;
 }
 
 /** Öğeleri aynı (aynı sırada) kaldıkça aynı dizi nesnesini döndürür. */

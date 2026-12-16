@@ -53,8 +53,12 @@ export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry, on
   const GRID_COLUMNS = isPhone && fitsPair && density !== 'roomy'
     ? 2
     : {minWidth: sizes.gridMin, max: sizes.gridMax};
-  const [visibleLimit, setVisibleLimit] = useState(isPhone ? 60 : 180);
-  useEffect(() => setVisibleLimit(isPhone ? 60 : 180), [isPhone, items]);
+  const pageSize = isPhone ? 60 : 180;
+  const [visibleLimit, setVisibleLimit] = useState(pageSize);
+  // Liste gerçekten değişince (yeni arama ya da başka bir liste) sayfalama başa döner.
+  // Üst bileşen aynı içerikli yeni bir dizi verdiğinde "Daha fazla göster" ile açılanlar kaybolmasın.
+  const listKey = `${query}\u0000${items[0]?.url ?? ''}`;
+  useEffect(() => setVisibleLimit(pageSize), [pageSize, listKey]);
 
   if (isLoading && items.length === 0) {
     return (
@@ -107,9 +111,9 @@ export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry, on
       {visibleLimit < items.length && (
         <Center>
           <Button
-            label={`Daha fazla göster (${items.length - visibleLimit > (isPhone ? 60 : 180) ? `${isPhone ? 60 : 180}+` : items.length - visibleLimit})`}
+            label={`Daha fazla göster (${items.length - visibleLimit > pageSize ? `${pageSize}+` : items.length - visibleLimit})`}
             variant="secondary"
-            onClick={() => setVisibleLimit(limit => limit + (isPhone ? 60 : 180))}
+            onClick={() => setVisibleLimit(limit => limit + pageSize)}
           />
         </Center>
       )}
@@ -150,6 +154,7 @@ export const MediaCard = memo(function MediaCard({
       onClick={() => onOpen(item)}
       {...dragItemProps(item)}
       data-media-url={item.url}
+      aria-busy={isBusy || undefined}
       onFocus={onFocusItem ? () => onFocusItem(item) : undefined}>
       <VStack gap={0}>
         {/* No Overlay here: it registers as a nested pressable container,
@@ -293,6 +298,7 @@ export const BackdropCard = memo(function BackdropCard({
       }}
       {...dragItemProps(item)}
       data-media-url={item.url}
+      aria-busy={isBusy || undefined}
       onFocus={onFocusItem ? () => onFocusItem(item) : undefined}
       onMouseEnter={hover && isBare ? (event: MouseEvent<HTMLElement>) => hover.enter(item, event.currentTarget) : undefined}
       onMouseLeave={hover && isBare ? hover.leave : undefined}>
@@ -439,7 +445,7 @@ export const Top10Card = memo(function Top10Card({
       <VStack gap={2}>
         <figure ref={ref} className={styles.top10Poster}>
           {poster ? (
-            <img src={poster} alt="" loading="lazy" decoding="async" onError={() => setFailed(old => [...old, poster])} />
+            <img src={poster} alt="" loading="lazy" decoding="async" onError={() => setFailed(old => (old.includes(poster) ? old : [...old, poster]))} />
           ) : (
             <CardFallback title={item.title} isFilling />
           )}

@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {getVersion} from '@tauri-apps/api/app';
 import {Dialog, DialogHeader} from '@astryxdesign/core/Dialog';
@@ -140,6 +140,30 @@ function Choices<T extends string>({
   );
 }
 
+const WIZARD_KEY = 'ozgurceizle.wizardChoices.v1';
+
+interface WizardChoices {
+  mood: Mood;
+  length: Length;
+  company: Company;
+}
+
+/** Son seçilen cevaplar: sihirbaz bir dahaki açılışta aynı sorularla başlamasın. */
+function loadWizardChoices(): WizardChoices {
+  const fallback: WizardChoices = {mood: 'any', length: 'normal', company: 'solo'};
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(WIZARD_KEY) ?? 'null') as Partial<WizardChoices> | null;
+    if (!raw || typeof raw !== 'object') return fallback;
+    return {
+      mood: MOODS.some(m => m.value === raw.mood) ? (raw.mood as Mood) : fallback.mood,
+      length: LENGTHS.some(l => l.value === raw.length) ? (raw.length as Length) : fallback.length,
+      company: COMPANIES.some(c => c.value === raw.company) ? (raw.company as Company) : fallback.company,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
 /** "Bugün ne izlesem?": üç soru, üç öneri. */
 export function WizardDialog({
   catalog,
@@ -152,9 +176,17 @@ export function WizardDialog({
   onOpen: (item: MediaItem) => void;
   onClose: () => void;
 }) {
-  const [mood, setMood] = useState<Mood>('any');
-  const [length, setLength] = useState<Length>('normal');
-  const [company, setCompany] = useState<Company>('solo');
+  const [initial] = useState(loadWizardChoices);
+  const [mood, setMood] = useState<Mood>(initial.mood);
+  const [length, setLength] = useState<Length>(initial.length);
+  const [company, setCompany] = useState<Company>(initial.company);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(WIZARD_KEY, JSON.stringify({mood, length, company}));
+    } catch {
+      // Depolama kapalı: seçimler yalnızca bu açılışta geçerli.
+    }
+  }, [mood, length, company]);
   const [seed, setSeed] = useState(() => Date.now() % 2147483647);
   // Türler ve süreler okundukça öneriler iyileşir.
   const metaVersion = useMetaVersion();
@@ -446,21 +478,35 @@ export function DownloadsDialog({onClose, onPlay}: {onClose: () => void; onPlay?
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const supported = isTauriRuntime();
+  // Üst üste binen yenilemelerde (zamanlayıcı + düğme) eski yanıt yenisinin üstüne yazmasın;
+  // pencere kapandıktan sonra gelen yanıt da durumu değiştirmesin.
+  const requestRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const refresh = useCallback(async () => {
+    const id = ++requestRef.current;
     try {
       const list = await listDownloads();
+      if (!mountedRef.current || id !== requestRef.current) return;
       setItems(list);
       setError(null);
     } catch (err) {
+      if (!mountedRef.current || id !== requestRef.current) return;
       setError(errorText(err));
       setItems(prev => prev ?? []);
     }
   }, []);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (supported) void refresh();
+    else setItems([]);
+  }, [refresh, supported]);
 
   const hasActive = useMemo(
     () => Boolean(items?.some(i => i.status === 'queued' || i.status === 'downloading' || i.status === 'converting')),
@@ -469,7 +515,10 @@ export function DownloadsDialog({onClose, onPlay}: {onClose: () => void; onPlay?
 
   useEffect(() => {
     if (!hasActive) return undefined;
-    const timer = window.setInterval(() => void refresh(), 2500);
+    // Uygulama arka plandayken boşuna sorgulama yapılmasın.
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refresh();
+    }, 2500);
     return () => window.clearInterval(timer);
   }, [hasActive, refresh]);
 
@@ -489,9 +538,9 @@ export function DownloadsDialog({onClose, onPlay}: {onClose: () => void; onPlay?
       }
       await refresh();
     } catch (err) {
-      setError(errorText(err));
+      if (mountedRef.current) setError(errorText(err));
     } finally {
-      setBusyId(null);
+      if (mountedRef.current) setBusyId(null);
     }
   };
 
@@ -526,7 +575,7 @@ export function DownloadsDialog({onClose, onPlay}: {onClose: () => void; onPlay?
                     {items && items.length > 0 && <Token label={`${items.length} • ${formatBytes(totalBytes)}`} size="sm" />}
                   </HStack>
                 </StackItem>
-                <Button label="Yenile" variant="ghost" size="sm" onClick={() => void refresh()} />
+                <Button label="Yenile" variant="ghost" size="sm" isDisabled={!supported} onClick={() => void refresh()} />
               </HStack>
               {error && <Banner status="error" title="İndirme hatası" description={error} collapsible={false} />}
               {!supported ? (
@@ -616,6 +665,8 @@ export function RemoteControlDialog({onClose}: {onClose: () => void}) {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const supported = isTauriRuntime();
+  const copiedTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -667,7 +718,8 @@ export function RemoteControlDialog({onClose}: {onClose: () => void}) {
     try {
       await navigator.clipboard.writeText(info.url);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      window.clearTimeout(copiedTimer.current);
+      copiedTimer.current = window.setTimeout(() => setCopied(false), 2000);
     } catch {
       setCopied(false);
     }

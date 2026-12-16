@@ -115,7 +115,7 @@ export function StatsDialog({onClose}: {onClose: () => void}) {
                   <List hasDividers density="compact">
                     {s.top.map((t, i) => (
                       <ListItem
-                        key={t.title}
+                        key={`${t.kind}-${t.title}`}
                         label={`${i + 1}. ${t.title}`}
                         description={KIND_LABELS[t.kind]}
                         endContent={

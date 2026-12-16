@@ -268,6 +268,14 @@ function closeTopLayer(): boolean {
   return esc.defaultPrevented;
 }
 
+/** Kumandanın ileri/geri sarma tuşları: canlı yayın dışında 10 sn sarar. */
+function seekPlayback(seconds: number): boolean {
+  const video = document.querySelector('video');
+  if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return false;
+  video.currentTime = Math.min(Math.max(0, video.currentTime + seconds), Math.max(0, video.duration - 1));
+  return true;
+}
+
 function togglePlayback() {
   const video = document.querySelector('video');
   if (!video) return;
@@ -282,6 +290,11 @@ export function installTvNavigation(): () => void {
     if (e.key === 'MediaPlayPause' || e.key === 'MediaPlay' || e.key === 'MediaPause') {
       e.preventDefault();
       togglePlayback();
+      return;
+    }
+
+    if (e.key === 'MediaFastForward' || e.key === 'MediaRewind') {
+      if (seekPlayback(e.key === 'MediaFastForward' ? 10 : -10)) e.preventDefault();
       return;
     }
 

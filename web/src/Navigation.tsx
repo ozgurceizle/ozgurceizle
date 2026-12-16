@@ -22,7 +22,7 @@ export function Navigation({label, children, mobile, onHome, actions}: Navigatio
   if (mobile) return <nav className={styles.bottom} aria-label={label}>{children}</nav>;
   return (
     <nav className={styles.header} aria-label={label}>
-      <button type="button" className={styles.brand} onClick={onHome} aria-label="Özgürce İzle">
+      <button type="button" className={styles.brand} onClick={onHome} aria-label="Özgürce İzle, ana sayfa" title="Ana sayfa">
         <img src="./logo.svg" width={36} height={36} alt="" />
         <Text type="large" weight="bold" color="inherit">Özgürce İzle</Text>
       </button>

@@ -196,6 +196,12 @@ export class WebGlUpscaler {
   private vfcId: number | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private hasRenderedFrame = false;
+  /** Canvas box in CSS px, kept by the ResizeObserver so frames skip a forced layout read. */
+  private boxWidth = 0;
+  private boxHeight = 0;
+  /** Size of the allocated texture; same-size frames reuse it via texSubImage2D. */
+  private textureWidth = 0;
+  private textureHeight = 0;
 
   constructor(video: HTMLVideoElement, canvas: HTMLCanvasElement, options: WebGlUpscalerOptions = {}) {
     this.video = video as VideoFrameCallbackVideo;
@@ -214,7 +220,12 @@ export class WebGlUpscaler {
     this.video.addEventListener('resize', this.handleStaticFrame);
 
     if (typeof ResizeObserver !== 'undefined') {
-      this.resizeObserver = new ResizeObserver(() => {
+      this.resizeObserver = new ResizeObserver((entries) => {
+        const rect = entries[entries.length - 1]?.contentRect;
+        if (rect) {
+          this.boxWidth = rect.width;
+          this.boxHeight = rect.height;
+        }
         if (!this.destroyed) this.renderFrame();
       });
       this.resizeObserver.observe(this.canvas);
@@ -322,10 +333,16 @@ export class WebGlUpscaler {
   };
 
   private syncCanvasSize(videoWidth: number, videoHeight: number): void {
-    const rect = this.canvas.getBoundingClientRect();
+    // Reading layout every video frame forces a style/layout flush; use the
+    // ResizeObserver's cached box and only measure until it has reported.
+    if (!this.boxWidth || !this.boxHeight) {
+      const rect = this.canvas.getBoundingClientRect();
+      this.boxWidth = rect.width;
+      this.boxHeight = rect.height;
+    }
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const boxW = Math.max(1, Math.round(rect.width * dpr));
-    const boxH = Math.max(1, Math.round(rect.height * dpr));
+    const boxW = Math.max(1, Math.round(this.boxWidth * dpr));
+    const boxH = Math.max(1, Math.round(this.boxHeight * dpr));
     const aspect = videoWidth / videoHeight;
 
     let targetW = boxW;
@@ -358,7 +375,15 @@ export class WebGlUpscaler {
       gl.viewport(0, 0, this.canvas.width, this.canvas.height);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.texture);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.video);
+      // Reallocate the texture only when the video size changes (quality switch);
+      // otherwise upload into the existing storage.
+      if (this.textureWidth === vw && this.textureHeight === vh) {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.video);
+      } else {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.video);
+        this.textureWidth = vw;
+        this.textureHeight = vh;
+      }
 
       gl.useProgram(this.program);
       if (this.texelLoc) gl.uniform2f(this.texelLoc, 1 / vw, 1 / vh);
