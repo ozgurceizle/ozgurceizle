@@ -1,4 +1,5 @@
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useTrailer} from './useTrailer';
+import {useEffect, useMemo, useState} from 'react';
 import type {ReactNode} from 'react';
 import {Dialog, DialogHeader} from '@astryxdesign/core/Dialog';
 import {Layout, LayoutContent, LayoutFooter} from '@astryxdesign/core/Layout';
@@ -118,8 +119,6 @@ function catalogGenre(tmdbName: string): string | null {
  */
 /** Sayfada bu kadar kalınca kaynaklar önceden çözülür. */
 const PREFETCH_AFTER_MS = 2500;
-/** vitrin fragmanı youtube.com'dan gömülür; komutlar yalnız oraya gönderilir. */
-const YOUTUBE_ORIGIN = 'https://www.youtube.com';
 
 export function DetailPage(props: DetailPageProps) {
   const {item, tmdbRef, fallbackTitle, onClose} = props;
@@ -191,20 +190,9 @@ function DetailBody({
   const fail = (url: string | null) => url && setFailedImages(list => (list.includes(url) ? list : [...list, url]));
   const isDarkLogo = useIsDarkLogo(logo);
   const [trailer, setTrailer] = useState<Video | null>(null);
-  // Vitrin arkasında sessiz oynayan fragman; ses düğmesi YouTube iframe'ine
-  // komut göndererek sesi açar/kapatır (kullanıcı tıklaması otomatik oynatma
-  // kuralını karşılar). TV'de gömülü oynatıcı güvenilir değil: kapalı.
   const heroTrailer = isTvForced ? undefined : tmdb?.videos[0];
-  const [isTrailerMuted, setIsTrailerMuted] = useState(true);
-  const trailerFrame = useRef<HTMLIFrameElement>(null);
-  const trailerCommand = (func: 'mute' | 'unMute') =>
-    trailerFrame.current?.contentWindow?.postMessage(JSON.stringify({event: 'command', func, args: []}), YOUTUBE_ORIGIN);
-  // Fragman penceresi ya da oynatıcı açılınca arkadaki fragmanın sesi üst üste binmesin.
-  const muteHeroTrailer = () => {
-    if (isTrailerMuted) return;
-    trailerCommand('mute');
-    setIsTrailerMuted(true);
-  };
+  const {frame: trailerFrame, src, muted: isTrailerMuted, sound} = useTrailer(heroTrailer?.key);
+  const muteHeroTrailer = () => sound(false);
   const isNarrow = useMediaQuery('(max-width: 720px)', false);
   const pagePadding = isNarrow ? 4 : 8;
   const [isMatchOpen, setIsMatchOpen] = useState(false);
@@ -346,15 +334,18 @@ function DetailBody({
       {/* ── Vitrin ── */}
       <div className={styles.hero}>
         {heroTrailer ? (
-          <iframe
-            ref={trailerFrame}
-            className={styles.heroTrailer}
-            src={`https://www.youtube.com/embed/${heroTrailer.key}?autoplay=1&mute=1&controls=0&loop=1&playlist=${heroTrailer.key}&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&iv_load_policy=3&disablekb=1`}
-            title={heroTrailer.name}
-            tabIndex={-1}
-            allow="autoplay; encrypted-media"
-            referrerPolicy="strict-origin-when-cross-origin"
-          />
+          <section className={styles.trailerViewport} aria-hidden="true">
+            <iframe
+              ref={trailerFrame}
+              className={styles.heroTrailer}
+              key={heroTrailer.key}
+              src={src}
+              title={heroTrailer.name}
+              tabIndex={-1}
+              allow="autoplay; encrypted-media"
+              referrerPolicy="strict-origin-when-cross-origin"
+            />
+          </section>
         ) : backdrop ? (
           <img key={backdrop} className={styles.heroImage} src={backdrop} alt="" onError={() => fail(backdrop)} />
         ) : (
@@ -381,10 +372,7 @@ function DetailBody({
                 tooltip={isTrailerMuted ? 'Fragman sesini aç' : 'Fragman sesini kapat'}
                 variant="secondary"
                 icon={<Icon icon={isTrailerMuted ? SpeakerSlash : SpeakerHigh} />}
-                onClick={() => {
-                  trailerCommand(isTrailerMuted ? 'unMute' : 'mute');
-                  setIsTrailerMuted(muted => !muted);
-                }}
+                onClick={() => sound(isTrailerMuted)}
               />
             )}
             <IconButton
@@ -952,12 +940,14 @@ function EpisodeStill({
 }
 
 function TrailerDialog({video, onClose}: {video: Video; onClose: () => void}) {
+  const {frame, src} = useTrailer(video.key, true);
   return (
     <Dialog isOpen width={1100} maxHeight="92dvh" onOpenChange={open => !open && onClose()}>
       <DialogHeader title={video.name} onOpenChange={open => !open && onClose()} />
       <iframe
         className={styles.trailer}
-        src={`https://www.youtube-nocookie.com/embed/${video.key}?autoplay=1&rel=0`}
+        ref={frame}
+        src={src}
         title={video.name}
         allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
         referrerPolicy="strict-origin-when-cross-origin"

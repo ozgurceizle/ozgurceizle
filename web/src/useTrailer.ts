@@ -1,0 +1,79 @@
+import {useEffect, useRef, useState} from 'react';
+
+export function trailerStart(seconds: number) {
+  return seconds < 25 ? 0 : Math.min(65, Math.floor(seconds * 0.42));
+}
+
+export function useTrailer(key?: string, dialog = false) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [muted, setMuted] = useState(false);
+  const wantsSound = useRef(true);
+  const origin = dialog ? 'https://www.youtube-nocookie.com' : 'https://www.youtube.com';
+  const src = origin + '/embed/' + encodeURIComponent(key ?? '') +
+    '?enablejsapi=1&playsinline=1&rel=0&autoplay=0&mute=0' +
+    (dialog ? '' : '&controls=0&disablekb=1&iv_load_policy=3');
+
+  function command(func: string, ...args: (string | number | boolean)[]) {
+    frame.current?.contentWindow?.postMessage(JSON.stringify({event: 'command', func, args}), origin);
+  }
+
+  function sound(enabled: boolean) {
+    wantsSound.current = enabled;
+    if (!enabled) return command('mute');
+    command('unMute');
+    command('setVolume', 85);
+    command('playVideo');
+  }
+
+  useEffect(() => {
+    if (!key) return;
+    wantsSound.current = true;
+    setMuted(false);
+    let ready = false;
+    let start: number | undefined;
+    // Keep third-party scripts inside the iframe, outside the Tauri app.
+    const listen = () => frame.current?.contentWindow?.postMessage(
+      JSON.stringify({event: 'listening', id: key, channel: 'widget'}), origin);
+    const timer = window.setInterval(listen, 300);
+    const timeout = window.setTimeout(() => window.clearInterval(timer), 10000);
+    function receive(e: MessageEvent) {
+      if (e.origin !== origin || e.source !== frame.current?.contentWindow || typeof e.data !== 'string') return;
+      let data;
+      try { data = JSON.parse(e.data); } catch { return; }
+      if (!data) return;
+      const info = data.info;
+      if (!ready && (data.event === 'initialDelivery' || data.event === 'onReady')) {
+        ready = true;
+        window.clearInterval(timer);
+        command('addEventListener', 'onAutoplayBlocked');
+        command('addEventListener', 'onStateChange');
+        sound(wantsSound.current);
+        if (!wantsSound.current) command('playVideo');
+      }
+      if (data.event === 'onAutoplayBlocked' && wantsSound.current) {
+        sound(false);
+        setMuted(true);
+        command('playVideo');
+      }
+      if (data.event === 'initialDelivery' || data.event === 'infoDelivery') {
+        if (typeof info?.muted === 'boolean') setMuted(info.muted || info.volume === 0);
+        if (start === undefined && Number.isFinite(info?.duration) && info.duration > 0) {
+          start = trailerStart(info.duration);
+          command('seekTo', start, true);
+        }
+      }
+      if (!dialog && data.event === 'onStateChange' && info === 0) {
+        command('seekTo', start ?? 0, true);
+        command('playVideo');
+      }
+    }
+    window.addEventListener('message', receive);
+    return () => {
+      window.removeEventListener('message', receive);
+      window.clearInterval(timer);
+      window.clearTimeout(timeout);
+    };
+  }, [key, origin, dialog]);
+
+  return {frame, src, muted, sound};
+}

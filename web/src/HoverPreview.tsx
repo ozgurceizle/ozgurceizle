@@ -3,7 +3,7 @@ import type {ReactNode} from 'react';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
 import {Text} from '@astryxdesign/core/Text';
 import {IconButton} from '@astryxdesign/core/IconButton';
-import {Check, CaretDown, Play, Plus, ThumbsUp} from '@phosphor-icons/react';
+import {Check, CaretDown, Play, Plus, SpeakerHigh, SpeakerSlash, ThumbsUp} from '@phosphor-icons/react';
 
 import type {MediaItem} from './api';
 import {useArtwork, useIsDarkLogo} from './artwork';
@@ -11,6 +11,7 @@ import {WATCH_LATER_ID, toggleInList, useListIdsFor} from './lists';
 import {setTaste, useTaste} from './tastes';
 import {useMetaGenres} from './meta';
 import {useTmdbDetails} from './tmdbData';
+import {useTrailer} from './useTrailer';
 import {isTv} from './tv';
 import styles from './preview.module.css';
 
@@ -130,6 +131,7 @@ function PreviewCard({item, rect, onClose, onPlay, onOpen}: PreviewActions & {it
   const details = useTmdbDetails(item);
   const trailer = details.status === 'ready' ? details.data.videos[0] : undefined;
   const [showTrailer, setShowTrailer] = useState(false);
+  const preview = useTrailer(showTrailer ? trailer?.key : undefined);
   useEffect(() => {
     if (!trailer) return;
     const timer = window.setTimeout(() => setShowTrailer(true), 1200);
@@ -179,7 +181,9 @@ function PreviewCard({item, rect, onClose, onPlay, onOpen}: PreviewActions & {it
         {trailer && showTrailer ? (
           <iframe
             className={styles.trailer}
-            src={`https://www.youtube.com/embed/${trailer.key}?autoplay=1&mute=1&controls=0&loop=1&playlist=${trailer.key}&rel=0&modestbranding=1&playsinline=1`}
+            key={trailer.key}
+            ref={preview.frame}
+            src={preview.src}
             title={trailer.name}
             tabIndex={-1}
             allow="autoplay; encrypted-media; picture-in-picture"
@@ -227,6 +231,14 @@ function PreviewCard({item, rect, onClose, onPlay, onOpen}: PreviewActions & {it
             onClick={() => setTaste(item, taste === 'like' ? null : 'like')}
           />
           <StackItem size="fill" />
+          {trailer && showTrailer && (
+            <IconButton
+              label={preview.muted ? 'Fragman sesini aç' : 'Fragman sesini kapat'}
+              variant="secondary"
+              icon={preview.muted ? <SpeakerSlash /> : <SpeakerHigh />}
+              onClick={() => preview.sound(preview.muted)}
+            />
+          )}
           <IconButton label="Daha fazla bilgi" variant="secondary" icon={<CaretDown />} onClick={run(() => onOpen(item))} />
         </HStack>
         <HStack gap={2} vAlign="center" wrap="wrap">
