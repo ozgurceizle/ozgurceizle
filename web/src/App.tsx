@@ -3,6 +3,8 @@ import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 
 import {AppShell} from '@astryxdesign/core/AppShell';
 import {Divider} from '@astryxdesign/core/Divider';
 import {NavItem, Navigation} from './Navigation';
+import {Kbd} from '@astryxdesign/core/Kbd';
+import {BottomNav, BottomNavDivider, BottomNavItem} from './BottomNav';
 import {ProfileNavItem} from './ProfileSwitcher';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
 import {Heading, Text} from '@astryxdesign/core/Text';
@@ -52,6 +54,8 @@ import {
   Television,
   DotsThreeOutline,
   CaretDown,
+  CaretRight,
+  ClockCounterClockwise,
 } from '@phosphor-icons/react';
 
 import type {MediaItem} from './api';
@@ -103,6 +107,7 @@ const WizardDialog = lazy(() => import('./DiscoveryDialogs').then(m => ({default
 const CalendarDialog = lazy(() => import('./DiscoveryDialogs').then(m => ({default: m.CalendarDialog})));
 const WhatsNew = lazy(() => import('./DiscoveryDialogs').then(m => ({default: m.WhatsNew})));
 const DownloadsDialog = lazy(() => import('./DiscoveryDialogs').then(m => ({default: m.DownloadsDialog})));
+const ActiveDownloads = lazy(() => import('./DiscoveryDialogs').then(m => ({default: m.ActiveDownloads})));
 const RemoteControlDialog = lazy(() => import('./DiscoveryDialogs').then(m => ({default: m.RemoteControlDialog})));
 const CsvImportDialog = lazy(() => import('./CsvImport').then(m => ({default: m.CsvImportDialog})));
 import {listenRemoteSearch, listenVoiceSearch} from './remoteControl';
@@ -677,6 +682,41 @@ export function App() {
       />
     </>
   );
+  /* Bilgisayarda ana sekmeler alttaki liquid glass menüde. */
+  const desktopTabs = (
+    <BottomNav label={t('nav.menu')}>
+      {(['discover', 'series', 'movie'] as const).map((target, index) => (
+        <BottomNavItem key={target} label={sectionTitles[target]} icon={[House, Television, FilmSlate][index]}
+          isSelected={section === target && !searching} onClick={() => goTo(target)} />
+      ))}
+      <DropdownMenu
+        items={listMenuItems}
+        placement="above"
+        menuWidth={240}
+        renderTrigger={props => (
+          <BottomNavItem {...props} label={t('nav.lists')} icon={ListBullets} isSelected={Boolean(activeList) && !searching} />
+        )}
+      />
+      {advanced && (
+        <>
+          <BottomNavDivider />
+          {([
+            ['anime', Sparkle, 'Anime'],
+            ['docs', Planet, sectionTitles.docs],
+            ['live', Broadcast, t('nav.live')],
+            ...(hasIptv ? [['iptv', FilmReel, sectionTitles.iptv] as const] : []),
+            ['all', SquaresFour, t('nav.allTitles')],
+          ] as const).map(([target, icon, label]) => (
+            <BottomNavItem key={target} label={label} icon={icon}
+              isSelected={section === target && !searching} onClick={() => goTo(target)} />
+          ))}
+          <BottomNavDivider />
+          <BottomNavItem label={t('action.random')} icon={Shuffle} disabled={catalog.length === 0} onClick={() => setIsRandomOpen(true)} />
+          <BottomNavItem label={t('nav.party')} icon={UsersThree} onClick={() => openWatchTogether()} />
+        </>
+      )}
+    </BottomNav>
+  );
   const moreItems: DropdownMenuOption[] = [
     {id: 'anime', label: 'Anime', icon: <Icon icon={Sparkle} />, onClick: () => goTo('anime')},
     {id: 'docs', label: sectionTitles.docs, icon: <Icon icon={Planet} />, onClick: () => goTo('docs')},
@@ -705,7 +745,6 @@ export function App() {
             <NavItem iconOnly label={t('action.settings')} icon={GearSix} onClick={openSettings} />
             <ProfileNavItem />
           </>}>
-          {!isPhone && <>{primary}{more}</>}
         </Navigation>
       )}>
       <VStack gap={6}>
@@ -906,6 +945,10 @@ export function App() {
             removeLabel="Listeden çıkar"
           />
         ) : showDiscover ? (
+          <>
+          <Suspense fallback={null}>
+            <ActiveDownloads onOpen={() => setIsDownloadsOpen(true)} />
+          </Suspense>
           <Discover
             items={discoverItems}
             isLoading={isLoading}
@@ -915,6 +958,7 @@ export function App() {
             onRetry={refresh}
             onShowAll={target => goTo(target)}
           />
+          </>
         ) : (
           <>
             {isSearchView && people.length > 0 && (
@@ -948,16 +992,16 @@ export function App() {
 
       {/* Arama popup'ı: yazarken katalogda anında eşleşme, Enter'da tüm sitelerde arama. */}
       {isSearchOpen && (
-        <Dialog isOpen onOpenChange={open => !open && setIsSearchOpen(false)} width={640} maxHeight="80dvh">
+        <Dialog isOpen aria-label={t('search.label')} onOpenChange={open => !open && setIsSearchOpen(false)} width={640} maxHeight="80dvh">
           <Layout
-            header={<DialogHeader title={t('search.label')} onOpenChange={open => !open && setIsSearchOpen(false)} />}
             content={
-              <LayoutContent>
+              <LayoutContent padding={4}>
                 <VStack gap={4}>
                   <TextInput
                     label={t('search.label')}
                     isLabelHidden
                     type="search"
+                    size="lg"
                     placeholder={t('search.placeholder')}
                     value={query}
                     onChange={setQuery}
@@ -967,45 +1011,59 @@ export function App() {
                     hasAutoFocus
                     width="100%"
                   />
-                  {query.trim() === '' && recentSearches.length > 0 && (
-                    <HStack gap={2} wrap="wrap" vAlign="center">
-                      <Text type="supporting" color="secondary">
-                        {t('search.recent')}
-                      </Text>
-                      {recentSearches.map(q => (
-                        <Button
-                          key={q}
-                          label={q}
-                          aria-label={`${t('search.label')}: ${q}`}
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => submitSearch(q)}
-                        />
-                      ))}
-                      <Button label={t('search.clear')} variant="ghost" size="sm" onClick={clearRecentSearches} />
-                    </HStack>
-                  )}
-                  {quickResults.length > 0 && (
+                  {query.trim() ? (
                     <List hasDividers>
+                      <ListItem
+                        label={`“${query.trim()}” için tüm sitelerde ara`}
+                        startContent={<Icon icon={MagnifyingGlass} />}
+                        endContent={<Kbd keys="Enter" />}
+                        onClick={() => submitSearch(query)}
+                      />
                       {quickResults.map(item => (
                         <ListItem
                           key={item.url}
                           label={item.title}
                           description={[item.year, item.mediaType === 'series' ? 'Dizi' : 'Film'].filter(Boolean).join(' · ')}
-                          startContent={<Icon icon={FilmSlate} />}
+                          startContent={<Icon icon={item.mediaType === 'series' ? Television : FilmSlate} />}
+                          endContent={<Icon icon={CaretRight} color="secondary" />}
                           onClick={() => quickPick(item)}
                         />
                       ))}
                     </List>
+                  ) : recentSearches.length > 0 ? (
+                    <VStack gap={2}>
+                      <HStack gap={2} vAlign="center" justify="between">
+                        <Text type="supporting" color="secondary" weight="bold">
+                          {t('search.recent').replace(/:$/, '')}
+                        </Text>
+                        <Button label={t('search.clear')} variant="ghost" size="sm" onClick={clearRecentSearches} />
+                      </HStack>
+                      <List density="compact">
+                        {recentSearches.map(q => (
+                          <ListItem
+                            key={q}
+                            label={q}
+                            aria-label={`${t('search.label')}: ${q}`}
+                            startContent={<Icon icon={ClockCounterClockwise} color="secondary" />}
+                            onClick={() => submitSearch(q)}
+                          />
+                        ))}
+                      </List>
+                    </VStack>
+                  ) : (
+                    <Text type="supporting" color="secondary">
+                      Film ya da dizi adını yaz: katalogdaki eşleşmeler anında çıkar, Enter ile tüm sitelerde aranır.
+                    </Text>
                   )}
-                  <HStack gap={2} hAlign="end">
-                    <Button
-                      label={t('search.label')}
-                      variant="primary"
-                      icon={<Icon icon={MagnifyingGlass} />}
-                      isDisabled={!query.trim()}
-                      onClick={() => submitSearch(query)}
-                    />
+                  <HStack gap={3} vAlign="center">
+                    <HStack gap={1} vAlign="center">
+                      <Kbd keys="Enter" />
+                      <Text type="supporting" color="secondary">tüm sitelerde ara</Text>
+                    </HStack>
+                    <HStack gap={1} vAlign="center">
+                      <Kbd keys="Escape" />
+                      <Text type="supporting" color="secondary">kapat</Text>
+                    </HStack>
                   </HStack>
                 </VStack>
               </LayoutContent>
@@ -1178,7 +1236,7 @@ export function App() {
         />
         </Suspense>
       )}
-      {!player && isPhone && <Navigation mobile label={t('nav.menu')}>{primary}</Navigation>}
+      {!player && (isPhone ? <Navigation mobile label={t('nav.menu')}>{primary}</Navigation> : desktopTabs)}
     </AppShell>
   );
 }

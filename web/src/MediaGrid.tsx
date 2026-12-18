@@ -21,7 +21,7 @@ import {continueEpisode, progressRatio, useHistoryEntry} from './history';
 import {dragItemProps} from './dnd';
 import {newEpisodeCount, useFollowState} from './follow';
 import type {HistoryEntry, Progress} from './history';
-import {cardBackdropSize, isUpcomingItem, tmdbImage, useArtwork, useIsDarkLogo, useNearViewport} from './artwork';
+import {cardBackdropSize, isUpcomingItem, tmdbImage, useArtwork, useArtworkState, useIsDarkLogo, useNearViewport} from './artwork';
 import {useHoverPreview} from './HoverPreview';
 import {useEpisodeStill} from './tmdbData';
 import {useMetaGenres} from './meta';
@@ -266,7 +266,7 @@ export const BackdropCard = memo(function BackdropCard({
   // TV kutularında bellek dar: kart ~280 px, küçük görsel yeter (780 px'lik görselin sekizde biri).
   // Masaüstünde de kart ekranda küçük görsele sığıyorsa o istenir.
   const artSize = isTv ? 'small' : cardBackdropSize(frameWidth, window.devicePixelRatio);
-  const art = useArtwork(item, isNear, artSize);
+  const [art, isArtPending] = useArtworkState(item, isNear, artSize);
   const still = tmdbImage(
     useEpisodeStill(episode ? item : null, episode?.season ?? null, episode?.episode ?? null, isNear),
     artSize === 'small' ? 'w300' : 'w780',
@@ -275,7 +275,8 @@ export const BackdropCard = memo(function BackdropCard({
   const wantedBackdrop = still ?? art?.backdrop ?? null;
   const backdrop = wantedBackdrop && failedBackdrop !== wantedBackdrop ? wantedBackdrop : null;
   const [failedPoster, setFailedPoster] = useState<string | null>(null);
-  const poster = item.poster && failedPoster !== item.poster ? item.poster : null;
+  // Yatay görsel beklenirken kırpılmış afiş gösterilmez; yoksa görsel yüklenince sıçrar.
+  const poster = !isArtPending && item.poster && failedPoster !== item.poster ? item.poster : null;
   // Tür etiketi: sitelerin sayfalarından okunan türlerin ilk ikisi (okundukça gelir).
   const genres = useMetaGenres(item);
   const watch = watchState(useHistoryEntry(item));

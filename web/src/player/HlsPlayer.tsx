@@ -356,6 +356,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     return next;
   }, []);
   const hlsRef = useRef<Hls | null>(null);
+  /* Dosya modunda hatayı kendi dinleyicisi bildirir; genel dinleyici ikinci kez bildirmesin. */
+  const fileModeRef = useRef(false);
   const recoveryTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const recoveryRef = useRef({ network: 0, media: 0 });
   const lastSubtitleRef = useRef(0);
@@ -785,6 +787,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     const onCanPlay = () => { if (statusRef.current !== 'error') setStatus('ready'); };
     const onWaiting = () => { if (statusRef.current !== 'error' && statusRef.current !== 'loading') setStatus('buffering'); };
     const onError = () => {
+      /* Önceki kaynağın temizliğinden kalan olay (error boş) ya da hls.js'in kendi kurtardığı hata değilse. */
+      if (!video.error || hlsRef.current || fileModeRef.current || !video.getAttribute('src')) return;
       if (statusRef.current === 'loading' || statusRef.current === 'buffering') {
         const message = 'Yayın yüklenemedi. İnternet bağlantınızı kontrol edip yeniden deneyin.';
         setError(message);
@@ -847,6 +851,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     setSelectedSubtitle((media.tracks || []).findIndex((track) => track.default));
     recoveryRef.current = { network: 0, media: 0 };
     clearTimeout(recoveryTimerRef.current);
+    fileModeRef.current = media.format === 'file';
 
     let cancelled = false;
     /* Rastgele mod için süre beklenirken eklenen dinleyici; kaynak değişince sökülür. */
@@ -886,9 +891,10 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
 
     /* Doğrudan dosya bağlantısı (MP4/WebM): hls.js'e gerek yok, tarayıcı oynatır. */
     if (media.format === 'file') {
-      const onFileError = () => fail('Video dosyası açılamadı. Bağlantının herkese açık ve doğrudan bir video dosyası (.mp4, .webm) olduğundan emin olun.');
+      /* Yeni src atanınca error sıfırlanır; boşsa olay önceki kaynağın temizliğinden kalmıştır. */
+      const onFileError = () => element.error && fail('Video dosyası açılamadı. Bağlantının herkese açık ve doğrudan bir video dosyası (.mp4, .webm) olduğundan emin olun.');
       element.addEventListener('loadedmetadata', ready, { once: true });
-      element.addEventListener('error', onFileError, { once: true });
+      element.addEventListener('error', onFileError);
       element.src = media.playbackUrl;
       return () => {
         cancelled = true;
