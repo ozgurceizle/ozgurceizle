@@ -6,6 +6,8 @@ import {addWatchTime} from './stats';
 import {setBackgroundPaused} from './background';
 import {getSettings} from './settings';
 import {sourceDisplayName} from './sourceLabel';
+import {getSleepTimer, setSleepTimer} from './sleep';
+import {introFor} from './intro';
 
 /** Yerel oynatıcı açıkken izleme geçmişi en çok bu aralıkla yazılır. */
 const HISTORY_EVERY_MS = 30_000;
@@ -54,6 +56,76 @@ function episodeAfter(item: MediaItem, episode: EpisodeItem): EpisodeItem | null
 /** Süresi dolan link yenilemesi; aynı içerikte en fazla bu kadar. */
 const MAX_REFRESHES = 3;
 
+/**
+ * Next-episode prefetch: the native player asks for it at 90 % watched
+ * (`__ozNativePrefetchNext`), so "next episode" opens without waiting for the
+ * stream lookup. Keyed by episode url; a resolved stream is reused for 10 minutes
+ * (signed links live about an hour), a failed lookup is dropped at once.
+ */
+const PREFETCH_TTL_MS = 10 * 60_000;
+const prefetched = new Map<string, {at: number; stream: Promise<StreamResult | null>}>();
+
+function prefetchEpisode(show: MediaItem, episode: EpisodeItem): Promise<StreamResult | null> {
+  const now = Date.now();
+  for (const [url, entry] of prefetched) if (now - entry.at > PREFETCH_TTL_MS) prefetched.delete(url);
+  const cached = prefetched.get(episode.url);
+  if (cached) return cached.stream;
+  const stream = api.episodeStream(show, episode).then(
+    result => {
+      if (!result || playableSources(result).length === 0) {
+        prefetched.delete(episode.url);
+        return null;
+      }
+      return result;
+    },
+    () => {
+      prefetched.delete(episode.url);
+      return null;
+    },
+  );
+  prefetched.set(episode.url, {at: now, stream});
+  return stream;
+}
+
+/** A prefetched stream for `episode`, used once; a fresh lookup when there is none. */
+async function streamForEpisode(show: MediaItem, episode: EpisodeItem): Promise<StreamResult | null> {
+  const cached = prefetched.get(episode.url);
+  if (cached && Date.now() - cached.at <= PREFETCH_TTL_MS) {
+    prefetched.delete(episode.url);
+    const stream = await cached.stream;
+    if (stream) return stream;
+  }
+  return api.episodeStream(show, episode);
+}
+
+/** Sleep timer handed to the native player: minutes left, or "stop at the end". */
+function sleepForNative(): {sleepMinutes: number | null; sleepAtEnd: boolean} {
+  const timer = getSleepTimer();
+  if (timer.mode === 'end') return {sleepMinutes: null, sleepAtEnd: true};
+  if (timer.mode !== 'time') return {sleepMinutes: null, sleepAtEnd: false};
+  const left = (timer.until - Date.now()) / 60_000;
+  if (left <= 0) {
+    // Ran out while no player was open: nothing left to stop.
+    setSleepTimer({mode: 'off'});
+    return {sleepMinutes: null, sleepAtEnd: false};
+  }
+  return {sleepMinutes: Math.round(left * 100) / 100, sleepAtEnd: false};
+}
+
+// The native player's sleep menu (and its expiry) keeps the app-wide timer in step,
+// so the next episode or the web player continue with the same setting.
+if (typeof window !== 'undefined') {
+  (window as unknown as {__ozNativeSleep?: (mode: string, minutes: number) => void}).__ozNativeSleep = (mode, minutes) => {
+    if (mode === 'time' && minutes > 0) {
+      setSleepTimer({mode: 'time', minutes: Math.round(minutes), until: Date.now() + minutes * 60_000});
+    } else if (mode === 'end') {
+      setSleepTimer({mode: 'end'});
+    } else {
+      setSleepTimer({mode: 'off'});
+    }
+  };
+}
+
 export function playNatively(
   title: string,
   stream: StreamResult,
@@ -95,7 +167,7 @@ export function playNatively(
       ? () => {
           void (async () => {
             try {
-              const nextStream = await api.episodeStream(show, next);
+              const nextStream = await streamForEpisode(show, next);
               if (!nextStream || playableSources(nextStream).length === 0) return;
               playNatively(`${show.title} • ${episodeTitle(next)}`, nextStream, 0, resumePosition(show, next), {
                 item: show,
@@ -105,6 +177,13 @@ export function playNatively(
               /* açılamadı: kullanıcı dizi penceresinden seçebilir */
             }
           })();
+        }
+      : undefined;
+  // Asked by the native player at 90 % watched: resolve the next episode's stream now.
+  (window as unknown as {__ozNativePrefetchNext?: () => void}).__ozNativePrefetchNext =
+    next && show
+      ? () => {
+          void prefetchEpisode(show, next);
         }
       : undefined;
   // Episode list: the native player shows it on the remote's Down key and hands back the
@@ -196,6 +275,9 @@ export function playNatively(
     })),
   }));
   if (sources.length === 0) return false;
+  // "Girişi atla": only the series' saved manual mark is known before playback starts. The
+  // web player's other sources (AniSkip lookup, audio fingerprint) need the stream itself.
+  const intro = show && history?.episode ? introFor(show.url) : null;
   // Video oynarken arkadaki taramalar bekler. Süresi bilinmeyen içerikte ilerleme bildirimi
   // gelmez; o durumda sayfa yeniden görününce (ya da en geç bir dakika sonra) serbest kalır.
   setBackgroundPaused(true);
@@ -214,6 +296,9 @@ export function playNatively(
       // Optional (older native builds ignore it): the remote's episode list.
       episodes: allEpisodes.length > 1 ? allEpisodes.map(e => ({title: episodeTitle(e), season: e.season})) : [],
       episodeIndex,
+      // Optional: sleep timer, intro mark (seconds). Older native builds ignore them.
+      ...sleepForNative(),
+      ...(intro ? {introStart: intro.start, introEnd: intro.end} : {}),
     }));
     if (!started) release();
     return started;

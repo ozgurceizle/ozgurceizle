@@ -279,6 +279,23 @@ class MainActivity : TauriActivity() {
       webView.post { webView.evaluateJavascript("window.__ozNativeEpisode&&window.__ozNativeEpisode($index)", null) }
     }
 
+    /** Called by PlayerActivity at 90 % watched: the page resolves the next episode's stream ahead of time. */
+    fun requestPrefetchNext() {
+      val webView = webViewRef?.get() ?: return
+      webView.post { webView.evaluateJavascript("window.__ozNativePrefetchNext&&window.__ozNativePrefetchNext()", null) }
+    }
+
+    /**
+     * Called by PlayerActivity when its sleep timer is set, cancelled or runs out, so the
+     * app-wide timer (web `sleep.ts`) follows: `mode` is "time", "end" or "off".
+     */
+    fun reportSleep(mode: String, minutes: Double) {
+      val webView = webViewRef?.get() ?: return
+      val quoted = JSONObject.quote(mode)
+      val js = "window.__ozNativeSleep&&window.__ozNativeSleep($quoted,$minutes)"
+      webView.post { webView.evaluateJavascript(js, null) }
+    }
+
     private fun flushProgress() {
       val js = pendingProgress ?: return
       val webView = webViewRef?.get() ?: return
