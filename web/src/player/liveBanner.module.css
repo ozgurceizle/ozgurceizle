@@ -1,0 +1,424 @@
+/*
+ * Canlı TV açılış ekranı ('splash') ve kanal bilgi bandı ('banner').
+ * Tüm renk/boşluk/köşe/yazı değerleri Astryx token'larından türetilir.
+ * Düşük güçlü TV kutuları (Mi Stick) için bulanıklık, gölge animasyonu ve
+ * sonsuz animasyon kullanılmaz; yalnızca opacity/transform çalışır.
+ */
+
+.root {
+  box-sizing: border-box;
+  font-family: var(--font-family-body);
+  color: var(--color-on-dark);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.root *,
+.root *::before,
+.root *::after {
+  box-sizing: border-box;
+}
+
+/* ------------------------------------------------------------ mod: splash */
+
+.root[data-mode='splash'] {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(var(--spacing-6), env(safe-area-inset-top))
+    max(var(--spacing-6), env(safe-area-inset-right))
+    max(var(--spacing-6), env(safe-area-inset-bottom))
+    max(var(--spacing-6), env(safe-area-inset-left));
+  text-align: center;
+  background: radial-gradient(
+    ellipse 68% 58% at 50% 46%,
+    color-mix(in srgb, var(--color-on-dark) 8%, var(--color-on-light)) 0%,
+    var(--color-on-light) 74%
+  );
+  animation: splashIn var(--duration-fast, 175ms) var(--ease-entrance, cubic-bezier(0.24, 1, 0.4, 1)) both;
+}
+
+/* ------------------------------------------------------------ mod: banner */
+
+.root[data-mode='banner'] {
+  position: absolute;
+  inset: auto 0 0 0;
+  z-index: 7;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-start;
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--color-on-light) 92%, transparent) 0%,
+    color-mix(in srgb, var(--color-on-light) 74%, transparent) 48%,
+    color-mix(in srgb, var(--color-on-light) 32%, transparent) 78%,
+    transparent 100%
+  );
+  animation: bannerIn var(--duration-fast, 175ms) var(--ease-entrance, cubic-bezier(0.24, 1, 0.4, 1)) both;
+}
+
+@keyframes splashIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes bannerIn {
+  from {
+    opacity: 0;
+    transform: translateY(var(--spacing-3));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ------------------------------------------------------------- ölçek değişkenleri */
+
+.root[data-scale='large'] {
+  --live-logo-size: 4.5rem;
+  --live-logo-pad: var(--spacing-2);
+  --live-monogram-size: 1.5rem;
+  --live-chno-size: 2.5rem;
+  --live-name-size: max(2.25rem, var(--font-size-4xl, 2.25rem));
+  --live-meta-size: 1rem;
+  --live-now-size: 1.125rem;
+  --live-next-size: 1rem;
+  --live-progress-h: var(--spacing-1);
+  --live-gap: var(--spacing-5);
+  --live-inner-gap: var(--spacing-2);
+  --live-dot-size: var(--spacing-2-5, 0.625rem);
+  --live-max-width: 56rem;
+}
+
+.root[data-mode='splash'][data-scale='large'] {
+  --live-logo-size: 8rem;
+  --live-logo-pad: var(--spacing-3);
+  --live-monogram-size: 2.75rem;
+  --live-chno-size: 2.75rem;
+  --live-name-size: var(--font-size-5xl, 2.625rem);
+  --live-meta-size: 1.0625rem;
+  --live-now-size: 1.25rem;
+  --live-next-size: 1.0625rem;
+  --live-gap: var(--spacing-5);
+  --live-max-width: 44rem;
+}
+
+.root[data-scale='touch'] {
+  --live-logo-size: 3.25rem;
+  --live-logo-pad: var(--spacing-1-5);
+  --live-monogram-size: 1.125rem;
+  --live-chno-size: var(--font-size-2xl, 1.5rem);
+  --live-name-size: var(--font-size-xl, 1.25rem);
+  --live-meta-size: var(--font-size-sm, 0.75rem);
+  --live-now-size: var(--font-size-base, 0.875rem);
+  --live-next-size: var(--font-size-sm, 0.75rem);
+  --live-progress-h: var(--spacing-1);
+  --live-gap: var(--spacing-3);
+  --live-inner-gap: var(--spacing-1);
+  --live-dot-size: var(--spacing-2);
+  --live-max-width: 34rem;
+}
+
+.root[data-mode='splash'][data-scale='touch'] {
+  --live-logo-size: 5.5rem;
+  --live-logo-pad: var(--spacing-2-5, 0.625rem);
+  --live-monogram-size: 2rem;
+  --live-chno-size: var(--font-size-3xl, 1.8125rem);
+  --live-name-size: var(--font-size-2xl, 1.5rem);
+  --live-gap: var(--spacing-4);
+  --live-max-width: 28rem;
+}
+
+.root[data-scale='compact'] {
+  --live-logo-size: 2.75rem;
+  --live-logo-pad: var(--spacing-1);
+  --live-monogram-size: 1rem;
+  --live-chno-size: var(--font-size-xl, 1.25rem);
+  --live-name-size: var(--font-size-lg, 1.0625rem);
+  --live-meta-size: var(--font-size-sm, 0.75rem);
+  --live-now-size: var(--font-size-base, 0.875rem);
+  --live-next-size: var(--font-size-sm, 0.75rem);
+  --live-progress-h: 3px;
+  --live-gap: var(--spacing-3);
+  --live-inner-gap: var(--spacing-1);
+  --live-dot-size: var(--spacing-2);
+  --live-max-width: 36rem;
+}
+
+.root[data-mode='splash'][data-scale='compact'] {
+  --live-logo-size: 5rem;
+  --live-logo-pad: var(--spacing-2);
+  --live-monogram-size: 1.75rem;
+  --live-chno-size: var(--font-size-2xl, 1.5rem);
+  --live-name-size: var(--font-size-2xl, 1.5rem);
+  --live-gap: var(--spacing-4);
+  --live-max-width: 32rem;
+}
+
+/* ---------------------------------------------------------------- yerleşim */
+
+.content {
+  display: flex;
+  min-width: 0;
+  width: 100%;
+  max-width: var(--live-max-width);
+  gap: var(--live-gap);
+}
+
+.root[data-mode='splash'] .content {
+  flex-direction: column;
+  align-items: center;
+}
+
+.root[data-mode='banner'] .content {
+  flex-direction: row;
+  align-items: center;
+}
+
+.root[data-mode='banner'][data-scale='large'] {
+  padding: calc(var(--spacing-12) * 1.5)
+    max(var(--spacing-10), env(safe-area-inset-right))
+    max(var(--spacing-8), env(safe-area-inset-bottom))
+    max(var(--spacing-10), env(safe-area-inset-left));
+}
+
+.root[data-mode='banner'][data-scale='touch'] {
+  padding: var(--spacing-12)
+    max(var(--spacing-4), env(safe-area-inset-right))
+    max(var(--spacing-4), env(safe-area-inset-bottom))
+    max(var(--spacing-4), env(safe-area-inset-left));
+}
+
+.root[data-mode='banner'][data-scale='compact'] {
+  padding: var(--spacing-10)
+    max(var(--spacing-5), env(safe-area-inset-right))
+    max(var(--spacing-5), env(safe-area-inset-bottom))
+    max(var(--spacing-5), env(safe-area-inset-left));
+}
+
+/* --------------------------------------------------------- logo ve monogram */
+
+.logoPlate,
+.monogramPlate {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: var(--live-logo-size);
+  height: var(--live-logo-size);
+  border-radius: var(--radius-container);
+  border: 1px solid color-mix(in srgb, var(--color-on-dark) 22%, transparent);
+  overflow: hidden;
+}
+
+/* Şeffaf PNG logolar hem koyu hem açık çizgili olabiliyor: nötr orta ton zemin. */
+.logoPlate {
+  padding: var(--live-logo-pad);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-on-dark) 50%, var(--color-on-light)),
+    color-mix(in srgb, var(--color-on-dark) 38%, var(--color-on-light))
+  );
+}
+
+.logoImage {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.monogramPlate {
+  background: color-mix(in srgb, var(--color-on-dark) 12%, var(--color-on-light));
+  color: var(--color-on-dark);
+  font-family: var(--font-family-heading);
+  font-size: var(--live-monogram-size);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0.04em;
+  line-height: 1;
+}
+
+/* ------------------------------------------------------------- kanal bilgisi */
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--live-inner-gap);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.root[data-mode='splash'] .body {
+  align-items: center;
+}
+
+.headingRow {
+  display: flex;
+  align-items: baseline;
+  gap: var(--spacing-3);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.root[data-mode='splash'] .headingRow {
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+.channelNumber {
+  flex: 0 0 auto;
+  font-family: var(--font-family-heading);
+  font-size: var(--live-chno-size);
+  font-weight: var(--font-weight-bold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: color-mix(in srgb, var(--color-on-dark) 82%, transparent);
+}
+
+.name {
+  margin: 0;
+  min-width: 0;
+  font-family: var(--font-family-heading);
+  font-size: var(--live-name-size);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  color: var(--color-on-dark);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.root[data-mode='splash'] .name {
+  white-space: normal;
+  text-wrap: balance;
+}
+
+/* ---------------------------------------------------------- meta ve CANLI */
+
+.metaRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+  font-size: var(--live-meta-size);
+  line-height: 1.25;
+  color: color-mix(in srgb, var(--color-on-dark) 82%, transparent);
+}
+
+.root[data-mode='splash'] .metaRow {
+  justify-content: center;
+}
+
+.liveBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  color: var(--color-on-dark);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0.06em;
+}
+
+.liveDot {
+  flex: 0 0 auto;
+  width: var(--live-dot-size);
+  height: var(--live-dot-size);
+  border-radius: var(--radius-full);
+  background: var(--color-error);
+  box-shadow: 0 0 0 2px var(--color-error-muted);
+}
+
+.metaItem {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qualityTag {
+  padding: var(--spacing-0-5) var(--spacing-1-5);
+  border: 1px solid color-mix(in srgb, var(--color-on-dark) 30%, transparent);
+  border-radius: var(--radius-inner);
+  color: var(--color-on-dark);
+  font-weight: var(--font-weight-semibold);
+  font-size: calc(var(--live-meta-size) * 0.85);
+  line-height: 1.2;
+  letter-spacing: 0.03em;
+}
+
+/* -------------------------------------------------------- yayın rehberi */
+
+.guide {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1-5);
+  width: 100%;
+  min-width: 0;
+  margin-top: var(--spacing-1);
+}
+
+.root[data-mode='splash'] .guide {
+  align-items: center;
+  max-width: 36rem;
+}
+
+.nowLine,
+.nextLine {
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.nowLine {
+  font-size: var(--live-now-size);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.3;
+  color: var(--color-on-dark);
+}
+
+.nextLine {
+  font-size: var(--live-next-size);
+  font-weight: var(--font-weight-normal);
+  line-height: 1.3;
+  color: color-mix(in srgb, var(--color-on-dark) 82%, transparent);
+}
+
+.progressTrack {
+  width: 100%;
+  height: var(--live-progress-h);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--color-on-dark) 24%, transparent);
+  overflow: hidden;
+}
+
+.progressFill {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-accent);
+  transform-origin: left center;
+}
+
+/* ----------------------------------------------------- azaltılmış hareket */
+
+@media (prefers-reduced-motion: reduce) {
+  .root[data-mode='splash'],
+  .root[data-mode='banner'] {
+    animation: none;
+  }
+}
