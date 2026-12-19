@@ -403,7 +403,7 @@ export function Discover({items, isLoading, busyUrl, onOpen, onPlay, onRetry, on
         </HStack>
         <Rail gap={3} label="Bugünün popülerleri">
           {top10.map((item, i) => (
-            <Top10Card key={item.url} item={item} rank={i + 1} width={Math.round(CARD_WIDTH * .84)} onOpen={onOpen} />
+            <Top10Card key={item.url} item={item} rank={i + 1} width={CARD_WIDTH} onOpen={onOpen} />
           ))}
         </Rail>
       </VStack>
@@ -484,7 +484,7 @@ export function Discover({items, isLoading, busyUrl, onOpen, onPlay, onRetry, on
 
 /**
  * Raf kartı genişliği: akış platformlarındaki gibi ekran genişliğine göre
- * 6 / 5 / 4 / 3 / 2 kart sığar, bir sonrakinin ucu görünür. Ayarlardaki kart
+ * 8 / 7 / 5 / 4 / 3 / 2 kart sığar, bir sonrakinin ucu görünür. Ayarlardaki kart
  * boyu bir kart azaltır ya da artırır.
  */
 function useRowCardWidth(): [(el: HTMLDivElement | null) => void, number] {
@@ -499,10 +499,10 @@ function useRowCardWidth(): [(el: HTMLDivElement | null) => void, number] {
     observer.observe(el);
     return () => observer.disconnect();
   }, [el]);
-  const base = width >= 1280 ? 6 : width >= 1000 ? 5 : width >= 760 ? 4 : width >= 480 ? 3 : 2;
+  const base = width >= 1280 ? 8 : width >= 1080 ? 7 : width >= 800 ? 5 : width >= 600 ? 4 : width >= 390 ? 3 : 2;
   const count = Math.max(2, base + (density === 'compact' ? 1 : density === 'roomy' ? -1 : 0));
   const gap = 12;
   const peek = 0.22;
-  const cardWidth = width > 0 ? Math.floor((width - gap * count) / (count + peek)) : 300;
+  const cardWidth = width > 0 ? Math.floor((width - gap * count) / (count + peek)) : 164;
   return [setEl, cardWidth];
 }

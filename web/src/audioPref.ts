@@ -20,7 +20,8 @@ export function audioKindOf(label: string): AudioKind | null {
 function readMap(): Record<string, AudioKind> {
   try {
     const raw = window.localStorage.getItem(scopedKey(KEY));
-    return raw ? (JSON.parse(raw) as Record<string, AudioKind>) : {};
+    const saved = raw ? JSON.parse(raw) : null;
+    return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
   } catch {
     return {};
   }
@@ -43,7 +44,7 @@ export function rememberAudio(seriesUrl: string, variant: StreamVariant | undefi
 function preferred(seriesUrl: string | null): AudioKind | null {
   if (seriesUrl) {
     const remembered = readMap()[seriesUrl];
-    if (remembered) return remembered;
+    if (remembered === 'Dublaj' || remembered === 'Altyazılı') return remembered;
   }
   const {audio} = getSettings();
   return audio === 'dub' ? 'Dublaj' : audio === 'sub' ? 'Altyazılı' : null;

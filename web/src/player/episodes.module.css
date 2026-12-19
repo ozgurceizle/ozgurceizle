@@ -35,6 +35,11 @@
   scrollbar-width: thin;
 }
 
+.channelSearch {
+  flex: none;
+  padding: 0 var(--spacing-4) var(--spacing-2);
+}
+
 .season {
   flex: none;
   padding: var(--spacing-1-5) var(--spacing-3);

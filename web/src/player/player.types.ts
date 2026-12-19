@@ -106,6 +106,9 @@ export interface HlsPlayerProps extends PlayerEventProps {
   onEpisodeSelect?: (episode: Episode) => void;
   loadingEpisode?: string;
   cinemaMode?: boolean;
+  isLive?: boolean;
+  onRetry?: () => void;
+  onLoopActiveChange?: (active: boolean) => void;
   /** Özgürce İzle: ayar menüsünün başına eklenen bölümler (ör. kaynak/dublaj seçimi). */
   extraSections?: SettingsSection[];
   /** Özgürce İzle: yayın açılamadığında çağrılır; üst katman sıradaki kaynağı dener. */

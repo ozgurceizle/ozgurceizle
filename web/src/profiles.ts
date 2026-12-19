@@ -20,6 +20,7 @@ export const MAX_PROFILES = 6;
 /** Profile özel anahtarlar; geri kalan ayarlar (kalite, panik tuşu…) cihaz geneli. */
 const SCOPED_KEYS = new Set([
   'ozgurceizle.history.v1',
+  'ozgurceizle.scenes.v1',
   'ozgurceizle.lists.v1',
   'ozgurceizle.follow.v1',
   'ozgurceizle.stats.v1',
@@ -95,7 +96,9 @@ function defaults(): Profile[] {
 
 let profiles: Profile[] = (() => {
   const saved = read<Profile[]>(local, PROFILES_KEY);
-  return Array.isArray(saved) && saved.some(p => p.id === MAIN_PROFILE_ID) ? saved : defaults();
+  if (!Array.isArray(saved)) return defaults();
+  const valid = saved.filter(p => typeof p?.id === 'string' && p.id.length > 0 && typeof p.name === 'string');
+  return valid.some(p => p.id === MAIN_PROFILE_ID) ? valid : defaults();
 })();
 const PICKER_KEY = 'ozgurceizle.profilePicker';
 

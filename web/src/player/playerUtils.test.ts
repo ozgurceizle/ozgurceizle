@@ -1,6 +1,55 @@
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 
-import {bufferProfile, clamp, cueAt, finiteOr, formatTime, parseWebVTT, spokenTime} from './playerUtils';
+import {bufferProfile, bufferedUntil, gapTarget, clamp, cueAt, finiteOr, formatTime, parseWebVTT, spokenTime, watchMediaError} from './playerUtils';
+
+it('HLS kurtarmasını bekler, yalnız kalıcı medya hatasını bir kez bildirir', () => {
+  vi.useFakeTimers();
+  const video = document.createElement('video');
+  const fail = vi.fn();
+  const stop = watchMediaError(video, fail);
+  let error: object | null = {};
+  Object.defineProperty(video, 'error', {get: () => error});
+  try {
+    video.dispatchEvent(new Event('error'));
+    vi.advanceTimersByTime(500);
+    error = null;
+    vi.advanceTimersByTime(3000);
+    expect(fail).not.toHaveBeenCalled();
+    error = {};
+    video.dispatchEvent(new Event('error'));
+    video.dispatchEvent(new Event('error'));
+    vi.advanceTimersByTime(3000);
+    expect(fail).toHaveBeenCalledOnce();
+    video.dispatchEvent(new Event('error'));
+    stop();
+    video.dispatchEvent(new Event('error'));
+    vi.advanceTimersByTime(3000);
+    expect(fail).toHaveBeenCalledOnce();
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
+});
+
+describe('kopuk tampon aralıkları', () => {
+  const ranges = (...pairs: [number, number][]): TimeRanges => ({
+    length: pairs.length,
+    start: i => pairs[i][0],
+    end: i => pairs[i][1],
+  });
+  it('önceki aramadan kalan uzak parçayı dolu göstermez', () => {
+    expect(bufferedUntil(ranges([0, 4], [4.01, 10], [50, 70]), 2)).toBe(10);
+    expect(bufferedUntil(ranges([0, 4], [50, 70]), 30)).toBe(30);
+  });
+  it('oynatılabilir kareyi veya uzun bir boşluğu atlamaz', () => {
+    expect(gapTarget(ranges([0, 4], [5, 6]), 3)).toBeNull();
+    expect(gapTarget(ranges([8, 10]), 4)).toBeNull();
+    expect(gapTarget(ranges(), 0)).toBeNull();
+  });
+  it('çok kısa parçanın içine sarar', () => {
+    expect(gapTarget(ranges([0, 4], [5, 5.04]), 4)).toBeCloseTo(5.02);
+  });
+});
 
 describe('süre biçimleri', () => {
   it('formatTime dakika ve saat olarak yazar', () => {
@@ -75,6 +124,19 @@ describe('altyazı', () => {
       {start: 65, end: 67, text: 'SRT virgülü'},
     ]);
     expect(parseWebVTT('')).toEqual([]);
+  });
+
+  it('çakışan satırları birlikte gösterir ve tam sınırda eski satırı kaldırır', () => {
+    const cues = parseWebVTT('00:02 --> 00:03\nİki\n\n00:01 --> 00:10\nBir\n\n00:03 --> 00:04\nÜç');
+    expect(cueAt(cues, 2)).toBe('Bir\nİki');
+    expect(cueAt(cues, 3)).toBe('Bir\nÜç');
+    expect(cueAt(cues, 5)).toBe('Bir');
+    expect(cueAt(cues, 10)).toBe('');
+  });
+
+  it('Türkçe karakterleri ve SRT satırlarını çözer, ters zamanları atlar', () => {
+    const cues = parseWebVTT('1\r\n00:00:00,100 --> 00:00:01,000\r\n&Gbreve;&#x131;&#351; &amp; İ<br>Çözüldü\r\n\r\n2\r\n00:02 --> 00:01\r\nX');
+    expect(cues).toEqual([{start: 0.1, end: 1, text: 'Ğış & İ\nÇözüldü'}]);
   });
 
   it('cueAt o andaki ipucunu bulur', () => {

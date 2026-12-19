@@ -11,11 +11,12 @@ import {Button} from '@astryxdesign/core/Button';
 import {Card} from '@astryxdesign/core/Card';
 import {Link} from '@astryxdesign/core/Link';
 import {AspectRatio} from '@astryxdesign/core/AspectRatio';
-import {ArrowsVertical, DownloadSimple, Moon, PictureInPicture, Record as RecordIcon, Screencast, Shuffle, Stack as StackIcon, StopCircle, Warning, FastForward, BookmarkSimple} from '@phosphor-icons/react';
+import {MapPin, ArrowsVertical, DownloadSimple, Moon, PictureInPicture, Record as RecordIcon, Screencast, Shuffle, Stack as StackIcon, StopCircle, Warning, FastForward, BookmarkSimple} from '@phosphor-icons/react';
 import {CastBar, CastDialog} from './CastDialog';
 import {toggleInList, useListIdsFor, useLists} from './lists';
 import {useCastStatus} from './cast';
 
+import {bindMediaControls} from './player/mediaControls';
 import HlsPlayer from './player/HlsPlayer.tsx';
 import PlayerStage from './player/PlayerStage.tsx';
 import type {ContentInfo, Episode, Media, PlayerHandle} from './player/player.types.ts';
@@ -34,7 +35,8 @@ import {errorLogCount, hostOf, logError, saveErrorLog} from './errorLog';
 import type {EpisodeItem, LiveChannel, MediaItem, StreamResult} from './api';
 import {ChannelsPanel} from './player/ChannelsPanel.tsx';
 import {api, episodeTitle, looksLikeHls, playableSources, subtitlesFor} from './api';
-import {recordProgress, resumePosition} from './history';
+import {savedScenes, saveScenes, SCENE_LIMIT} from './player/scenes';
+import {historyKey, recordProgress, resumePosition} from './history';
 import {usePanicPause} from './panic';
 import {addWatchTime} from './stats';
 import {recordSourceResult} from './health';
@@ -172,41 +174,38 @@ export function Player({
   );
 
   useEffect(() => {
-    if (!('mediaSession' in navigator)) return;
     const session = navigator.mediaSession;
-    const poster = series?.poster ?? historyItem?.poster ?? '';
-    session.metadata = new MediaMetadata({
-      title: episode ? `${series?.title ?? title} — ${episodeTitle(episode)}` : title,
-      artist: series?.title ?? 'Özgürce İzle',
-      artwork: poster ? [{src: poster}] : [],
-    });
-    session.setActionHandler('play', () => playerRef.current?.play());
-    session.setActionHandler('pause', () => playerRef.current?.pause());
-    session.setActionHandler('seekbackward', details => {
-      const current = playerRef.current?.getCurrentTime() ?? 0;
-      playerRef.current?.seekTo(Math.max(0, current - (details.seekOffset ?? 10)));
-    });
-    session.setActionHandler('seekforward', details => {
-      const current = playerRef.current?.getCurrentTime() ?? 0;
-      const duration = playerRef.current?.getDuration() ?? Number.MAX_SAFE_INTEGER;
-      playerRef.current?.seekTo(Math.min(duration, current + (details.seekOffset ?? 10)));
-    });
-    if (isLive && onChannelStep) {
-      session.setActionHandler('previoustrack', () => onChannelStep(-1));
-      session.setActionHandler('nexttrack', () => onChannelStep(1));
-    } else if (series && episode) {
-      const sorted = sortedEpisodes;
-      const index = sorted.findIndex(e => e.url === episode.url);
-      session.setActionHandler('previoustrack', index > 0 ? () => onEpisodeSelect(sorted[index - 1]) : null);
-      session.setActionHandler('nexttrack', index >= 0 && index + 1 < sorted.length ? () => onEpisodeSelect(sorted[index + 1]) : null);
-    }
+    if (!session) return;
+    const poster = series?.poster ?? historyItem?.poster;
+    try {
+      session.metadata = new MediaMetadata({
+        title: episode ? `${series?.title ?? title} — ${episodeTitle(episode)}` : title,
+        artist: series?.title ?? 'Özgürce İzle',
+        artwork: poster ? [{src: poster}] : [],
+      });
+    } catch { /* Bazı WebView sürümlerinde kapak desteği yok. */ }
     return () => {
-      session.metadata = null;
-      for (const action of ['play', 'pause', 'seekbackward', 'seekforward', 'previoustrack', 'nexttrack'] as MediaSessionAction[]) {
-        session.setActionHandler(action, null);
-      }
+      try { session.metadata = null; } catch { /* isteğe bağlı */ }
     };
-  }, [title, episode, series, sortedEpisodes, historyItem, isLive, onChannelStep, onEpisodeSelect]);
+  }, [title, episode, series, historyItem?.poster]);
+
+  useEffect(() => {
+    if (!navigator.mediaSession) return;
+    const index = episode ? sortedEpisodes.findIndex(e => e.url === episode.url) : -1;
+    const adjacent = (direction: -1 | 1) => {
+      if (isLive) return onChannelStep ? () => onChannelStep(direction) : undefined;
+      const target = index >= 0 && sortedEpisodes[index + direction];
+      return target ? () => onEpisodeSelect(target) : undefined;
+    };
+    return bindMediaControls(navigator.mediaSession, () => playerRef.current, isLive, adjacent(-1), adjacent(1));
+  }, [episode, sortedEpisodes, isLive, onChannelStep, onEpisodeSelect]);
+
+  useEffect(() => () => {
+    const session = navigator.mediaSession;
+    if (!session) return;
+    try { session.playbackState = 'none'; } catch { /* isteğe bağlı */ }
+    try { session.setPositionState?.(); } catch { /* isteğe bağlı */ }
+  }, [isLive]);
 
   const firstIndex = Math.min(Math.max(initialIndex, 0), Math.max(sources.length - 1, 0));
   const [variantIndex, setVariantIndex] = useState(firstIndex);
@@ -448,6 +447,10 @@ export function Player({
       if (delta > 0 && delta < 5) {
         lastPosition.current.watched += delta;
         if (isLive) {
+          if (liveRetry.current.timer !== undefined) {
+            window.clearTimeout(liveRetry.current.timer);
+            liveRetry.current.timer = undefined;
+          }
           liveRetry.current.stable += delta;
           if (liveRetry.current.stable >= LIVE_STABLE_S) liveRetry.current.count = 0;
         }
@@ -485,16 +488,26 @@ export function Player({
   );
   useEffect(() => () => saveProgress(), [saveProgress]);
 
+  // A failed decoder may have reset currentTime to zero before the next source opens.
+  const recoveryPosition = useCallback(() => {
+    if (isLive) return 0;
+    const player = playerRef.current;
+    const video = player?.getVideoElement?.();
+    const time = player?.getCurrentTime() ?? 0;
+    if (time > 0 || (video && video.readyState > 0 && !video.error)) return time;
+    return lastPosition.current.time || resumeAt;
+  }, [isLive, resumeAt]);
+
   const activateVariant = useCallback(
     (index: number, keepPosition: boolean) => {
       const next = sources[index];
       if (!next) return;
-      setResumeAt(keepPosition ? playerRef.current?.getCurrentTime() ?? 0 : 0);
+      setResumeAt(keepPosition ? recoveryPosition() : 0);
       setTriedModes([]);
       setMode(looksLikeHls(next) ? 'hls' : 'file');
       setVariantIndex(index);
     },
-    [sources],
+    [sources, recoveryPosition],
   );
 
   /**
@@ -504,7 +517,8 @@ export function Player({
    */
   const refreshState = useRef({attempts: 0, lastAt: 0, running: false});
   const tryRefreshStream = useCallback(async (): Promise<boolean> => {
-    const position = playerRef.current?.getCurrentTime() ?? lastPosition.current.time;
+    const position = recoveryPosition();
+    const owner = playerRef.current?.getVideoElement?.();
     const state = refreshState.current;
     if (state.running) return true;
     if (Date.now() - state.lastAt > 20 * 60_000) state.attempts = 0;
@@ -518,6 +532,8 @@ export function Player({
       const fresh = series && episode
         ? await api.episodeStream(series, episode, true)
         : await api.movieStream(historyItem as MediaItem, true);
+      // The user may have selected another source while the provider was resolving.
+      if (!owner || state !== refreshState.current || owner !== playerRef.current?.getVideoElement?.()) return true;
       const freshSources = playableSources(fresh);
       if (!fresh || freshSources.length === 0) return false;
       // Aynı kaynak (etiket) hâlâ varsa onda kal; yoksa ilkine geç.
@@ -531,32 +547,23 @@ export function Player({
       setRefreshNonce(n => n + 1);
       return true;
     } catch {
-      return false;
+      return owner !== playerRef.current?.getVideoElement?.();
     } finally {
       state.running = false;
     }
-  }, [series, episode, historyItem, variant, showToast]);
-
-  const onPlaybackError = useCallback(
-    (message: string) => {
-      if (refreshState.current.running) return;
-      const position = playerRef.current?.getCurrentTime() ?? lastPosition.current.time;
-      // Uzun süre sorunsuz oynadıktan sonra gelen hata = süresi dolmuş link.
-      if (position >= 60 && refreshState.current.attempts < 2) {
-        void tryRefreshStream().then(ok => {
-          if (!ok) fallbackAfterError(message);
-        });
-        return;
-      }
-      fallbackAfterError(message);
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tryRefreshStream, triedModes, mode, variantIndex, sources, variant, showToast, activateVariant],
-  );
+  }, [series, episode, historyItem, variant, showToast, recoveryPosition]);
 
   // `stable`: son denemeden beri kesintisiz oynayan süre (sn); yeterince oynayınca hak yenilenir.
   const liveRetry = useRef<{count: number; stable: number; timer: number | undefined}>({count: 0, stable: 0, timer: undefined});
-  useEffect(() => () => window.clearTimeout(liveRetry.current.timer), []);
+  const cancelPendingRecovery = useCallback(() => {
+    refreshState.current = {...refreshState.current, running: false};
+    window.clearTimeout(liveRetry.current.timer);
+    liveRetry.current.timer = undefined;
+  }, []);
+  useEffect(() => {
+    cancelPendingRecovery();
+    return () => window.clearTimeout(liveRetry.current.timer);
+  }, [variant?.streamUrl, variantIndex, mode, refreshNonce, cancelPendingRecovery]);
   const fallbackAfterError = useCallback(
     (message: string) => {
       // Günlük: hata metni, kaynağın adı ve sunucunun alan adı (içerik adı yazılmaz).
@@ -567,7 +574,7 @@ export function Player({
         // The backend sniffs the content type, but a misreported stream still
         // gets a second chance in the other mode before we give up on it.
         setTriedModes(tried);
-        setResumeAt(playerRef.current?.getCurrentTime() ?? 0);
+        setResumeAt(recoveryPosition());
         setMode(other);
         return;
       }
@@ -600,8 +607,18 @@ export function Player({
       }
       showToast({body: `Video akışı oynatılamadı: ${message}`, type: 'error', uniqueID: 'player-fallback'});
     },
-    [triedModes, mode, variantIndex, sources, variant, showToast, activateVariant, isLive],
+    [triedModes, mode, variantIndex, sources, variant, showToast, activateVariant, isLive, recoveryPosition],
   );
+
+  const onPlaybackError = useCallback((message: string) => {
+    const state = refreshState.current;
+    if (state.running) return;
+    if (recoveryPosition() < 60) return fallbackAfterError(message);
+    // The refresh function also resets the retry allowance after a stable interval.
+    void tryRefreshStream().then(ok => {
+      if (!ok && refreshState.current === state) fallbackAfterError(message);
+    });
+  }, [tryRefreshStream, recoveryPosition, fallbackAfterError]);
 
   const media = useMemo<Media | null>(() => {
     if (!variant) return null;
@@ -618,8 +635,46 @@ export function Player({
     };
   }, [variant, episode, title, series, currentStream, mode, art?.backdrop, art?.logo]);
 
+  const sceneItem = series ?? historyItem;
+  const sceneId = !isLive && sceneItem ? JSON.stringify([
+    historyKey(sceneItem), sceneItem.title, sceneItem.year, episode && historyEpisodeKey(episode),
+  ]) : '';
+  const [sceneRevision, refreshScenes] = useState(0);
+  const scenes = useMemo(() => sceneId ? savedScenes(sceneId) : [], [sceneId, sceneRevision]);
+  const sceneSection = useMemo<SettingsSection | null>(() => sceneId ? {
+    id: 'scenes',
+    label: scenes.length ? `Sahnelerim (${scenes.length})` : 'Sahnelerim',
+    icon: <Icon icon={MapPin} />,
+    value: '',
+    hint: 'Bu profilde, bu cihazda saklanır.',
+    options: [
+      {value: 'save', label: 'Bu anı kaydet', disabled: scenes.length >= SCENE_LIMIT},
+      ...scenes.map(time => ({value: String(time), label: formatTime(time)})),
+      ...scenes.map(time => ({value: 'delete:' + time, label: formatTime(time) + ' kaydını sil'})),
+    ],
+    onChange(value) {
+      const player = playerRef.current;
+      if (!player) return;
+      const adding = value === 'save';
+      const duration = player.getDuration();
+      const time = adding ? Math.floor(player.getCurrentTime()) : Number(value.replace('delete:', ''));
+      const notify = (body: string) => showToast({body, uniqueID: 'player-scenes'});
+      if (!value.startsWith('delete:')) {
+        if (!Number.isFinite(time) || time < 0 || !(duration > time)) return notify('Bu sahne şu an açılamıyor');
+        if (!adding) return player.seekTo(time);
+        if (scenes.some(t => Math.abs(t - time) < 2)) return notify('Bu an zaten kayıtlı');
+        if (scenes.length >= SCENE_LIMIT) return;
+      }
+      const next = adding ? [...scenes, time].sort((a, b) => a - b) : scenes.filter(t => t !== time);
+      if (!saveScenes(sceneId, next)) return notify('Sahne kaydedilemedi. Cihaz depolamasını kontrol et.');
+      refreshScenes(n => n + 1);
+      notify(formatTime(time) + (adding ? ' kaydedildi' : ' kaydı silindi'));
+    },
+  } : null, [sceneId, scenes, showToast]);
+
   const marks = useMemo<TimelineMark[]>(
     () => [
+      ...scenes.map(start => ({kind: 'scene' as const, start, label: `Sahnem · ${formatTime(start)}`})),
       ...(openedAt.current > 30 ? [{kind: 'resume' as const, start: openedAt.current, label: 'Kaldığın yer'}] : []),
       ...(activeIntro ? [{kind: 'intro' as const, start: activeIntro.start, end: activeIntro.end, label: 'Giriş jeneriği'}] : []),
       ...(nextEpisode
@@ -630,7 +685,7 @@ export function Player({
           ]
         : []),
     ],
-    [activeIntro, nextEpisode, aniSkip, mediaDuration],
+    [activeIntro, nextEpisode, aniSkip, mediaDuration, scenes],
   );
 
   const contentInfo = useMemo<ContentInfo | null>(
@@ -663,6 +718,9 @@ export function Player({
 
   /* Otomatik sonraki bölüm: jenerikte 10 sn geri sayım ("İptal" ile durur); art arda
      3 bölüm hiçbir şeye dokunulmadan geçildiyse önce "Hâlâ izliyor musun?" sorulur. */
+  const sleep = useSleepTimer();
+  const [loopActive, setLoopActive] = useState(false);
+  const holdEpisode = loopActive || sleep.mode === 'end';
   const [countdown, setCountdown] = useState<number | null>(null);
   const [nextCancelled, setNextCancelled] = useState(false);
   const [askStillWatching, setAskStillWatching] = useState(false);
@@ -698,8 +756,8 @@ export function Player({
     [nextEpisode, onEpisodeSelect],
   );
   useEffect(() => {
-    if (!inCredits || !nextEpisode || nextCancelled || askStillWatching || advancedRef.current) {
-      if (!inCredits) setCountdown(null);
+    if (holdEpisode || !inCredits || !nextEpisode || nextCancelled || askStillWatching || advancedRef.current) {
+      setCountdown(null);
       return;
     }
     if (stillWatchingDue()) {
@@ -708,9 +766,9 @@ export function Player({
       return;
     }
     setCountdown(c => c ?? NEXT_COUNTDOWN_S);
-  }, [inCredits, nextEpisode, nextCancelled, askStillWatching]);
+  }, [holdEpisode, inCredits, nextEpisode, nextCancelled, askStillWatching]);
   useEffect(() => {
-    if (countdown === null) return undefined;
+    if (holdEpisode || countdown === null || !inCredits) return undefined;
     if (countdown <= 0) {
       goToNext(true);
       return undefined;
@@ -720,7 +778,7 @@ export function Player({
       if (playerRef.current?.isPlaying?.() ?? true) setCountdown(c => (c === null ? null : c - 1));
     }, 1000);
     return () => window.clearInterval(t);
-  }, [countdown, goToNext]);
+  }, [countdown, goToNext, holdEpisode, inCredits]);
 
   // Chromecast: the stream continues on the TV from where it is here; the app pauses.
   const [isCastOpen, setIsCastOpen] = useState(false);
@@ -763,7 +821,6 @@ export function Player({
   }, [onChannelStep]);
 
   // Sleep timer: checked every few seconds; the header shows what is left.
-  const sleep = useSleepTimer();
   // Kalan süre ekranda gösterilmiyor; her 5 sn'de tüm oynatıcıyı yeniden çizmeye gerek yok.
   useEffect(() => {
     if (sleep.mode !== 'time') return undefined;
@@ -1017,6 +1074,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
           ]
         : []),
       sleepSection,
+      ...(sceneSection ? [sceneSection] : []),
       ...(introKey
         ? [
             {
@@ -1217,7 +1275,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
           ]
         : []),
     ],
-    [sources, variantIndex, activateVariant, sleepSection, variant, reportBroken, introKey, intro, autoIntro, showToast, listTarget, lists, inLists, canOfflineDownload, isDownloadBusy, canRecordIptv, recordingId, isRecordBusy, toggleIptvRecord, onChannelStep, onShuffle, isShuffling, canUseMiniPlayer, isMiniPlayer, toggleMiniPlayer, openCast],
+    [sources, variantIndex, activateVariant, sleepSection, sceneSection, variant, reportBroken, introKey, intro, autoIntro, showToast, listTarget, lists, inLists, canOfflineDownload, isDownloadBusy, canRecordIptv, recordingId, isRecordBusy, toggleIptvRecord, onChannelStep, onShuffle, isShuffling, canUseMiniPlayer, isMiniPlayer, toggleMiniPlayer, openCast],
   );
 
   const toggleFullscreen = useCallback(async () => {
@@ -1308,6 +1366,8 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
       recordProgress(historyItem, episode, duration, duration);
     }
     if (getSleepTimer().mode === 'end') {
+      setNextCancelled(true);
+      setInCredits(false);
       setSleepTimer({mode: 'off'});
       showToast({body: 'Uyku zamanlayıcısı: bittiği için durduruldu', uniqueID: 'player-sleep'});
       return;
@@ -1328,6 +1388,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
       <HlsPlayer
         key={`${variant.streamUrl}|${mode}|${refreshNonce}`}
         ref={playerRef}
+        isLive={isLive}
         analyseAudio={listenForIntro}
         onFindSubtitle={canSearchSubtitles() ? findSubtitle : undefined}
         media={media}
@@ -1341,6 +1402,8 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
         onEnded={handleEnded}
         extraSections={sourceSections}
         onPlaybackError={onPlaybackError}
+        onRetry={cancelPendingRecovery}
+        onLoopActiveChange={setLoopActive}
         onTimeUpdate={onTimeUpdate}
         onStateChange={onStateChange}
         startAt={resumeAt}
@@ -1398,7 +1461,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
                 </HStack>
               </VStack>
             </Card>
-          ) : inCredits && nextEpisode ? (
+          ) : inCredits && !holdEpisode && nextEpisode ? (
             <Card padding={0} width="min(20rem, calc(100vw - var(--spacing-8)))">
               {nextEpisodeStill && !nextStillFailed && (
                 <AspectRatio ratio={16 / 9} fit="cover">

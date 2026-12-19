@@ -48,72 +48,76 @@ export class AudioGraph {
   constructor(readonly video: HTMLVideoElement) {
     const ctx = new AudioContext();
     this.ctx = ctx;
-    const source = ctx.createMediaElementSource(video);
+    try {
+      // Analiz düğümü yolun üstünde: ses ondan geçerek çıkışa gider (çekilmesi garanti).
+      this.analyser = ctx.createAnalyser();
+      this.analyser.fftSize = 2048;
+      this.analyser.smoothingTimeConstant = 0;
 
-    // Analiz düğümü yolun üstünde: ses ondan geçerek çıkışa gider (çekilmesi garanti).
-    this.analyser = ctx.createAnalyser();
-    this.analyser.fftSize = 2048;
-    this.analyser.smoothingTimeConstant = 0;
+      this.normalizer = ctx.createDynamicsCompressor();
+      this.normalizer.knee.value = 24;
+      this.normalizer.attack.value = 0.005;
+      this.normalizer.release.value = 0.25;
+      this.makeup = ctx.createGain();
 
-    this.normalizer = ctx.createDynamicsCompressor();
-    this.normalizer.knee.value = 24;
-    this.normalizer.attack.value = 0.005;
-    this.normalizer.release.value = 0.25;
-    this.makeup = ctx.createGain();
+      // Gece modu: bas gürültüsü azalır, 1–4 kHz (konuşma) öne çıkar, ani sesler sıkışır.
+      this.lowCut = ctx.createBiquadFilter();
+      this.lowCut.type = 'lowshelf';
+      this.lowCut.frequency.value = 150;
+      this.speech = ctx.createBiquadFilter();
+      this.speech.type = 'peaking';
+      this.speech.frequency.value = 2200;
+      this.speech.Q.value = 0.8;
+      this.nightCompressor = ctx.createDynamicsCompressor();
+      this.nightCompressor.knee.value = 12;
+      this.nightCompressor.attack.value = 0.003;
+      this.nightCompressor.release.value = 0.3;
 
-    // Gece modu: bas gürültüsü azalır, 1–4 kHz (konuşma) öne çıkar, ani sesler sıkışır.
-    this.lowCut = ctx.createBiquadFilter();
-    this.lowCut.type = 'lowshelf';
-    this.lowCut.frequency.value = 150;
-    this.speech = ctx.createBiquadFilter();
-    this.speech.type = 'peaking';
-    this.speech.frequency.value = 2200;
-    this.speech.Q.value = 0.8;
-    this.nightCompressor = ctx.createDynamicsCompressor();
-    this.nightCompressor.knee.value = 12;
-    this.nightCompressor.attack.value = 0.003;
-    this.nightCompressor.release.value = 0.3;
+      // Mono: kanal sayısı 1'e sabitlenince giriş tek kanala indirilir.
+      this.downmix = ctx.createGain();
+      this.downmix.channelCountMode = 'explicit';
+      this.downmix.channelInterpretation = 'speakers';
+      // Denge: önce iki kanala aç (mono kaynak iki yana eşit gelsin), sonra kanal başına kazanç.
+      const upmix = ctx.createGain();
+      upmix.channelCount = 2;
+      upmix.channelCountMode = 'explicit';
+      upmix.channelInterpretation = 'speakers';
+      const splitter = ctx.createChannelSplitter(2);
+      this.left = ctx.createGain();
+      this.right = ctx.createGain();
+      const merger = ctx.createChannelMerger(2);
 
-    // Mono: kanal sayısı 1'e sabitlenince giriş tek kanala indirilir.
-    this.downmix = ctx.createGain();
-    this.downmix.channelCountMode = 'explicit';
-    this.downmix.channelInterpretation = 'speakers';
-    // Denge: önce iki kanala aç (mono kaynak iki yana eşit gelsin), sonra kanal başına kazanç.
-    const upmix = ctx.createGain();
-    upmix.channelCount = 2;
-    upmix.channelCountMode = 'explicit';
-    upmix.channelInterpretation = 'speakers';
-    const splitter = ctx.createChannelSplitter(2);
-    this.left = ctx.createGain();
-    this.right = ctx.createGain();
-    const merger = ctx.createChannelMerger(2);
+      this.delayNode = ctx.createDelay(MAX_DELAY);
+      this.booster = ctx.createGain();
+      // Yükseltilmiş sesin kırpılmaması için tavan.
+      this.limiter = ctx.createDynamicsCompressor();
+      this.limiter.threshold.value = -1;
+      this.limiter.knee.value = 0;
+      this.limiter.attack.value = 0.002;
+      this.limiter.release.value = 0.1;
 
-    this.delayNode = ctx.createDelay(MAX_DELAY);
-    this.booster = ctx.createGain();
-    // Yükseltilmiş sesin kırpılmaması için tavan.
-    this.limiter = ctx.createDynamicsCompressor();
-    this.limiter.threshold.value = -1;
-    this.limiter.knee.value = 0;
-    this.limiter.attack.value = 0.002;
-    this.limiter.release.value = 0.1;
-
-    source.connect(this.analyser);
-    this.analyser.connect(this.normalizer);
-    this.normalizer.connect(this.makeup);
-    this.makeup.connect(this.lowCut);
-    this.lowCut.connect(this.speech);
-    this.speech.connect(this.nightCompressor);
-    this.nightCompressor.connect(this.downmix);
-    this.downmix.connect(upmix);
-    upmix.connect(splitter);
-    splitter.connect(this.left, 0);
-    splitter.connect(this.right, 1);
-    this.left.connect(merger, 0, 0);
-    this.right.connect(merger, 0, 1);
-    merger.connect(this.delayNode);
-    this.delayNode.connect(this.booster);
-    this.booster.connect(this.limiter);
-    this.limiter.connect(ctx.destination);
+      this.analyser.connect(this.normalizer);
+      this.normalizer.connect(this.makeup);
+      this.makeup.connect(this.lowCut);
+      this.lowCut.connect(this.speech);
+      this.speech.connect(this.nightCompressor);
+      this.nightCompressor.connect(this.downmix);
+      this.downmix.connect(upmix);
+      upmix.connect(splitter);
+      splitter.connect(this.left, 0);
+      splitter.connect(this.right, 1);
+      this.left.connect(merger, 0, 0);
+      this.right.connect(merger, 0, 1);
+      merger.connect(this.delayNode);
+      this.delayNode.connect(this.booster);
+      this.booster.connect(this.limiter);
+      this.limiter.connect(ctx.destination);
+      // Bind only after the full chain is ready. A video can be bound only once.
+      ctx.createMediaElementSource(video).connect(this.analyser);
+    } catch (error) {
+      this.close();
+      throw error;
+    }
   }
 
   apply(effects: AudioEffects): void {
@@ -145,7 +149,7 @@ export class AudioGraph {
   }
 
   resume(): void {
-    void this.ctx.resume();
+    if (this.ctx.state !== 'running' && this.ctx.state !== 'closed') void this.ctx.resume().catch(() => {});
   }
 
   close(): void {

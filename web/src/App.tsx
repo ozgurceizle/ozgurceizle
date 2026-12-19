@@ -118,7 +118,7 @@ import {hasNativePlayer} from './nativePlayer';
 import {initPanicShortcut, usePanicShortcut} from './panic';
 import {FAVORITES_ID, WATCH_LATER_ID, addToList, createList, deleteList, isBuiltInList, listItems, removeFromList, renameList, useLists} from './lists';
 
-type BrowseSection = 'discover' | 'all' | 'movie' | 'series' | 'anime' | 'docs' | 'live' | 'iptv';
+type BrowseSection = 'discover' | 'all' | 'movie' | 'series' | 'anime' | 'docs' | 'live' | 'matches' | 'iptv';
 /** A browse section, or one of the user's lists (`list:<id>`). */
 type Section = BrowseSection | `list:${string}`;
 
@@ -555,7 +555,7 @@ export function App() {
 
   const showDiscover = section === 'discover' && !isSearchView;
   const showList = activeList !== null && !isSearchView;
-  const showLive = section === 'live' && !isSearchView;
+  const showLive = (section === 'live' || section === 'matches') && !isSearchView;
   const showIptv = section === 'iptv' && !isSearchView;
   /** Pages with their own toolbar (no catalog filters or count). */
   const isOwnPage = showLive || showIptv;
@@ -567,6 +567,7 @@ export function App() {
     anime: 'Anime',
     docs: 'Belgesel & NASA',
     live: t('nav.live'),
+    matches: 'Canlı Maç İzle',
     iptv: 'IPTV Arşivi',
   };
   const heading = isSearchView
@@ -664,6 +665,7 @@ export function App() {
       {navSection('discover', House)}
       {navSection('series', Television)}
       {navSection('movie', FilmSlate)}
+      {!isPhone && navSection('matches', Broadcast)}
       {isPhone && searchAction}
       <DropdownMenu
         items={listMenuItems}
@@ -701,6 +703,7 @@ export function App() {
       topNav={!player && (
         <Navigation label={isPhone ? t('nav.tools') : t('nav.menu')} onHome={() => goTo('discover')}
           actions={<>
+            {isPhone && <NavItem iconOnly label={sectionTitles.matches} icon={Broadcast} isSelected={section === 'matches' && !searching} onClick={() => goTo('matches')} />}
             {isPhone ? more : searchAction}
             <NavItem iconOnly label={t('action.settings')} icon={GearSix} onClick={openSettings} />
             <ProfileNavItem />
@@ -886,7 +889,7 @@ export function App() {
           </Suspense>
         ) : showLive ? (
           <Suspense fallback={null}>
-            <LiveTv onPlay={zs.playLive} />
+            <LiveTv onPlay={zs.playLive} matches={section === 'matches'} onMatchesChange={v => goTo(v ? 'matches' : 'live')} />
           </Suspense>
         ) : showList && activeListItems.length === 0 ? (
           <EmptyState

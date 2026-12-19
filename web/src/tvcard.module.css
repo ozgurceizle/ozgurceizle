@@ -1,4 +1,4 @@
-/* TV kartı (TvCards.tsx): dikey afiş, odakta yatay görsele açılır. */
+/* TV kartı (TvCards.tsx): tüm rafta sabit 16:9. */
 .frame {
   position: relative;
   width: 100%;

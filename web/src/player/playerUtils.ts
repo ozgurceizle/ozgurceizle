@@ -11,6 +11,46 @@ export const ARROW_SEEK_STEP = 5;
 /** App'e `onTimeUpdate` en sık bu aralıkla bildirilir (ms). Tolerans 1.8 s olduğundan güvenli. */
 export const TIME_REPORT_INTERVAL = 500;
 
+/** HLS kurtarmasında kaynak yeniden bağlanınca video.error temizlenir.
+ * Yalnızca aynı hatanın kaldığı, oynatıcının yanıt vermediği durumu bildir. */
+export function watchMediaError(video: HTMLVideoElement, onPersistentError: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const check = () => {
+    const error = video.error;
+    clearTimeout(timer);
+    if (!error) return;
+    timer = setTimeout(() => {
+      if (video.error === error) onPersistentError();
+    }, 2500);
+  };
+  video.addEventListener('error', check);
+  return () => {
+    clearTimeout(timer);
+    video.removeEventListener('error', check);
+  };
+}
+
+/** Sarma sonrası geride kalan kopuk parçalar ileri tampon olarak gösterilmez. */
+export function bufferedUntil(ranges: TimeRanges, time: number): number {
+  let end = time;
+  for (let i = 0; i < ranges.length; i++) {
+    if (ranges.start(i) > end + 0.05) break;
+    end = Math.max(end, ranges.end(i));
+  }
+  return end;
+}
+
+/** Yalnızca hemen önümüzdeki boşluğu geç. Kısa parçanın sonunu aşma. */
+export function gapTarget(ranges: TimeRanges, time: number): number | null {
+  for (let i = 0; i < ranges.length; i++) {
+    if (ranges.end(i) <= time) continue;
+    const start = ranges.start(i);
+    if (start <= time || start - time >= 3) return null;
+    return start + Math.min(0.1, (ranges.end(i) - start) / 2);
+  }
+  return null;
+}
+
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
@@ -69,13 +109,29 @@ export function spokenTime(seconds: number): string {
 export interface SubtitleCue { start: number; end: number; text: string }
 
 function parseVttTime(value: string | undefined): number {
-  if (!value) return Number.NaN;
+  if (!value || !/^(?:\d+:)?\d{1,2}:[0-5]?\d(?:[.,]\d+)?$/.test(value.trim())) return Number.NaN;
   const parts = value.trim().replace(',', '.').split(':');
   if (parts.length === 3) {
     return Number.parseFloat(parts[0] ?? '') * 3600 + Number.parseFloat(parts[1] ?? '') * 60 + Number.parseFloat(parts[2] ?? '');
   }
   if (parts.length === 2) return Number.parseFloat(parts[0] ?? '') * 60 + Number.parseFloat(parts[1] ?? '');
   return Number.NaN;
+}
+
+const entities: Record<string, string> = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
+  ccedil: 'ç', Ccedil: 'Ç', uuml: 'ü', Uuml: 'Ü', ouml: 'ö', Ouml: 'Ö',
+  Scedil: 'Ş', scedil: 'ş', Gbreve: 'Ğ', gbreve: 'ğ', Idot: 'İ', inodot: 'ı',
+};
+
+function subtitleText(line: string) {
+  return line.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]*>/g, '')
+    .replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (original, name: string) => {
+      if (!name.startsWith('#')) return Object.prototype.hasOwnProperty.call(entities, name) ? entities[name] : original;
+      const point = Number(name.slice(1).replace(/^x/i, '0x'));
+      return point > 0 && point <= 0x10ffff && !(point >= 0xd800 && point <= 0xdfff)
+        ? String.fromCodePoint(point) : original;
+    }).trim();
 }
 
 export function parseWebVTT(vttText: string): SubtitleCue[] {
@@ -89,33 +145,44 @@ export function parseWebVTT(vttText: string): SubtitleCue[] {
     if (line.includes('-->')) {
       const [startPart, endPart] = line.split('-->');
       const start = parseVttTime(startPart);
-      const end = parseVttTime(endPart?.trim().split(' ')[0]);
+      const end = parseVttTime(endPart?.trim().split(/\s+/)[0]);
       i += 1;
       let text = '';
       while (i < lines.length && (lines[i] ?? '').trim() !== '') {
-        text += (text ? '\n' : '') + (lines[i] ?? '').replace(/<[^>]*>/g, '').trim();
+        text += (text ? '\n' : '') + subtitleText(lines[i] ?? '');
         i += 1;
       }
-      if (Number.isFinite(start) && Number.isFinite(end) && text) cues.push({ start, end, text });
+      if (Number.isFinite(start) && Number.isFinite(end) && end > start && text) cues.push({ start, end, text });
     }
     i += 1;
   }
-  return cues;
+  return cues.sort((a, b) => a.start - b.start);
 }
 
-/** Sıralı ipucu listesinde ikili arama: timeupdate başına O(log n). */
+// Aynı anda konuşan kişilerin satırları farklı anlarda bitebilir.
+// Her sabit altyazı listesinde en geç bitişleri yalnızca bir kez hesapla.
+const endIndex = new WeakMap<SubtitleCue[], Float64Array>();
+
 export function cueAt(cues: SubtitleCue[], time: number): string {
-  let low = 0;
-  let high = cues.length - 1;
-  while (low <= high) {
-    const mid = (low + high) >> 1;
-    const cue = cues[mid];
-    if (!cue) break;
-    if (time < cue.start) high = mid - 1;
-    else if (time > cue.end) low = mid + 1;
-    else return cue.text;
+  if (!cues.length || !Number.isFinite(time)) return '';
+  let ends = endIndex.get(cues);
+  if (!ends || ends.length !== cues.length) {
+    ends = new Float64Array(cues.length);
+    for (let i = 0; i < cues.length; i++) ends[i] = Math.max(ends[i - 1] ?? 0, cues[i].end);
+    endIndex.set(cues, ends);
   }
-  return '';
+  let low = 0;
+  let high = cues.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (ends[mid] <= time) low = mid + 1;
+    else high = mid;
+  }
+  let text = '';
+  for (let i = low; i < cues.length && cues[i].start <= time; i++) {
+    if (time < cues[i].end) text += (text ? '\n' : '') + cues[i].text;
+  }
+  return text;
 }
 
 /* ------------------------------------------------------------- etiketler */

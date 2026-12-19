@@ -269,18 +269,23 @@ function closeTopLayer(): boolean {
 }
 
 /** Kumandanın ileri/geri sarma tuşları: canlı yayın dışında 10 sn sarar. */
+function playbackVideo() {
+  return document.querySelector<HTMLVideoElement>('[data-player-stage] video');
+}
+
 function seekPlayback(seconds: number): boolean {
-  const video = document.querySelector('video');
-  if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return false;
+  const video = playbackVideo();
+  if (!video || video.dataset.live === 'true' || !Number.isFinite(video.duration) || video.duration <= 0) return false;
+  const seek = new CustomEvent('ozgurceizle:seek-by', {cancelable: true, detail: seconds});
+  if (!video.dispatchEvent(seek)) return true;
   video.currentTime = Math.min(Math.max(0, video.currentTime + seconds), Math.max(0, video.duration - 1));
   return true;
 }
 
-function togglePlayback() {
-  const video = document.querySelector('video');
-  if (!video) return;
-  if (video.paused) void video.play().catch(() => undefined);
-  else video.pause();
+function transport(video: HTMLVideoElement, key: string) {
+  const play = key === 'MediaPlay' || (key !== 'MediaPause' && video.paused);
+  if (play && video.paused) void video.play().catch(() => undefined);
+  else if (!play && !video.paused) video.pause();
 }
 
 export function installTvNavigation(): () => void {
@@ -288,8 +293,10 @@ export function installTvNavigation(): () => void {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
 
     if (e.key === 'MediaPlayPause' || e.key === 'MediaPlay' || e.key === 'MediaPause') {
+      const video = playbackVideo();
+      if (!video) return;
       e.preventDefault();
-      togglePlayback();
+      if (!e.repeat) transport(video, e.key);
       return;
     }
 
@@ -299,10 +306,22 @@ export function installTvNavigation(): () => void {
     }
 
     const dir = KEY_DIRECTION[e.key];
-    if (!dir) return;
+    const ok = e.key === 'Enter' || e.key === 'Select' || e.key === 'NumpadEnter';
+    if (!dir && !ok) return;
     const active = document.activeElement;
-    const playerOpen = document.querySelector('video') !== null;
+    const video = playbackVideo();
+    const tvLayout = isTv || document.documentElement.hasAttribute('data-tv');
     const onControl = active instanceof HTMLElement && active !== document.body && active.matches(FOCUSABLE);
+    if (ok) {
+      if (!video || !tvLayout || onControl || isTextEntry(active)) return;
+      const scope = activeScope();
+      if (scope !== document && !(scope as Element).contains(video)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.repeat) transport(video, 'MediaPlayPause');
+      return;
+    }
+    const playerOpen = Boolean(video);
 
     if (isTextEntry(active) && !caretAtEdge(active, dir)) return;
     // Sliders (seek, volume) use left/right themselves.
@@ -310,7 +329,7 @@ export function installTvNavigation(): () => void {
 
     if (playerOpen && !onControl) {
       // In the player, left/right seek. Down (TV) brings up the control bar.
-      if (!isTv || dir !== 'down') return;
+      if (!tvLayout || dir !== 'down') return;
     } else if (!isTv && !onControl && !document.documentElement.hasAttribute('data-tv')) {
       // On desktop, arrows only navigate once a control already has focus
       // (the TV layout on a computer navigates like a TV).
@@ -321,7 +340,7 @@ export function installTvNavigation(): () => void {
     if (moved) remoteNavigated = true;
     // On TV, also swallow arrows that lead nowhere (top row, last card):
     // otherwise the WebView's own D-pad navigation jumps somewhere unexpected.
-    if (moved || ((isTv || document.documentElement.hasAttribute('data-tv')) && !playerOpen)) {
+    if (moved || (tvLayout && (!playerOpen || onControl))) {
       e.preventDefault();
       e.stopImmediatePropagation();
     }

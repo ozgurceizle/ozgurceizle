@@ -39,6 +39,41 @@ static CACHE: Lazy<Mutex<HashMap<String, Resolved>>> = Lazy::new(|| Mutex::new(H
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DohResolver;
 
+#[derive(Debug, PartialEq)]
+enum DohAnswer {
+    /// A records and the TTL to keep them for (clamped).
+    Found(Vec<IpAddr>, u64),
+    NxDomain,
+    Empty,
+}
+
+/// Reads a `application/dns-json` reply (Cloudflare / Google format).
+fn parse_doh_answer(json: &Value) -> DohAnswer {
+    let answers = json
+        .get("Answer")
+        .and_then(|a| a.as_array())
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut ttl = MAX_TTL;
+    let ips: Vec<IpAddr> = answers
+        .iter()
+        .filter(|a| a.get("type").and_then(|t| t.as_u64()) == Some(1))
+        .filter_map(|a| {
+            if let Some(t) = a.get("TTL").and_then(|t| t.as_u64()) {
+                ttl = ttl.min(t);
+            }
+            a.get("data")?.as_str()?.parse().ok()
+        })
+        .collect();
+    if !ips.is_empty() {
+        return DohAnswer::Found(ips, ttl.clamp(MIN_TTL, MAX_TTL));
+    }
+    if json.get("Status").and_then(|s| s.as_u64()) == Some(3) {
+        return DohAnswer::NxDomain;
+    }
+    DohAnswer::Empty
+}
+
 async fn doh_lookup(host: &str) -> Option<(Vec<IpAddr>, u64)> {
     for endpoint in DOH_ENDPOINTS {
         let res = DOH_CLIENT
@@ -51,29 +86,12 @@ async fn doh_lookup(host: &str) -> Option<(Vec<IpAddr>, u64)> {
         let Ok(json) = res.json::<Value>().await else {
             continue;
         };
-        let answers = json
-            .get("Answer")
-            .and_then(|a| a.as_array())
-            .cloned()
-            .unwrap_or_default();
-        let mut ttl = MAX_TTL;
-        let ips: Vec<IpAddr> = answers
-            .iter()
-            .filter(|a| a.get("type").and_then(|t| t.as_u64()) == Some(1))
-            .filter_map(|a| {
-                if let Some(t) = a.get("TTL").and_then(|t| t.as_u64()) {
-                    ttl = ttl.min(t);
-                }
-                a.get("data")?.as_str()?.parse().ok()
-            })
-            .collect();
-        if !ips.is_empty() {
-            return Some((ips, ttl.clamp(MIN_TTL, MAX_TTL)));
-        }
-        // NXDOMAIN from a public resolver is authoritative enough; try the next
-        // endpoint only when this one gave no usable answer at all.
-        if json.get("Status").and_then(|s| s.as_u64()) == Some(3) {
-            return None;
+        match parse_doh_answer(&json) {
+            DohAnswer::Found(ips, ttl) => return Some((ips, ttl)),
+            // NXDOMAIN from a public resolver is authoritative enough; try the
+            // next endpoint only when this one gave no usable answer at all.
+            DohAnswer::NxDomain => return None,
+            DohAnswer::Empty => {}
         }
     }
     None
@@ -121,5 +139,65 @@ impl Resolve for DohResolver {
                 None => Err(format!("could not resolve {host}").into()),
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn doh_answer_keeps_a_records_and_smallest_ttl() {
+        let reply = json!({
+            "Status": 0,
+            "Answer": [
+                {"name": "cdn.example", "type": 5, "TTL": 5, "data": "alias.example."},
+                {"name": "alias.example", "type": 1, "TTL": 300, "data": "203.0.113.7"},
+                {"name": "alias.example", "type": 1, "TTL": 120, "data": "203.0.113.8"}
+            ]
+        });
+        assert_eq!(
+            parse_doh_answer(&reply),
+            DohAnswer::Found(
+                vec!["203.0.113.7".parse().unwrap(), "203.0.113.8".parse().unwrap()],
+                120
+            )
+        );
+    }
+
+    #[test]
+    fn doh_ttl_is_clamped() {
+        let short = json!({"Answer": [{"type": 1, "TTL": 3, "data": "198.51.100.1"}]});
+        let long = json!({"Answer": [{"type": 1, "TTL": 86400, "data": "198.51.100.1"}]});
+        let none = json!({"Answer": [{"type": 1, "data": "198.51.100.1"}]});
+        let ip: IpAddr = "198.51.100.1".parse().unwrap();
+        assert_eq!(
+            parse_doh_answer(&short),
+            DohAnswer::Found(vec![ip], MIN_TTL)
+        );
+        assert_eq!(parse_doh_answer(&long), DohAnswer::Found(vec![ip], MAX_TTL));
+        assert_eq!(parse_doh_answer(&none), DohAnswer::Found(vec![ip], MAX_TTL));
+    }
+
+    #[test]
+    fn doh_nxdomain_and_empty_replies() {
+        assert_eq!(
+            parse_doh_answer(&json!({"Status": 3})),
+            DohAnswer::NxDomain
+        );
+        assert_eq!(
+            parse_doh_answer(&json!({"Status": 0, "Answer": []})),
+            DohAnswer::Empty
+        );
+        // Bozuk adres ya da yanlış tür sayılmaz.
+        assert_eq!(
+            parse_doh_answer(&json!({"Status": 2, "Answer": [
+                {"type": 1, "data": "blok-sayfasi"},
+                {"type": 28, "data": "2001:db8::1"}
+            ]})),
+            DohAnswer::Empty
+        );
+        assert_eq!(parse_doh_answer(&json!("garip")), DohAnswer::Empty);
     }
 }

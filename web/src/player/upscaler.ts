@@ -218,6 +218,7 @@ export class WebGlUpscaler {
     this.video.addEventListener('seeked', this.handleStaticFrame);
     this.video.addEventListener('loadeddata', this.handleStaticFrame);
     this.video.addEventListener('resize', this.handleStaticFrame);
+    this.video.addEventListener('playing', this.handlePlaying);
 
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver((entries) => {
@@ -289,6 +290,16 @@ export class WebGlUpscaler {
     }
 
     const buffer = gl.createBuffer();
+    const texture = gl.createTexture();
+    if (!buffer || !texture) {
+      if (buffer) gl.deleteBuffer(buffer);
+      if (texture) gl.deleteTexture(texture);
+      gl.deleteProgram(program);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      return false;
+    }
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(
       gl.ARRAY_BUFFER,
@@ -300,7 +311,6 @@ export class WebGlUpscaler {
     gl.enableVertexAttribArray(posLoc);
     gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
 
-    const texture = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -395,8 +405,10 @@ export class WebGlUpscaler {
     }
   }
 
+  private readonly handlePlaying = () => this.scheduleNextFrame();
+
   private scheduleNextFrame(): void {
-    if (this.destroyed || !this.gl) return;
+    if (this.destroyed || !this.gl || this.rafId !== null || this.vfcId !== null) return;
     if (typeof this.video.requestVideoFrameCallback === 'function') {
       this.vfcId = this.video.requestVideoFrameCallback(() => {
         this.vfcId = null;
@@ -409,6 +421,7 @@ export class WebGlUpscaler {
         this.rafId = null;
         if (this.destroyed) return;
         if (!this.video.paused || !this.hasRenderedFrame) this.renderFrame();
+        if (this.video.paused || this.video.ended || this.video.readyState < 2) return;
         this.scheduleNextFrame();
       });
     }
@@ -445,6 +458,7 @@ export class WebGlUpscaler {
     this.video.removeEventListener('seeked', this.handleStaticFrame);
     this.video.removeEventListener('loadeddata', this.handleStaticFrame);
     this.video.removeEventListener('resize', this.handleStaticFrame);
+    this.video.removeEventListener('playing', this.handlePlaying);
 
     const gl = this.gl;
     if (gl) {

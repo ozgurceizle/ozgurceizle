@@ -139,12 +139,12 @@ function PreviewCard({item, rect, onClose, onPlay, onOpen}: PreviewActions & {it
   }, [trailer]);
 
   // Kenardaki kart ekran dışına taşmasın: ilk kart sağa, son kart sola doğru büyür.
-  const width = rect.width * SCALE;
   const margin = 12;
+  const width = Math.min(window.innerWidth - 2 * margin, Math.max(310, rect.width * SCALE));
   const centered = rect.left + rect.width / 2 - width / 2;
   const left = Math.min(Math.max(centered, margin), window.innerWidth - width - margin);
   const origin = left === margin ? 'left' : left + width >= window.innerWidth - margin ? 'right' : 'center';
-  const top = Math.max(margin, rect.top - (rect.height * SCALE - rect.height) / 2);
+  const top = Math.max(margin, rect.top);
 
   // Ekranın altındaki raflarda önizleme pencereden taşmasın: yüksekliği
   // ölçülüp gerekirse yukarı kaydırılır (künye satırları gelince yeniden).

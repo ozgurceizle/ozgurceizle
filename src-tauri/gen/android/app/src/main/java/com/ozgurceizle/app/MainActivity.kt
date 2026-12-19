@@ -84,6 +84,20 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(PlayerBridge(), "OzgurceizlePlayer")
     webView.addJavascriptInterface(VoiceBridge(), "OzgurceizleVoice")
     webViewRef = WeakReference(webView)
+    if (BuildConfig.WEB_DEBUG) WebView.setWebContentsDebuggingEnabled(true)
+    if (isTv) {
+      // The window can gain focus before Tauri attaches the WebView, so the
+      // check in onWindowFocusChanged finds nothing and the remote's keys
+      // never reach the page (stuck on "Kim izliyor?"). Claim focus once attached.
+      webView.isFocusable = true
+      webView.isFocusableInTouchMode = true
+      webView.post { focusWebView(webView) }
+    }
+  }
+
+  private fun focusWebView(webView: WebView) {
+    if (webView.hasFocus()) return
+    if (!webView.requestFocus()) webView.post { webView.requestFocus() }
   }
 
   @Deprecated("Deprecated in Java")
@@ -277,7 +291,7 @@ class MainActivity : TauriActivity() {
       applySystemBars()
       // Without system focus the WebView spends the first D-pad press on
       // focusing itself, so the remote's first key would do nothing useful.
-      if (isTv) findWebView(window.decorView)?.let { if (!it.hasFocus()) it.requestFocus() }
+      if (isTv) findWebView(window.decorView)?.let { focusWebView(it) }
     }
   }
 

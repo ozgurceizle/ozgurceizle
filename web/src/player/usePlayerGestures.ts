@@ -88,10 +88,25 @@ export function usePlayerGestures(options: GestureOptions) {
     }
   };
 
+  const cancel = useCallback(() => {
+    const track = trackRef.current;
+    trackRef.current = null;
+    clearTimeout(track?.timer);
+    clearTimeout(feedbackTimerRef.current);
+    lastTapRef.current = { at: 0, side: 'center', type: '' };
+    chainRef.current = { until: 0, side: null, amount: 0 };
+    if (track?.mode === 'speed') optionsRef.current.onLongPress?.(false);
+    setFeedback(null);
+  }, []);
+
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLElement>) => {
     const opts = optionsRef.current;
-    if (!opts.enabled || event.isPrimary === false) return;
+    if (!opts.enabled) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (event.isPrimary === false || trackRef.current) {
+      cancel();
+      return;
+    }
     const rect = event.currentTarget.getBoundingClientRect();
     const track: PointerTrack = {
       id: event.pointerId,
@@ -109,7 +124,7 @@ export function usePlayerGestures(options: GestureOptions) {
       try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* isteğe bağlı */ }
       if (opts.canSeek && opts.onLongPress) {
         track.timer = setTimeout(() => {
-          if (trackRef.current !== track || track.mode !== 'pending') return;
+          if (trackRef.current !== track || track.mode !== 'pending' || !optionsRef.current.canSeek || !optionsRef.current.enabled) return;
           track.mode = 'speed';
           optionsRef.current.onLongPress?.(true);
           clearTimeout(feedbackTimerRef.current);
@@ -118,7 +133,7 @@ export function usePlayerGestures(options: GestureOptions) {
       }
     }
     trackRef.current = track;
-  }, []);
+  }, [cancel]);
 
   const onPointerMove = useCallback((event: ReactPointerEvent<HTMLElement>) => {
     const track = trackRef.current;
@@ -157,13 +172,17 @@ export function usePlayerGestures(options: GestureOptions) {
     release(event);
     const opts = optionsRef.current;
 
+    if (track.mode !== 'pending') {
+      lastTapRef.current = { at: 0, side: 'center', type: '' };
+      chainRef.current = { until: 0, side: null, amount: 0 };
+    }
     if (track.mode === 'speed') { endSpeed(track); return; }
     if (track.mode === 'swipe') {
       setFeedback(null);
-      if (Math.abs(track.swipeTarget - track.startTime) >= 1) opts.onSeek(track.swipeTarget);
+      if (opts.enabled && opts.canSeek && Math.abs(track.swipeTarget - track.startTime) >= 1) opts.onSeek(track.swipeTarget);
       return;
     }
-    if (track.mode === 'scroll') return;
+    if (!opts.enabled || track.mode === 'scroll') return;
 
     const now = Date.now();
     const last = lastTapRef.current;
@@ -205,26 +224,27 @@ export function usePlayerGestures(options: GestureOptions) {
   const onPointerCancel = useCallback((event: ReactPointerEvent<HTMLElement>) => {
     const track = trackRef.current;
     if (!track || track.id !== event.pointerId) return;
-    trackRef.current = null;
-    clearTimeout(track.timer);
-    endSpeed(track);
-    if (track.mode === 'swipe') setFeedback(null);
-  }, []);
+    cancel();
+  }, [cancel]);
 
   /* Jestler kapatıldığında (hata, içerik değişimi) yarım kalan hızlandırmayı bırak. */
   useEffect(() => {
-    if (options.enabled) return;
-    const track = trackRef.current;
-    if (track) { clearTimeout(track.timer); endSpeed(track); trackRef.current = null; }
-  }, [options.enabled]);
+    if (!options.enabled || !options.canSeek) cancel();
+  }, [options.enabled, options.canSeek, cancel]);
 
-  useEffect(() => () => {
-    clearTimeout(feedbackTimerRef.current);
-    clearTimeout(trackRef.current?.timer);
-  }, []);
+  useEffect(() => {
+    const hidden = () => { if (document.hidden) cancel(); };
+    document.addEventListener('visibilitychange', hidden);
+    window.addEventListener('blur', cancel);
+    return () => {
+      document.removeEventListener('visibilitychange', hidden);
+      window.removeEventListener('blur', cancel);
+      cancel();
+    };
+  }, [cancel]);
 
   return {
     feedback,
-    handlers: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel },
+    handlers: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onLostPointerCapture: onPointerCancel },
   };
 }

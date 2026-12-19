@@ -112,9 +112,9 @@ const DEFAULTS: Settings = {
 };
 
 const CARD_SIZES: Record<Density, {gridMin: number; gridMax: number; rail: number}> = {
-  compact: {gridMin: 200, gridMax: 8, rail: 236},
-  normal: {gridMin: 260, gridMax: 6, rail: 300},
-  roomy: {gridMin: 340, gridMax: 4, rail: 380},
+  compact: {gridMin: 125, gridMax: 12, rail: 136},
+  normal: {gridMin: 155, gridMax: 10, rail: 164},
+  roomy: {gridMin: 195, gridMax: 8, rail: 204},
 };
 
 function numberIn(value: unknown, min: number, max: number, fallback: number): number {
