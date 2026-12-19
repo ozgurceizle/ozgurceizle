@@ -97,6 +97,32 @@ describe('dizi ilerlemesi', () => {
   // Siteler bölümleri sırasız verebilir.
   const show = sampleItem('Sherlock', {mediaType: 'series', episodes: [second, first]});
 
+  it('tekrar izlenen bölümden sonra bitmiş bölümü atlar ve yarım kalanı önerir', async () => {
+    const history = await freshHistory();
+    const third = sampleEpisode(1, 3);
+    const series = {...show, episodes: [third, second, first]};
+    history.recordProgress(series, third, 75, 2800);
+    history.markWatched(series, [second]);
+    history.recordProgress(series, first, 2700, 2800);
+    expect(history.historyEntryFor(series)?.next).toEqual(third);
+    history.markWatched(series, [first]);
+    expect(history.continueEpisode(history.historyEntryFor(series))?.progress?.position).toBe(75);
+  });
+
+  it('bozuk geçmiş satırı sağlam kayıtları etkilemez', async () => {
+    const history = await freshHistory();
+    history.recordProgress(show, first, 75, 2800);
+    const key = 'ozgurceizle.history.v1';
+    const data = JSON.parse(localStorage.getItem(key)!);
+    data.bad = null;
+    data[history.historyKey(show)].episodes.s1e2 = {position: 'hata'};
+    localStorage.setItem(key, JSON.stringify(data));
+    const restored = await freshHistory(true);
+    expect(restored.historyEntries()).toHaveLength(1);
+    expect(restored.resumePosition(show, first)).toBe(75);
+    expect(restored.resumePosition(show, second)).toBe(0);
+  });
+
   it('biten bölümden sonra sıradaki bölüm önerilir', async () => {
     const history = await freshHistory();
     history.recordProgress(show, first, 2700, 2800);

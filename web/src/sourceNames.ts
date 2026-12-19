@@ -54,7 +54,7 @@ const RESERVE = ['Zenit', 'Kuasar', 'Pulsar', 'Nebula', 'Kuyrukluyıldız', 'Met
 /** Resmî yayıncılar: kendi adlarıyla görünür. */
 const OFFICIAL = /^(atv|kanal\s*d|kanald|show\s*tv|showtv|star\s*tv|startv|teve2|tv2|tv8|puhutv|youtube|internet archive|archive|nasa)/i;
 
-const key = (text: string) => text.toLocaleLowerCase('tr-TR').replace(/\s+/g, ' ').trim();
+const key = (text: string) => text.toLocaleLowerCase('tr-TR').replace(/ı/g, 'i').replace(/\s+/g, ' ').trim();
 
 const BY_KEY = new Map<string, string>();
 for (const [id, [site, alias]] of Object.entries(SOURCES)) {

@@ -6,6 +6,8 @@ import { List, ListItem } from '@astryxdesign/core/List';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { Check } from '@phosphor-icons/react';
 import type { SettingsSection } from './PlayerSettings.tsx';
+import { formatTime, type SubtitleCue } from './playerUtils';
+import { delayLabel, nearbyLines } from './subtitleSync';
 import styles from './player.module.css';
 
 export interface AudioSubtitlePanelProps {
@@ -13,6 +15,12 @@ export interface AudioSubtitlePanelProps {
   audio: SettingsSection[];
   /** Sağ sütun: altyazı seçenekleri. */
   subtitles: SettingsSection | null;
+  sync?: {
+    video: HTMLVideoElement;
+    cues: SubtitleCue[];
+    delay: number;
+    apply: (seconds: number) => void;
+  };
   label: string;
   icon: ReactNode;
   onOpenChange?: (open: boolean) => void;
@@ -22,12 +30,18 @@ export interface AudioSubtitlePanelProps {
  * Netflix'teki gibi tek panel: solda ses (dublaj/kaynak), sağda altyazı.
  * Fareyle düğmenin üstünde açılır; telefonda alttan sayfa olur.
  */
-export default function AudioSubtitlePanel({ audio, subtitles, label, icon, onOpenChange }: AudioSubtitlePanelProps) {
+export default function AudioSubtitlePanel({ audio, subtitles, sync, label, icon, onOpenChange }: AudioSubtitlePanelProps) {
   const [open, setOpen] = useState(false);
+  // Kaynak veya altyazı değişince eski repliği yeni satırlarla eşleştirme.
+  const [capture, setCapture] = useState<{video: HTMLVideoElement; cues: SubtitleCue[]; time: number; delay: number} | null>(null);
+  const anchor = sync && capture && capture.video === sync.video && capture.cues === sync.cues && capture.delay === sync.delay
+    ? capture.time : null;
   const audioSections = audio.filter((section) => section.options.length > 0);
   if (!audioSections.length && !subtitles?.options.length) return null;
 
-  const change = (next: boolean) => { setOpen(next); onOpenChange?.(next); };
+  const change = (next: boolean) => { setOpen(next); setCapture(null); onOpenChange?.(next); };
+  const lines = sync && anchor != null ? nearbyLines(sync.cues, anchor, sync.delay) : [];
+  const apply = (seconds: number) => { sync?.apply(seconds); change(false); };
   const choose = (section: SettingsSection, value: string) => {
     section.onChange(value);
     change(false);
@@ -63,7 +77,30 @@ export default function AudioSubtitlePanel({ audio, subtitles, label, icon, onOp
       </div>
       <div className={styles.avColumn}>
         <Heading level={4}>Altyazı</Heading>
-        {subtitles?.options.length ? options(subtitles) : <Text type="supporting" color="secondary">Altyazı yok</Text>}
+        {sync && (
+          <List density="compact">
+            {anchor == null ? (
+              <ListItem
+                label="Satırla eşleştir"
+                description="Replik başladığında dokun"
+                onClick={() => setCapture({video: sync.video, cues: sync.cues, time: sync.video.currentTime, delay: sync.delay})}
+              />
+            ) : (
+              <ListItem
+                label={`${formatTime(anchor)} anında duyduğun satırı seç`}
+                description={lines.length ? 'Seçmeden geri dön' : 'Yakında satır yok, geri dön'}
+                onClick={() => setCapture(null)}
+              />
+            )}
+            {lines.map(({ cue, offset }, index) => (
+              <ListItem key={index} label={cue.text} description={delayLabel(offset)} onClick={() => apply(offset)} />
+            ))}
+            {sync.delay !== 0 && (
+              <ListItem label="Zamanlamayı sıfırla" description={delayLabel(sync.delay)} onClick={() => apply(0)} />
+            )}
+          </List>
+        )}
+        {(!sync || anchor == null) && (subtitles?.options.length ? options(subtitles) : <Text type="supporting" color="secondary">Altyazı yok</Text>)}
       </div>
     </div>
   );

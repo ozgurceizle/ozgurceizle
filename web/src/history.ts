@@ -63,14 +63,22 @@ export function episodeKey(ep: EpisodeItem): string {
 
 /* ------------------------------------------------------------- depolama */
 
-let store: Store = readStorage<Store>(
-  STORAGE_KEY,
-  raw => {
-    const parsed: unknown = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as Store) : undefined;
-  },
-  {},
-);
+function parseHistory(raw: string): Store {
+  const parsed = JSON.parse(raw);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+  const valid = (p: Progress) => Number.isFinite(p?.position) && p.position >= 0 &&
+    Number.isFinite(p.duration) && typeof p.finished === 'boolean' && Number.isFinite(p.updatedAt);
+  const result: Store = {};
+  for (const [key, entry] of Object.entries(parsed as Store)) {
+    if (!valid(entry) || entry.key !== key || typeof entry.item?.title !== 'string' ||
+        typeof entry.item.poster !== 'string') continue;
+    const episodes = Object.fromEntries(Object.entries(entry.episodes ?? {}).filter(([, p]) => valid(p)));
+    result[key] = {...entry, episodes};
+  }
+  return result;
+}
+
+let store: Store = readStorage<Store>(STORAGE_KEY, parseHistory, {});
 const listeners = new Set<() => void>();
 
 function commit(next: Store) {
@@ -91,7 +99,7 @@ if (typeof window !== 'undefined') {
   window.addEventListener('storage', e => {
     if (e.key !== scopedKey(STORAGE_KEY)) return;
     try {
-      store = e.newValue ? (JSON.parse(e.newValue) as Store) : {};
+      store = e.newValue ? parseHistory(e.newValue) : {};
     } catch {
       store = {};
     }
@@ -115,6 +123,12 @@ function sortedEpisodes(series: MediaItem): EpisodeItem[] {
   return [...series.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode);
 }
 
+function nextUnfinished(list: EpisodeItem[], current: EpisodeItem, episodes: Record<string, Progress>) {
+  const key = episodeKey(current);
+  const index = list.findIndex(e => episodeKey(e) === key);
+  return index < 0 ? null : list.find((e, i) => i > index && !episodes[episodeKey(e)]?.finished) ?? null;
+}
+
 /**
  * Oynatıcı birkaç saniyede bir çağırır. `item` film ya da dizidir; dizide
  * `episode` izlenen bölümdür.
@@ -131,9 +145,7 @@ export function recordProgress(item: MediaItem, episode: EpisodeItem | null, pos
   if (episode) {
     episodes[episodeKey(episode)] = progress;
     if (progress.finished) {
-      const list = sortedEpisodes(item);
-      const index = list.findIndex(e => episodeKey(e) === episodeKey(episode));
-      next = index >= 0 ? list[index + 1] ?? null : null;
+      next = nextUnfinished(sortedEpisodes(item), episode, episodes);
     }
   }
 
@@ -171,13 +183,12 @@ export function markWatched(item: MediaItem, only: EpisodeItem[] = []) {
   const episodes = {...(previous?.episodes ?? {})};
   for (const ep of targets) episodes[episodeKey(ep)] = done;
   const last = targets.length > 0 ? [...targets].sort((a, b) => a.season - b.season || a.episode - b.episode).at(-1)! : null;
-  const lastIndex = last ? list.findIndex(e => episodeKey(e) === episodeKey(last)) : -1;
   const entry: HistoryEntry = {
     ...done,
     key,
     item: {...item, episodes: []},
     episode: last ?? previous?.episode ?? null,
-    next: lastIndex >= 0 ? list[lastIndex + 1] ?? null : null,
+    next: last ? nextUnfinished(list, last, episodes) : null,
     episodes,
   };
   commit({...store, [key]: entry});

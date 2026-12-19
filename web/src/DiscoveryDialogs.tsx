@@ -215,7 +215,7 @@ export function WizardDialog({
                     description="Ruh halini “Fark etmez” yapmayı ya da süreyi uzatmayı dene."
                   />
                 ) : (
-                  <Grid columns={{minWidth: 220, max: 3}} gap={3}>
+                  <Grid columns={{minWidth: 136, max: 5}} gap={3}>
                     {picks.map(item => (
                       <BackdropCard key={item.url} item={item} isBusy={busyUrl === item.url} onOpen={onOpen} />
                     ))}

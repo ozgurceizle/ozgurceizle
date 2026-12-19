@@ -88,6 +88,26 @@ pub async fn channels(force_refresh: bool) -> Result<Vec<LiveChannel>, String> {
             }
         }
     }
+    let (public, matches) = tokio::join!(public_channels(), match_channels());
+    let mut list = match public {
+        Ok(channels) => channels,
+        // Leave the cache untouched so a temporary directory outage is retried.
+        Err(_) if !matches.is_empty() => return Ok(matches),
+        Err(error) => return Err(error),
+    };
+    for channel in matches {
+        if !list
+            .iter()
+            .any(|item| item.id == channel.id || item.url == channel.url)
+        {
+            list.push(channel);
+        }
+    }
+    *cache = Some((Instant::now(), list.clone()));
+    Ok(list)
+}
+
+async fn public_channels() -> Result<Vec<LiveChannel>, String> {
     let resp = net::client()
         .get(PLAYLIST_URL)
         .send()
@@ -101,7 +121,7 @@ pub async fn channels(force_refresh: bool) -> Result<Vec<LiveChannel>, String> {
     merge_public_fast(&mut parsed);
     let total = parsed.len();
     // Only channels that actually answer with a playable HLS list are kept.
-    let list: Vec<LiveChannel> = stream::iter(parsed)
+    let list = stream::iter(parsed)
         .map(|c| async move {
             if is_playing(&c).await {
                 Some(c)
@@ -111,11 +131,113 @@ pub async fn channels(force_refresh: bool) -> Result<Vec<LiveChannel>, String> {
         })
         .buffered(CHECK_CONCURRENCY)
         .filter_map(|c| async move { c })
-        .collect()
+        .collect::<Vec<_>>()
         .await;
     eprintln!("canlı tv: {total} kanaldan {} tanesi yayında", list.len());
-    *cache = Some((Instant::now(), list.clone()));
     Ok(list)
+}
+
+// Public sports feeds only. Never load arbitrary Gist contents or relax PAY_BRANDS.
+// Keep one stable channel ID per language even if a different CDN answers.
+#[derive(Clone, Copy)]
+struct MatchFeed {
+    id: &'static str,
+    name: &'static str,
+    sources: &'static [&'static str],
+}
+
+const MATCH_FEEDS: &[MatchFeed] = &[
+    MatchFeed {
+        id: "beINSports1Turk.tr@SD",
+        name: "beIN SPORTS 1 Türkiye",
+        sources: &["http://edge01.cdn.omxx.net/live/tr/tr/unit/beIN_Sports_1/index.m3u8"],
+    },
+    MatchFeed {
+        id: "beINSports2Turk.tr@SD",
+        name: "beIN SPORTS 2 Türkiye",
+        sources: &["http://edge01.cdn.omxx.net/live/tr/tr/unit/beIN_Sports_2/index.m3u8"],
+    },
+    MatchFeed {
+        id: "beINSports3Turk.tr@SD",
+        name: "beIN SPORTS 3 Türkiye",
+        sources: &["http://edge01.cdn.omxx.net/live/tr/tr/unit/beIN_Sports_3/index.m3u8"],
+    },
+    MatchFeed {
+        id: "TRTSpor.tr@SD",
+        name: "TRT Spor",
+        sources: &[
+            "https://tv-trtspor1.medya.trt.com.tr/master.m3u8",
+            "https://tv-trtspor-esdai.medya.trt.com.tr/master.m3u8",
+        ],
+    },
+    MatchFeed {
+        id: "TRTSporYildiz.tr@SD",
+        name: "TRT Spor Yıldız",
+        sources: &[
+            "https://tv-trtspor2.medya.trt.com.tr/master.m3u8",
+            "https://tv-trtspor2-esdai.medya.trt.com.tr/master.m3u8",
+        ],
+    },
+    MatchFeed {
+        id: "ASpor.tr@SD",
+        name: "A Spor",
+        sources: &[
+            "https://trkvz-live.ercdn.net/asporhd/asporhd.m3u8",
+            "https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/aspor/aspor.m3u8",
+        ],
+    },
+    MatchFeed {
+        id: "beINSPORTSXTRA.us",
+        name: "beIN SPORTS XTRA (İngilizce)",
+        sources: &[
+            "https://amg01334-beinsportsllc-beinxtra-localnow-kcy6r.amagi.tv/playlist.m3u8",
+            "https://d9ssxzmclhfo4.cloudfront.net/bein_sports720p.m3u8",
+        ],
+    },
+    MatchFeed {
+        id: "beINSPORTSXTRAenEspanol.us",
+        name: "beIN SPORTS XTRA (İspanyolca)",
+        sources: &[
+            "https://amg01334-beinsportsllc-beinxtraesp-localnow-aekzc.amagi.tv/playlist.m3u8",
+            "https://bein-esp-xumo.amagi.tv/playlist.m3u8",
+            "https://dc1644a9jazgj.cloudfront.net/beIN_Sports_Xtra_Espanol1080.m3u8",
+        ],
+    },
+];
+
+async fn match_channels() -> Vec<LiveChannel> {
+    stream::iter(MATCH_FEEDS.iter().copied())
+        .map(|feed| async move {
+            for url in feed.sources {
+                let channel = LiveChannel {
+                    id: feed.id.into(),
+                    name: feed.name.into(),
+                    logo: String::new(),
+                    group: "Canlı Maç".into(),
+                    quality: String::new(),
+                    url: (*url).into(),
+                    referer: String::new(),
+                    is_part_time: false,
+                    is_geo_blocked: feed.id.starts_with("TRTSpor"),
+                    user_agent: String::new(),
+                    tvg_id: feed.id.into(),
+                    tvg_name: feed.name.into(),
+                    chno: None,
+                    has_catchup: false,
+                };
+                if tokio::time::timeout(CHECK_TIMEOUT, is_playing(&channel))
+                    .await
+                    .unwrap_or(false)
+                {
+                    return Some(channel);
+                }
+            }
+            None
+        })
+        .buffered(MATCH_FEEDS.len())
+        .filter_map(|channel| async move { channel })
+        .collect()
+        .await
 }
 
 async fn fetch_text(url: &str, referer: &str) -> Option<(reqwest::Url, String)> {
@@ -413,6 +535,36 @@ mod tests {
         let first_len = list.len();
         merge_public_fast(&mut list);
         assert_eq!(list.len(), first_len, "FAST merge must deduplicate");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires network access to live sports feeds"]
+    async fn live_match_feeds_respond() {
+        let channels = match_channels().await;
+        assert_eq!(channels.len(), MATCH_FEEDS.len());
+        assert!(channels.iter().all(|channel| channel.group == "Canlı Maç"));
+    }
+
+    #[test]
+    fn match_sources_are_unique_and_http_is_limited_to_verified_feeds() {
+        let mut ids = std::collections::HashSet::new();
+        let mut urls = std::collections::HashSet::new();
+        for feed in MATCH_FEEDS {
+            assert!(ids.insert(feed.id));
+            if let Some(number) = (1..=3).find(|n| feed.id == format!("beINSports{n}Turk.tr@SD")) {
+                assert_eq!(feed.sources, &[format!("http://edge01.cdn.omxx.net/live/tr/tr/unit/beIN_Sports_{number}/index.m3u8")]);
+            } else {
+                assert!(feed.sources.len() >= 2);
+                assert!(feed.sources.iter().all(|url| url.starts_with("https://")));
+            }
+            for url in feed.sources {
+                assert!(urls.insert(url));
+                let parsed = reqwest::Url::parse(url).unwrap();
+                assert!(parsed.query().is_none() && parsed.password().is_none());
+                assert!(parsed.path().ends_with(".m3u8"));
+            }
+        }
+        assert_eq!(ids.len(), 8);
     }
 
     #[test]

@@ -1,16 +1,28 @@
+import {channelLogo} from '../liveMatches';
 import {memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
+import {TextInput} from '@astryxdesign/core/TextInput';
 import {Broadcast, X} from '@phosphor-icons/react';
 
 import type {LiveChannel} from '../api';
 import {clockLabel, useNowNext} from '../liveChannels';
+import {fold} from '../robot';
 import styles from './episodes.module.css';
 
 /** Çok büyük listelerde bir grupta en çok bu kadar satır çizilir. */
 const MAX_ROWS = 400;
 /** Son seçilen kanal grubu; panel yeniden açılınca aynı grupla başlar. */
 const GROUP_KEY = 'ozgurce.player.channelGroup';
+
+/** Arama için katlama: Türkçe küçük harf, Türkçe harfler ve diğer aksanlar sadeleşir. */
+function foldName(raw: string): string {
+  return fold(raw)
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 function readGroup(): string {
   try {
@@ -44,12 +56,13 @@ const ChannelRow = memo(function ChannelRow({
   onSelect: (channel: LiveChannel, isCurrent: boolean) => void;
 }) {
   const guide = useNowNext(channel.id);
+  const logo = channelLogo(channel);
   const [logoFailed, setLogoFailed] = useState(false);
   return (
     <button ref={rowRef} type="button" className={styles.row} aria-current={isCurrent || undefined} title={channel.name} onClick={() => onSelect(channel, isCurrent)}>
       <span className={`${styles.still} ${styles.logoBox}`}>
-        {channel.logo && !logoFailed ? (
-          <img src={channel.logo} alt="" loading="lazy" decoding="async" onError={() => setLogoFailed(true)} />
+        {logo && !logoFailed ? (
+          <img src={logo} alt="" loading="lazy" decoding="async" onError={() => setLogoFailed(true)} />
         ) : (
           <Broadcast aria-hidden="true" />
         )}
@@ -93,14 +106,21 @@ export function ChannelsPanel({
   }, []);
   // Hatırlanan grup bu listede yoksa (başka liste / kaynak) tümü gösterilir.
   const activeGroup = groups.length > 1 && groups.includes(group) ? group : 'all';
+  const [query, setQuery] = useState('');
+  const needle = foldName(query);
+  // Adlar bir kez katlanır; her tuş vuruşunda yüzlerce kanal yeniden işlenmez.
+  const folded = useMemo(() => channels.map(channel => foldName(channel.name)), [channels]);
   const rows = useMemo(
     () =>
       channels
-        .map((channel, index) => ({channel, number: index + 1}))
+        .map((channel, index) => ({channel, number: index + 1, name: folded[index]}))
         .filter(row => activeGroup === 'all' || row.channel.group === activeGroup)
+        .filter(row => !needle || row.name.includes(needle))
         .slice(0, MAX_ROWS),
-    [channels, activeGroup],
+    [channels, folded, activeGroup, needle],
   );
+  const queryRef = useRef(query);
+  queryRef.current = query;
 
   const currentRow = useRef<HTMLButtonElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -121,7 +141,9 @@ export function ChannelsPanel({
       if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopPropagation();
-      onClose();
+      // Arama doluysa Esc önce aramayı temizler; panel ikinci Esc ile kapanır.
+      if (queryRef.current) setQuery('');
+      else onClose();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
@@ -142,8 +164,37 @@ export function ChannelsPanel({
           ))}
         </div>
       )}
+      {channels.length > 1 && (
+        <div className={styles.channelSearch}>
+          <TextInput
+            label="Kanal ara"
+            isLabelHidden
+            type="search"
+            size="sm"
+            placeholder="Kanal adı…"
+            value={query}
+            onChange={setQuery}
+            onKeyDown={event => {
+              // Kumanda yokken de aşağı ok ilk kanala insin.
+              if (event.key !== 'ArrowDown') return;
+              const first = listRef.current?.querySelector<HTMLButtonElement>('button');
+              if (!first) return;
+              event.preventDefault();
+              first.focus();
+            }}
+            startIcon="search"
+            hasClear
+            autoComplete="off"
+            hasSpellCheck={false}
+            enterKeyHint="search"
+            width="100%"
+          />
+        </div>
+      )}
       <div ref={listRef} className={styles.list}>
-        {rows.length === 0 && <span className={styles.overview}>Bu grupta kanal yok</span>}
+        {rows.length === 0 && (
+          <span className={styles.overview}>{needle ? `“${query.trim()}” ile eşleşen kanal yok` : 'Bu grupta kanal yok'}</span>
+        )}
         {rows.map(({channel, number}) => {
           const isCurrent = Boolean(current && channel.id === current.id && channel.url === current.url);
           return (

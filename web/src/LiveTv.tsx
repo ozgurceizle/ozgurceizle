@@ -1,4 +1,5 @@
 import {Suspense, lazy, memo, useCallback, useDeferredValue, useEffect, useMemo, useState} from 'react';
+import {channelLogo, MATCH_GROUP, isMatchChannel} from './liveMatches';
 import {Grid} from '@astryxdesign/core/Grid';
 import {ClickableCard} from '@astryxdesign/core/ClickableCard';
 import {AspectRatio} from '@astryxdesign/core/AspectRatio';
@@ -38,7 +39,7 @@ export {useLiveChannels} from './liveChannels';
 export type PlayChannel = (channel: LiveChannel, list: LiveChannel[]) => void;
 
 /** Order of the public list's categories; the user's own groups follow alphabetically. */
-const GROUP_ORDER = ['Genel', 'Haber', 'Spor', 'Film ve dizi', 'Çocuk', 'Belgesel', 'Müzik', 'Ekonomi', 'Dini', 'Eğitim', 'Meclis'];
+const GROUP_ORDER = [MATCH_GROUP, 'Genel', 'Haber', 'Spor', 'Film ve dizi', 'Çocuk', 'Belgesel', 'Müzik', 'Ekonomi', 'Dini', 'Eğitim', 'Meclis'];
 /** Cards drawn at once; big subscription lists have thousands of channels. */
 const PAGE = 120;
 
@@ -67,6 +68,7 @@ function pickChannels(ids: readonly string[], index: Map<string, LiveChannel>): 
 
 function sortedGroups(channels: LiveChannel[], hidden: string[]): string[] {
   const present = new Set(channels.map(c => c.group));
+  if (channels.some(c => !hidden.includes(c.group) && isMatchChannel(c))) present.add(MATCH_GROUP);
   hidden.forEach(g => present.delete(g));
   const known = GROUP_ORDER.filter(g => present.has(g));
   const rest = [...present].filter(g => !GROUP_ORDER.includes(g)).sort((a, b) => a.localeCompare(b, 'tr'));
@@ -133,6 +135,7 @@ export const ChannelCard = memo(function ChannelCard({
   canMove?: boolean;
   onPlay: (channel: LiveChannel) => void;
 }) {
+  const logo = channelLogo(channel);
   const [logoFailed, setLogoFailed] = useState(false);
   return (
     <ClickableCard
@@ -143,8 +146,8 @@ export const ChannelCard = memo(function ChannelCard({
       onClick={() => onPlay(channel)}>
       <VStack gap={0}>
         <AspectRatio ratio={16 / 9} fit="contain">
-          {channel.logo && !logoFailed ? (
-            <img src={channel.logo} alt="" loading="lazy" decoding="async" onError={() => setLogoFailed(true)} />
+          {logo && !logoFailed ? (
+            <img src={logo} alt="" loading="lazy" decoding="async" onError={() => setLogoFailed(true)} />
           ) : (
             <Center>
               <Icon icon={Broadcast} size="lg" color="tertiary" />
@@ -211,14 +214,14 @@ function ListErrors() {
 }
 
 /** Desktop "Canlı TV" page: search, list and group filters, the channel grid. */
-export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
+export function LiveTv({onPlay, matches, onMatchesChange}: {onPlay: PlayChannel; matches: boolean; onMatchesChange: (value: boolean) => void}) {
   const {channels, isLoading, error, reload} = useLiveChannels();
   const config = useIptvConfig();
   const favoriteIds = useFavoriteIds();
   const last = useLastPlayed();
   const [tab, setTab] = useState(() => (favoriteIds.length > 0 ? 'fav' : 'all'));
   const [saved] = useState(readSavedFilter);
-  const [group, setGroup] = useState(saved.group);
+  const [group, setGroup] = useState(saved.group === MATCH_GROUP ? 'all' : saved.group);
   const [source, setSource] = useState(saved.source);
   const [filter, setFilter] = useState('');
   // Binlerce kanalda yazarken giriş takılmasın: süzme bir sonraki boş karede yapılır.
@@ -238,6 +241,14 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
   const hiddenIds = useHiddenChannelIds();
   const [showHidden, setShowHidden] = useState(false);
   useEffect(() => {
+    if (matches) {
+      setFilter('');
+      setShowHidden(false);
+      setGroup('all');
+      setShown(PAGE);
+    }
+  }, [matches]);
+  useEffect(() => {
     if (hiddenIds.length === 0) setShowHidden(false);
   }, [hiddenIds.length]);
   const recentIds = useRecentChannelIds();
@@ -248,7 +259,7 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
   // Kaldırılmış bir liste hatırlanmışsa "Tüm listeler"e düş (yoksa ekran boş kalırdı).
   const sourceExists =
     source === 'all' || (source === PUBLIC_SOURCE ? config.showPublic : config.lists.some(l => l.id === source));
-  const activeSource = sourceExists ? source : 'all';
+  const activeSource = sourceExists && !matches ? source : 'all';
   const inSource = useMemo(
     () => (activeSource === 'all' ? channels : channels.filter(c => (c.source || PUBLIC_SOURCE) === activeSource)),
     [channels, activeSource],
@@ -260,13 +271,14 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
   const hiddenSet = useMemo(() => new Set(hiddenIds), [hiddenIds]);
 
   // Son favori çıkarılınca (ya da favoriler henüz yüklenmemişken) "Favoriler" sekmesi kaybolur: "Tümü"ne düş.
-  const activeTab = tab === 'fav' && favorites.length === 0 ? 'all' : tab;
+  const activeTab = matches || (tab === 'fav' && favorites.length === 0) ? 'all' : tab;
   useEffect(() => {
     if (tab === 'fav' && favorites.length === 0 && channels.length > 0 && !isLoading) setTab('all');
   }, [tab, favorites.length, channels.length, isLoading]);
 
   // Hatırlanan grup artık yoksa (liste değişti / grup gizlendi) "Tüm gruplar" geçerli olsun.
-  const activeGroup = groups.includes(group) ? group : 'all';
+  const activeGroup = matches ? MATCH_GROUP : groups.includes(group) ? group : 'all';
+  const matchesSelected = activeGroup === MATCH_GROUP && activeTab === 'all';
   const visible = useMemo(() => {
     const needle = fold(deferredFilter.trim());
     const hiddenGroupSet = new Set(hidden);
@@ -277,7 +289,7 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
     return pool.filter(
       c =>
         (activeTab === 'fav' || (!hiddenGroupSet.has(c.group) && hiddenSet.has(c.id) === showHidden)) &&
-        (activeGroup === 'all' || c.group === activeGroup) &&
+        (activeGroup === 'all' || (activeGroup === MATCH_GROUP ? isMatchChannel(c) : c.group === activeGroup)) &&
         (!needle || fold(c.name).includes(needle) || (c.chno != null && String(c.chno) === needle)),
     );
   }, [inSource, favorites, activeSource, activeTab, activeGroup, deferredFilter, hidden, hiddenSet, showHidden]);
@@ -343,7 +355,7 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
             hasClear
           />
         </StackItem>
-        {sourceOptions.length > 2 && (
+        {!matches && sourceOptions.length > 2 && (
           <Selector
             label="Liste"
             isLabelHidden
@@ -357,19 +369,19 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
             }}
           />
         )}
-        <Selector
+        {!matches && <Selector
           label="Grup"
           isLabelHidden
           width={200}
           hasSearch={groups.length > 12}
-          options={[{value: 'all', label: 'Tüm gruplar'}, ...groups.map(g => ({value: g, label: g}))]}
+          options={[{value: 'all', label: 'Tüm gruplar'}, ...groups.filter(g => g !== MATCH_GROUP).map(g => ({value: g, label: g}))]}
           value={activeGroup}
           onChange={v => {
             setGroup(v ?? 'all');
             setShown(PAGE);
           }}
-        />
-        {activeGroup !== 'all' && (
+        />}
+        {activeGroup !== 'all' && activeGroup !== MATCH_GROUP && (
           <Button
             label="Bu grubu gizle"
             variant="ghost"
@@ -431,17 +443,27 @@ export function LiveTv({onPlay}: {onPlay: PlayChannel}) {
         <Button label="Yenile" variant="ghost" isLoading={isLoading} onClick={reload} />
       </HStack>
       <TabList
-        value={activeTab}
+        value={matchesSelected ? 'matches' : activeTab}
         onChange={v => {
-          setTab(v);
+          if (v === 'matches') {
+            setTab('all');
+            setSource('all');
+            onMatchesChange(true);
+            setShowHidden(false);
+            setFilter('');
+          } else {
+            setTab(v);
+            if (matches) onMatchesChange(false);
+          }
           setShown(PAGE);
         }}
         hasDivider>
         {favorites.length > 0 && <Tab value="fav" label={`Favoriler (${favorites.length})`} />}
         <Tab value="all" label={`Tümü (${channels.length})`} />
+        <Tab value="matches" label="Canlı Maç İzle" />
       </TabList>
       <ListErrors />
-      {recent.length > 1 && (
+      {!matchesSelected && recent.length > 1 && (
         <HStack gap={2} vAlign="center" wrap="wrap">
           <Text type="supporting" color="secondary">
             Son izlenenler:
@@ -533,7 +555,10 @@ export function LiveTvRows({onPlay, cardWidth}: {onPlay: PlayChannel; cardWidth:
         group: 'Favoriler',
         items: pickChannels(favoriteIds, channelIndex),
       },
-      ...sortedGroups(visible, config.hiddenGroups).map(g => ({group: g, items: byGroup.get(g) ?? []})),
+      ...sortedGroups(visible, config.hiddenGroups).map(g => ({
+        group: g,
+        items: g === MATCH_GROUP ? visible.filter(isMatchChannel) : byGroup.get(g) ?? [],
+      })),
     ].filter(r => r.items.length > 0);
   }, [channels, channelIndex, favoriteIds, config.hiddenGroups, deferredFilter]);
   // Satır başına sabit oynatma geri çağrısı: memo'lu kartlar arama dışı güncellemelerde yeniden çizilmesin.

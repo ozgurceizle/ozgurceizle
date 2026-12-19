@@ -94,7 +94,7 @@ export function setPublicEpgUrl(url: string) {
 
 export function setGroupHidden(group: string, hidden: boolean) {
   const rest = config.hiddenGroups.filter(g => g !== group);
-  commit({...config, hiddenGroups: hidden ? [...rest, group] : rest});
+  commit({...config, hiddenGroups: hidden ? [group, ...rest] : rest});
 }
 
 /** What the backend needs to load a list. */

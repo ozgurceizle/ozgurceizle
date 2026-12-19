@@ -7,10 +7,27 @@ import {Divider} from '@astryxdesign/core/Divider';
 
 import {usePanicShortcut} from './panic';
 
-const PLAYER: [string, string][] = [
+type Row = [string, string];
+
+// Kısayollar kodda nerede tanımlıysa ona göre gruplandı (App, FeaturedHero, EpisodesPanel,
+// Discover, HoverPreview, SourcePicker, HlsPlayer, PlayerTimeline, Player, useLiveKeys, tv.ts).
+// Yeni bir tuş eklenince buraya da eklenmeli.
+
+const BROWSE: Row[] = [
+  ['← / →', 'Vitrin: önceki / sonraki başlık'],
+  ['Home / End', 'Vitrin: ilk / son başlık'],
+  ['Esc', 'Fare önizlemesini kapat'],
+  ['Esc ', 'Keşfet: düzenleme modundan çık'],
+];
+
+const SOURCES: Row[] = [['1–9', 'Listedeki o sıradaki kaynağı aç']];
+
+const PLAYER: Row[] = [
   ['Boşluk / K', 'Oynat / duraklat'],
   ['← / →', '5 saniye geri / ileri'],
   ['J / L', '10 saniye geri / ileri'],
+  ['Z', 'Son sarmayı geri al'],
+  ['D', 'Yayın istatistiklerini göster veya gizle'],
   ['↑ / ↓', 'Sesi aç / kıs; %100 üstünde yükseltir'],
   ['M', 'Sesi kapat'],
   ['F', 'Tam ekran'],
@@ -21,26 +38,59 @@ const PLAYER: [string, string][] = [
   [', / .', 'Bir kare geri / ileri (durdurur)'],
   ['B', 'A-B tekrar: başı, sonu, kapat'],
   ['S', 'Ekran görüntüsünü panoya kopyala'],
-  ['Page Up / Down', 'Canlı TV: önceki / sonraki kanal'],
+];
+
+const TIMELINE: Row[] = [
+  ['← / →', '5 saniye geri / ileri'],
+  ['Shift + ← / →', '10 saniye geri / ileri'],
+  ['Page Up / Down', 'Sürenin %10\'u ileri / geri'],
+  ['Home / End', 'Başa / sona git'],
+];
+
+const EPISODES: Row[] = [
+  ['⏮ / ⏭', 'Önceki / sonraki bölüm (Kanal −/+ de olur)'],
+  ['← / →', 'Bölümler panelinde önceki / sonraki sezon'],
+  ['Esc', 'Bölümler panelini kapat'],
+];
+
+const LIVE: Row[] = [
+  ['Page Up / Down', 'Önceki / sonraki kanal (Kanal +/− de olur)'],
+  ['0–9', 'Kanal numarası yaz; 2 saniye sonra açılır'],
+  ['Backspace', 'Son izlenen kanala dön'],
+];
+
+const REMOTE: Row[] = [
+  ['⏯', 'Oynat / duraklat'],
+  ['⏪ / ⏩', '10 saniye geri / ileri'],
 ];
 
 /** "?" ile açılan kısayol listesi. */
 export function ShortcutsDialog({onClose}: {onClose: () => void}) {
   const panic = usePanicShortcut();
-  const general: [string, string][] = [
-    ['/', 'Ara'],
+  const general: Row[] = [
+    ['/', 'Ara (oynatıcı ve detay sayfası dışında)'],
     ['?', 'Bu liste'],
-    ...(panic.isAvailable && panic.shortcut ? [[panic.shortcut, 'Panik tuşu: uygulamayı gizle'] as [string, string]] : []),
+    ...(panic.isAvailable && panic.shortcut ? [[panic.shortcut, 'Panik tuşu: uygulamayı gizle'] as Row] : []),
   ];
-  const section = (title: string, rows: [string, string][]) => (
+  const sections: [string, Row[]][] = [
+    ['Genel', general],
+    ['Gezinme', BROWSE],
+    ['Kaynak seçimi', SOURCES],
+    ['Oynatıcı', PLAYER],
+    ['Zaman çubuğu (odaktayken)', TIMELINE],
+    ['Dizi bölümleri', EPISODES],
+    ['Canlı TV', LIVE],
+    ['Medya tuşları ve kumanda', REMOTE],
+  ];
+  const section = (title: string, rows: Row[]) => (
     <VStack gap={2}>
       <Heading level={3}>{title}</Heading>
       {rows.map(([keys, what]) => (
-        <HStack key={keys} gap={3} vAlign="center">
+        <HStack key={`${keys}:${what}`} gap={3} vAlign="center">
           <StackItem size="fill">
             <Text>{what}</Text>
           </StackItem>
-          <Token label={keys} size="sm" />
+          <Token label={keys.trim()} size="sm" />
         </HStack>
       ))}
     </VStack>
@@ -52,9 +102,12 @@ export function ShortcutsDialog({onClose}: {onClose: () => void}) {
         content={
           <LayoutContent>
             <VStack gap={5}>
-              {section('Genel', general)}
-              <Divider />
-              {section('Oynatıcı', PLAYER)}
+              {sections.map(([title, rows], i) => (
+                <VStack key={title} gap={5}>
+                  {i > 0 && <Divider />}
+                  {section(title, rows)}
+                </VStack>
+              ))}
             </VStack>
           </LayoutContent>
         }

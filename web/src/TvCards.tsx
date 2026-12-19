@@ -5,16 +5,14 @@ import {VStack} from '@astryxdesign/core/Stack';
 import {Text} from '@astryxdesign/core/Text';
 
 import type {MediaItem} from './api';
-import {useArtwork, useIsDarkLogo} from './artwork';
+import {useArtwork, useIsDarkLogo, useNearViewport} from './artwork';
 import {CardFallback} from './CardFallback';
 import {progressRatio, useHistoryEntry} from './history';
 import {metaOf, useMetaGenres, useMetaVersion} from './meta';
 import styles from './tvcard.module.css';
 
 /**
- * Netflix'in 2025 TV düzenindeki kart: rafta dikey afiş; kumanda üstüne
- * gelince aynı yükseklikte yatay görsele (logolu) açılır. Raf, odaktaki
- * kartın künyesini ve açıklamasını altında gösterir (TvRowInfo).
+ * Yatay TV kartı. Odaklanan içerikte logo ve rafın altında künye gösterilir.
  */
 export const TvPosterCard = memo(function TvPosterCard({
   item,
@@ -33,17 +31,17 @@ export const TvPosterCard = memo(function TvPosterCard({
   onOpen: (item: MediaItem) => void;
   onFocusItem: (item: MediaItem) => void;
 }) {
-  // Afiş her zaman; yatay görsel yalnız odakta (TV kutularında bellek dar).
-  // Hızlı geçilen kartlarda ağ isteği başlatma. Önbellekteki görsel hemen gelir.
-  const art = useArtwork(item, isActive, 'card', 180);
+  // Kart genişliğine uygun küçük sahne görseli yalnız raf yaklaşınca yüklenir.
+  const [frameRef, near] = useNearViewport<HTMLDivElement>();
+  const art = useArtwork(item, near || isActive, 'small', 180);
   const [failed, setFailed] = useState<Record<string, true>>({});
   const poster = item.poster && !failed[item.poster] ? item.poster : null;
-  const backdrop = isActive && art?.backdrop && !failed[art.backdrop] ? art.backdrop : null;
+  const backdrop = art?.backdrop && !failed[art.backdrop] ? art.backdrop : null;
   const logo = isActive && art?.logo && !failed[art.logo] ? art.logo : null;
   const isDarkLogo = useIsDarkLogo(logo);
   const entry = useHistoryEntry(item);
   const progress = entry && !entry.finished && entry.position > 0 ? progressRatio(entry) : 0;
-  const width = Math.round(isActive ? (height * 16) / 9 : (height * 2) / 3);
+  const width = Math.round((height * 16) / 9);
   const fail = (url: string) => setFailed(f => ({...f, [url]: true}));
 
   return (
@@ -56,12 +54,12 @@ export const TvPosterCard = memo(function TvPosterCard({
       onClick={() => onOpen(item)}
       data-media-url={item.url}
       onFocus={() => onFocusItem(item)}>
-      <div className={styles.frame} style={{height}}>
+      <div ref={frameRef} className={styles.frame} style={{height}}>
         {backdrop ? (
-          <img key={backdrop} className={styles.image} src={backdrop} alt="" decoding="async" onError={() => fail(backdrop)} />
+          <img key={backdrop} loading="lazy" className={styles.image} src={backdrop} alt="" decoding="async" onError={() => fail(backdrop)} />
         ) : poster ? (
           <img
-            className={`${styles.image} ${isActive ? styles.posterWide : ''}`}
+            className={`${styles.image} ${styles.posterWide}`}
             src={poster}
             alt=""
             loading="lazy"
@@ -71,20 +69,18 @@ export const TvPosterCard = memo(function TvPosterCard({
         ) : (
           <CardFallback title={item.title} isFilling />
         )}
-        {(isActive || !poster) && <div className={styles.shade} />}
-        {isActive &&
-          (logo ? (
-            <img
-              className={`${styles.logo} ${isDarkLogo ? styles.logoLight : ''}`}
-              src={logo}
-              alt={item.title}
-              decoding="async"
-              onError={() => fail(logo)}
-            />
-          ) : (
-            <span className={styles.title}>{item.title}</span>
-          ))}
-        {!isActive && !poster && <span className={styles.title}>{item.title}</span>}
+        <div className={styles.shade} />
+        {logo ? (
+          <img
+            className={`${styles.logo} ${isDarkLogo ? styles.logoLight : ''}`}
+            src={logo}
+            alt={item.title}
+            decoding="async"
+            onError={() => fail(logo)}
+          />
+        ) : (
+          <span className={styles.title}>{item.title}</span>
+        )}
         {isActive && caption && <span className={styles.badge}>{caption}</span>}
         {isBusy && (
           <div className={styles.busy}>

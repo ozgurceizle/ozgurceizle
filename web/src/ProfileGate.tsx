@@ -15,6 +15,7 @@ import {useMediaQuery} from '@astryxdesign/core/hooks';
 
 import {avatarChoices, useAvatarUri} from './avatars';
 import {hideSplash} from './splash';
+import {isTvForced} from './tv';
 
 /** Profil resmi; üretilene kadar boş kutu görünür. */
 function AvatarImage({style, seed, alt}: {style: AvatarStyle; seed: string; alt: string}) {
@@ -39,21 +40,32 @@ const TILE = 168;
 const TILE_PHONE = 128;
 const PHONE_QUERY = '(max-width: 45rem)';
 
-/** Kumandada ilk açılışta odak ilk profile gelsin. */
+/**
+ * Kumandada odak ilk profile gelsin. Odak yoksa kumanda bu ekranda hiçbir şey
+ * yapamaz; WebView sistem odağını geç alırsa (pencere `focus` olayı) yeniden oturtulur.
+ */
 function useFocusFirstTile(deps: unknown[]) {
   useEffect(() => {
+    let frame = 0;
+    let tries = 0;
     const focus = () => {
+      const tv = isTvForced || document.documentElement.hasAttribute('data-tv');
+      const idle = !document.activeElement || document.activeElement === document.body;
+      if (!tv || !idle) return;
       const first = document.querySelector<HTMLElement>('[data-profile-tile] button');
-      if (document.documentElement.hasAttribute('data-tv') && document.activeElement === document.body) {
-        first?.focus({preventScroll: true, focusVisible: true} as FocusOptions);
-      }
+      if (first) first.focus({preventScroll: true, focusVisible: true} as FocusOptions);
+      // Profil resimleri ve döşemeler bir sonraki çizimde gelebilir.
+      else if (tries++ < 30) frame = requestAnimationFrame(focus);
     };
-    if (document.querySelector('#boot-splash:not(.is-done)')) {
-      window.addEventListener('oz-splash-done', focus, {once: true});
-      return () => window.removeEventListener('oz-splash-done', focus);
-    }
-    const frame = requestAnimationFrame(focus);
-    return () => cancelAnimationFrame(frame);
+    window.addEventListener('focus', focus);
+    const splashUp = document.querySelector('#boot-splash:not(.is-done)');
+    if (splashUp) window.addEventListener('oz-splash-done', focus, {once: true});
+    else frame = requestAnimationFrame(focus);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('focus', focus);
+      window.removeEventListener('oz-splash-done', focus);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 }

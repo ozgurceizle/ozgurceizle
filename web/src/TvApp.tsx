@@ -71,8 +71,8 @@ const SEARCH_DEBOUNCE_MS = 600;
 /** Bu süreden uzun basılan OK, doğrudan oynatır. */
 const LONG_PRESS_MS = 550;
 
-/** TV raf kartının yüksekliği: dikey afiş 2:3, odaktaki kart aynı boyda 16:9. */
-const ROW_CARD_HEIGHT = 240;
+/** TV rafında odak değişse de kart genişliği ve komşu kartların yeri sabit kalır. */
+const ROW_CARD_HEIGHT = 162;
 
 function TvRow({
   title,
@@ -396,14 +396,52 @@ export function TvApp() {
       isPhoneRemoteOpen,
   };
   useEffect(() => {
+    // Odak/hedef bu kapların içindeyse Escape onlarındır (pencere, açılır menü, liste, oynatıcı).
+    const OWNED_BY =
+      'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], ' +
+      '[aria-modal="true"], [data-player-stage], [data-player-controls], video';
+    // Sayfada görünür biçimde açık duran katmanlar; odak dışarıda olsa bile Geri'yi onlara bırak.
+    const OPEN_OVERLAYS =
+      'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [aria-modal="true"], [data-player-stage]';
+    const isVisible = (el: Element) => el.getClientRects().length > 0 || el.matches('dialog[open]');
+    const insideOwner = (node: EventTarget | Element | null) => {
+      if (!(node instanceof Element)) return false;
+      if (node.closest(OWNED_BY)) return true;
+      try {
+        if (node.closest(':popover-open')) return true;
+      } catch {
+        // :popover-open desteklenmiyor; yok say.
+      }
+      return false;
+    };
+    const anyOverlayOpen = () => {
+      if (Array.from(document.querySelectorAll(OPEN_OVERLAYS)).some(isVisible)) return true;
+      try {
+        if (document.querySelector(':popover-open')) return true;
+      } catch {
+        // :popover-open desteklenmiyor; yok say.
+      }
+      return Boolean(document.fullscreenElement);
+    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
+      // Basılı tutunca tekrar eden olaylar ve IME/kısayol birleşimleri sekme değiştirmesin.
+      if (e.repeat || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       const {view: current, blocked} = backState.current;
       if (blocked || current === 'home') return;
-      // Arama kutusunda yazı varken Geri önce kutuyu temizlesin; sekmeden atma.
       const field = document.activeElement;
+      // Arama kutusunda yazı varken Geri önce kutuyu temizlesin; sekmeden atma.
       if (field instanceof HTMLInputElement && field.value) return;
-      if (document.querySelector('dialog[open], [role="menu"]')) return;
+      // Çok satırlı alan, seçim kutusu ve düzenlenebilir içerik Escape'i kendisi kullanabilir.
+      if (
+        field instanceof HTMLTextAreaElement ||
+        field instanceof HTMLSelectElement ||
+        (field instanceof HTMLElement && field.isContentEditable)
+      ) {
+        return;
+      }
+      if (insideOwner(e.target) || insideOwner(field)) return;
+      if (anyOverlayOpen()) return;
       e.preventDefault();
       setView('home');
       requestAnimationFrame(() =>

@@ -39,7 +39,8 @@ type Store = Record<string, SeriesPrints>;
 
 function load(): Store {
   try {
-    return JSON.parse(window.localStorage.getItem(STORE_KEY) || '{}') as Store;
+    const v: unknown = JSON.parse(window.localStorage.getItem(STORE_KEY) || '{}');
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Store) : {};
   } catch {
     return {};
   }
@@ -140,19 +141,30 @@ export function longestCommon(a: Uint32Array, b: Uint32Array, maxShift = 300 * F
   for (let shift = -maxShift; shift <= maxShift; shift += 1) {
     let runStart = -1;
     let lastHit = -1;
+    let streak = 0;
+    let hits = 0;
     const from = Math.max(0, -shift);
     const to = Math.min(a.length, b.length - shift);
     for (let i = from; i < to; i += 1) {
       const x = a[i]!;
       const y = b[i + shift]!;
-      const hit = x !== 0 && y !== 0 && popcount(x ^ y) <= FRAME_BITS;
-      if (hit) {
-        if (runStart < 0 || i - lastHit > GAP) runStart = i;
-        lastHit = i;
-        const length = lastHit - runStart + 1;
-        if (length >= MIN_INTRO && length <= MAX_INTRO && (!best || length > best.length)) {
-          best = {aStart: runStart, bStart: runStart + shift, length};
-        }
+      const errors = x && y ? popcount(x ^ y) : 32;
+      if (errors > FRAME_BITS) {
+        streak = 0;
+        continue;
+      }
+      streak++;
+      if (runStart < 0 || i - lastHit > GAP) {
+        if (streak < 3) continue;
+        runStart = i - 2;
+        hits = 3;
+      } else hits++;
+      lastHit = i;
+      const length = i - runStart + 1;
+      // Aralıklı tesadüfler kısa kopukluklar üzerinden birbirine bağlanmasın.
+      if (length >= MIN_INTRO && length <= MAX_INTRO && streak >= 3 &&
+          hits >= length * 0.75 && (!best || length > best.length)) {
+        best = {aStart: runStart, bStart: runStart + shift, length};
       }
     }
   }

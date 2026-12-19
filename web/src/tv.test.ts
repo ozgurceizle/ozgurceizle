@@ -16,6 +16,75 @@ describe('TV rail navigation', () => {
     vi.unstubAllGlobals();
   });
 
+  function player() {
+    const stage = document.createElement('section');
+    stage.dataset.playerStage = '';
+    const video = document.createElement('video');
+    Object.defineProperty(video, 'duration', {value: 90});
+    video.play = vi.fn(async () => {});
+    video.pause = vi.fn();
+    stage.append(video);
+    document.body.append(stage);
+    return video;
+  }
+
+  it('seeks only the active player, ignoring previews and live channels', () => {
+    const preview = document.createElement('video');
+    document.body.append(preview);
+    const video = player();
+    move('MediaFastForward');
+    expect(video.currentTime).toBe(10);
+    expect(preview.currentTime).toBe(0);
+    video.dataset.live = 'true';
+    move('MediaRewind');
+    expect(video.currentTime).toBe(10);
+  });
+
+  it('routes both seek keys through the player without applying a second seek', () => {
+    const video = player();
+    video.currentTime = 30;
+    const offsets: number[] = [];
+    video.addEventListener('ozgurceizle:seek-by', event => {
+      offsets.push((event as CustomEvent<number>).detail);
+      event.preventDefault();
+    });
+    move('MediaFastForward');
+    expect(video.currentTime).toBe(30);
+    move('MediaRewind');
+    expect(video.currentTime).toBe(30);
+    video.dataset.live = 'true';
+    move('MediaRewind');
+    expect(offsets).toEqual([10, -10]);
+  });
+
+  it('keeps play and pause idempotent and ignores repeated OK presses', () => {
+    const video = player();
+    move('MediaPause');
+    expect(video.play).not.toHaveBeenCalled();
+    move('MediaPlay');
+    expect(video.play).toHaveBeenCalledOnce();
+    Object.defineProperty(video, 'paused', {value: false});
+    move('MediaPlay');
+    expect(video.pause).not.toHaveBeenCalled();
+    move('Enter');
+    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', repeat: true}));
+    expect(video.pause).toHaveBeenCalledOnce();
+  });
+
+  it('leaves OK to focused controls and open dialogs', () => {
+    const video = player();
+    const button = document.createElement('button');
+    document.body.append(button);
+    button.focus();
+    move('Enter');
+    button.blur();
+    const dialog = document.createElement('dialog');
+    dialog.open = true;
+    document.body.append(dialog);
+    move('Enter');
+    expect(video.play).not.toHaveBeenCalled();
+  });
+
   function row(y: number) {
     const rail = document.createElement('section');
     rail.dataset.tvRow = '';

@@ -14,7 +14,8 @@ export interface IntroMark {
 function load(): Record<string, Partial<IntroMark>> {
   try {
     const raw = window.localStorage.getItem(scopedKey(KEY));
-    return raw ? (JSON.parse(raw) as Record<string, Partial<IntroMark>>) : {};
+    const v: unknown = raw ? JSON.parse(raw) : null;
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, Partial<IntroMark>>) : {};
   } catch {
     return {};
   }

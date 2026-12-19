@@ -50,6 +50,8 @@ android {
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        // `-PwebDebug=true` lets chrome://inspect open the WebView on a test build (TV debugging).
+        buildConfigField("boolean", "WEB_DEBUG", (project.findProperty("webDebug") == "true").toString())
     }
     buildTypes {
         getByName("debug") {

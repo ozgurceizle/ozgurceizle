@@ -25,8 +25,8 @@ import {cardBackdropSize, isUpcomingItem, tmdbImage, useArtwork, useIsDarkLogo, 
 import {useHoverPreview} from './HoverPreview';
 import {useEpisodeStill} from './tmdbData';
 import {useMetaGenres} from './meta';
-import {isTv} from './tv';
-import {useCardSizes, useSettings} from './settings';
+import {isTvForced} from './tv';
+import {getSettings, useCardSizes, useSettings} from './settings';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
 import {CardFallback} from './CardFallback';
 import styles from './card.module.css';
@@ -66,7 +66,7 @@ export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry, on
         {Array.from({length: SKELETON_COUNT}, (_, i) => (
           <Card key={i} padding={0}>
             <VStack gap={0}>
-              <AspectRatio ratio={16 / 9}>
+              <AspectRatio ratio={2 / 3}>
                 <Skeleton index={i} radius={0} />
               </AspectRatio>
               <VStack gap={1} padding={3}>
@@ -231,9 +231,8 @@ export const MediaCard = memo(function MediaCard({
 });
 
 /**
- * Yatay kart: içeriğin arka plan görseli, üstünde logosu (yoksa adı).
- * Görsel bulunamazsa afiş kırpılarak kullanılır. Görsel, kart ekrana
- * yaklaşınca aranır.
+ * Standart düzende afiş, TV'de sahne görüntüsü. Eksik afişler yalnız
+ * kart ekrana yaklaştığında TMDB'den istenir.
  */
 export const BackdropCard = memo(function BackdropCard({
   item,
@@ -265,17 +264,19 @@ export const BackdropCard = memo(function BackdropCard({
   const [frameRef, isNear, frameWidth] = useNearViewport<HTMLDivElement>();
   // TV kutularında bellek dar: kart ~280 px, küçük görsel yeter (780 px'lik görselin sekizde biri).
   // Masaüstünde de kart ekranda küçük görsele sığıyorsa o istenir.
-  const artSize = isTv ? 'small' : cardBackdropSize(frameWidth, window.devicePixelRatio);
-  const art = useArtwork(item, isNear, artSize);
+  const wide = isTvForced || getSettings().tvLayout;
+  const [failedPosters, setFailedPosters] = useState<string[]>([]);
+  const sourcePoster = item.poster && !failedPosters.includes(item.poster) ? item.poster : null;
+  const artSize = wide ? 'small' : cardBackdropSize(frameWidth, window.devicePixelRatio);
+  const art = useArtwork(item, isNear && (wide || !sourcePoster), artSize);
   const still = tmdbImage(
-    useEpisodeStill(episode ? item : null, episode?.season ?? null, episode?.episode ?? null, isNear),
+    useEpisodeStill(wide && episode ? item : null, episode?.season ?? null, episode?.episode ?? null, isNear),
     artSize === 'small' ? 'w300' : 'w780',
   );
   const [failedBackdrop, setFailedBackdrop] = useState<string | null>(null);
-  const wantedBackdrop = still ?? art?.backdrop ?? null;
+  const poster = sourcePoster ?? (art?.poster && !failedPosters.includes(art.poster) ? art.poster : null);
+  const wantedBackdrop = wide || !poster ? still ?? art?.backdrop ?? null : null;
   const backdrop = wantedBackdrop && failedBackdrop !== wantedBackdrop ? wantedBackdrop : null;
-  const [failedPoster, setFailedPoster] = useState<string | null>(null);
-  const poster = item.poster && failedPoster !== item.poster ? item.poster : null;
   // Tür etiketi: sitelerin sayfalarından okunan türlerin ilk ikisi (okundukça gelir).
   const genres = useMetaGenres(item);
   const watch = watchState(useHistoryEntry(item));
@@ -320,26 +321,30 @@ export const BackdropCard = memo(function BackdropCard({
               alt=""
               loading="lazy"
               decoding="async"
-              onError={() => setFailedPoster(poster)}
+              onError={() => setFailedPosters(old => [...old, poster])}
             />
           ) : (
             <CardFallback title={item.title} />
           )}
-          <div className={styles.shade} />
-          <div className={styles.brand}>
-            {logo ? (
-              <img
-                className={`${styles.logo} ${isDarkLogo ? styles.logoLight : ''}`}
-                src={logo}
-                alt={item.title}
-                loading="lazy"
-                decoding="async"
-                onError={() => setFailedLogo(logo)}
-              />
-            ) : (
-              <span className={styles.title}>{item.title}</span>
-            )}
-          </div>
+          {(wide || !poster) && (
+            <>
+              <div className={styles.shade} />
+              <div className={styles.brand}>
+                {logo ? (
+                  <img
+                    className={`${styles.logo} ${isDarkLogo ? styles.logoLight : ''}`}
+                    src={logo}
+                    alt={item.title}
+                    loading="lazy"
+                    decoding="async"
+                    onError={() => setFailedLogo(logo)}
+                  />
+                ) : (
+                  <span className={styles.title}>{item.title}</span>
+                )}
+              </div>
+            </>
+          )}
           {isBare && caption && <span className={styles.caption}>{caption}</span>}
           {isBare && newEpisodes > 0 && (
             <span className={styles.flag}>{newEpisodes === 1 ? 'Yeni bölüm' : `${newEpisodes} yeni bölüm`}</span>
@@ -360,6 +365,11 @@ export const BackdropCard = memo(function BackdropCard({
             </div>
           )}
         </div>
+        {!wide && !isBare && poster && (
+          <VStack paddingInline={2} paddingBlockStart={2}>
+            <Text weight="semibold" maxLines={1}>{item.title}</Text>
+          </VStack>
+        )}
         {!isBare && (
         <HStack gap={2} vAlign="center" justify="between" padding={2}>
           {art?.isUpcoming && (

@@ -8,6 +8,8 @@ import {Token} from '@astryxdesign/core/Token';
 import {Star, User} from '@phosphor-icons/react';
 
 import type {MediaItem} from './api';
+import {getSettings, useCardSizes} from './settings';
+import {isTvForced} from './tv';
 import {tmdbImage} from './artwork';
 import type {TmdbType} from './artwork';
 import {CardFallback} from './CardFallback';
@@ -68,7 +70,7 @@ export function matchCatalog(catalog: MediaItem[], title: TmdbTitle): MediaItem 
   );
 }
 
-/** Yatay kart: TMDB arka planı ve adı; kataloğda varsa "Uygulamada" etiketi. */
+/** TMDB kartı: afiş ve adı; kataloğda varsa "Uygulamada" etiketi. */
 export const TmdbTitleCard = memo(function TmdbTitleCard({
   title,
   caption,
@@ -82,12 +84,15 @@ export const TmdbTitleCard = memo(function TmdbTitleCard({
   width?: number;
   onOpen: (title: TmdbTitle) => void;
 }) {
-  // Arka plan yüklenemezse afişe, o da olmazsa renkli yedek yüze düşülür.
+  const wide = isTvForced || getSettings().tvLayout;
+  const sizes = useCardSizes();
+  const poster = tmdbImage(title.posterPath, 'w500');
   const backdropImage = tmdbImage(title.backdropPath, 'w780');
   const [failed, setFailed] = useState<string[]>([]);
-  const image = [backdropImage, tmdbImage(title.posterPath, 'w500')].find(url => url && !failed.includes(url)) ?? null;
+  const candidates = wide ? [backdropImage, poster] : [poster, backdropImage];
+  const image = candidates.find(url => url && !failed.includes(url)) ?? null;
   return (
-    <ClickableCard label={title.title} padding={0} width={width} onClick={() => onOpen(title)}>
+    <ClickableCard label={title.title} padding={0} width={wide ? width : sizes.rail} onClick={() => onOpen(title)}>
       <VStack gap={0}>
         <div className={cardStyles.frame}>
           {image ? (
@@ -102,16 +107,25 @@ export const TmdbTitleCard = memo(function TmdbTitleCard({
           ) : (
             <CardFallback title={title.title} />
           )}
-          <div className={cardStyles.shade} />
-          <div className={cardStyles.brand}>
-            <span className={cardStyles.title}>{title.title}</span>
-          </div>
+          {(wide || image !== poster || !poster) && (
+            <>
+              <div className={cardStyles.shade} />
+              <div className={cardStyles.brand}>
+                <span className={cardStyles.title}>{title.title}</span>
+              </div>
+            </>
+          )}
           {isAvailable && (
             <div className={cardStyles.badge}>
               <Token label="Uygulamada" size="sm" color="green" />
             </div>
           )}
         </div>
+        {!wide && poster && image === poster && (
+          <VStack paddingInline={2} paddingBlockStart={2}>
+            <Text weight="semibold" maxLines={1}>{title.title}</Text>
+          </VStack>
+        )}
         <HStack gap={2} vAlign="center" justify="between" padding={2}>
           <Text type="supporting" color="secondary" maxLines={1}>
             {caption ?? [title.year, title.type === 'tv' ? 'Dizi' : 'Film'].filter(Boolean).join(' • ')}

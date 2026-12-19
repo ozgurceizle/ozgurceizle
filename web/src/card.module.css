@@ -1,11 +1,15 @@
-/* Yatay içerik kartı: arka plan görseli, üstünde içerik adı.
+/* İçerik kartı: standart düzende afiş, TV'de yatay sahne.
    Renkler ve boşluklar Astryx token'larından. */
 .frame {
   position: relative;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: 2 / 3;
   overflow: hidden;
   background: var(--color-background-surface);
   isolation: isolate;
+}
+
+html[data-tv] .frame {
+  aspect-ratio: 16 / 9;
 }
 
 .image {
@@ -180,9 +184,11 @@
   color: white;
   font-size: var(--font-size-sm, 0.8125rem);
   font-weight: 600;
-  white-space: nowrap;
+  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* Yeni bölüm etiketi: kartın altında kırmızı şerit. */

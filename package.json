@@ -22,6 +22,8 @@
     "@resvg/resvg-js": "^2.6.2",
     "@tauri-apps/api": "~2.13",
     "@tauri-apps/cli": "~2.13",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@typescript/typescript6": "^6.0.2",

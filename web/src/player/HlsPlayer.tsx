@@ -8,6 +8,11 @@ import {
 import type { CSSProperties } from 'react';
 import type Hls from 'hls.js';
 import { IconButton } from '@astryxdesign/core/IconButton';
+import { Button } from '@astryxdesign/core/Button';
+import { PlaybackStats } from './PlaybackStats';
+import { LiveEdge } from './LiveEdge';
+import { usePlaybackWakeLock } from './usePlaybackWakeLock';
+import { watchTime } from './watchTime';
 import { Slider } from '@astryxdesign/core/Slider';
 import { useToast } from '@astryxdesign/core/Toast';
 import {
@@ -17,10 +22,12 @@ import {
 import type { AudioTrackInfo, Episode, HlsPlayerProps, PlayerHandle, SubtitleTrack } from './player.types.ts';
 import PlayerTimeline from './PlayerTimeline.tsx';
 import type { TimelineMark } from './PlayerTimeline.tsx';
+import { recentScene } from './sceneLoop.ts';
 import type { ThumbnailSource } from './thumbnails.ts';
 import PlayerSettings from './PlayerSettings.tsx';
 import type { SettingsSection } from './PlayerSettings.tsx';
 import AudioSubtitlePanel from './AudioSubtitlePanel.tsx';
+import { delayLabel } from './subtitleSync';
 import { AudioGraph, needsGraph } from './audioGraph.ts';
 import type { AudioEffects } from './audioGraph.ts';
 import { WebGlUpscaler, isWebGlUpscalerSupported } from './upscaler.ts';
@@ -28,7 +35,7 @@ import { ErrorOverlay, GestureFeedbackView, LoadingOverlay } from './PlayerOverl
 import { useAutoHide } from './useAutoHide.ts';
 import { usePlayerGestures } from './usePlayerGestures.ts';
 import {
-  ARROW_SEEK_STEP, PLAYBACK_RATES, SEEK_STEP, TIME_REPORT_INTERVAL, bufferProfile, clamp, cueAt, finiteOr, formatTime,
+  ARROW_SEEK_STEP, PLAYBACK_RATES, SEEK_STEP, TIME_REPORT_INTERVAL, bufferProfile, bufferedUntil, gapTarget, clamp, cueAt, finiteOr, formatTime, watchMediaError,
   isTypingTarget, languageLabel, needsVideoElementFullscreen, parseWebVTT, rateLabel, readStorage, writeStorage,
 } from './playerUtils.ts';
 import type { SubtitleCue } from './playerUtils.ts';
@@ -159,6 +166,11 @@ type WebkitVideo = HTMLVideoElement & {
 
 /** Takılma bekçisinin bakma aralığı. */
 const STALL_TICK_MS = 2_000;
+/* Bazı Android WebView'ler `online` olayını hiç yollamıyor: çevrimdışı beklerken
+   bu aralıkla kendimiz yoklayıp yüklemeyi yeniden deneriz. */
+const OFFLINE_POLL_MS = 8_000;
+/* Çevrimdışı bekleme en fazla bu kadar sürer; sonra olağan deneme/hata yoluna dönülür. */
+const OFFLINE_MAX_WAIT_MS = 120_000;
 
 /**
  * Az bellekli cihaz (TV kutusu, zayıf telefon): tampon küçük tutulur, yoksa
@@ -176,24 +188,24 @@ interface ClockState { time: number; duration: number; buffered: number }
  * Videonun saatini yalnızca bu alt bileşenler dinler; ana oynatıcı her
  * `timeupdate`'te yeniden çizilmez.
  */
-function useVideoClock(video: HTMLVideoElement | null): ClockState {
+function useVideoClock(video: HTMLVideoElement | null, timeline = true): ClockState {
   const [clock, setClock] = useState<ClockState>({ time: 0, duration: 0, buffered: 0 });
   useEffect(() => {
     if (!video) return undefined;
     const read = () => {
-      let buffered = 0;
-      for (let index = 0; index < video.buffered.length; index += 1) buffered = Math.max(buffered, video.buffered.end(index));
-      const next = { time: video.currentTime || 0, duration: finiteOr(video.duration), buffered };
+      const buffered = timeline ? bufferedUntil(video.buffered, video.currentTime || 0) : 0;
+      const next = { time: timeline ? video.currentTime || 0 : Math.floor(video.currentTime || 0), duration: finiteOr(video.duration), buffered };
       setClock((prev) => (
         Math.abs(prev.time - next.time) < 0.2 && prev.duration === next.duration && Math.abs(prev.buffered - next.buffered) < 0.5
           ? prev : next
       ));
     };
-    const events = ['timeupdate', 'durationchange', 'progress', 'seeking', 'seeked', 'loadedmetadata', 'emptied'] as const;
+    const events = ['timeupdate', 'durationchange', 'seeking', 'seeked', 'loadedmetadata', 'emptied'];
+    if (timeline) events.push('progress');
     events.forEach((name) => video.addEventListener(name, read));
     read();
     return () => events.forEach((name) => video.removeEventListener(name, read));
-  }, [video]);
+  }, [video, timeline]);
   return clock;
 }
 
@@ -214,11 +226,36 @@ const Transport = memo(function Transport({
 });
 
 const TimeText = memo(function TimeText({ video }: { video: HTMLVideoElement | null }) {
-  const { time, duration } = useVideoClock(video);
+  const { time, duration } = useVideoClock(video, false);
+  const [estimate, setEstimate] = useState(false);
+  const [, refresh] = useState(0);
+  useEffect(() => {
+    if (!estimate || !video) return;
+    const update = () => refresh(n => n + 1);
+    video.addEventListener('ratechange', update);
+    // Duraklatırken ve arabelleği beklerken video saati ilerlemez.
+    const timer = window.setInterval(update, 30_000);
+    return () => {
+      video.removeEventListener('ratechange', update);
+      window.clearInterval(timer);
+    };
+  }, [estimate, video]);
+  const active = estimate && duration > 0;
+  const eta = active ? watchTime(duration, time, video?.playbackRate ?? 1, Date.now()) : null;
+  const label = eta ? `−${formatTime(eta.remaining)} → ${eta.finish}` : `${formatTime(time)} / ${formatTime(Math.round(duration))}`;
+  const action = active ? 'Geçen süreyi göster' : 'Kalan süreyi ve tahmini bitiş saatini göster';
   return (
-    <span className={styles.time}>
-      <strong>{formatTime(time)}</strong> / {formatTime(duration)}
-    </span>
+    <Button
+      className={styles.time}
+      variant="ghost"
+      size="sm"
+      label={label}
+      tooltip={action}
+      aria-label={eta ? `Kalan ${formatTime(eta.remaining)}, tahmini bitiş ${eta.finish}. ${action}` : `${label}. ${action}`}
+      aria-pressed={active}
+      isDisabled={duration <= 0}
+      onClick={() => setEstimate(value => !value)}
+    />
   );
 });
 
@@ -271,8 +308,11 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   onNativeFullscreenChange,
   fullscreenActive = false,
   cinemaMode = false,
+  isLive = false,
   extraSections,
   onPlaybackError,
+  onRetry,
+  onLoopActiveChange,
   startAt = 0,
   startAtFraction = 0,
   marks,
@@ -282,12 +322,13 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   centerOverlay,
   onBack,
 }, ref) => {
+  const canSeek = !cinemaMode && !isLive;
   /* Önizleme karesi: canlı yayında, dokunmatikte ve az bellekli cihazda kapalı. */
   const thumbnailSource = useMemo<ThumbnailSource | null>(() => {
     const lowMemory = ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 2;
-    if (cinemaMode || isAndroid || lowMemory || !media.playbackUrl) return null;
+    if (!canSeek || isAndroid || lowMemory || !media.playbackUrl) return null;
     return { url: media.playbackUrl, isFile: media.format === 'file' };
-  }, [cinemaMode, media.format, media.playbackUrl]);
+  }, [canSeek, media.format, media.playbackUrl]);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
@@ -360,8 +401,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   const recoveryRef = useRef({ network: 0, media: 0 });
   const lastSubtitleRef = useRef(0);
   const statusRef = useRef<Status>('loading');
-  const callbacksRef = useRef({ onStateChange, onTimeUpdate, onReady, onSeek, onEnded, onNativeFullscreenChange, onFullscreenToggle, onPlaybackError });
-  callbacksRef.current = { onStateChange, onTimeUpdate, onReady, onSeek, onEnded, onNativeFullscreenChange, onFullscreenToggle, onPlaybackError };
+  const callbacksRef = useRef({ onStateChange, onTimeUpdate, onReady, onSeek, onEnded, onNativeFullscreenChange, onFullscreenToggle, onPlaybackError, onRetry });
+  callbacksRef.current = { onStateChange, onTimeUpdate, onReady, onSeek, onEnded, onNativeFullscreenChange, onFullscreenToggle, onPlaybackError, onRetry };
   const startAtRef = useRef(startAt);
   startAtRef.current = startAt;
   const startFractionRef = useRef(startAtFraction);
@@ -389,12 +430,17 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   const [subtitleDelay, setSubtitleDelay] = useState(0);
   const [playbackRate, setPlaybackRateState] = useState(1);
   const [boosting, setBoosting] = useState(false);
+  const [showStats, setShowStats] = useState(false);
+  const getSyncPosition = useCallback(() => hlsRef.current?.liveSyncPosition ?? null, []);
+  usePlaybackWakeLock(isAndroid ? null : video);
   const [menuOpen, setMenuOpen] = useState(false);
   const [scrubbing, setScrubbing] = useState(false);
+  const handleScrub = useCallback((time: number | null) => setScrubbing(time != null), []);
   const [pipActive, setPipActive] = useState(false);
   const [pipSupported, setPipSupported] = useState(false);
   const [remotePlaybackSupported, setRemotePlaybackSupported] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
+  const retryPosition = useRef<{url: string; time: number} | null>(null);
   /* Ortada kısa süre görünen bilgi: "+30 sn", "Ses %150", "A noktası: 12:03"… */
   const [pill, setPill] = useState<{ text: string; key: number } | null>(null);
   const pillTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -406,6 +452,20 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   useEffect(() => () => clearTimeout(pillTimer.current), []);
   /* A-B tekrar: iki nokta da konunca B'ye gelince A'ya döner. */
   const [loop, setLoop] = useState<{ a: number | null; b: number | null }>({ a: null, b: null });
+  useEffect(() => {
+    setLoop(previous => previous.a == null ? previous : { a: null, b: null });
+  }, [media.playbackUrl]);
+  const loopRef = useRef(loop);
+  loopRef.current = loop;
+  const repeating = loop.a != null && loop.b != null;
+  useEffect(() => {
+    onLoopActiveChange?.(repeating);
+    return () => { if (repeating) onLoopActiveChange?.(false); };
+  }, [repeating, onLoopActiveChange]);
+  const sceneMarks = useMemo<TimelineMark[] | undefined>(() => loop.a == null ? marks : [
+    ...(marks ?? []),
+    { kind: 'loop', start: loop.a, end: loop.b ?? undefined, label: loop.b == null ? 'A noktası' : 'Tekrar aralığı' },
+  ], [marks, loop]);
   const [pauseInfo, setPauseInfo] = useState(false);
   const [tipVisible, setTipVisible] = useState(false);
 
@@ -442,15 +502,43 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   const play = useCallback(() => { videoRef.current?.play().catch(() => {}); }, []);
   const pause = useCallback(() => { videoRef.current?.pause(); }, []);
 
-  const commitSeek = useCallback((seconds: number) => {
+  // Keep the origin of a burst of key presses, not its last intermediate stop.
+  const [returnTime, setReturnTime] = useState<number | null>(null);
+  const lastJump = useRef(-Infinity);
+  const undoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    setReturnTime(null);
+    lastJump.current = -Infinity;
+    return () => clearTimeout(undoTimer.current);
+  }, [media.playbackUrl]);
+
+  const commitSeek = useCallback((seconds: number, remember = true) => {
     const element = videoRef.current;
-    if (!element) return;
+    if (!element || !canSeek || !Number.isFinite(seconds)) return;
     const total = Number.isFinite(element.duration) ? element.duration : Number.MAX_SAFE_INTEGER;
     const next = clamp(Number(seconds) || 0, 0, total);
+    const origin = element.currentTime;
+    if (remember && Number.isFinite(element.duration) && Number.isFinite(origin) && Math.abs(next - origin) >= 5) {
+      const now = performance.now();
+      if (now - lastJump.current > SEEK_CHAIN_MS) setReturnTime(origin);
+      lastJump.current = now;
+      clearTimeout(undoTimer.current);
+      undoTimer.current = setTimeout(() => setReturnTime(null), 6500);
+    }
+    if (loop.a != null && loop.b != null && (next < loop.a || next >= loop.b)) setLoop({ a: null, b: null });
     element.currentTime = next;
     callbacksRef.current.onSeek?.(next);
     showChrome();
-  }, [showChrome]);
+  }, [showChrome, canSeek, loop]);
+
+  const undoSeek = useCallback(() => {
+    if (returnTime == null) return;
+    clearTimeout(undoTimer.current);
+    lastJump.current = -Infinity;
+    setReturnTime(null);
+    commitSeek(returnTime, false);
+    flashPill('Geri dönüldü · ' + formatTime(returnTime));
+  }, [commitSeek, returnTime, flashPill]);
 
   const changePlaybackRate = useCallback((value: number) => {
     const rate = (PLAYBACK_RATES as readonly number[]).includes(value) ? value : 1;
@@ -473,6 +561,17 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     commitSeek((videoRef.current?.currentTime || 0) + delta);
   }, [commitSeek, flashPill]);
 
+  useEffect(() => {
+    if (!video) return;
+    const remote = (event: Event) => {
+      event.preventDefault();
+      const seconds = (event as CustomEvent<number>).detail;
+      if (canSeek && Number.isFinite(seconds)) seekBy(seconds);
+    };
+    video.addEventListener('ozgurceizle:seek-by', remote);
+    return () => video.removeEventListener('ozgurceizle:seek-by', remote);
+  }, [video, canSeek, seekBy]);
+
   /* Kare kare: oynuyorsa önce durdurur. */
   const stepFrame = useCallback((direction: 1 | -1) => {
     const element = videoRef.current;
@@ -482,8 +581,19 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     flashPill(direction > 0 ? '1 kare ileri' : '1 kare geri', 700);
   }, [commitSeek, flashPill]);
 
-  const setLoopPoint = useCallback((point: 'a' | 'b' | 'clear') => {
+  const setLoopPoint = useCallback((point: string) => {
     const now = videoRef.current?.currentTime || 0;
+    if (point === 'last10' || point === 'last30') {
+      const range = recentScene(now, point === 'last10' ? 10 : 30);
+      if (!range || !videoRef.current) {
+        flashPill('Tekrar için önce birkaç saniye izle');
+        return;
+      }
+      setLoop(range);
+      videoRef.current.currentTime = range.a;
+      setPill(null);
+      return;
+    }
     if (point === 'clear') {
       setLoop({ a: null, b: null });
       flashPill('A-B tekrar kapalı');
@@ -499,7 +609,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       return;
     }
     setLoop({ a: loop.a, b: now });
-    flashPill(`A-B tekrar: ${formatTime(loop.a)} – ${formatTime(now)}`, 1600);
+    setPill(null);
     if (videoRef.current) videoRef.current.currentTime = loop.a;
   }, [flashPill, loop.a, loop.b]);
   /* B tuşu: A koy → B koy (döngü başlar) → kapat. */
@@ -511,7 +621,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   useEffect(() => {
     const { a, b } = loop;
     if (!video || a == null || b == null) return undefined;
-    const check = () => { if (video.currentTime >= b) video.currentTime = a; };
+    const check = () => { if (!video.seeking && video.currentTime >= b) video.currentTime = a; };
     video.addEventListener('timeupdate', check);
     return () => video.removeEventListener('timeupdate', check);
   }, [loop, video]);
@@ -558,11 +668,16 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   }, []);
 
   const retryPlayback = useCallback(() => {
+    const video = videoRef.current;
+    callbacksRef.current.onRetry?.();
+    if (video && media.playbackUrl && canSeek && Number.isFinite(video.duration) && video.currentTime > 1 && !video.ended) {
+      retryPosition.current = {url: media.playbackUrl, time: video.currentTime};
+    }
     recoveryRef.current = { network: 0, media: 0 };
     setError('');
     setStatus('loading');
     setRetryNonce((value) => value + 1);
-  }, [setStatus]);
+  }, [setStatus, canSeek, media.playbackUrl]);
 
   const selectSubtitle = useCallback((index: number) => {
     if (index >= 0) lastSubtitleRef.current = index;
@@ -573,6 +688,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   const [localTracks, setLocalTracks] = useState<SubtitleTrack[]>([]);
   const subtitleFile = useRef<HTMLInputElement | null>(null);
   const subtitleTracks = useMemo(() => [...(media.tracks || []), ...localTracks], [media.tracks, localTracks]);
+  const syncTrack = subtitleTracks[selectedSubtitle >= 0 ? selectedSubtitle : lastSubtitleRef.current]?.file;
+  useEffect(() => { setSubtitleDelay(0); }, [media.playbackUrl, syncTrack]);
   const addSubtitleText = useCallback((raw: string, label: string, language = 'tr') => {
     const text = raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
     const vtt = text.trimStart().startsWith('WEBVTT')
@@ -720,7 +837,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     play,
     pause,
     seekTo: (seconds: number) => {
-      if (videoRef.current && Number.isFinite(seconds)) videoRef.current.currentTime = seconds;
+      if (Number.isFinite(seconds)) commitSeek(seconds);
     },
     getCurrentTime: () => videoRef.current?.currentTime || 0,
     getDuration: () => finiteOr(videoRef.current?.duration),
@@ -745,7 +862,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     togglePictureInPicture,
     selectAudioTrack: selectAudio,
     selectSubtitleTrack: selectSubtitle,
-  }), [applyOutputVolume, changePlaybackRate, pause, play, playbackRate, qualityLevels, selectAudio, selectSubtitle, togglePictureInPicture, volume]);
+  }), [applyOutputVolume, changePlaybackRate, commitSeek, pause, play, playbackRate, qualityLevels, selectAudio, selectSubtitle, togglePictureInPicture, volume]);
 
   /* --------------------------------------- video olayları (durum + App) */
 
@@ -759,7 +876,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       const time = video.currentTime || 0;
       const total = finiteOr(video.duration);
       callbacksRef.current.onTimeUpdate?.(time, total);
-      if (total > 0 && time >= 0 && time <= total) {
+      if (!isLive && total > 0 && time >= 0 && time <= total) {
         try {
           navigator.mediaSession?.setPositionState?.({ duration: total, playbackRate: video.playbackRate || 1, position: time });
         } catch { /* seviye değişirken süre geçici olarak geçersiz olabilir */ }
@@ -784,16 +901,14 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     const onPlaying = () => setStatus('ready');
     const onCanPlay = () => { if (statusRef.current !== 'error') setStatus('ready'); };
     const onWaiting = () => { if (statusRef.current !== 'error' && statusRef.current !== 'loading') setStatus('buffering'); };
-    const onError = () => {
-      if (statusRef.current === 'loading' || statusRef.current === 'buffering') {
-        const message = 'Yayın yüklenemedi. İnternet bağlantınızı kontrol edip yeniden deneyin.';
-        setError(message);
-        setStatus('error');
-        callbacksRef.current.onPlaybackError?.(message);
-      }
-    };
     const onVolume = () => { setMuted(video.muted); };
     const onEndedEvent = () => {
+      const {a, b} = loopRef.current;
+      if (a != null && b != null) {
+        video.currentTime = a;
+        video.play().catch(() => {});
+        return;
+      }
       setPlaying(false);
       report(true);
       callbacksRef.current.onEnded?.();
@@ -818,7 +933,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
 
     const listeners: Array<[string, () => void]> = [
       ['timeupdate', onTime], ['seeked', onSeeked], ['play', onPlay], ['pause', onPause], ['playing', onPlaying],
-      ['canplay', onCanPlay], ['waiting', onWaiting], ['error', onError], ['volumechange', onVolume], ['ended', onEndedEvent],
+      ['canplay', onCanPlay], ['waiting', onWaiting], ['volumechange', onVolume], ['ended', onEndedEvent],
       ['webkitbeginfullscreen', begin], ['webkitendfullscreen', end], ['webkitpresentationmodechanged', presentationModeChanged],
       ['enterpictureinpicture', enterPip], ['leavepictureinpicture', leavePip],
     ];
@@ -829,7 +944,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     setRemotePlaybackSupported(Boolean(typeof webkit.webkitShowPlaybackTargetPicker === 'function' || webkit.remote?.prompt));
 
     return () => listeners.forEach(([name, handler]) => video.removeEventListener(name, handler));
-  }, [setStatus, video]);
+  }, [isLive, setStatus, video]);
 
   /* ------------------------------------------------------ kaynak yükleme */
 
@@ -851,11 +966,15 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     let cancelled = false;
     /* Rastgele mod için süre beklenirken eklenen dinleyici; kaynak değişince sökülür. */
     let durationRetry: (() => void) | undefined;
+    let failed = false;
+    if (retryPosition.current?.url !== media.playbackUrl) retryPosition.current = null;
     const ready = () => {
-      if (cancelled) return;
+      if (cancelled || failed) return;
       setStatus('ready');
-      if (startAtRef.current > 1) {
-        try { element.currentTime = startAtRef.current; } catch { /* meta veri hazır değil */ }
+      const initialTime = retryPosition.current?.time ?? startAtRef.current;
+      retryPosition.current = null;
+      if (initialTime > 1) {
+        try { element.currentTime = initialTime; } catch { /* meta veri hazır değil */ }
       } else if (startFractionRef.current > 0) {
         /* Rastgele mod: süre belli olunca o orana atla (HLS'te süre biraz sonra gelebilir). */
         const fraction = startFractionRef.current;
@@ -878,7 +997,9 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       callbacksRef.current.onReady?.();
     };
     const fail = (message: string) => {
-      if (cancelled) return;
+      if (cancelled || failed) return;
+      failed = true;
+      clearTimeout(recoveryTimerRef.current);
       setError(message);
       setStatus('error');
       callbacksRef.current.onPlaybackError?.(message);
@@ -901,9 +1022,13 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     }
 
     let stallTimer: ReturnType<typeof setInterval> | undefined;
+    let stopMediaWatch: (() => void) | undefined;
+    let offlinePoll: ReturnType<typeof setInterval> | undefined;
     let onOnline: (() => void) | undefined;
     let onOffline: (() => void) | undefined;
     const sourceUrl = media.playbackUrl;
+    // hls.js kendi hatalarını kurtarır. Yerel HLS'de ise tek hata kaynağı video öğesi.
+    const onNativeError = () => fail('Yayın yüklenemedi. İnternet bağlantınızı kontrol edip yeniden deneyin.');
     /* hls.js ~400 KB; yalnızca gerçekten bir yayın açıldığında indirilir. */
     import('hls.js').then(({ default: HlsClass }) => {
       if (cancelled) return;
@@ -950,12 +1075,10 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         /* Yüklemeyi kalınan yerden sürdür; ana liste hiç gelmediyse (seviye yok)
            startLoad işe yaramaz, listeyi baştan iste. */
         const resumeLoad = () => {
-          if (cancelled) return;
+          if (cancelled || failed) return;
           if (!hls.levels?.length) hls.loadSource(sourceUrl);
           else hls.startLoad(element.currentTime || -1);
         };
-        hls.loadSource(sourceUrl);
-        hls.attachMedia(element);
         hls.on(HlsClass.Events.MANIFEST_PARSED, (_event, data) => {
           setQualityLevels((data.levels || []).map((level, index) => ({
             index,
@@ -964,7 +1087,41 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
           ready();
         });
         hls.on(HlsClass.Events.AUDIO_TRACK_SWITCHED, (_event, data) => setSelectedAudio(data.id));
-        hls.on(HlsClass.Events.FRAG_LOADED, () => { recoveryRef.current.network = 0; });
+        /* Çevrimdışı bekleyiş: `online` gelmese de OFFLINE_POLL_MS'de bir yoklanır;
+           OFFLINE_MAX_WAIT_MS dolunca bekleyiş bırakılır ve olağan deneme/hata yolu işler. */
+        let offlineSince = 0;
+        let offlineWaitExpired = false;
+        const stopOfflineWait = () => {
+          clearInterval(offlinePoll);
+          offlinePoll = undefined;
+          offlineSince = 0;
+        };
+        const startOfflineWait = () => {
+          if (!offlineSince) offlineSince = Date.now();
+          if (offlinePoll !== undefined) return;
+          offlinePoll = setInterval(() => {
+            if (cancelled) { stopOfflineWait(); return; }
+            if (navigator.onLine !== false) {
+              /* Bağlantı döndü ama `online` olayı gelmedi. */
+              stopOfflineWait();
+              recoveryRef.current.network = 0;
+              resumeLoad();
+              return;
+            }
+            if (Date.now() - offlineSince >= OFFLINE_MAX_WAIT_MS) {
+              stopOfflineWait();
+              offlineWaitExpired = true;
+            }
+            /* navigator.onLine bazı WebView'lerde yanlış kalabiliyor: yine de dene.
+               Bekleyiş dolduysa bu deneme olağan yoldan sayılır. */
+            resumeLoad();
+          }, OFFLINE_POLL_MS);
+        };
+        hls.on(HlsClass.Events.FRAG_LOADED, () => {
+          recoveryRef.current.network = 0;
+          offlineWaitExpired = false;
+          if (offlinePoll !== undefined) stopOfflineWait();
+        });
         /* Uzun filmde ara sıra gelen hatalar sayacı tüketmesin: 30 sn sorunsuz akınca sıfırla. */
         hls.on(HlsClass.Events.FRAG_BUFFERED, () => {
           if (Date.now() - lastMediaErrorAt > 30_000) recoveryRef.current.media = 0;
@@ -979,11 +1136,12 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
           if (tracks.length) setAvailableAudioTracks(tracks);
         });
         hls.on(HlsClass.Events.ERROR, (_event, data) => {
-          if (!data.fatal) return;
+          if (!data.fatal || failed || cancelled) return;
           /* Cihaz çevrimdışıyken deneme hakkı harcama: bağlantı gelince `online` sürdürür. */
-          if (data.type === HlsClass.ErrorTypes.NETWORK_ERROR && typeof navigator !== 'undefined' && navigator.onLine === false) {
+          if (data.type === HlsClass.ErrorTypes.NETWORK_ERROR && !offlineWaitExpired && typeof navigator !== 'undefined' && navigator.onLine === false) {
             clearTimeout(recoveryTimerRef.current);
             setStatus('buffering');
+            startOfflineWait();
             return;
           }
           if (data.type === HlsClass.ErrorTypes.NETWORK_ERROR && recoveryRef.current.network < 5) {
@@ -1002,6 +1160,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
             hls.recoverMediaError();
             return;
           }
+          stopOfflineWait();
           hls.stopLoad();
           fail(data.type === HlsClass.ErrorTypes.NETWORK_ERROR
             ? 'Yayına ulaşılamıyor. Bağlantınızı kontrol edip yeniden deneyin.'
@@ -1014,36 +1173,51 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
          */
         let lastTime = -1;
         let stuckFor = 0;
+        let stalledReloads = 0;
         stallTimer = setInterval(() => {
-          if (element.paused || element.seeking || element.ended || !element.currentSrc || statusRef.current === 'error' || navigator.onLine === false) {
+          if (failed || element.paused || element.seeking || element.ended || !element.currentSrc || statusRef.current === 'error' || navigator.onLine === false) {
             stuckFor = 0; lastTime = element.currentTime; return;
           }
-          if (Math.abs(element.currentTime - lastTime) > 0.05) { stuckFor = 0; lastTime = element.currentTime; return; }
+          if (Math.abs(element.currentTime - lastTime) > 0.05) { stalledReloads = 0; stuckFor = 0; lastTime = element.currentTime; return; }
           stuckFor += STALL_TICK_MS;
           if (stuckFor < 10_000) return;
           stuckFor = 0;
           const now = element.currentTime;
-          for (let index = 0; index < element.buffered.length; index += 1) {
-            const start = element.buffered.start(index);
-            if (start > now && start - now < 3) {
-              try { element.currentTime = start + 0.1; } catch { /* meta veri yok */ }
-              return;
-            }
+          if (stalledReloads++ >= 3) {
+            hls.stopLoad();
+            fail('Yayın ilerlemiyor. Yeniden deneyin veya başka bir kaynak seçin.');
+            return;
+          }
+          const target = gapTarget(element.buffered, now);
+          if (target !== null) {
+            try { element.currentTime = target; return; } catch { /* yüklemeyi sürdür */ }
           }
           hls.startLoad(now);
         }, STALL_TICK_MS);
         /* İnternet koptu ve geri geldi: kalınan yerden yüklemeye devam et. */
         onOnline = () => {
+          stalledReloads = 0;
           recoveryRef.current.network = 0;
           clearTimeout(recoveryTimerRef.current);
-          if (statusRef.current === 'error') { setRetryNonce((n) => n + 1); return; }
+          stopOfflineWait();
+          offlineWaitExpired = false;
+          if (failed || statusRef.current === 'error') { retryPlayback(); return; }
           resumeLoad();
           flashPill('Bağlantı geri geldi', 1600);
         };
         onOffline = () => { if (!element.paused) flashPill('Bağlantı koptu — geri gelince kaldığı yerden sürecek', 3500); };
         window.addEventListener('online', onOnline);
         window.addEventListener('offline', onOffline);
+        stopMediaWatch = watchMediaError(element, () => {
+          if (failed || cancelled) return;
+          stopOfflineWait();
+          hls.stopLoad();
+          fail('Video çözümlenemedi. Yeniden deneyin veya başka bir kaynak seçin.');
+        });
+        hls.loadSource(sourceUrl);
+        hls.attachMedia(element);
       } else if (element.canPlayType('application/vnd.apple.mpegurl')) {
+        element.addEventListener('error', onNativeError, { once: true });
         element.addEventListener('loadedmetadata', ready, { once: true });
         element.src = media.playbackUrl;
       } else {
@@ -1055,10 +1229,13 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       cancelled = true;
       clearTimeout(recoveryTimerRef.current);
       clearInterval(stallTimer);
+      stopMediaWatch?.();
+      clearInterval(offlinePoll);
       if (onOnline) window.removeEventListener('online', onOnline);
       if (onOffline) window.removeEventListener('offline', onOffline);
       if (durationRetry) element.removeEventListener('durationchange', durationRetry);
       element.removeEventListener('loadedmetadata', ready);
+      element.removeEventListener('error', onNativeError);
       hlsRef.current?.destroy();
       hlsRef.current = null;
       element.removeAttribute('src');
@@ -1104,7 +1281,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (isTypingTarget(event.target)) return;
+      if (menuOpen || sidePanel || isTypingTarget(event.target)) return;
       const target = event.target as Element | null;
       const onControl = Boolean(target?.closest?.('button, a, [role="slider"], [role="menuitem"]'));
       const key = event.key.toLocaleLowerCase('tr-TR');
@@ -1113,21 +1290,23 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       let handled = true;
 
       if (key === ' ' || key === 'k') togglePlay();
-      else if (key === 'arrowleft' && !cinemaMode && !onControl) seekBy(-ARROW_SEEK_STEP);
-      else if (key === 'arrowright' && !cinemaMode && !onControl) seekBy(ARROW_SEEK_STEP);
-      else if (key === 'j' && !cinemaMode) seekBy(-SEEK_STEP);
-      else if (key === 'l' && !cinemaMode) seekBy(SEEK_STEP);
+      else if (key === 'arrowleft' && canSeek && !onControl) seekBy(-ARROW_SEEK_STEP);
+      else if (key === 'arrowright' && canSeek && !onControl) seekBy(ARROW_SEEK_STEP);
+      else if (key === 'j' && canSeek) seekBy(-SEEK_STEP);
+      else if (key === 'l' && canSeek) seekBy(SEEK_STEP);
       else if (key === 'arrowup' && !onControl) stepVolume(1);
       else if (key === 'arrowdown' && !onControl) stepVolume(-1);
-      else if (event.key === ',' && !cinemaMode) stepFrame(-1);
-      else if (event.key === '.' && !cinemaMode) stepFrame(1);
-      else if (key === 'b' && !cinemaMode) cycleLoop();
+      else if (event.key === ',' && canSeek) stepFrame(-1);
+      else if (event.key === '.' && canSeek) stepFrame(1);
+      else if (key === 'b' && canSeek) cycleLoop();
+      else if (key === 'z' && returnTime != null && !event.repeat) undoSeek();
+      else if (key === 'd' && !event.repeat) setShowStats(value => !value);
       else if (key === 's') void captureFrame(true, 'clipboard');
       else if (key === 'm') toggleMute();
       else if (key === 'f') callbacksRef.current.onFullscreenToggle?.();
       else if (key === 'p' && pipSupported) void togglePictureInPicture();
       else if (key === 'c' && subtitleTracks.length) toggleSubtitles();
-      else if (/^[0-9]$/.test(key) && !cinemaMode && element && Number.isFinite(element.duration)) commitSeek(element.duration * (Number(key) / 10));
+      else if (/^[0-9]$/.test(key) && canSeek && element && Number.isFinite(element.duration)) commitSeek(element.duration * (Number(key) / 10));
       else if (event.key === '>' && !cinemaMode) {
         const index = Math.min(PLAYBACK_RATES.length - 1, PLAYBACK_RATES.findIndex((rate) => rate >= playbackRate) + 1);
         const rate = PLAYBACK_RATES[index] ?? 1;
@@ -1148,37 +1327,9 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    captureFrame, changePlaybackRate, cinemaMode, cycleLoop, flashPill, pipSupported, playbackRate, seekBy,
+    captureFrame, changePlaybackRate, cinemaMode, commitSeek, cycleLoop, flashPill, canSeek, returnTime, undoSeek, menuOpen, sidePanel, pipSupported, playbackRate, seekBy,
     showChrome, stepFrame, stepVolume, subtitleTracks.length, toggleMute, togglePictureInPicture, togglePlay, toggleSubtitles,
   ]);
-
-  /* ------------------------------------------------- işletim sistemi medya paneli */
-
-  useEffect(() => {
-    if (!('mediaSession' in navigator)) return undefined;
-    const artwork = contentInfo?.poster || media.poster || contentInfo?.backdrop || media.backdrop;
-    try {
-      if ('MediaMetadata' in window) {
-        navigator.mediaSession.metadata = new MediaMetadata({
-          title: media.title || contentInfo?.title || 'Özgürce İzle',
-          artist: 'Özgürce İzle',
-          album: contentInfo?.title || 'Özgürce İzle',
-          artwork: artwork ? [{ src: artwork }] : [],
-        });
-      }
-      navigator.mediaSession.setActionHandler('play', play);
-      navigator.mediaSession.setActionHandler('pause', cinemaMode ? null : pause);
-      navigator.mediaSession.setActionHandler('seekbackward', cinemaMode ? null : (details) => commitSeek((videoRef.current?.currentTime || 0) - (details.seekOffset || SEEK_STEP)));
-      navigator.mediaSession.setActionHandler('seekforward', cinemaMode ? null : (details) => commitSeek((videoRef.current?.currentTime || 0) + (details.seekOffset || SEEK_STEP)));
-      navigator.mediaSession.setActionHandler('seekto', cinemaMode ? null : (details) => commitSeek(details.seekTime ?? 0));
-    } catch { /* bu tarayıcı eylemi desteklemiyor */ }
-
-    return () => {
-      for (const action of ['play', 'pause', 'seekbackward', 'seekforward', 'seekto'] as const) {
-        try { navigator.mediaSession.setActionHandler(action, null); } catch { /* desteklenmiyor */ }
-      }
-    };
-  }, [cinemaMode, commitSeek, contentInfo?.backdrop, contentInfo?.poster, contentInfo?.title, media.backdrop, media.poster, media.title, pause, play]);
 
   /* ------------------------------------------- duraklatınca bilgi ekranı */
 
@@ -1221,7 +1372,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
 
   const gestures = usePlayerGestures({
     enabled: status === 'ready' || status === 'buffering',
-    canSeek: !cinemaMode,
+    canSeek,
     getTime: () => videoRef.current?.currentTime || 0,
     getDuration: () => finiteOr(videoRef.current?.duration),
     onTap: (pointerType) => {
@@ -1286,6 +1437,11 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         onChange: (value) => selectQuality(Number(value)),
       });
     }
+    sections.push({
+      id: 'stream-stats', label: 'Yayın istatistikleri', value: showStats ? 'on' : 'off',
+      options: [{ value: 'on', label: 'Göster' }, { value: 'off', label: 'Gizle' }],
+      onChange: value => setShowStats(value === 'on'),
+    });
     sections.push(subtitleSection);
     if (audioSection) sections.push(audioSection);
     sections.push({
@@ -1299,15 +1455,17 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         options: PLAYBACK_RATES.map((rate) => ({ value: String(rate), label: rateLabel(rate) })),
         onChange: (value) => changePlaybackRate(Number(value)),
       });
-      sections.push({
-        id: 'ab', label: 'A-B tekrar (B)',
+      if (!isLive) sections.push({
+        id: 'ab', label: 'Sahne tekrarı (A-B)',
         value: '',
         options: [
+          { value: 'last10', label: 'Son 10 saniyeyi tekrarla' },
+          { value: 'last30', label: 'Son 30 saniyeyi tekrarla' },
           { value: 'a', label: 'A noktası: şimdi', description: loop.a != null ? `Şu an ${formatTime(loop.a)}` : 'Döngünün başı' },
           ...(loop.a != null ? [{ value: 'b', label: 'B noktası: şimdi', description: loop.b != null ? `Şu an ${formatTime(loop.b)}` : 'Döngünün sonu; tekrar başlar' }] : []),
           ...(loop.a != null ? [{ value: 'clear', label: 'Tekrarı kapat' }] : []),
         ],
-        onChange: (value) => setLoopPoint(value as 'a' | 'b' | 'clear'),
+        onChange: setLoopPoint,
       });
     }
     if (selectedSubtitle >= 0) {
@@ -1315,9 +1473,9 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       sections.push(
         {
           id: 'sub-delay', label: 'Altyazı zamanlaması', value: String(subtitleDelay),
-          options: [-5, -3, -2, -1, -0.5, 0, 0.5, 1, 2, 3, 5].map((sec) => ({
+          options: Array.from(new Set([-5, -3, -2, -1, -0.5, 0, 0.5, 1, 2, 3, 5, subtitleDelay])).sort((a, b) => a - b).map((sec) => ({
             value: String(sec),
-            label: sec === 0 ? 'Normal' : `${Math.abs(sec).toLocaleString('tr-TR')} sn ${sec > 0 ? 'geç' : 'erken'}`,
+            label: delayLabel(sec),
             description: sec > 0 ? 'Altyazı sesten önce geliyorsa' : sec < 0 ? 'Altyazı sesten sonra geliyorsa' : undefined,
           })),
           onChange: (value) => setSubtitleDelay(Number(value)),
@@ -1349,7 +1507,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     }
     return sections;
   }, [
-    audioSection, changePlaybackRate, cinemaMode, extraSections, loop.a, loop.b, playbackRate, qualityLevels, selectQuality,
+    audioSection, changePlaybackRate, cinemaMode, isLive, showStats, extraSections, loop.a, loop.b, playbackRate, qualityLevels, selectQuality,
     selectedQuality, selectedSubtitle, setLoopPoint, subtitleSection, subtitleStyle, subtitleDelay, settings.videoFit,
   ]);
 
@@ -1560,6 +1718,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     >
       <video
         ref={attachVideo}
+        data-live={isLive}
         className={styles.video}
         poster={previewImage || undefined}
         playsInline
@@ -1607,6 +1766,18 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       <GestureFeedbackView feedback={gestures.feedback} />
       {pill && !gestures.feedback && <div key={pill.key} className={styles.pill} role="status">{pill.text}</div>}
 
+      {showStats && video && !sidePanel && <PlaybackStats video={video} onClose={() => setShowStats(false)} />}
+
+      {returnTime != null && !menuOpen && !scrubbing && !gestures.feedback && (
+        <Button
+          className={styles.undoSeek}
+          variant="secondary"
+          size="sm"
+          label={`Geri dön · ${formatTime(returnTime)}`}
+          onClick={undoSeek}
+        />
+      )}
+
       {showPauseInfo && (
         <div className={styles.pauseInfo} aria-live="polite">
           <div className={styles.pauseInfoText}>
@@ -1618,15 +1789,17 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         </div>
       )}
 
-      {loop.a != null && (
-        <div className={styles.loopBadge} role="status">
-          {loop.b != null
-            ? `A-B tekrar · ${formatTime(loop.a)} – ${formatTime(loop.b)}`
-            : `A · ${formatTime(loop.a)} · B için B tuşu`}
-        </div>
+      {loop.a != null && chromeVisible && !menuOpen && (
+        <Button
+          className={styles.loopBadge}
+          variant="secondary"
+          size="sm"
+          label={loop.b == null ? `B noktasını seç · ${formatTime(loop.a)}` : `${formatTime(loop.a)} – ${formatTime(loop.b)} · Kapat`}
+          onClick={cycleLoop}
+        />
       )}
 
-      {tipVisible && (
+      {tipVisible && chromeVisible && !showStats && !pill && loop.a == null && !menuOpen && !isLive && (
         <div className={styles.tip} role="note">
           <span>
             <strong>Boşluk</strong> oynat · <strong>← →</strong> 5 sn · <strong>F</strong> tam ekran · <strong>S</strong> ekran görüntüsü
@@ -1638,7 +1811,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       {/* Ortadaki büyük düğmeler: başlamadan önce her zaman, sonra kontrollerle birlikte. */}
       {interactive && (
         <div className={styles.center} data-visible={!started || chromeVisible}>
-          {started && !cinemaMode && (
+          {started && canSeek && (
             <button type="button" className={`${styles.bigButton} ${styles.stepButton}`} onClick={() => seekBy(-SEEK_STEP)} aria-label="10 saniye geri sar">
               <SeekBackward10Icon size={30} aria-hidden="true" />
             </button>
@@ -1654,7 +1827,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
               {playing ? <Pause size={30} weight="fill" aria-hidden="true" /> : <Play size={30} weight="fill" aria-hidden="true" />}
             </button>
           )}
-          {started && !cinemaMode && (
+          {started && canSeek && (
             <button type="button" className={`${styles.bigButton} ${styles.stepButton}`} onClick={() => seekBy(SEEK_STEP)} aria-label="10 saniye ileri sar">
               <SeekForward10Icon size={30} aria-hidden="true" />
             </button>
@@ -1680,8 +1853,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
           )}
           <div className={styles.bottom}>
             <Transport
-              video={video} cinemaMode={cinemaMode} onSeek={commitSeek} onScrub={(time) => setScrubbing(time != null)}
-              marks={marks} thumbnailSource={thumbnailSource}
+              video={chromeVisible && canSeek ? video : null} cinemaMode={!canSeek} onSeek={commitSeek} onScrub={handleScrub}
+              marks={sceneMarks} thumbnailSource={thumbnailSource}
             />
             <div className={styles.row}>
               <IconButton
@@ -1692,10 +1865,10 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
                 icon={playing ? <Pause weight="fill" /> : <Play weight="fill" />}
                 onClick={togglePlay}
               />
-              {!cinemaMode && (
+              {canSeek && (
                 <>
-                  <IconButton className={`${styles.control} ${styles.hideTouch}`} variant="ghost" size="lg" label="10 saniye geri (J)" tooltip="10 saniye geri (J)" icon={<SeekBackward10Icon size={22} />} onClick={() => seekBy(-SEEK_STEP)} />
-                  <IconButton className={`${styles.control} ${styles.hideTouch}`} variant="ghost" size="lg" label="10 saniye ileri (L)" tooltip="10 saniye ileri (L)" icon={<SeekForward10Icon size={22} />} onClick={() => seekBy(SEEK_STEP)} />
+                  <IconButton className={`${styles.control} ${styles.hideTouch} ${styles.skipCompact}`} variant="ghost" size="lg" label="10 saniye geri (J)" tooltip="10 saniye geri (J)" icon={<SeekBackward10Icon size={22} />} onClick={() => seekBy(-SEEK_STEP)} />
+                  <IconButton className={`${styles.control} ${styles.hideTouch} ${styles.skipCompact}`} variant="ghost" size="lg" label="10 saniye ileri (L)" tooltip="10 saniye ileri (L)" icon={<SeekForward10Icon size={22} />} onClick={() => seekBy(SEEK_STEP)} />
                 </>
               )}
               {!isAndroid && (
@@ -1725,7 +1898,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
                   )}
                 </div>
               )}
-              {cinemaMode ? <span className={styles.live}>CANLI</span> : <TimeText video={video} />}
+              {isLive && video ? <LiveEdge video={video} getSyncPosition={getSyncPosition} /> :
+                cinemaMode || isLive ? <span className={styles.live}>CANLI</span> : <TimeText video={chromeVisible ? video : null} />}
               <span className={styles.spacer} />
               {(episodeSections.length > 0 || onEpisodesOpen) && (
                 <>
@@ -1738,7 +1912,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
                     <PlayerSettings label="Bölümler" icon={<Playlist weight="bold" />} sections={episodeSections} onOpenChange={onMenuOpenChange} />
                   )}
                   {nextEpisode && (
-                    <IconButton className={styles.control} variant="ghost" size="lg" label="Sonraki bölüm" tooltip="Sonraki bölüm" icon={<SkipForward weight="fill" />} isDisabled={Boolean(loadingEpisode)} isLoading={loadingEpisode === nextEpisode.url} onClick={() => chooseEpisode(nextEpisode)} />
+                    <IconButton className={`${styles.control} ${styles.skipCompact}`} variant="ghost" size="lg" label="Sonraki bölüm" tooltip="Sonraki bölüm" icon={<SkipForward weight="fill" />} isDisabled={Boolean(loadingEpisode)} isLoading={loadingEpisode === nextEpisode.url} onClick={() => chooseEpisode(nextEpisode)} />
                   )}
                 </>
               )}
@@ -1747,6 +1921,13 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
                 icon={<ClosedCaptioning weight={selectedSubtitle >= 0 ? 'fill' : 'bold'} />}
                 audio={panelAudioSections}
                 subtitles={subtitleSection}
+                sync={video && selectedSubtitle >= 0 && cues.length ? {
+                  video, cues, delay: subtitleDelay,
+                  apply: seconds => {
+                    setSubtitleDelay(seconds);
+                    flashPill(`Altyazı · ${delayLabel(seconds)}`);
+                  },
+                } : undefined}
                 onOpenChange={onMenuOpenChange}
               />
               {!cinemaMode && (

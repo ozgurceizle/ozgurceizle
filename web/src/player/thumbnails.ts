@@ -11,7 +11,9 @@ const WIDTH = 192;
 const HEIGHT = 108;
 /** Aynı kare bu kadar saniyelik dilim için kullanılır. */
 const BUCKET_SECONDS = 10;
-const MAX_FRAMES = 360;
+const MAX_FRAMES = 96;
+const HOVER_DELAY = 130;
+const IDLE_DELAY = 4000;
 
 export interface ThumbnailSource {
   url: string;
@@ -21,7 +23,7 @@ export interface ThumbnailSource {
 class Thumbnailer {
   private video: HTMLVideoElement | null = null;
   private hls: Hls | null = null;
-  private canvas = document.createElement('canvas');
+  private canvas: HTMLCanvasElement | null = null;
   private frames = new Map<number, string>();
   private wanted: number | null = null;
   private busy = false;
@@ -29,10 +31,7 @@ class Thumbnailer {
   private dead = false;
   private listeners = new Set<() => void>();
 
-  constructor(private source: ThumbnailSource) {
-    this.canvas.width = WIDTH;
-    this.canvas.height = HEIGHT;
-  }
+  constructor(readonly source: ThumbnailSource) {}
 
   subscribe(fn: () => void) {
     this.listeners.add(fn);
@@ -48,7 +47,10 @@ class Thumbnailer {
   request(time: number) {
     if (this.dead) return;
     const bucket = Math.floor(time / BUCKET_SECONDS);
-    if (this.frames.has(bucket)) return;
+    if (this.frames.has(bucket)) {
+      this.wanted = null;
+      return;
+    }
     this.wanted = bucket;
     if (!this.video) this.start();
     else this.pump();
@@ -57,28 +59,29 @@ class Thumbnailer {
   private start() {
     const video = document.createElement('video');
     video.muted = true;
-    video.preload = 'auto';
+    video.preload = 'metadata';
     video.crossOrigin = 'anonymous';
     video.playsInline = true;
     this.video = video;
-    video.addEventListener('seeked', () => this.capture());
-    video.addEventListener('error', () => this.destroy());
+    video.onseeked = () => this.capture();
+    video.onerror = () => this.destroy();
     const onReady = () => {
+      if (video !== this.video) return;
       this.ready = true;
       this.pump();
     };
     if (this.source.isFile) {
-      video.addEventListener('loadedmetadata', onReady, {once: true});
+      video.onloadedmetadata = onReady;
       video.src = this.source.url;
       return;
     }
     void import('hls.js').then(({default: HlsClass}) => {
-      if (this.dead) return;
+      if (video !== this.video) return;
       if (!HlsClass.isSupported()) {
         if (video.canPlayType('application/vnd.apple.mpegurl')) {
-          video.addEventListener('loadedmetadata', onReady, {once: true});
+          video.onloadedmetadata = onReady;
           video.src = this.source.url;
-        }
+        } else this.destroy();
         return;
       }
       const hls = new HlsClass({
@@ -92,17 +95,18 @@ class Thumbnailer {
       });
       this.hls = hls;
       hls.on(HlsClass.Events.MANIFEST_PARSED, () => {
+        if (video !== this.video) return;
         // Seviyeler bit hızına göre sıralı: 0 en düşük kalite.
         hls.currentLevel = 0;
         hls.autoLevelCapping = 0;
         onReady();
       });
       hls.on(HlsClass.Events.ERROR, (_event, data) => {
-        if (data.fatal) this.destroy();
+        if (video === this.video && data.fatal) this.destroy();
       });
       hls.loadSource(this.source.url);
       hls.attachMedia(video);
-    });
+    }).catch(() => { if (video === this.video) this.destroy(); });
   }
 
   private pump() {
@@ -112,7 +116,10 @@ class Thumbnailer {
     if (this.frames.has(bucket)) return;
     this.busy = true;
     try {
-      this.video.currentTime = bucket * BUCKET_SECONDS + BUCKET_SECONDS / 2;
+      const midpoint = bucket * BUCKET_SECONDS + BUCKET_SECONDS / 2;
+      const duration = this.video.duration;
+      this.video.currentTime = Number.isFinite(duration) && duration > 0
+        ? Math.min(midpoint, Math.max(0, duration - 0.05)) : midpoint;
     } catch {
       this.busy = false;
     }
@@ -120,9 +127,14 @@ class Thumbnailer {
 
   private capture() {
     const video = this.video;
-    if (!video) return;
+    if (!video || !this.busy) return;
     const bucket = Math.floor(video.currentTime / BUCKET_SECONDS);
     try {
+      if (!this.canvas) {
+        this.canvas = document.createElement('canvas');
+        this.canvas.width = WIDTH;
+        this.canvas.height = HEIGHT;
+      }
       const context = this.canvas.getContext('2d');
       if (context && video.videoWidth > 0) {
         context.drawImage(video, 0, 0, WIDTH, HEIGHT);
@@ -139,15 +151,24 @@ class Thumbnailer {
     this.pump();
   }
 
+  release() {
+    const video = this.video;
+    this.video = null;
+    this.ready = this.busy = false;
+    this.wanted = null;
+    if (video) {
+      video.onseeked = video.onerror = video.onloadedmetadata = null;
+      this.hls?.destroy();
+      this.hls = null;
+      video.removeAttribute('src');
+      video.load();
+    }
+    this.canvas = null;
+  }
+
   destroy() {
     this.dead = true;
-    this.hls?.destroy();
-    this.hls = null;
-    if (this.video) {
-      this.video.removeAttribute('src');
-      this.video.load();
-    }
-    this.video = null;
+    this.release();
     this.frames.clear();
     this.listeners.clear();
   }
@@ -175,9 +196,16 @@ export function useThumbnail(source: ThumbnailSource | null, time: number | null
     };
   }, [url, isFile]);
 
+  const bucket = time !== null && Number.isFinite(time) && time >= 0 ? Math.floor(time / BUCKET_SECONDS) : null;
   useEffect(() => {
-    if (time !== null) ref.current?.request(time);
-  }, [time]);
+    const preview = ref.current;
+    if (!preview) return;
+    const timer = bucket === null
+      ? window.setTimeout(() => preview.release(), IDLE_DELAY)
+      : window.setTimeout(() => preview.request(bucket * BUCKET_SECONDS), HOVER_DELAY);
+    return () => window.clearTimeout(timer);
+  }, [bucket, url, isFile]);
 
-  return time !== null ? ref.current?.frame(time) ?? null : null;
+  const preview = ref.current;
+  return time !== null && preview?.source.url === url && preview.source.isFile === isFile ? preview.frame(time) : null;
 }
