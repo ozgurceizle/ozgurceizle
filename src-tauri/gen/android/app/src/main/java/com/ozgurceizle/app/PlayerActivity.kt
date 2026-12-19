@@ -2,7 +2,7 @@ package com.ozgurceizle.app
 
 import android.app.Activity
 import android.app.ActivityManager
-import android.app.AlertDialog
+import android.app.Dialog
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
@@ -13,23 +13,40 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Icon
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.media.AudioManager
+import android.media.MediaCodecList
 import android.media.audiofx.DynamicsProcessing
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import android.util.Rational
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.KeyEvent
+import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
+import android.view.Window
 import android.view.WindowManager
+import android.widget.BaseAdapter
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ListView
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import java.util.Locale
 import androidx.annotation.OptIn
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
@@ -37,18 +54,23 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import org.json.JSONArray
@@ -67,6 +89,13 @@ import org.json.JSONObject
  *
  * On phones and tablets (Android 8+) leaving the app while a video plays
  * shrinks it into a picture-in-picture window with a play / pause button.
+ *
+ * Devices are split into three tiers (see [Tier]): a weak stick, a regular
+ * Android TV and a phone each get their own buffer and resolution limits, and
+ * a dropped-frame guard lowers the resolution when the decoder cannot keep up.
+ * On a TV remote, Up opens the audio / subtitle chooser, Down the episode list
+ * (or the source menu) and INFO a small statistics overlay. Log tag `OzPlayer`
+ * carries the tier, time to first frame and seek timings for `adb logcat -s OzPlayer`.
  */
 @OptIn(UnstableApi::class)
 class PlayerActivity : Activity() {
@@ -84,6 +113,43 @@ class PlayerActivity : Activity() {
   private var maxHeight = 0
   /** Title of the next episode, when there is one. */
   private var nextTitle: String? = null
+  /** Every episode of the series in play order (empty for films); the page opens the one picked. */
+  private var episodes: List<Episode> = emptyList()
+  /** Position of the playing episode in [episodes], or -1. */
+  private var episodeIndex = -1
+
+  /** Device class, chosen once in [createPlayer]. */
+  private var tier = Tier.PHONE
+  /** Height limit from the tier, the hardware decoders and the user's setting (0 = none). */
+  private var baseCapHeight = 0
+  /** Extra height limit set by the dropped-frame guard (0 = none). */
+  private var guardCapHeight = 0
+
+  /** The chooser or menu on screen, dismissed when the activity goes away. */
+  private var activeDialog: Dialog? = null
+  private var statsView: TextView? = null
+
+  // Network recovery: the same source is retried with backoff before the next one takes over.
+  private var connectivity: ConnectivityManager? = null
+  private var networkCallback: ConnectivityManager.NetworkCallback? = null
+  private var networkRetries = 0
+  private var waitingForNetwork = false
+  private var retryScheduled = false
+  private var retryPositionMs = 0L
+  private var toldWaitingForNetwork = false
+  private val retrySame = Runnable {
+    retryScheduled = false
+    waitingForNetwork = false
+    val exo = player ?: return@Runnable
+    exo.prepare()
+    if (exo.isCurrentMediaItemLive || retryPositionMs <= 0L) exo.seekToDefaultPosition() else exo.seekTo(retryPositionMs)
+    // In the background the player stays paused (onStop); it resumes with the activity.
+    if (!stopped) exo.play()
+  }
+
+  // Timings for `adb logcat -s OzPlayer`.
+  private var ttffStartedAt = 0L
+  private var seekStartedAt = 0L
 
   private var titleView: TextView? = null
   private var subtitleView: TextView? = null
@@ -101,7 +167,12 @@ class PlayerActivity : Activity() {
   }
   private var pendingSeekMs: Long? = null
   private val commitSeek = Runnable {
-    pendingSeekMs?.let { player?.seekTo(it) }
+    pendingSeekMs?.let { target ->
+      player?.let { exo ->
+        seekStartedAt = SystemClock.elapsedRealtime()
+        exo.seekTo(target)
+      }
+    }
     pendingSeekMs = null
     isHoldingSeek = false
   }
@@ -168,6 +239,45 @@ class PlayerActivity : Activity() {
 
   private data class Subtitle(val url: String, val label: String, val language: String, val isDefault: Boolean)
   private data class Source(val label: String, val url: String, val isHls: Boolean, val subtitles: List<Subtitle>)
+  private data class Episode(val title: String, val season: Int)
+
+  /**
+   * Device classes. A weak stick (Mi TV Stick and the like: little memory, a 720p or
+   * 1080p panel) keeps a short buffer and at most 1080p; other TVs get a roomier buffer.
+   */
+  private enum class Tier(val label: String) { MISTICK("mistick"), ANDROID_TV("androidtv"), PHONE("phone") }
+
+  /** One row of a chooser: a section title (not selectable) or an item. */
+  private sealed class Row {
+    class Header(val text: String) : Row()
+    class Item(val text: String, val isChecked: Boolean, val onPick: () -> Unit) : Row()
+  }
+
+  // Dropped-frame guard: decoder counters sampled every GUARD_TICK_MS while playing.
+  private data class FrameSample(val at: Long, val rendered: Int, val dropped: Int)
+  private val frameSamples = ArrayDeque<FrameSample>()
+  private var lastRendered = -1
+  private var lastDropped = -1
+  /** When the guard last saw a bad window or changed the limit (elapsedRealtime). */
+  private var guardQuietSince = 0L
+  private var guardToastShown = false
+  private val guardTick = object : Runnable {
+    override fun run() {
+      checkDroppedFrames()
+      handler.postDelayed(this, GUARD_TICK_MS)
+    }
+  }
+
+  // Statistics overlay: refreshed every second while shown.
+  private var statsRenderedAt = 0L
+  private var statsRenderedCount = -1
+  private var statsFps = 0f
+  private val statsTick = object : Runnable {
+    override fun run() {
+      updateStats()
+      handler.postDelayed(this, STATS_TICK_MS)
+    }
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -188,6 +298,8 @@ class PlayerActivity : Activity() {
     startIndexForRefresh = index
     canRefresh = payload.optBoolean("canRefresh", false)
     nextTitle = payload.optString("next").takeIf { it.isNotBlank() && it != "null" }
+    episodes = parseEpisodes(payload.optJSONArray("episodes"))
+    episodeIndex = payload.optInt("episodeIndex", -1).takeIf { it in episodes.indices } ?: -1
     if (sources.isEmpty()) {
       finish()
       return
@@ -216,6 +328,7 @@ class PlayerActivity : Activity() {
       ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(ACTION_PIP_TOGGLE), ContextCompat.RECEIVER_NOT_EXPORTED)
       pipReceiverRegistered = true
     }
+    registerNetworkCallback()
     play(index, startMs = (payload.optDouble("startAt", 0.0) * 1000).toLong())
     updatePip()
   }
@@ -338,6 +451,8 @@ class PlayerActivity : Activity() {
     playerView.useController = !isInPictureInPictureMode
     if (isInPictureInPictureMode) {
       playerView.hideController()
+      dismissActiveDialog()
+      if (statsView != null) toggleStats()
     } else {
       hideSystemBars()
     }
@@ -351,22 +466,205 @@ class PlayerActivity : Activity() {
 
   private fun sourceLabel(): String = "Kaynak: ${sources.getOrNull(index)?.label ?: ""}  ▾"
 
-  /** Lets the user pick another source; playback continues from the same second. */
+  /**
+   * Source switcher (playback continues from the same second) plus the statistics
+   * overlay toggle. Opened by the source button, MENU, and Down for films.
+   */
   private fun showSourceMenu() {
-    val exo = player ?: return
-    val labels = sources.mapIndexed { i, s -> s.label.ifBlank { "Kaynak ${i + 1}" } }.toTypedArray()
-    AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-      .setTitle("Kaynak seç")
-      .setSingleChoiceItems(labels, index) { dialog, which ->
-        dialog.dismiss()
-        if (which != index) {
-          startIndexForRefresh = which
-          play(which, exo.currentPosition)
+    val rows = mutableListOf<Row>()
+    if (sources.size > 1) {
+      rows += Row.Header("Kaynak")
+      sources.forEachIndexed { i, s ->
+        rows += Row.Item(s.label.ifBlank { "Kaynak ${i + 1}" }, i == index) {
+          val exo = player
+          if (i != index && exo != null) {
+            startIndexForRefresh = i
+            play(i, exo.currentPosition)
+          }
         }
       }
-      .setNegativeButton("Kapat", null)
-      .show()
+    }
+    rows += Row.Header("Diğer")
+    rows += Row.Item("Yayın istatistikleri", statsView != null) { toggleStats() }
+    showChoices(if (sources.size > 1) "Kaynak seç" else "Menü", rows)
   }
+
+  /** Down on the remote: the series' episodes, or the source menu for a film. */
+  private fun showEpisodesOrMenu() {
+    if (episodes.size < 2) {
+      showSourceMenu()
+      return
+    }
+    val rows = mutableListOf<Row>()
+    val seasons = episodes.map { it.season }.distinct().size
+    var lastSeason = Int.MIN_VALUE
+    episodes.forEachIndexed { i, ep ->
+      if (seasons > 1 && ep.season != lastSeason) {
+        rows += Row.Header("${ep.season}. Sezon")
+        lastSeason = ep.season
+      }
+      rows += Row.Item(ep.title, i == episodeIndex) { if (i != episodeIndex) openEpisode(i) }
+    }
+    showChoices("Bölümler", rows)
+  }
+
+  /** Hands the picked episode over to the page, which opens it in a new player (like [goNext]). */
+  private fun openEpisode(i: Int) {
+    val episode = episodes.getOrNull(i) ?: return
+    cancelAutoNext()
+    reportProgress()
+    Toast.makeText(this, "Bölüm açılıyor: ${episode.title}", Toast.LENGTH_SHORT).show()
+    MainActivity.requestEpisode(i)
+    finish()
+  }
+
+  /** Up on the remote: audio and subtitle tracks of the current source. The video keeps playing. */
+  private fun showTrackChooser() {
+    val exo = player ?: return
+    val rows = mutableListOf<Row>()
+    val audio = mutableListOf<Row.Item>()
+    val text = mutableListOf<Row.Item>()
+    var textSelected = false
+    for (group in exo.currentTracks.groups) {
+      val type = group.type
+      if (type != C.TRACK_TYPE_AUDIO && type != C.TRACK_TYPE_TEXT) continue
+      for (t in 0 until group.length) {
+        if (!group.isTrackSupported(t)) continue
+        val format = group.getTrackFormat(t)
+        val selected = group.isTrackSelected(t)
+        val override = TrackSelectionOverride(group.mediaTrackGroup, t)
+        if (type == C.TRACK_TYPE_AUDIO) {
+          audio += Row.Item(trackLabel(format, "Ses ${audio.size + 1}", audio = true), selected) {
+            player?.let { p ->
+              p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setOverrideForType(override).build()
+            }
+          }
+        } else {
+          if (selected) textSelected = true
+          text += Row.Item(trackLabel(format, "Altyazı ${text.size + 1}", audio = false), selected) {
+            player?.let { p ->
+              p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setOverrideForType(override)
+                .build()
+            }
+          }
+        }
+      }
+    }
+    if (audio.isNotEmpty()) {
+      rows += Row.Header("Ses")
+      rows += audio
+    }
+    rows += Row.Header("Altyazı")
+    rows += Row.Item("Kapalı", !textSelected) {
+      player?.let { p ->
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+          .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+          .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+          .build()
+      }
+    }
+    rows += text
+    showChoices("Ses ve altyazı", rows)
+  }
+
+  /** "Türkçe · 5.1" style name of an audio or subtitle track. */
+  private fun trackLabel(format: Format, fallback: String, audio: Boolean): String {
+    val language = format.language?.takeIf { it.isNotBlank() && it != C.LANGUAGE_UNDETERMINED }?.let { tag ->
+      Locale.forLanguageTag(tag).getDisplayLanguage(TURKISH).takeIf { it.isNotBlank() && it != tag }
+        ?.replaceFirstChar { it.titlecase(TURKISH) }
+    }
+    val name = format.label?.takeIf { it.isNotBlank() } ?: language ?: fallback
+    val extra = mutableListOf<String>()
+    if (language != null && name != language) extra += language
+    if (audio) {
+      when (format.channelCount) {
+        1 -> extra += "Mono"
+        2 -> extra += "Stereo"
+        6 -> extra += "5.1"
+        8 -> extra += "7.1"
+      }
+    } else if (format.selectionFlags and C.SELECTION_FLAG_FORCED != 0) {
+      extra += "zorunlu"
+    }
+    return if (extra.isEmpty()) name else "$name · ${extra.joinToString(" · ")}"
+  }
+
+  /**
+   * A big-row list over the video, built for the remote: a side panel on TVs, a
+   * centred box on phones. Picking a row runs it and closes the list.
+   */
+  private fun showChoices(title: String, rows: List<Row>) {
+    if (isFinishing || inPip) return
+    dismissActiveDialog()
+    val dialog = Dialog(this)
+    dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+    dialog.setContentView(R.layout.player_choice_dialog)
+    dialog.findViewById<TextView>(R.id.choice_title).text = title
+    val list = dialog.findViewById<ListView>(R.id.choice_list)
+    val inflater = LayoutInflater.from(this)
+    list.adapter = object : BaseAdapter() {
+      override fun getCount() = rows.size
+      override fun getItem(position: Int) = rows[position]
+      override fun getItemId(position: Int) = position.toLong()
+      override fun getViewTypeCount() = 2
+      override fun getItemViewType(position: Int) = if (rows[position] is Row.Header) 0 else 1
+      override fun areAllItemsEnabled() = false
+      override fun isEnabled(position: Int) = rows[position] is Row.Item
+      override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+        val row = rows[position]
+        val layout = if (row is Row.Header) R.layout.player_choice_header else R.layout.player_choice_row
+        val view = (convertView ?: inflater.inflate(layout, parent, false)) as TextView
+        when (row) {
+          is Row.Header -> view.text = row.text
+          is Row.Item -> {
+            view.text = if (row.isChecked) "✓  ${row.text}" else "    ${row.text}"
+            view.setTypeface(null, if (row.isChecked) Typeface.BOLD else Typeface.NORMAL)
+          }
+        }
+        return view
+      }
+    }
+    list.setOnItemClickListener { _, _, position, _ ->
+      val row = rows.getOrNull(position) as? Row.Item ?: return@setOnItemClickListener
+      dialog.dismiss()
+      row.onPick()
+    }
+    dialog.setOnDismissListener {
+      if (activeDialog === dialog) activeDialog = null
+      hideSystemBars()
+    }
+    dialog.window?.apply {
+      setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+      val metrics = resources.displayMetrics
+      val margin = dp(24f)
+      if (tvControls) {
+        setLayout((metrics.widthPixels * 0.38f).toInt().coerceAtLeast(dp(320f)), metrics.heightPixels - 2 * margin)
+        setGravity(Gravity.END or Gravity.CENTER_VERTICAL)
+        attributes = attributes.apply { x = margin }
+      } else {
+        setLayout(minOf(metrics.widthPixels - 2 * margin, dp(480f)), (metrics.heightPixels * 0.8f).toInt())
+        setGravity(Gravity.CENTER)
+      }
+      setDimAmount(0.35f)
+    }
+    activeDialog = dialog
+    dialog.show()
+    val checked = rows.indexOfFirst { it is Row.Item && it.isChecked }
+      .takeIf { it >= 0 } ?: rows.indexOfFirst { it is Row.Item }
+    if (checked >= 0) list.setSelection(checked)
+    list.requestFocus()
+  }
+
+  private fun dismissActiveDialog() {
+    val dialog = activeDialog ?: return
+    activeDialog = null
+    runCatching { dialog.dismiss() }
+  }
+
+  private fun dp(value: Float): Int =
+    TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, resources.displayMetrics).toInt()
 
   /** Hands over to the page, which opens the next episode in a new player. */
   private fun goNext() {
@@ -433,6 +731,7 @@ class PlayerActivity : Activity() {
       handler.removeCallbacks(commitSeek)
       handler.postDelayed(commitSeek, 650L)
     } else {
+      seekStartedAt = SystemClock.elapsedRealtime()
       exo.seekTo(target)
     }
 
@@ -468,6 +767,14 @@ class PlayerActivity : Activity() {
     }
   }
 
+  private fun parseEpisodes(arr: JSONArray?): List<Episode> {
+    if (arr == null) return emptyList()
+    return (0 until arr.length()).mapNotNull { i ->
+      val o = arr.optJSONObject(i) ?: return@mapNotNull null
+      Episode(o.optString("title").ifBlank { "${i + 1}. Bölüm" }, o.optInt("season", 1))
+    }
+  }
+
   private var nightMode = false
   private var nightFx: DynamicsProcessing? = null
 
@@ -492,30 +799,73 @@ class PlayerActivity : Activity() {
     }.getOrNull()
   }
 
+  /**
+   * Weak stick, other TV or phone. A stick is a TV with little memory (low-RAM flag, a
+   * heap of 192 MB or less, 2 GB of RAM or less) or a panel no wider than 1280 px.
+   */
+  private fun detectTier(activityManager: ActivityManager?): Tier {
+    val isTv = tvControls || packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    if (!isTv) return Tier.PHONE
+    if (activityManager == null) return Tier.MISTICK
+    val memory = ActivityManager.MemoryInfo().also { activityManager.getMemoryInfo(it) }
+    return if (activityManager.isLowRamDevice || activityManager.memoryClass <= SMALL_HEAP_MB ||
+      memory.totalMem <= MISTICK_TOTAL_MEM_BYTES || displayWidthPx() <= MISTICK_DISPLAY_WIDTH_PX
+    ) Tier.MISTICK else Tier.ANDROID_TV
+  }
+
+  /** Long side of the panel in physical pixels (the UI may be scaled down from it). */
+  private fun displayWidthPx(): Int {
+    @Suppress("DEPRECATION")
+    val display = windowManager.defaultDisplay
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      val mode = display.mode
+      return maxOf(mode.physicalWidth, mode.physicalHeight)
+    }
+    val metrics = android.util.DisplayMetrics()
+    @Suppress("DEPRECATION")
+    display.getRealMetrics(metrics)
+    return maxOf(metrics.widthPixels, metrics.heightPixels)
+  }
+
   private fun createPlayer() {
     // The buffer lives in the app's Java heap, next to the proxy's own read-ahead. Two minutes
     // of 1080p is over 100 MB: TV boxes and sticks (128–256 MB heap) spent their time in
     // garbage collection, which shows as a picture that freezes while the sound goes on.
     val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-    val smallHeap = tvControls || activityManager == null || activityManager.isLowRamDevice || activityManager.memoryClass <= SMALL_HEAP_MB ||
-      packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-    val targetBytes = when {
-      tvControls -> ((activityManager?.memoryClass ?: 128) / 5).coerceIn(16, 32) * 1024 * 1024
-      smallHeap -> SMALL_HEAP_BUFFER_BYTES
-      else -> C.LENGTH_UNSET
+    tier = detectTier(activityManager)
+    val (minBufferMs, maxBufferMs, targetMb, backBufferMs) = when (tier) {
+      Tier.MISTICK -> listOf(15_000, 30_000, 20, 5_000)
+      Tier.ANDROID_TV -> listOf(30_000, 50_000, 40, 10_000)
+      Tier.PHONE -> listOf(25_000, 50_000, 35, 10_000)
     }
     val loadControl = DefaultLoadControl.Builder()
       .setBufferDurationsMs(
-        if (smallHeap) 15_000 else 30_000,
-        if (smallHeap) 50_000 else 120_000,
+        minBufferMs,
+        maxBufferMs,
         // Start a little later and, after a stall, wait for a real cushion: a short buffer
         // on a slow connection meant play two seconds, stall, play two seconds, stall.
+        // Kept for every tier until device measurements (docs/perf) show a lower value holds.
         2_500,
         8_000,
       )
-      .setTargetBufferBytes(targetBytes)
+      .setTargetBufferBytes(targetMb * 1024 * 1024)
       .setPrioritizeTimeOverSizeThresholds(false)
+      // A short way back without a new request (rewind 10 s), started at a keyframe.
+      .setBackBuffer(backBufferMs, true)
       .build()
+    val codecs = hardwareCodecs()
+    // Resolution limit: the tier (a stick stays at 1080p), the hardware decoders and the user's setting.
+    baseCapHeight = listOf(
+      maxHeight,
+      if (tier == Tier.MISTICK) 1080 else 0,
+      codecs.maxHeight,
+    ).filter { it > 0 }.minOrNull() ?: 0
+    Log.i(
+      LOG_TAG,
+      "tier=${tier.label} memoryClass=${activityManager?.memoryClass} lowRam=${activityManager?.isLowRamDevice} " +
+        "displayPx=${displayWidthPx()} hwMaxHeight=${codecs.maxHeight} hevcHw=${codecs.hevc} av1Hw=${codecs.av1} " +
+        "cap=$baseCapHeight buffer=$minBufferMs/$maxBufferMs ms ${targetMb} MB back=$backBufferMs ms",
+    )
     // A hardware decoder that fails to start hands over to the next one instead of ending playback.
     val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
     val http = DefaultHttpDataSource.Factory()
@@ -533,9 +883,15 @@ class PlayerActivity : Activity() {
     val params = exo.trackSelectionParameters.buildUpon()
       .setPreferredAudioLanguages("tr")
       .setPreferredTextLanguages("tr")
-    if (maxHeight > 0) params.setMaxVideoSize(Int.MAX_VALUE, maxHeight)
-    else if (tvControls && (activityManager?.isLowRamDevice == true || (activityManager?.memoryClass ?: 128) <= SMALL_HEAP_MB)) {
-      params.setMaxVideoSize(1920, 1080)
+    if (baseCapHeight > 0) params.setMaxVideoSize(Int.MAX_VALUE, baseCapHeight)
+    // HEVC / AV1 without a hardware decoder would fall to a software one, too slow for video:
+    // prefer the formats the hardware plays. A preference, so a stream offering nothing else still plays.
+    if (codecs.avc && (!codecs.hevc || !codecs.av1)) {
+      val preferred = mutableListOf(MimeTypes.VIDEO_H264)
+      if (codecs.hevc) preferred += MimeTypes.VIDEO_H265
+      if (codecs.vp9) preferred += MimeTypes.VIDEO_VP9
+      if (codecs.av1) preferred += MimeTypes.VIDEO_AV1
+      params.setPreferredVideoMimeTypes(*preferred.toTypedArray())
     }
     exo.trackSelectionParameters = params.build()
     if (nightMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -562,15 +918,266 @@ class PlayerActivity : Activity() {
       }
       override fun onPlaybackStateChanged(playbackState: Int) {
         updatePip()
+        if (playbackState == Player.STATE_READY) {
+          // Playing again: the next network failure gets its full set of retries.
+          networkRetries = 0
+          toldWaitingForNetwork = false
+        }
         if (playbackState == Player.STATE_ENDED) {
           reportProgress()
           startAutoNext()
         }
       }
+      override fun onRenderedFirstFrame() {
+        val now = SystemClock.elapsedRealtime()
+        if (ttffStartedAt > 0L) {
+          Log.i(LOG_TAG, "ttff_ms=${now - ttffStartedAt} source=$index tier=${tier.label}")
+          ttffStartedAt = 0L
+        } else if (seekStartedAt > 0L) {
+          Log.i(LOG_TAG, "seek_ms=${now - seekStartedAt}")
+          seekStartedAt = 0L
+        }
+      }
+    })
+    exo.addAnalyticsListener(object : AnalyticsListener {
+      override fun onVideoDecoderInitialized(
+        eventTime: AnalyticsListener.EventTime,
+        decoderName: String,
+        initializedTimestampMs: Long,
+        initializationDurationMs: Long,
+      ) {
+        // A new decoder starts its counters from zero: the guard starts a fresh window.
+        resetFrameWindow()
+        Log.i(LOG_TAG, "decoder=$decoderName init_ms=$initializationDurationMs")
+      }
+      override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
+        // Reported in bursts (or when playback stops): check now instead of waiting for the next tick.
+        checkDroppedFrames()
+      }
     })
     exo.playWhenReady = true
     playerView.player = exo
     player = exo
+  }
+
+  /** Applies the tier / codec / user limit together with the dropped-frame guard's. */
+  private fun applyVideoCap() {
+    val exo = player ?: return
+    val cap = listOf(baseCapHeight, guardCapHeight).filter { it > 0 }.minOrNull() ?: 0
+    val builder = exo.trackSelectionParameters.buildUpon()
+    if (cap > 0) builder.setMaxVideoSize(Int.MAX_VALUE, cap) else builder.clearVideoSizeConstraints()
+    exo.trackSelectionParameters = builder.build()
+  }
+
+  private fun resetFrameWindow() {
+    frameSamples.clear()
+    lastRendered = -1
+    lastDropped = -1
+  }
+
+  /**
+   * Dropped-frame guard: more than 5% of the frames of the last 10 s dropped lowers the
+   * height limit one step (2160 → 1440 → 1080 → 720 → 480); a minute without trouble
+   * lifts it one step again, never above the tier / codec limit.
+   */
+  private fun checkDroppedFrames() {
+    val exo = player ?: return
+    val now = SystemClock.elapsedRealtime()
+    val counters = exo.videoDecoderCounters
+    if (counters == null || !exo.isPlaying) {
+      // Paused, buffering or seeking: those frames say nothing about the decoder.
+      resetFrameWindow()
+      return
+    }
+    counters.ensureUpdated()
+    val rendered = counters.renderedOutputBufferCount
+    val dropped = counters.droppedBufferCount
+    if (lastRendered < 0 || rendered < lastRendered || dropped < lastDropped) {
+      lastRendered = rendered
+      lastDropped = dropped
+      return
+    }
+    frameSamples.addLast(FrameSample(now, rendered - lastRendered, dropped - lastDropped))
+    lastRendered = rendered
+    lastDropped = dropped
+    while (frameSamples.isNotEmpty() && now - frameSamples.first().at > GUARD_WINDOW_MS) frameSamples.removeFirst()
+    val windowRendered = frameSamples.sumOf { it.rendered }
+    val windowDropped = frameSamples.sumOf { it.dropped }
+    val total = windowRendered + windowDropped
+    val windowFull = frameSamples.size * GUARD_TICK_MS >= GUARD_WINDOW_MS - GUARD_TICK_MS
+    if (guardQuietSince == 0L) guardQuietSince = now
+    if (windowFull && total >= GUARD_MIN_FRAMES && windowDropped * 100 > total * GUARD_DROP_PERCENT) {
+      guardQuietSince = now
+      val playing = exo.videoFormat?.height?.takeIf { it > 0 } ?: return
+      val current = listOf(baseCapHeight, guardCapHeight, playing).filter { it > 0 }.minOrNull() ?: playing
+      val lower = HEIGHT_STEPS.firstOrNull { it < current } ?: return
+      guardCapHeight = lower
+      resetFrameWindow()
+      Log.i(LOG_TAG, "quality_guard down to ${lower}p dropped=$windowDropped/$total")
+      applyVideoCap()
+      if (!guardToastShown) {
+        guardToastShown = true
+        Toast.makeText(this, "Akıcı oynatma için kalite düşürüldü", Toast.LENGTH_SHORT).show()
+      }
+      return
+    }
+    if (guardCapHeight > 0 && now - guardQuietSince >= GUARD_RECOVER_MS) {
+      guardQuietSince = now
+      val higher = HEIGHT_STEPS.lastOrNull { it > guardCapHeight }
+      guardCapHeight = if (higher == null || (baseCapHeight in 1..higher)) 0 else higher
+      Log.i(LOG_TAG, "quality_guard up to ${if (guardCapHeight > 0) "${guardCapHeight}p" else "tier limit"}")
+      applyVideoCap()
+    }
+  }
+
+  /** What the device's hardware video decoders can do, read once per process. */
+  private data class HardwareCodecs(val avc: Boolean, val hevc: Boolean, val vp9: Boolean, val av1: Boolean, val maxHeight: Int)
+
+  private fun hardwareCodecs(): HardwareCodecs = cachedCodecs ?: scanHardwareCodecs().also { cachedCodecs = it }
+
+  private fun scanHardwareCodecs(): HardwareCodecs {
+    val found = mutableSetOf<String>()
+    var maxHeight = 0
+    val infos = runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos }.getOrNull()
+      ?: return HardwareCodecs(avc = false, hevc = false, vp9 = false, av1 = false, maxHeight = 0)
+    for (info in infos) {
+      if (info.isEncoder || !isHardware(info)) continue
+      for (type in info.supportedTypes) {
+        val mime = type.lowercase(Locale.ROOT)
+        if (mime !in HW_VIDEO_MIMES) continue
+        found += mime
+        if (mime != MimeTypes.VIDEO_H264 && mime != MimeTypes.VIDEO_H265) continue
+        val video = runCatching { info.getCapabilitiesForType(type).videoCapabilities }.getOrNull() ?: continue
+        val best = SIZE_STEPS.firstOrNull { (w, h) -> runCatching { video.isSizeSupported(w, h) }.getOrDefault(false) }
+        if (best != null) maxHeight = maxOf(maxHeight, best.second)
+      }
+    }
+    return HardwareCodecs(
+      avc = MimeTypes.VIDEO_H264 in found,
+      hevc = MimeTypes.VIDEO_H265 in found,
+      vp9 = MimeTypes.VIDEO_VP9 in found,
+      av1 = MimeTypes.VIDEO_AV1 in found,
+      maxHeight = maxHeight,
+    )
+  }
+
+  private fun isHardware(info: android.media.MediaCodecInfo): Boolean {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return info.isHardwareAccelerated
+    val name = info.name.lowercase(Locale.ROOT)
+    return !(name.startsWith("omx.google.") || name.startsWith("c2.android.") || name.startsWith("c2.google.") ||
+      name.startsWith("omx.ffmpeg.") || name.contains(".sw.") || name.endsWith(".sw"))
+  }
+
+  /** INFO key or the menu item: a small overlay with what is playing and how well. */
+  private fun toggleStats() {
+    val shown = statsView
+    if (shown != null) {
+      handler.removeCallbacks(statsTick)
+      (shown.parent as? ViewGroup)?.removeView(shown)
+      statsView = null
+      return
+    }
+    val overlay = playerView.overlayFrameLayout ?: return
+    val view = TextView(this).apply {
+      setBackgroundResource(R.drawable.player_stats_bg)
+      setTextColor(Color.WHITE)
+      typeface = Typeface.MONOSPACE
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, if (tvControls) 14f else 12f)
+      val pad = dp(12f)
+      setPadding(pad, pad, pad, pad)
+      layoutParams = FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.WRAP_CONTENT,
+        FrameLayout.LayoutParams.WRAP_CONTENT,
+        Gravity.TOP or Gravity.START,
+      ).apply { setMargins(dp(24f), dp(24f), 0, 0) }
+    }
+    overlay.addView(view)
+    statsView = view
+    statsRenderedCount = -1
+    statsFps = 0f
+    updateStats()
+    handler.postDelayed(statsTick, STATS_TICK_MS)
+  }
+
+  private fun updateStats() {
+    val view = statsView ?: return
+    val exo = player ?: return
+    val now = SystemClock.elapsedRealtime()
+    val format = exo.videoFormat
+    val counters = exo.videoDecoderCounters?.also { it.ensureUpdated() }
+    val rendered = counters?.renderedOutputBufferCount ?: 0
+    val dropped = counters?.droppedBufferCount ?: 0
+    if (statsRenderedCount in 0..rendered && now > statsRenderedAt) {
+      statsFps = (rendered - statsRenderedCount) * 1000f / (now - statsRenderedAt)
+    }
+    statsRenderedCount = rendered
+    statsRenderedAt = now
+    val resolution = if (format != null && format.width > 0) "${format.width}×${format.height}" else "—"
+    val sourceFps = format?.frameRate?.takeIf { it > 0f }?.let { String.format(Locale.ROOT, "%.2f", it) } ?: "—"
+    val videoBitrate = format?.bitrate?.takeIf { it != Format.NO_VALUE }?.let { mbps(it.toLong()) } ?: "—"
+    val network = DefaultBandwidthMeter.getSingletonInstance(this).bitrateEstimate.let { mbps(it) }
+    val droppedPercent = if (rendered + dropped > 0) dropped * 100f / (rendered + dropped) else 0f
+    val ahead = ((exo.bufferedPosition - exo.currentPosition).coerceAtLeast(0L)) / 1000f
+    val cap = listOf(baseCapHeight, guardCapHeight).filter { it > 0 }.minOrNull()?.let { "${it}p" } ?: "yok"
+    view.text = buildString {
+      append("Çözünürlük  ").append(resolution).append('\n')
+      append("Kare hızı   ").append(String.format(Locale.ROOT, "%.1f", statsFps)).append(" fps (kaynak ").append(sourceFps).append(")\n")
+      append("Bit hızı    ").append(videoBitrate).append(" · ağ ").append(network).append('\n')
+      append("Düşen kare  ").append(dropped).append(String.format(Locale.ROOT, " (%.1f%%)", droppedPercent)).append('\n')
+      append("Tampon      ").append(String.format(Locale.ROOT, "%.1f", ahead)).append(" sn\n")
+      append("Cihaz       ").append(tier.label).append(" · sınır ").append(cap)
+    }
+  }
+
+  private fun mbps(bitsPerSecond: Long): String = String.format(Locale.ROOT, "%.1f Mb/s", bitsPerSecond / 1_000_000f)
+
+  /** Watches the default network so a lost connection resumes the same source when it comes back. */
+  private fun registerNetworkCallback() {
+    val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+    val callback = object : ConnectivityManager.NetworkCallback() {
+      override fun onAvailable(network: Network) {
+        handler.post { onNetworkBack() }
+      }
+    }
+    if (runCatching { cm.registerDefaultNetworkCallback(callback) }.isSuccess) {
+      connectivity = cm
+      networkCallback = callback
+    }
+  }
+
+  private fun unregisterNetworkCallback() {
+    val cm = connectivity ?: return
+    val callback = networkCallback ?: return
+    runCatching { cm.unregisterNetworkCallback(callback) }
+    connectivity = null
+    networkCallback = null
+  }
+
+  /** Connection back after a failure: pick up the same source at the same second right away. */
+  private fun onNetworkBack() {
+    if (player == null || (!waitingForNetwork && !retryScheduled)) return
+    Log.i(LOG_TAG, "network back, resuming source=$index at ${retryPositionMs / 1000} s")
+    networkRetries = 0
+    handler.removeCallbacks(retrySame)
+    retrySame.run()
+  }
+
+  private fun hasNetwork(): Boolean {
+    val cm = connectivity ?: return true
+    return runCatching {
+      val network = cm.activeNetwork ?: return@runCatching false
+      cm.getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    }.getOrDefault(true)
+  }
+
+  /** Connection-level failures: no network, a timeout, or the proxy reporting the host unreachable (5xx). */
+  private fun isNetworkError(error: PlaybackException): Boolean {
+    if (error.errorCode in NETWORK_ERRORS) return true
+    if (error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
+      val status = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode ?: 0
+      if (status >= 500) return true
+    }
+    return !hasNetwork()
   }
 
   private fun mediaItemFor(source: Source): MediaItem {
@@ -597,18 +1204,52 @@ class PlayerActivity : Activity() {
     val exo = player ?: return
     index = i
     retriedSame = false
+    networkRetries = 0
+    waitingForNetwork = false
+    retryScheduled = false
+    handler.removeCallbacks(retrySame)
+    resetFrameWindow()
     sourceButton?.text = sourceLabel()
     subtitleView?.text = sources.getOrNull(i)?.label.orEmpty()
+    ttffStartedAt = SystemClock.elapsedRealtime()
+    seekStartedAt = 0L
     exo.setMediaItem(mediaItemFor(sources[i]), startMs.coerceAtLeast(0))
     exo.prepare()
     exo.play()
   }
 
-  /** First a quiet retry of the same source (CDN hiccup), then the next source. */
+  /**
+   * Connection failures retry the same source (after 1, 2 and 4 s, or as soon as the
+   * network is back) before anything else. Other errors get one quiet retry (CDN
+   * hiccup), then the next source takes over.
+   */
   private fun recover(error: PlaybackException) {
     val exo = player ?: return
     val position = exo.currentPosition
-    if (!retriedSame && error.errorCode in RETRYABLE) {
+    if (isNetworkError(error)) {
+      retryPositionMs = position
+      if (!hasNetwork()) {
+        // Nothing to retry over: wait for the network callback instead of burning the other sources.
+        waitingForNetwork = true
+        handler.removeCallbacks(retrySame)
+        retryScheduled = false
+        if (!toldWaitingForNetwork) {
+          toldWaitingForNetwork = true
+          Toast.makeText(this, "İnternet bağlantısı bekleniyor…", Toast.LENGTH_LONG).show()
+        }
+        Log.i(LOG_TAG, "network lost, waiting (source=$index at ${position / 1000} s)")
+        return
+      }
+      if (networkRetries < NETWORK_RETRY_LIMIT) {
+        val delay = NETWORK_RETRY_BASE_MS shl networkRetries
+        networkRetries++
+        Log.i(LOG_TAG, "network error ${error.errorCodeName}, retry $networkRetries in $delay ms")
+        handler.removeCallbacks(retrySame)
+        retryScheduled = true
+        handler.postDelayed(retrySame, delay)
+        return
+      }
+    } else if (!retriedSame && error.errorCode in RETRYABLE) {
       retriedSame = true
       exo.prepare()
       exo.play()
@@ -655,12 +1296,23 @@ class PlayerActivity : Activity() {
       }
       when (event.keyCode) {
         KeyEvent.KEYCODE_MEDIA_NEXT -> { goNext(); return true }
-        KeyEvent.KEYCODE_MENU -> { if (sources.size > 1) showSourceMenu(); return true }
+        KeyEvent.KEYCODE_MENU -> { if (event.repeatCount == 0) showSourceMenu(); return true }
+        KeyEvent.KEYCODE_INFO -> { if (event.repeatCount == 0) toggleStats(); return true }
       }
       if (tvControls) {
         when (event.keyCode) {
           KeyEvent.KEYCODE_BACK -> if (playerView.isControllerFullyVisible) {
             playerView.hideController()
+            return true
+          }
+          KeyEvent.KEYCODE_CAPTIONS -> { if (event.repeatCount == 0) showTrackChooser(); return true }
+          // While watching: Up = audio and subtitles, Down = episodes (or the source menu).
+          KeyEvent.KEYCODE_DPAD_UP -> if (!playerView.isControllerFullyVisible) {
+            if (event.repeatCount == 0) showTrackChooser()
+            return true
+          }
+          KeyEvent.KEYCODE_DPAD_DOWN -> if (!playerView.isControllerFullyVisible) {
+            if (event.repeatCount == 0) showEpisodesOrMenu()
             return true
           }
           KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> if (!playerView.isControllerFullyVisible) {
@@ -706,6 +1358,9 @@ class PlayerActivity : Activity() {
     super.onStart()
     stopped = false
     handler.postDelayed(reporter, REPORT_INTERVAL_MS)
+    resetFrameWindow()
+    handler.postDelayed(guardTick, GUARD_TICK_MS)
+    if (statsView != null) handler.postDelayed(statsTick, STATS_TICK_MS)
   }
 
   override fun onStop() {
@@ -718,6 +1373,8 @@ class PlayerActivity : Activity() {
     player?.pause()
     handler.removeCallbacks(reporter)
     handler.removeCallbacks(hideSeekBadge)
+    handler.removeCallbacks(guardTick)
+    handler.removeCallbacks(statsTick)
     reportProgress()
     // The PiP window was closed with its X: nothing is on screen any more, so the player goes too.
     if (leftPip) {
@@ -737,6 +1394,15 @@ class PlayerActivity : Activity() {
   override fun onDestroy() {
     super.onDestroy()
     handler.removeCallbacks(hideSeekBadge)
+    handler.removeCallbacks(retrySame)
+    handler.removeCallbacks(guardTick)
+    handler.removeCallbacks(statsTick)
+    handler.removeCallbacks(commitSeek)
+    handler.removeCallbacks(autoNext)
+    retryScheduled = false
+    waitingForNetwork = false
+    unregisterNetworkCallback()
+    dismissActiveDialog()
     if (pipReceiverRegistered) {
       runCatching { unregisterReceiver(pipReceiver) }
       pipReceiverRegistered = false
@@ -760,7 +1426,30 @@ class PlayerActivity : Activity() {
     private const val PREF_FILL = "fill"
     /** Heap limit (MB) at or under which the player keeps a small buffer. */
     private const val SMALL_HEAP_MB = 192
-    private const val SMALL_HEAP_BUFFER_BYTES = 48 * 1024 * 1024
+    /** 2 GB of RAM or less (a "2 GB" device reports a little under) marks a stick. */
+    private const val MISTICK_TOTAL_MEM_BYTES = 2L * 1024 * 1024 * 1024
+    private const val MISTICK_DISPLAY_WIDTH_PX = 1280
+    private const val LOG_TAG = "OzPlayer"
+    private val TURKISH: Locale = Locale.forLanguageTag("tr")
+    /** Dropped-frame guard: sample every 2 s, judge 10 s windows, step back up after a clean minute. */
+    private const val GUARD_TICK_MS = 2_000L
+    private const val GUARD_WINDOW_MS = 10_000L
+    private const val GUARD_RECOVER_MS = 60_000L
+    private const val GUARD_DROP_PERCENT = 5
+    private const val GUARD_MIN_FRAMES = 100
+    private val HEIGHT_STEPS = intArrayOf(2160, 1440, 1080, 720, 480)
+    /** Probe sizes for the hardware decoders, largest first. */
+    private val SIZE_STEPS = listOf(3840 to 2160, 2560 to 1440, 1920 to 1080, 1280 to 720, 640 to 480)
+    private val HW_VIDEO_MIMES = setOf(MimeTypes.VIDEO_H264, MimeTypes.VIDEO_H265, MimeTypes.VIDEO_VP9, MimeTypes.VIDEO_AV1)
+    @Volatile private var cachedCodecs: HardwareCodecs? = null
+    private const val STATS_TICK_MS = 1_000L
+    /** The same source is retried after 1, 2 and 4 s on a connection failure. */
+    private const val NETWORK_RETRY_LIMIT = 3
+    private const val NETWORK_RETRY_BASE_MS = 1_000L
+    private val NETWORK_ERRORS = setOf(
+      PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+      PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+    )
     private const val ACTION_PIP_TOGGLE = "com.ozgurceizle.app.PIP_TOGGLE"
     private const val REPORT_INTERVAL_MS = 5_000L
     private const val REFRESH_AFTER_MS = 60_000L

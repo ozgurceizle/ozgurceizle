@@ -39,9 +39,14 @@ export function hasNativePlayer(): boolean {
  * Opens the native player with every source of the title, starting at the
  * chosen one; the native side falls back to the next source on its own.
  */
+/** The series' episodes in season/episode order. */
+function sortedEpisodes(item: MediaItem): EpisodeItem[] {
+  return [...item.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode);
+}
+
 /** The episode after `episode` in season/episode order, if any. */
 function episodeAfter(item: MediaItem, episode: EpisodeItem): EpisodeItem | null {
-  const sorted = [...item.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode);
+  const sorted = sortedEpisodes(item);
   const at = sorted.findIndex(e => e.url === episode.url);
   return at >= 0 ? (sorted[at + 1] ?? null) : null;
 }
@@ -95,6 +100,29 @@ export function playNatively(
               playNatively(`${show.title} • ${episodeTitle(next)}`, nextStream, 0, resumePosition(show, next), {
                 item: show,
                 episode: next,
+              });
+            } catch {
+              /* açılamadı: kullanıcı dizi penceresinden seçebilir */
+            }
+          })();
+        }
+      : undefined;
+  // Episode list: the native player shows it on the remote's Down key and hands back the
+  // picked position in `episodes`; it opens like the next episode does.
+  const allEpisodes = show && history?.episode ? sortedEpisodes(show) : [];
+  const episodeIndex = history?.episode ? allEpisodes.findIndex(e => e.url === history.episode?.url) : -1;
+  (window as unknown as {__ozNativeEpisode?: (index: number) => void}).__ozNativeEpisode =
+    show && allEpisodes.length > 1
+      ? index => {
+          const picked = allEpisodes[index];
+          if (!picked) return;
+          void (async () => {
+            try {
+              const pickedStream = await api.episodeStream(show, picked);
+              if (!pickedStream || playableSources(pickedStream).length === 0) return;
+              playNatively(`${show.title} • ${episodeTitle(picked)}`, pickedStream, 0, resumePosition(show, picked), {
+                item: show,
+                episode: picked,
               });
             } catch {
               /* açılamadı: kullanıcı dizi penceresinden seçebilir */
@@ -183,6 +211,9 @@ export function playNatively(
       night: getSettings().nightMode,
       canRefresh,
       next: next ? episodeTitle(next) : null,
+      // Optional (older native builds ignore it): the remote's episode list.
+      episodes: allEpisodes.length > 1 ? allEpisodes.map(e => ({title: episodeTitle(e), season: e.season})) : [],
+      episodeIndex,
     }));
     if (!started) release();
     return started;

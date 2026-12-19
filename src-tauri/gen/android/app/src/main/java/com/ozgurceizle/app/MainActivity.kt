@@ -273,6 +273,12 @@ class MainActivity : TauriActivity() {
       webView.post { webView.evaluateJavascript("window.__ozNativeNext&&window.__ozNativeNext()", null) }
     }
 
+    /** Called by PlayerActivity when an episode is picked from its list; `index` is into the payload's `episodes`. */
+    fun requestEpisode(index: Int) {
+      val webView = webViewRef?.get() ?: return
+      webView.post { webView.evaluateJavascript("window.__ozNativeEpisode&&window.__ozNativeEpisode($index)", null) }
+    }
+
     private fun flushProgress() {
       val js = pendingProgress ?: return
       val webView = webViewRef?.get() ?: return
