@@ -10,6 +10,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
@@ -28,12 +29,15 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.util.Rational
 import android.util.TypedValue
+import android.view.GestureDetector
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
@@ -41,6 +45,7 @@ import android.view.WindowManager
 import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.ImageButton
 import android.widget.ListView
 import android.widget.ProgressBar
@@ -68,8 +73,11 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.ForwardingRenderer
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -250,12 +258,15 @@ class PlayerActivity : Activity() {
   /** One row of a chooser: a section title (not selectable) or an item. */
   private sealed class Row {
     class Header(val text: String) : Row()
-    class Item(val text: String, val isChecked: Boolean, val onPick: () -> Unit) : Row()
+    /** [keepOpen]: the list stays up after the pick and is rebuilt (steppers such as subtitle timing). */
+    class Item(val text: String, val isChecked: Boolean, val keepOpen: Boolean = false, val onPick: () -> Unit) : Row()
   }
 
   // Dropped-frame guard: decoder counters sampled every GUARD_TICK_MS while playing.
   private data class FrameSample(val at: Long, val rendered: Int, val dropped: Int)
   private val frameSamples = ArrayDeque<FrameSample>()
+  /** When the counters were first read for the current window (elapsedRealtime). */
+  private var frameWindowStartedAt = 0L
   private var lastRendered = -1
   private var lastDropped = -1
   /** When the guard last saw a bad window or changed the limit (elapsedRealtime). */
@@ -279,6 +290,85 @@ class PlayerActivity : Activity() {
     }
   }
 
+  /** Controls hide after this long: longer on a TV, where they are read from the sofa. */
+  private val controllerTimeoutMs: Int by lazy { if (tvControls) CONTROLLER_TIMEOUT_TV_MS else CONTROLLER_TIMEOUT_PHONE_MS }
+
+  // Subtitle timing: read by the text renderers on the playback thread.
+  private val subtitleDelay = SubtitleDelay()
+
+  // Sleep timer: a deadline (elapsedRealtime, 0 = none) or "stop when this title ends".
+  private var sleepDeadline = 0L
+  private var sleepMinutesChosen = 0
+  private var sleepAtEnd = false
+  private var sleepFadeStep = 0
+  private var sleepFadeFrom = 1f
+  private val sleepExpire = Runnable { startSleepFade() }
+  private val sleepFade = object : Runnable {
+    override fun run() {
+      val exo = player ?: return
+      sleepFadeStep++
+      if (sleepFadeStep >= SLEEP_FADE_STEPS) {
+        finishSleep()
+        return
+      }
+      exo.volume = sleepFadeFrom * (1f - sleepFadeStep.toFloat() / SLEEP_FADE_STEPS)
+      handler.postDelayed(this, SLEEP_FADE_MS / SLEEP_FADE_STEPS)
+    }
+  }
+
+  // Intro / credits marks from the page (ms, C.TIME_UNSET = unknown).
+  private var introStartMs = C.TIME_UNSET
+  private var introEndMs = C.TIME_UNSET
+  private var creditsStartMs = C.TIME_UNSET
+  /** The credits already started the countdown (or the sleep stop) once; a seek back before them re-arms it. */
+  private var creditsHandled = false
+  private var skipIntroButton: Button? = null
+  /** The next episode's stream was asked for (at 90 %), once per player. */
+  private var prefetchRequested = false
+  /** Twice a second while on screen: skip-intro button, credits, next-episode prefetch. */
+  private val positionTick = object : Runnable {
+    override fun run() {
+      checkPosition()
+      handler.postDelayed(this, POSITION_TICK_MS)
+    }
+  }
+
+  // Phone gestures (never on a TV).
+  private var gestureDetector: GestureDetector? = null
+  private var seekLeftView: TextView? = null
+  private var seekRightView: TextView? = null
+  private var levelBox: View? = null
+  private var levelIcon: ImageView? = null
+  private var levelFill: View? = null
+  private var levelTrack: View? = null
+  private var levelText: TextView? = null
+  private var speedPill: View? = null
+  private var unlockButton: ImageButton? = null
+  /** Double-tap seek streak: taps within [DOUBLE_TAP_STREAK_MS] keep adding 10 s in one direction. */
+  private var seekStreakForward = false
+  private var seekStreakSeconds = 0
+  private var seekStreakUntil = 0L
+  /** The current touch was already used (a streak tap, a swipe, a long press). */
+  private var touchConsumed = false
+  /** Vertical swipe in progress: 1 = brightness (left half), 2 = volume (right half), 0 = none. */
+  private var swipeMode = SWIPE_NONE
+  private var swipeStartLevel = 0f
+  private var volumeLevel = 0f
+  private var audioManager: AudioManager? = null
+  /** Speed to go back to when a long press (2×) ends; null while not held. */
+  private var speedBeforeHold: Float? = null
+  /** Screen lock: gestures and controls off until unlocked. */
+  private var locked = false
+  /** Rotated to portrait with the rotate button (this session only). */
+  private var portrait = false
+  private val hideSeekRipple = Runnable {
+    seekLeftView?.visibility = View.GONE
+    seekRightView?.visibility = View.GONE
+    seekStreakSeconds = 0
+  }
+  private val hideLevel = Runnable { levelBox?.visibility = View.GONE }
+  private val hideUnlock = Runnable { unlockButton?.visibility = View.GONE }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -300,6 +390,13 @@ class PlayerActivity : Activity() {
     nextTitle = payload.optString("next").takeIf { it.isNotBlank() && it != "null" }
     episodes = parseEpisodes(payload.optJSONArray("episodes"))
     episodeIndex = payload.optInt("episodeIndex", -1).takeIf { it in episodes.indices } ?: -1
+    introStartMs = secondsToMs(payload, "introStart")
+    introEndMs = secondsToMs(payload, "introEnd")
+    if (introStartMs == C.TIME_UNSET || introEndMs == C.TIME_UNSET || introEndMs - introStartMs < MIN_INTRO_MS) {
+      introStartMs = C.TIME_UNSET
+      introEndMs = C.TIME_UNSET
+    }
+    creditsStartMs = secondsToMs(payload, "creditsStart")
     if (sources.isEmpty()) {
       finish()
       return
@@ -315,13 +412,22 @@ class PlayerActivity : Activity() {
       setShowSubtitleButton(true)
       setShowNextButton(false)
       setShowPreviousButton(false)
-      controllerShowTimeoutMs = CONTROLLER_TIMEOUT_MS
+      controllerShowTimeoutMs = controllerTimeoutMs
       controllerAutoShow = true
       keepScreenOn = true
       setBackgroundColor(Color.BLACK)
     }
     setContentView(playerView)
     bindCustomControls()
+    bindOverlay()
+    if (!tvControls) setUpGestures()
+    if (tvControls) {
+      // Back hides the controls first; on Android 16+ that goes through a back callback, not a key event.
+      playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
+        tvControllerShown = visibility == View.VISIBLE
+        updateBackCallback()
+      })
+    }
 
     createPlayer()
     if (supportsPip) {
@@ -331,6 +437,20 @@ class PlayerActivity : Activity() {
     registerNetworkCallback()
     play(index, startMs = (payload.optDouble("startAt", 0.0) * 1000).toLong())
     updatePip()
+    // Sleep timer carried over from the app (minutes left, or stop at the end).
+    val sleepMinutes = payload.optDouble("sleepMinutes", 0.0)
+    if (payload.optBoolean("sleepAtEnd", false)) {
+      sleepAtEnd = true
+    } else if (!sleepMinutes.isNaN() && sleepMinutes > 0.0) {
+      armSleep((sleepMinutes * 60_000).toLong(), sleepMinutes.toInt().coerceAtLeast(1))
+    }
+  }
+
+  /** Optional "seconds" field of the payload in ms; C.TIME_UNSET when missing or not positive. */
+  private fun secondsToMs(payload: JSONObject, key: String): Long {
+    if (!payload.has(key) || payload.isNull(key)) return C.TIME_UNSET
+    val seconds = payload.optDouble(key, Double.NaN)
+    return if (seconds.isNaN() || seconds < 0.0) C.TIME_UNSET else (seconds * 1000).toLong()
   }
 
   /** Wires the custom views defined in `res/layout/exo_player_control_view.xml`. */
@@ -383,6 +503,34 @@ class PlayerActivity : Activity() {
       } else {
         visibility = View.GONE
       }
+    }
+
+    // Menu (sleep timer, subtitle timing, sources, statistics): the only way in on remotes without MENU.
+    playerView.findViewById<ImageButton>(R.id.player_menu_btn)?.setOnClickListener { showSourceMenu() }
+
+    // Phone layout only (the TV layout has neither).
+    playerView.findViewById<ImageButton>(R.id.player_lock_btn)?.setOnClickListener { setLocked(true) }
+    playerView.findViewById<ImageButton>(R.id.player_rotate_btn)?.setOnClickListener { togglePortrait() }
+  }
+
+  /** Feedback layer over the video (`player_gesture_overlay.xml`), under the controls. */
+  private fun bindOverlay() {
+    val overlay = playerView.overlayFrameLayout ?: return
+    val layer = LayoutInflater.from(this).inflate(R.layout.player_gesture_overlay, overlay, false)
+    overlay.addView(layer)
+    seekLeftView = layer.findViewById(R.id.gesture_seek_left)
+    seekRightView = layer.findViewById(R.id.gesture_seek_right)
+    levelBox = layer.findViewById(R.id.gesture_level_box)
+    levelIcon = layer.findViewById(R.id.gesture_level_icon)
+    levelTrack = layer.findViewById(R.id.gesture_level_track)
+    levelFill = layer.findViewById(R.id.gesture_level_fill)
+    levelText = layer.findViewById(R.id.gesture_level_text)
+    speedPill = layer.findViewById(R.id.gesture_speed_pill)
+    unlockButton = layer.findViewById<ImageButton>(R.id.gesture_unlock_btn)?.apply {
+      setOnClickListener { setLocked(false) }
+    }
+    skipIntroButton = layer.findViewById<Button>(R.id.player_skip_intro_btn)?.apply {
+      setOnClickListener { skipIntro() }
     }
   }
 
@@ -448,11 +596,17 @@ class PlayerActivity : Activity() {
     }
     leftPip = !isInPictureInPictureMode
     // The small window shows the video only; its own buttons come from the system.
-    playerView.useController = !isInPictureInPictureMode
+    playerView.useController = !isInPictureInPictureMode && !locked
     if (isInPictureInPictureMode) {
       playerView.hideController()
       dismissActiveDialog()
       if (statsView != null) toggleStats()
+      endTouchGesture()
+      handler.removeCallbacks(hideSeekRipple)
+      hideSeekRipple.run()
+      handler.removeCallbacks(hideUnlock)
+      hideUnlock.run()
+      skipIntroButton?.visibility = View.GONE
     } else {
       hideSystemBars()
     }
@@ -484,9 +638,181 @@ class PlayerActivity : Activity() {
         }
       }
     }
+    rows += Row.Header("Oynatma")
+    rows += Row.Item("Uyku zamanlayıcısı · ${sleepStateLabel()}", false) { showSleepMenu() }
+    rows += Row.Item("Altyazı zamanlaması · ${subtitleDelayLabel()}", false) { showSubtitleDelayMenu() }
     rows += Row.Header("Diğer")
     rows += Row.Item("Yayın istatistikleri", statsView != null) { toggleStats() }
-    showChoices(if (sources.size > 1) "Kaynak seç" else "Menü", rows)
+    showChoices("Menü", rows)
+  }
+
+  // ---------------------------------------------------------------- sleep timer
+
+  private fun sleepStateLabel(): String = when {
+    sleepAtEnd -> if (episodes.isNotEmpty() || nextTitle != null) "bölüm bitince" else "film bitince"
+    sleepDeadline > 0L -> {
+      val left = ((sleepDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L) + 59_999L) / 60_000L
+      "$left dk kaldı"
+    }
+    else -> "kapalı"
+  }
+
+  /** Same choices as the web player's sleep menu (web `sleep.ts`). */
+  private fun showSleepMenu() {
+    val rows = mutableListOf<Row>()
+    val timed = sleepDeadline > 0L
+    rows += Row.Item("Kapalı", !timed && !sleepAtEnd) {
+      if (timed || sleepAtEnd) {
+        cancelSleep()
+        MainActivity.reportSleep("off", 0.0)
+        Toast.makeText(this, "Uyku zamanlayıcısı kapatıldı", Toast.LENGTH_SHORT).show()
+      }
+    }
+    for (minutes in SLEEP_MINUTES) {
+      rows += Row.Item("$minutes dakika sonra durdur", timed && sleepMinutesChosen == minutes) {
+        cancelSleep()
+        armSleep(minutes * 60_000L, minutes)
+        MainActivity.reportSleep("time", minutes.toDouble())
+        Toast.makeText(this, "Uyku zamanlayıcısı: $minutes dakika", Toast.LENGTH_SHORT).show()
+      }
+    }
+    val endLabel = if (episodes.isNotEmpty() || nextTitle != null) "Bu bölüm bitince durdur" else "Film bitince durdur"
+    rows += Row.Item(endLabel, sleepAtEnd) {
+      cancelSleep()
+      sleepAtEnd = true
+      MainActivity.reportSleep("end", 0.0)
+      Toast.makeText(this, "Uyku zamanlayıcısı: bitince durur", Toast.LENGTH_SHORT).show()
+    }
+    showChoices("Uyku zamanlayıcısı · ${sleepStateLabel()}", rows)
+  }
+
+  private fun armSleep(delayMs: Long, minutes: Int) {
+    handler.removeCallbacks(sleepExpire)
+    sleepAtEnd = false
+    sleepMinutesChosen = minutes
+    sleepDeadline = SystemClock.elapsedRealtime() + delayMs.coerceAtLeast(0L)
+    handler.postDelayed(sleepExpire, delayMs.coerceAtLeast(0L))
+  }
+
+  /** Turns the timer off; a fade in progress stops and the volume comes back. */
+  private fun cancelSleep() {
+    handler.removeCallbacks(sleepExpire)
+    if (sleepFadeStep > 0) {
+      handler.removeCallbacks(sleepFade)
+      sleepFadeStep = 0
+      player?.volume = sleepFadeFrom
+    }
+    sleepDeadline = 0L
+    sleepMinutesChosen = 0
+    sleepAtEnd = false
+  }
+
+  /** Time is up (or the credits began with "stop at the end"): fade out over 10 s, then pause. */
+  private fun startSleepFade() {
+    val exo = player ?: return
+    if (sleepFadeStep > 0) return
+    sleepDeadline = 0L
+    if (!exo.playWhenReady) {
+      finishSleep()
+      return
+    }
+    sleepFadeFrom = exo.volume
+    sleepFadeStep = 0
+    handler.removeCallbacks(sleepFade)
+    // The first step runs at once; sleepFadeStep > 0 from then on marks a fade in progress.
+    sleepFade.run()
+  }
+
+  private fun finishSleep() {
+    handler.removeCallbacks(sleepFade)
+    handler.removeCallbacks(sleepExpire)
+    val exo = player
+    exo?.pause()
+    // Full volume again for whoever presses play next.
+    if (sleepFadeStep > 0) exo?.volume = sleepFadeFrom
+    sleepFadeStep = 0
+    sleepDeadline = 0L
+    sleepMinutesChosen = 0
+    sleepAtEnd = false
+    cancelAutoNext()
+    reportProgress()
+    MainActivity.reportSleep("off", 0.0)
+    if (!isFinishing) Toast.makeText(this, "Uyku zamanlayıcısı: oynatma durduruldu", Toast.LENGTH_LONG).show()
+    if (!inPip) playerView.showController()
+  }
+
+  // ---------------------------------------------------------------- subtitle timing
+
+  private fun subtitleDelayLabel(): String {
+    val us = subtitleDelay.us
+    if (us == 0L) return "0 sn"
+    return String.format(TURKISH, "%+.2f sn", us / 1_000_000.0)
+  }
+
+  /** −/+ 0.25 s steps, applied live by [DelayedTextRenderer]; the panel stays open between steps. */
+  private fun showSubtitleDelayMenu() {
+    showChoices({ "Altyazı zamanlaması: ${subtitleDelayLabel()}" }) {
+      listOf(
+        Row.Header("Altyazı sesten önce geliyorsa geciktir"),
+        Row.Item("Geciktir  (+0,25 sn)", false, keepOpen = true) { stepSubtitleDelay(SUBTITLE_STEP_US) },
+        Row.Item("Öne al  (−0,25 sn)", false, keepOpen = true) { stepSubtitleDelay(-SUBTITLE_STEP_US) },
+        Row.Item("Sıfırla", subtitleDelay.us == 0L, keepOpen = true) { subtitleDelay.us = 0L },
+      )
+    }
+  }
+
+  private fun stepSubtitleDelay(deltaUs: Long) {
+    subtitleDelay.us = (subtitleDelay.us + deltaUs).coerceIn(-MAX_SUBTITLE_DELAY_US, MAX_SUBTITLE_DELAY_US)
+  }
+
+  // ---------------------------------------------------------------- intro, credits, prefetch
+
+  /** Twice a second: the skip-intro button, the credits countdown and the next-episode prefetch. */
+  private fun checkPosition() {
+    val exo = player ?: return
+    val position = exo.currentPosition
+    val duration = exo.duration
+    // Skip intro: shown while inside the marked intro (not in its last second).
+    val inIntro = introStartMs != C.TIME_UNSET && !inPip && !counting && !locked &&
+      position >= introStartMs && position < introEndMs - 1_000L
+    skipIntroButton?.let { button ->
+      if (inIntro && button.visibility != View.VISIBLE) {
+        button.visibility = View.VISIBLE
+        // On a TV it takes the focus, so OK skips; the controls stay as they are.
+        if (tvControls && !playerView.isControllerFullyVisible && activeDialog == null) button.requestFocus()
+      } else if (!inIntro && button.visibility == View.VISIBLE) {
+        val hadFocus = button.hasFocus()
+        button.visibility = View.GONE
+        if (hadFocus && playerView.isControllerFullyVisible) playPauseButton?.requestFocus()
+      }
+    }
+    if (duration == C.TIME_UNSET || duration <= 0L) return
+    // Credits: start the next-episode countdown (or the sleep stop) here instead of at the end.
+    if (creditsStartMs != C.TIME_UNSET && creditsStartMs < duration) {
+      if (position < creditsStartMs - CREDITS_REARM_MS) {
+        creditsHandled = false
+      } else if (!creditsHandled && position >= creditsStartMs && exo.isPlaying) {
+        creditsHandled = true
+        when {
+          sleepAtEnd -> startSleepFade()
+          nextTitle != null -> startAutoNext()
+        }
+      }
+    }
+    // Next episode: let the page resolve its stream ahead of time.
+    if (!prefetchRequested && nextTitle != null && position * 100 >= duration * PREFETCH_AT_PERCENT) {
+      prefetchRequested = true
+      MainActivity.requestPrefetchNext()
+    }
+  }
+
+  private fun skipIntro() {
+    val exo = player ?: return
+    if (introEndMs == C.TIME_UNSET) return
+    seekStartedAt = SystemClock.elapsedRealtime()
+    exo.seekTo(introEndMs)
+    skipIntroButton?.visibility = View.GONE
+    if (tvControls && playerView.isControllerFullyVisible) playPauseButton?.requestFocus()
   }
 
   /** Down on the remote: the series' episodes, or the source menu for a film. */
@@ -566,6 +892,7 @@ class PlayerActivity : Activity() {
       }
     }
     rows += text
+    rows += Row.Item("Altyazı zamanlaması · ${subtitleDelayLabel()}", false) { showSubtitleDelayMenu() }
     showChoices("Ses ve altyazı", rows)
   }
 
@@ -595,16 +922,21 @@ class PlayerActivity : Activity() {
    * A big-row list over the video, built for the remote: a side panel on TVs, a
    * centred box on phones. Picking a row runs it and closes the list.
    */
-  private fun showChoices(title: String, rows: List<Row>) {
-    if (isFinishing || inPip) return
+  private fun showChoices(title: String, rows: List<Row>) = showChoices({ title }) { rows }
+
+  /** Like the above; [titleOf] and [rowsOf] are read again after a [Row.Item.keepOpen] pick. */
+  private fun showChoices(titleOf: () -> String, rowsOf: () -> List<Row>) {
+    if (isFinishing || inPip || locked) return
     dismissActiveDialog()
+    var rows = rowsOf()
     val dialog = Dialog(this)
     dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
     dialog.setContentView(R.layout.player_choice_dialog)
-    dialog.findViewById<TextView>(R.id.choice_title).text = title
+    val titleView = dialog.findViewById<TextView>(R.id.choice_title)
+    titleView.text = titleOf()
     val list = dialog.findViewById<ListView>(R.id.choice_list)
     val inflater = LayoutInflater.from(this)
-    list.adapter = object : BaseAdapter() {
+    val adapter = object : BaseAdapter() {
       override fun getCount() = rows.size
       override fun getItem(position: Int) = rows[position]
       override fun getItemId(position: Int) = position.toLong()
@@ -626,8 +958,17 @@ class PlayerActivity : Activity() {
         return view
       }
     }
+    list.adapter = adapter
     list.setOnItemClickListener { _, _, position, _ ->
       val row = rows.getOrNull(position) as? Row.Item ?: return@setOnItemClickListener
+      if (row.keepOpen) {
+        row.onPick()
+        rows = rowsOf()
+        titleView.text = titleOf()
+        adapter.notifyDataSetChanged()
+        if (position < rows.size) list.setSelection(position)
+        return@setOnItemClickListener
+      }
       dialog.dismiss()
       row.onPick()
     }
@@ -672,7 +1013,7 @@ class PlayerActivity : Activity() {
     handler.removeCallbacks(autoNext)
     counting = false
     countdown = 0
-    playerView.controllerShowTimeoutMs = CONTROLLER_TIMEOUT_MS
+    playerView.controllerShowTimeoutMs = controllerTimeoutMs
     reportProgress()
     Toast.makeText(this, "Sonraki bölüm açılıyor: $nextTitle", Toast.LENGTH_SHORT).show()
     MainActivity.requestNext()
@@ -691,6 +1032,7 @@ class PlayerActivity : Activity() {
     button.visibility = View.VISIBLE
     button.requestFocus()
     handler.post(autoNext)
+    updateBackCallback()
   }
 
   private fun cancelAutoNext(): Boolean {
@@ -698,8 +1040,9 @@ class PlayerActivity : Activity() {
     handler.removeCallbacks(autoNext)
     counting = false
     countdown = 0
-    playerView.controllerShowTimeoutMs = CONTROLLER_TIMEOUT_MS
+    playerView.controllerShowTimeoutMs = controllerTimeoutMs
     nextButton?.text = "Sonraki bölüm"
+    updateBackCallback()
     return true
   }
 
@@ -867,7 +1210,21 @@ class PlayerActivity : Activity() {
         "cap=$baseCapHeight buffer=$minBufferMs/$maxBufferMs ms ${targetMb} MB back=$backBufferMs ms",
     )
     // A hardware decoder that fails to start hands over to the next one instead of ending playback.
-    val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
+    // Text renderers are wrapped so the subtitle timing setting shifts cues live.
+    val delay = subtitleDelay
+    val renderers = object : DefaultRenderersFactory(this) {
+      override fun buildTextRenderers(
+        context: Context,
+        output: TextOutput,
+        outputLooper: Looper,
+        extensionRendererMode: Int,
+        out: ArrayList<Renderer>,
+      ) {
+        val first = out.size
+        super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
+        for (i in first until out.size) out[i] = DelayedTextRenderer(out[i], delay)
+      }
+    }.setEnableDecoderFallback(true)
     val http = DefaultHttpDataSource.Factory()
       .setAllowCrossProtocolRedirects(true)
       .setConnectTimeoutMs(15_000)
@@ -925,7 +1282,12 @@ class PlayerActivity : Activity() {
         }
         if (playbackState == Player.STATE_ENDED) {
           reportProgress()
-          startAutoNext()
+          if (sleepAtEnd) {
+            // "Stop at the end": no next episode.
+            finishSleep()
+          } else {
+            startAutoNext()
+          }
         }
       }
       override fun onRenderedFirstFrame() {
@@ -995,6 +1357,7 @@ class PlayerActivity : Activity() {
     if (lastRendered < 0 || rendered < lastRendered || dropped < lastDropped) {
       lastRendered = rendered
       lastDropped = dropped
+      frameWindowStartedAt = now
       return
     }
     frameSamples.addLast(FrameSample(now, rendered - lastRendered, dropped - lastDropped))
@@ -1004,7 +1367,8 @@ class PlayerActivity : Activity() {
     val windowRendered = frameSamples.sumOf { it.rendered }
     val windowDropped = frameSamples.sumOf { it.dropped }
     val total = windowRendered + windowDropped
-    val windowFull = frameSamples.size * GUARD_TICK_MS >= GUARD_WINDOW_MS - GUARD_TICK_MS
+    // Judged by time covered, not by sample count: dropped-frame bursts add samples between ticks.
+    val windowFull = now - frameWindowStartedAt >= GUARD_WINDOW_MS - GUARD_TICK_MS
     if (guardQuietSince == 0L) guardQuietSince = now
     if (windowFull && total >= GUARD_MIN_FRAMES && windowDropped * 100 > total * GUARD_DROP_PERCENT) {
       guardQuietSince = now
@@ -1275,6 +1639,15 @@ class PlayerActivity : Activity() {
   }
 
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (locked) {
+      // Locked screen: the volume keys still work; Back (and anything else) only shows the unlock button.
+      when (event.keyCode) {
+        KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE ->
+          return super.dispatchKeyEvent(event)
+      }
+      if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) showUnlockButton()
+      return true
+    }
     if (event.action == KeyEvent.ACTION_UP &&
       (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) &&
       isHoldingSeek
@@ -1298,6 +1671,13 @@ class PlayerActivity : Activity() {
         KeyEvent.KEYCODE_MEDIA_NEXT -> { goNext(); return true }
         KeyEvent.KEYCODE_MENU -> { if (event.repeatCount == 0) showSourceMenu(); return true }
         KeyEvent.KEYCODE_INFO -> { if (event.repeatCount == 0) toggleStats(); return true }
+      }
+      // Skip intro on screen and the controls hidden: OK skips (the button has the focus).
+      if (tvControls && !playerView.isControllerFullyVisible && skipIntroButton?.visibility == View.VISIBLE &&
+        (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER)
+      ) {
+        if (event.repeatCount == 0) skipIntro()
+        return true
       }
       if (tvControls) {
         when (event.keyCode) {
@@ -1360,6 +1740,7 @@ class PlayerActivity : Activity() {
     handler.postDelayed(reporter, REPORT_INTERVAL_MS)
     resetFrameWindow()
     handler.postDelayed(guardTick, GUARD_TICK_MS)
+    handler.postDelayed(positionTick, POSITION_TICK_MS)
     if (statsView != null) handler.postDelayed(statsTick, STATS_TICK_MS)
   }
 
@@ -1375,6 +1756,8 @@ class PlayerActivity : Activity() {
     handler.removeCallbacks(hideSeekBadge)
     handler.removeCallbacks(guardTick)
     handler.removeCallbacks(statsTick)
+    handler.removeCallbacks(positionTick)
+    endTouchGesture()
     reportProgress()
     // The PiP window was closed with its X: nothing is on screen any more, so the player goes too.
     if (leftPip) {
@@ -1399,6 +1782,14 @@ class PlayerActivity : Activity() {
     handler.removeCallbacks(statsTick)
     handler.removeCallbacks(commitSeek)
     handler.removeCallbacks(autoNext)
+    handler.removeCallbacks(reporter)
+    handler.removeCallbacks(positionTick)
+    handler.removeCallbacks(sleepExpire)
+    handler.removeCallbacks(sleepFade)
+    handler.removeCallbacks(hideSeekRipple)
+    handler.removeCallbacks(hideLevel)
+    handler.removeCallbacks(hideUnlock)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) unregisterBackCallback()
     retryScheduled = false
     waitingForNetwork = false
     unregisterNetworkCallback()
@@ -1413,11 +1804,345 @@ class PlayerActivity : Activity() {
     nightFx = null
   }
 
+  // ---------------------------------------------------------------- phone gestures
+
+  /**
+   * Touch gestures on the video (phones only): double-tap the left / right third to seek
+   * 10 s (more taps keep adding), swipe up / down on the left half for brightness and on
+   * the right half for volume, long-press for 2× speed while held. A single tap still
+   * shows / hides the controls (after the double-tap window, as in other players).
+   */
+  private fun setUpGestures() {
+    audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    val edge = dp(SWIPE_EDGE_DP)
+    val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+      override fun onDown(e: MotionEvent): Boolean {
+        touchConsumed = false
+        return true
+      }
+
+      override fun onSingleTapUp(e: MotionEvent): Boolean {
+        if (locked) {
+          touchConsumed = true
+          showUnlockButton()
+          return true
+        }
+        // Inside a double-tap streak a single tap on the same side counts at once.
+        val side = sideOf(e.x)
+        if (side != 0 && SystemClock.uptimeMillis() < seekStreakUntil && (side > 0) == seekStreakForward) {
+          touchConsumed = true
+          doubleTapSeek(side > 0)
+          return true
+        }
+        return false
+      }
+
+      override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+        if (locked || touchConsumed) return true
+        // A tap during the next-episode countdown stops it (the button itself still goes on).
+        if (!cancelAutoNext()) playerView.performClick()
+        return true
+      }
+
+      override fun onDoubleTap(e: MotionEvent): Boolean {
+        touchConsumed = true
+        if (locked) return true
+        when (val side = sideOf(e.x)) {
+          0 -> togglePlayPause()
+          else -> doubleTapSeek(side > 0)
+        }
+        return true
+      }
+
+      override fun onLongPress(e: MotionEvent) {
+        if (locked || swipeMode != SWIPE_NONE) return
+        touchConsumed = true
+        startSpeedHold()
+      }
+
+      override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
+        if (locked || speedBeforeHold != null || e1 == null) return false
+        val height = playerView.height.toFloat()
+        if (height <= 0f) return false
+        if (swipeMode == SWIPE_NONE) {
+          val dx = e2.x - e1.x
+          val dy = e2.y - e1.y
+          // Mostly vertical, and not from the screen edges (system bar swipes).
+          if (kotlin.math.abs(dy) < kotlin.math.abs(dx) * 1.5f) return false
+          if (e1.y < edge || e1.y > height - edge) return false
+          startSwipe(if (e1.x < playerView.width / 2f) SWIPE_BRIGHTNESS else SWIPE_VOLUME)
+        }
+        touchConsumed = true
+        applySwipeLevel((swipeStartLevel + (e1.y - e2.y) / (height * SWIPE_FULL_RANGE)).coerceIn(0f, 1f))
+        return true
+      }
+    })
+    gestureDetector = detector
+    playerView.setOnTouchListener { _, event ->
+      // The PiP window keeps the default behaviour (no controls there anyway).
+      if (inPip) return@setOnTouchListener false
+      detector.onTouchEvent(event)
+      val action = event.actionMasked
+      if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) endTouchGesture()
+      true
+    }
+  }
+
+  /** -1 = left third, 1 = right third, 0 = middle. */
+  private fun sideOf(x: Float): Int {
+    val width = playerView.width.toFloat()
+    return when {
+      width <= 0f -> 0
+      x < width / 3f -> -1
+      x > width * 2f / 3f -> 1
+      else -> 0
+    }
+  }
+
+  private fun togglePlayPause() {
+    val exo = player ?: return
+    androidx.media3.common.util.Util.handlePlayPauseButtonAction(exo)
+    playerView.showController()
+  }
+
+  /** One 10 s step; taps in a row on the same side add up ("+30 sn »"). */
+  private fun doubleTapSeek(forward: Boolean) {
+    val exo = player ?: return
+    if (!exo.isCurrentMediaItemSeekable) return
+    val now = SystemClock.uptimeMillis()
+    if (now >= seekStreakUntil || forward != seekStreakForward) seekStreakSeconds = 0
+    seekStreakForward = forward
+    seekStreakSeconds += DOUBLE_TAP_STEP_S
+    seekStreakUntil = now + DOUBLE_TAP_STREAK_MS
+    val duration = exo.duration
+    val target = (exo.currentPosition + (if (forward) 1 else -1) * DOUBLE_TAP_STEP_S * 1_000L).let { pos ->
+      if (duration != C.TIME_UNSET && duration > 0) pos.coerceIn(0L, duration) else pos.coerceAtLeast(0L)
+    }
+    seekStartedAt = SystemClock.elapsedRealtime()
+    exo.seekTo(target)
+    val shown = if (forward) seekRightView else seekLeftView
+    val other = if (forward) seekLeftView else seekRightView
+    other?.visibility = View.GONE
+    shown?.apply {
+      text = if (forward) "+$seekStreakSeconds sn  »" else "«  −$seekStreakSeconds sn"
+      // A small pop on every tap: the ripple of the gesture.
+      animate().cancel()
+      alpha = 0.6f
+      scaleX = 0.85f
+      scaleY = 0.85f
+      visibility = View.VISIBLE
+      animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160L).start()
+    }
+    handler.removeCallbacks(hideSeekRipple)
+    handler.postDelayed(hideSeekRipple, DOUBLE_TAP_STREAK_MS)
+  }
+
+  private fun startSwipe(mode: Int) {
+    swipeMode = mode
+    swipeStartLevel = if (mode == SWIPE_BRIGHTNESS) currentBrightness() else currentVolume()
+    levelIcon?.setImageResource(if (mode == SWIPE_BRIGHTNESS) R.drawable.ic_player_brightness else R.drawable.ic_player_volume)
+    handler.removeCallbacks(hideLevel)
+    levelBox?.visibility = View.VISIBLE
+    showLevel(swipeStartLevel)
+  }
+
+  /** The window's own brightness (not the system setting); until changed, the system's value. */
+  private fun currentBrightness(): Float {
+    val own = window.attributes.screenBrightness
+    if (own >= 0f) return own
+    val system = runCatching { Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS) }.getOrDefault(128)
+    return (system / 255f).coerceIn(0f, 1f)
+  }
+
+  private fun currentVolume(): Float {
+    val am = audioManager ?: return 0f
+    val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+    volumeLevel = am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
+    return volumeLevel
+  }
+
+  private fun applySwipeLevel(level: Float) {
+    when (swipeMode) {
+      SWIPE_BRIGHTNESS -> window.attributes = window.attributes.apply {
+        // 0 would turn some panels fully off.
+        screenBrightness = level.coerceAtLeast(MIN_BRIGHTNESS)
+      }
+      SWIPE_VOLUME -> {
+        val am = audioManager ?: return
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val before = (volumeLevel * max).roundToIntSafe()
+        val after = (level * max).roundToIntSafe()
+        volumeLevel = level
+        if (after != before) runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, after, 0) }
+      }
+      else -> return
+    }
+    showLevel(level)
+  }
+
+  private fun Float.roundToIntSafe(): Int = kotlin.math.round(this).toInt()
+
+  private fun showLevel(level: Float) {
+    levelFill?.let { fill ->
+      fill.layoutParams = fill.layoutParams.apply { height = (dp(LEVEL_TRACK_DP) * level).toInt() }
+    }
+    // Turkish writes the percent sign first: "%60".
+    levelText?.text = "%${kotlin.math.round(level * 100).toInt()}"
+  }
+
+  /** Long press: 2× while held, back to the previous speed on release. */
+  private fun startSpeedHold() {
+    val exo = player ?: return
+    if (!exo.isPlaying || speedBeforeHold != null) return
+    speedBeforeHold = exo.playbackParameters.speed
+    exo.setPlaybackSpeed(HOLD_SPEED)
+    speedPill?.visibility = View.VISIBLE
+    playerView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+  }
+
+  /** Finger lifted (or the gesture cancelled): ends the 2× hold and the level swipe. */
+  private fun endTouchGesture() {
+    speedBeforeHold?.let { previous ->
+      speedBeforeHold = null
+      player?.setPlaybackSpeed(previous)
+      speedPill?.visibility = View.GONE
+    }
+    if (swipeMode != SWIPE_NONE) {
+      swipeMode = SWIPE_NONE
+      handler.removeCallbacks(hideLevel)
+      handler.postDelayed(hideLevel, LEVEL_HIDE_MS)
+    }
+  }
+
+  // ---------------------------------------------------------------- screen lock, rotation, back
+
+  /** Locked: no controls, no gestures; a tap or Back shows only the unlock button for 3 s. */
+  private fun setLocked(lock: Boolean) {
+    if (tvControls || locked == lock) return
+    locked = lock
+    endTouchGesture()
+    if (lock) {
+      dismissActiveDialog()
+      playerView.hideController()
+      playerView.useController = false
+      skipIntroButton?.visibility = View.GONE
+      showUnlockButton()
+      Toast.makeText(this, "Ekran kilitlendi", Toast.LENGTH_SHORT).show()
+    } else {
+      handler.removeCallbacks(hideUnlock)
+      unlockButton?.visibility = View.GONE
+      playerView.useController = !inPip
+      playerView.showController()
+    }
+    updateBackCallback()
+  }
+
+  private fun showUnlockButton() {
+    if (!locked || inPip) return
+    unlockButton?.visibility = View.VISIBLE
+    handler.removeCallbacks(hideUnlock)
+    handler.postDelayed(hideUnlock, UNLOCK_SHOWN_MS)
+  }
+
+  /** The rotate button: portrait with the video at the top, and back to landscape. Not remembered. */
+  private fun togglePortrait() {
+    portrait = !portrait
+    requestedOrientation =
+      if (portrait) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    applyOrientationLayout()
+  }
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    if (!::playerView.isInitialized) return
+    applyOrientationLayout()
+    // The cutout inset follows the new orientation only after the next layout pass.
+    playerView.post { if (!isDestroyed) applyOrientationLayout() }
+  }
+
+  private fun applyOrientationLayout() {
+    val atTop = portrait && resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+    playerView.findViewById<View>(androidx.media3.ui.R.id.exo_content_frame)?.let { frame ->
+      (frame.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
+        params.gravity = if (atTop) Gravity.TOP or Gravity.CENTER_HORIZONTAL else Gravity.CENTER
+        params.topMargin = if (atTop) safeTopInset() else 0
+        frame.layoutParams = params
+      }
+    }
+    // Upright, the whole picture fits the width; back in landscape the saved fit / fill returns.
+    if (atTop) playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+    else applyFit(fitPrefs().getBoolean(PREF_FILL, false), announce = false)
+  }
+
+  /** Camera cutout at the top of the screen, kept clear of the picture in portrait. */
+  private fun safeTopInset(): Int {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return 0
+    return window.decorView.rootWindowInsets?.displayCutout?.safeInsetTop ?: 0
+  }
+
+  /** TV controls on screen (from the PlayerView listener). */
+  private var tvControllerShown = false
+  /** The registered `OnBackInvokedCallback` (Android 13+), kept as Any so older versions never load the type. */
+  private var backCallback: Any? = null
+
+  /**
+   * Back must be caught while locked (phones), during the next-episode countdown and while
+   * the TV controls are up. Up to
+   * Android 15 that arrives as KEYCODE_BACK in [dispatchKeyEvent]; on Android 16+ (this
+   * app targets it) only a registered back callback sees it.
+   */
+  private fun updateBackCallback() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    val wanted = locked || counting || (tvControls && tvControllerShown)
+    if (wanted == (backCallback != null)) return
+    if (wanted) registerBackCallback() else unregisterBackCallback()
+  }
+
+  @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+  private fun registerBackCallback() {
+    val callback = android.window.OnBackInvokedCallback {
+      when {
+        locked -> showUnlockButton()
+        counting -> cancelAutoNext()
+        tvControls && playerView.isControllerFullyVisible -> playerView.hideController()
+      }
+      updateBackCallback()
+    }
+    runCatching {
+      onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+      backCallback = callback
+    }
+  }
+
+  @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+  private fun unregisterBackCallback() {
+    val callback = backCallback as? android.window.OnBackInvokedCallback ?: return
+    backCallback = null
+    runCatching { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback) }
+  }
+
   private fun hideSystemBars() {
     WindowCompat.setDecorFitsSystemWindows(window, false)
     WindowInsetsControllerCompat(window, window.decorView).apply {
       hide(WindowInsetsCompat.Type.systemBars())
       systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    }
+  }
+
+  /** Subtitle timing in µs (positive = later), shared with the playback thread. */
+  private class SubtitleDelay {
+    @Volatile var us = 0L
+  }
+
+  /**
+   * Text renderer run at a shifted clock: with a delay of +0.5 s it renders the cues of
+   * half a second ago, so subtitles appear later (and earlier for a negative delay). The
+   * player itself never seeks, so a change applies live. Media3 1.5 has no subtitle offset of its own.
+   */
+  @OptIn(UnstableApi::class)
+  private class DelayedTextRenderer(renderer: Renderer, private val delay: SubtitleDelay) : ForwardingRenderer(renderer) {
+    override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
+      super.render(positionUs - delay.us, elapsedRealtimeUs)
     }
   }
 
@@ -1454,7 +2179,35 @@ class PlayerActivity : Activity() {
     private const val REPORT_INTERVAL_MS = 5_000L
     private const val REFRESH_AFTER_MS = 60_000L
     private const val AUTO_NEXT_SECONDS = 8
-    private const val CONTROLLER_TIMEOUT_MS = 5_000
+    private const val CONTROLLER_TIMEOUT_TV_MS = 5_000
+    private const val CONTROLLER_TIMEOUT_PHONE_MS = 3_000
+    private val SLEEP_MINUTES = intArrayOf(15, 30, 45, 60, 90)
+    private const val SLEEP_FADE_MS = 10_000L
+    private const val SLEEP_FADE_STEPS = 40
+    private const val SUBTITLE_STEP_US = 250_000L
+    private const val MAX_SUBTITLE_DELAY_US = 30_000_000L
+    private const val MIN_INTRO_MS = 5_000L
+    /** Seeking this far back before the credits arms their countdown again. */
+    private const val CREDITS_REARM_MS = 5_000L
+    private const val PREFETCH_AT_PERCENT = 90
+    private const val POSITION_TICK_MS = 500L
+    /** Taps this close after a double-tap seek keep adding 10 s. */
+    private const val DOUBLE_TAP_STREAK_MS = 700L
+    private const val SWIPE_NONE = 0
+    private const val SWIPE_BRIGHTNESS = 1
+    private const val SWIPE_VOLUME = 2
+    /** How long the unlock button stays up after a tap on the locked screen. */
+    private const val UNLOCK_SHOWN_MS = 3_000L
+    private const val DOUBLE_TAP_STEP_S = 10
+    /** Vertical swipes starting this close to the top / bottom edge belong to the system bars. */
+    private const val SWIPE_EDGE_DP = 48f
+    /** A swipe over this share of the screen height goes from 0 to 100 %. */
+    private const val SWIPE_FULL_RANGE = 0.75f
+    private const val MIN_BRIGHTNESS = 0.01f
+    /** Height of the level bar's track in `player_gesture_overlay.xml`. */
+    private const val LEVEL_TRACK_DP = 120f
+    private const val LEVEL_HIDE_MS = 600L
+    private const val HOLD_SPEED = 2f
     private const val SEEK_BADGE_HIDE_MS = 1_200L
     private val RETRYABLE = setOf(
       PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
