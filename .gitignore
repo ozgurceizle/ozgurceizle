@@ -43,3 +43,6 @@ brand/.frames-*/
 themes/*/preview.html
 themes/*/sheet*.html
 themes/*/*.png
+
+# Oynatıcı ölçümünün yerel test yayınları (npm run bench:media üretir)
+scripts/bench/.media/
