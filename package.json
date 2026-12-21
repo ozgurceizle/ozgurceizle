@@ -32,8 +32,10 @@
     "@vitejs/plugin-react": "^4.7.0",
     "jsdom": "^31.0.1",
     "playwright-core": "^1.66.1",
+    "solid-js": "^1.9.21",
     "typescript": "^7.0.2",
     "vite": "^6.4.6",
+    "vite-plugin-solid": "^2.11.17",
     "vitest": "^3.2.7"
   },
   "dependencies": {
