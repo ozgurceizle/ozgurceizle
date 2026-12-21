@@ -19,6 +19,9 @@ const STREAMS = [
   'https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8',
 ];
 
+/** `?bench=<adres>`: oynatıcı ölçümü (scripts/bench) yerel test yayınlarını kullanır. */
+const BENCH = new URLSearchParams(window.location.search).get('bench')?.replace(/\/+$/, '') || null;
+
 const PROVIDERS = [
   {id: 'ornek', name: 'Örnek Kaynak', supportsSeries: true},
   {id: 'yedek', name: 'Yedek Kaynak', supportsSeries: true},
@@ -159,7 +162,7 @@ function streamFor(seed: string): StreamResult {
   for (const ch of seed) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
   const variant = (label: string, offset: number): StreamVariant => ({
     label,
-    streamUrl: ART_COUNT ? SHOWCASE_VIDEO : STREAMS[(hash + offset) % STREAMS.length],
+    streamUrl: BENCH ? `${BENCH}/vod/master.m3u8` : ART_COUNT ? SHOWCASE_VIDEO : STREAMS[(hash + offset) % STREAMS.length],
     referer: '',
     quality: '1080p',
     isHls: !ART_COUNT,
@@ -178,7 +181,7 @@ const CHANNELS: LiveChannel[] = ['Haber Bir', 'Spor Bir', 'Belgesel Bir', 'Çocu
     logo: '',
     group: name.split(' ')[0],
     quality: '720p',
-    url: STREAMS[index % STREAMS.length],
+    url: BENCH ? `${BENCH}/live/${(index % 3) + 1}/index.m3u8` : STREAMS[index % STREAMS.length],
     isPartTime: false,
     isGeoBlocked: false,
     tvgId: `kanal${index + 1}.tr`,
