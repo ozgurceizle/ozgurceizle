@@ -8,7 +8,7 @@ import styles from './navigation.module.css';
 
 interface NavigationProps {
   label: string;
-  children: ReactNode;
+  children?: ReactNode;
   mobile?: boolean;
   onHome?: () => void;
   actions?: ReactNode;

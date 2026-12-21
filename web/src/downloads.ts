@@ -30,6 +30,8 @@ export interface DownloadItem {
   speedBps?: number;
   /** Tahmini kalan süre (sn), indirilirken. */
   etaSec?: number | null;
+  /** Varsa yarım kalan indirme "Devam et" ile yeniden başlatılabilir. */
+  request?: unknown;
 }
 
 export function formatEta(sec: number): string {
@@ -152,6 +154,20 @@ export function useDownloadSettings(): DownloadSettings {
 export async function listDownloads(): Promise<DownloadItem[]> {
   if (!isTauriRuntime()) return [];
   return invoke<DownloadItem[]>('download_list');
+}
+
+/** Yarım kalan / iptal edilen indirmeyi aynı ayarlarla yeniden başlatır. */
+export async function retryDownload(id: string): Promise<DownloadItem> {
+  return invoke<DownloadItem>('download_retry', {id});
+}
+
+/** İndirme klasörünü ya da `id` verilen dosyayı Finder/Gezgin'de gösterir. */
+export async function revealDownload(id?: string): Promise<string> {
+  return invoke<string>('download_reveal', {id: id ?? null});
+}
+
+export async function downloadFolder(): Promise<string> {
+  return invoke<string>('download_folder');
 }
 
 export async function cancelDownload(id: string): Promise<boolean> {

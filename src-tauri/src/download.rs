@@ -82,6 +82,23 @@ pub struct DownloadItem {
     /// Estimated seconds left, while downloading.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eta_sec: Option<u64>,
+    /// Yarım kalırsa aynı indirmeyi yeniden başlatmak için (yalnız çevrimdışı indirmeler).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<DownloadRequest>,
+}
+
+/// İndirmeyi yeniden başlatmak için gereken her şey (uygulama kapanınca "Devam et").
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadRequest {
+    pub url: String,
+    pub referer: String,
+    #[serde(default)]
+    pub subtitle_url: Option<String>,
+    #[serde(default)]
+    pub max_mb: Option<u64>,
+    #[serde(default)]
+    pub choice: crate::hlsdl::DownloadChoice,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -338,6 +355,18 @@ impl DownloadManager {
         }
     }
 
+    /// Süren indirmeler: (adet, ortalama yüzde). Menü çubuğu göstergesi için.
+    pub async fn active_summary(&self) -> (usize, f32) {
+        let map = self.items.lock().await;
+        let active: Vec<f32> = map
+            .values()
+            .filter(|i| matches!(i.status, DownloadStatus::Queued | DownloadStatus::Downloading | DownloadStatus::Converting))
+            .map(|i| i.progress.clamp(0.0, 100.0))
+            .collect();
+        let avg = if active.is_empty() { 0.0 } else { active.iter().sum::<f32>() / active.len() as f32 };
+        (active.len(), avg)
+    }
+
     pub async fn list(&self, base_dir: Option<PathBuf>) -> Vec<DownloadItem> {
         if let Some(dir) = base_dir.as_deref() {
             self.ensure_loaded(dir).await;
@@ -346,6 +375,22 @@ impl DownloadManager {
         let mut out: Vec<DownloadItem> = map.values().cloned().collect();
         out.sort_by_key(|a| std::cmp::Reverse(a.created_at));
         out
+    }
+
+    /// Yarım kalan / iptal edilen / başarısız indirmeyi aynı ayarlarla baştan başlatır.
+    pub async fn retry(&self, base_dir: PathBuf, id: &str) -> Result<DownloadItem, String> {
+        self.ensure_loaded(&base_dir).await;
+        let (title, delete_after_watch, req) = {
+            let map = self.items.lock().await;
+            let item = map.get(id).ok_or("indirme bulunamadı")?;
+            if !matches!(item.status, DownloadStatus::Failed | DownloadStatus::Cancelled) {
+                return Err("bu indirme zaten sürüyor ya da tamamlandı".into());
+            }
+            let req = item.request.clone().ok_or("bu indirme eski bir sürümle başlatılmış; oynatıcıdan yeniden indirin")?;
+            (item.title.clone(), item.delete_after_watch, req)
+        };
+        self.start_download(base_dir, id.to_string(), title, req.url, req.referer, req.subtitle_url, req.max_mb, delete_after_watch, req.choice)
+            .await
     }
 
     pub async fn cancel(&self, id: &str) -> bool {
@@ -451,6 +496,13 @@ impl DownloadManager {
             note: None,
             speed_bps: 0,
             eta_sec: None,
+            request: Some(DownloadRequest {
+                url: url.clone(),
+                referer: referer.clone(),
+                subtitle_url: subtitle_url.clone(),
+                max_mb,
+                choice: choice.clone(),
+            }),
         };
 
         let token = Arc::new(CancelToken::default());
@@ -549,6 +601,7 @@ impl DownloadManager {
             note: None,
             speed_bps: 0,
             eta_sec: None,
+            request: None,
         };
 
         let token = Arc::new(CancelToken::default());
@@ -664,8 +717,8 @@ async fn run_offline_download(
     }
 
     // Probe initial response to distinguish HLS playlist from direct MP4.
-    let mut resp = with_referer(net::client().get(start_url.clone()), referer)
-        .timeout(DOWNLOAD_TIMEOUT)
+    // Whole film body: stream_client limits silence only, not total time.
+    let mut resp = with_referer(net::stream_client().get(start_url.clone()), referer)
         .send_site()
         .await
         .map_err(|e| format!("akış açılamadı: {e}"))?;
@@ -737,9 +790,8 @@ async fn run_offline_download(
                         return Err(format!("indirme kesildi: {e}"));
                     }
                     tokio::time::sleep(Duration::from_millis(800 * resumes as u64)).await;
-                    let retry = with_referer(net::client().get(start_url.clone()), referer)
+                    let retry = with_referer(net::stream_client().get(start_url.clone()), referer)
                         .header(reqwest::header::RANGE, format!("bytes={written}-"))
-                        .timeout(DOWNLOAD_TIMEOUT)
                         .send_site()
                         .await;
                     match retry {
@@ -970,21 +1022,29 @@ async fn run_hls_download(
             Arc::clone(&finished),
         );
         tokio::spawn(async move {
-            let (mut last_bytes, mut last_at, mut speed) = (0u64, Instant::now(), 0f64);
+            // Speed over the last ~8 s: segments land in bursts of several MB,
+            // so a per-tick rate swings between a few bytes and several MB/s.
+            let mut samples: VecDeque<(Instant, u64)> = VecDeque::new();
             while !finished.load(Ordering::Relaxed) {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 if finished.load(Ordering::Relaxed) {
                     break;
                 }
                 let bytes = progress.bytes.load(Ordering::Relaxed);
-                let dt = last_at.elapsed().as_secs_f64().max(0.001);
-                let now_speed = (bytes.saturating_sub(last_bytes)) as f64 / dt;
-                speed = if speed == 0.0 {
-                    now_speed
+                let now = Instant::now();
+                samples.push_back((now, bytes));
+                while samples.len() > 2
+                    && now.duration_since(samples[0].0) > Duration::from_secs(8)
+                {
+                    samples.pop_front();
+                }
+                let (t0, b0) = samples[0];
+                let dt = now.duration_since(t0).as_secs_f64();
+                let speed = if dt > 0.0 {
+                    bytes.saturating_sub(b0) as f64 / dt
                 } else {
-                    speed * 0.8 + now_speed * 0.2
+                    0.0
                 };
-                (last_bytes, last_at) = (bytes, Instant::now());
                 if let Some(entry) = mgr.items.lock().await.get_mut(&id) {
                     let done = progress.done.load(Ordering::Relaxed) as u32;
                     entry.completed_segments = done;

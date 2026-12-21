@@ -21,7 +21,7 @@ import {continueEpisode, progressRatio, useHistoryEntry} from './history';
 import {dragItemProps} from './dnd';
 import {newEpisodeCount, useFollowState} from './follow';
 import type {HistoryEntry, Progress} from './history';
-import {cardBackdropSize, isUpcomingItem, tmdbImage, useArtwork, useIsDarkLogo, useNearViewport} from './artwork';
+import {cardBackdropSize, isUpcomingItem, tmdbImage, useArtwork, useArtworkState, useIsDarkLogo, useNearViewport} from './artwork';
 import {useHoverPreview} from './HoverPreview';
 import {useEpisodeStill} from './tmdbData';
 import {useMetaGenres} from './meta';

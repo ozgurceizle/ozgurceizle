@@ -2,12 +2,12 @@ import {useEffect, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
 import styles from './settings.module.css';
 import type {Icon as PhosphorIcon} from '@phosphor-icons/react';
-import {Bell, GearSix, GlobeSimple, Info, LinkSimple, Palette, PlayCircle, UsersThree, Wrench, X} from '@phosphor-icons/react';
+import {Bell, CaretRight, GearSix, GlobeSimple, Info, LinkSimple, Palette, PlayCircle, UsersThree, Wrench, X} from '@phosphor-icons/react';
 import {Icon} from '@astryxdesign/core/Icon';
 import {IconButton} from '@astryxdesign/core/IconButton';
 import {Dialog} from '@astryxdesign/core/Dialog';
 import {Layout, LayoutContent, LayoutHeader, LayoutPanel} from '@astryxdesign/core/Layout';
-import {HStack, VStack} from '@astryxdesign/core/Stack';
+import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
 import {Heading, Text} from '@astryxdesign/core/Text';
 import {Button} from '@astryxdesign/core/Button';
 import {Selector} from '@astryxdesign/core/Selector';
@@ -15,6 +15,8 @@ import {Switch} from '@astryxdesign/core/Switch';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {Link} from '@astryxdesign/core/Link';
 import {Banner} from '@astryxdesign/core/Banner';
+import {Divider} from '@astryxdesign/core/Divider';
+import {List, ListItem} from '@astryxdesign/core/List';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
 
 import type {MediaItem, ProviderInfo} from './api';
@@ -115,6 +117,24 @@ export function SettingsDialog({
   const [activeId, setActiveId] = useState(readLastTab);
   // Kategori süzgeci: kalabalık gelişmiş modda ayarı adıyla bul.
   const [filter, setFilter] = useState('');
+  const [suggestedSite, setSuggestedSite] = useState('');
+  const [suggestNote, setSuggestNote] = useState<string | null>(null);
+  /** Yeni site önerisi: GitHub'daki Öneri formu site adresi dolu açılır. */
+  const suggestSite = () => {
+    const site = suggestedSite.trim();
+    if (!site) return;
+    const fallback = () => {
+      const url = new URL('https://github.com/ozgurceizle/ozgurceizle/issues/new');
+      url.search = new URLSearchParams({template: 'oneri.yml', labels: 'öneri', title: `Yeni site: ${site}`, site, oneri: 'Bu sitenin kaynak olarak eklenmesini öneriyorum.'}).toString();
+      window.open(url.toString(), '_blank', 'noopener,noreferrer');
+    };
+    invoke('suggest_site', {site})
+      .catch(fallback)
+      .finally(() => {
+        setSuggestedSite('');
+        setSuggestNote('Öneri formu tarayıcıda açıldı. Göndermek için GitHub hesabınla “Submit” de.');
+      });
+  };
   const contentRef = useRef<HTMLDivElement>(null);
   const mobileTabsRef = useRef<HTMLDivElement>(null);
   const isCompact = useMediaQuery('(max-width: 720px)', false);
@@ -428,6 +448,31 @@ export function SettingsDialog({
             value={settings.showSiteNames}
             onChange={v => updateSettings({showSiteNames: v})}
           />
+          <VStack gap={2}>
+            <Heading level={4}>Yeni site öner</Heading>
+            <Text type="supporting" color="secondary">
+              Her site için ayrı okuma kodu gerekir; önerdiğin site incelenip sonraki bir sürümde eklenir.
+            </Text>
+            <HStack gap={2} vAlign="center">
+              <StackItem size="fill">
+              <TextInput
+                label="Site adresi"
+                isLabelHidden
+                placeholder="ornekfilmsitesi.com"
+                value={suggestedSite}
+                onChange={value => {
+                  setSuggestedSite(value);
+                  setSuggestNote(null);
+                }}
+                onEnter={suggestSite}
+                width="100%"
+              />
+              </StackItem>
+              <Button label="Öner" variant="primary" isDisabled={!suggestedSite.trim()} onClick={suggestSite} />
+            </HStack>
+            {suggestNote && <Text type="supporting" color="secondary">{suggestNote}</Text>}
+          </VStack>
+          <Divider />
           {providers.map(p => (
             <Switch
               key={p.id}
@@ -515,19 +560,22 @@ export function SettingsDialog({
             icon: Wrench,
             description: 'İndirilenler, kalite, panik tuşu, cihazlar arası taşıma ve diğerleri.',
             node: (
-              <VStack gap={2}>
+              <List hasDividers>
                 {tools.map(tool => (
-                  <Button
+                  <ListItem
                     key={tool.id}
                     label={tool.label}
-                    variant="secondary"
-                    size="lg"
-                    icon={tool.icon}
-                    endContent={tool.endContent ? <Text type="supporting" color="secondary">{tool.endContent}</Text> : undefined}
+                    startContent={tool.icon}
+                    endContent={
+                      <HStack gap={2} vAlign="center">
+                        {tool.endContent && <Text type="supporting" color="secondary">{tool.endContent}</Text>}
+                        <Icon icon={CaretRight} color="secondary" />
+                      </HStack>
+                    }
                     onClick={tool.onClick}
                   />
                 ))}
-              </VStack>
+              </List>
             ),
           },
         ]
@@ -641,17 +689,17 @@ export function SettingsDialog({
                   hasClear
                   width="100%"
                 />
-                {shownSections.map(section => (
-                  <Button
-                    key={section.id}
-                    label={section.label}
-                    variant={section.id === active.id ? 'primary' : 'ghost'}
-                    icon={<Icon icon={section.icon} />}
-                    aria-current={section.id === active.id ? 'true' : undefined}
-                    width="100%"
-                    onClick={() => setActiveId(section.id)}
-                  />
-                ))}
+                <List density="compact">
+                  {shownSections.map(section => (
+                    <ListItem
+                      key={section.id}
+                      label={section.label}
+                      startContent={<Icon icon={section.icon} />}
+                      isSelected={section.id === active.id}
+                      onClick={() => setActiveId(section.id)}
+                    />
+                  ))}
+                </List>
                 {shownSections.length === 0 && (
                   <Text type="supporting" color="secondary">
                     Eşleşen ayar yok.

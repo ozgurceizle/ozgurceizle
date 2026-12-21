@@ -23,6 +23,8 @@ pub mod tmdb;
 pub mod together;
 pub mod transfer;
 pub mod tvpage;
+#[cfg(desktop)]
+mod tray;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -84,6 +86,14 @@ impl AppState {
 #[tauri::command]
 fn open_watch_together(title: Option<String>) -> Result<(), String> {
     together::open(title.as_deref())
+}
+
+#[tauri::command]
+fn suggest_site(site: String, note: Option<String>) -> Result<(), String> {
+    if site.trim().is_empty() {
+        return Err("site adresi boş".into());
+    }
+    together::open_url(together::site_suggestion_url(&site, note.as_deref().unwrap_or("")).as_str())
 }
 
 #[tauri::command]
@@ -1745,6 +1755,17 @@ async fn download_start<R: tauri::Runtime>(
         .await
 }
 
+#[tauri::command]
+async fn download_retry<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    downloads: State<'_, download::DownloadManager>,
+    id: String,
+) -> Result<download::DownloadItem, String> {
+    use tauri::Manager;
+    let base_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    downloads.retry(base_dir, &id).await
+}
+
 /// The dialog sends back URLs from `download_options` (upstream) or from the
 /// stream (proxied); the downloader needs the upstream ones.
 fn unwrap_choice(state: &AppState, mut choice: hlsdl::DownloadChoice) -> hlsdl::DownloadChoice {
@@ -1856,6 +1877,61 @@ async fn download_cancel(
     Ok(downloads.cancel(&id).await)
 }
 
+/// İndirme klasörünü (ya da `id` verilirse o dosyayı) dosya yöneticisinde gösterir.
+/// Yol ön yüzden alınmaz; yalnızca indirme listesindeki kayıtlar açılır.
+#[tauri::command]
+async fn download_reveal<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    downloads: State<'_, download::DownloadManager>,
+    id: Option<String>,
+) -> Result<String, String> {
+    use tauri::Manager;
+    let base_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let dir = base_dir.join("downloads");
+    let file = match id {
+        Some(id) => downloads
+            .list(Some(base_dir))
+            .await
+            .into_iter()
+            .find(|i| i.id == id)
+            .map(|i| std::path::PathBuf::from(i.file_path))
+            .filter(|p| p.is_file()),
+        None => None,
+    };
+    let shown = file.clone().unwrap_or_else(|| dir.clone());
+    if file.is_none() {
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut cmd = std::process::Command::new("open");
+        if file.is_some() {
+            cmd.arg("-R");
+        }
+        cmd.arg(&shown).spawn().map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = std::process::Command::new("explorer");
+        match &file {
+            Some(f) => cmd.arg(format!("/select,{}", f.display())),
+            None => cmd.arg(&shown),
+        };
+        cmd.spawn().map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    together::open_url(&shown.parent().filter(|_| file.is_some()).unwrap_or(&shown).display().to_string())?;
+    Ok(shown.display().to_string())
+}
+
+/// İndirme klasörünün yolu (arayüzde gösterilir).
+#[tauri::command]
+fn download_folder<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<String, String> {
+    use tauri::Manager;
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("downloads");
+    Ok(dir.display().to_string())
+}
+
 #[tauri::command]
 async fn download_delete<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -1934,6 +2010,8 @@ pub fn run() {
             #[cfg(desktop)]
             panic_key::register(app.handle());
             #[cfg(desktop)]
+            tray::setup(app.handle());
+            #[cfg(desktop)]
             cloudflare::set_fetcher(cf_window::fetcher(app.handle().clone()));
             #[cfg(desktop)]
             cloudflare::set_embed_resolver(cf_window::embed_resolver(app.handle().clone()));
@@ -1958,6 +2036,14 @@ pub fn run() {
         .plugin(panic_key::plugin())
         .on_window_event(|window, event| {
             use tauri::Manager;
+            // İndirme sürerken ✕ uygulamayı kapatmaz: pencere gizlenir, menü çubuğundan geri açılır.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && tray::keep_running() {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    return;
+                }
+            }
             if window.label() == "main"
                 && matches!(
                     event,
@@ -1978,6 +2064,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             open_watch_together,
+            suggest_site,
             get_providers,
             get_popular,
             search_media,
@@ -2006,7 +2093,10 @@ pub fn run() {
             download_play,
             download_list,
             download_cancel,
+            download_retry,
             download_delete,
+            download_reveal,
+            download_folder,
             iptv_record_start,
             iptv_record_stop,
             remote_start,
@@ -2030,6 +2120,13 @@ pub fn run() {
             tv_page_command,
             tv_page_session
         ])
-        .run(tauri::generate_context!())
-        .expect("Özgürce İzle başlatılırken hata oluştu");
+        .build(tauri::generate_context!())
+        .expect("Özgürce İzle başlatılırken hata oluştu")
+        .run(|_app, _event| {
+            // macOS: Dock simgesine tıklanınca gizlenen pencere geri gelir.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                tray::show_main(_app);
+            }
+        });
 }

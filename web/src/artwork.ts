@@ -530,6 +530,11 @@ function toArtwork(entry: CacheEntry | null | undefined, size: ArtworkSize): Art
  * (ekranda görünmeyen kartlar için). Bulunamazsa ya da anahtar yoksa null.
  */
 export function useArtwork(item: MediaItem | null, isEnabled = true, size: ArtworkSize = 'card', delayMs = 0): Artwork | null {
+  return useArtworkState(item, isEnabled, size, delayMs)[0];
+}
+
+/** useArtwork + TMDB yanıtı henüz gelmediyse true (geçici görsel gösterip sonra değiştirmemek için). */
+export function useArtworkState(item: MediaItem | null, isEnabled = true, size: ArtworkSize = 'card', delayMs = 0): [Artwork | null, boolean] {
   const key = useTmdbKey();
   const version = useMatchVersion();
   const [entry, setEntry] = useState<CacheEntry | null | undefined>(() => (item ? cached(item) : undefined));
@@ -552,7 +557,7 @@ export function useArtwork(item: MediaItem | null, isEnabled = true, size: Artwo
       isCurrent = false;
     };
   }, [item, isEnabled, key, version, delayMs]);
-  return toArtwork(entry, size);
+  return [toArtwork(entry, size), entry === undefined && Boolean(item && key)];
 }
 
 /** Eleman ekrana yaklaşınca true olur (bir kez); kartların görselini tembel yükler. */

@@ -27,7 +27,6 @@ use crate::sites::SendSite;
 
 type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
 
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Segments downloaded in parallel (written in order). Films are split into
 /// hundreds or thousands of segments, so per-request latency, not bandwidth,
 /// sets the speed. Measured on a JetFilm film (944 segments, 285 MB, gigabit):
@@ -301,7 +300,10 @@ pub fn parse_media_playlist(text: &str, base: &Url) -> MediaPlaylist {
 /* ----------------------------------------------------------- transport */
 
 fn request(url: &Url, referer: &str) -> reqwest::RequestBuilder {
-    let mut req = net::client().get(url.clone()).timeout(REQUEST_TIMEOUT);
+    // Limit silence, not the whole transfer: with PARALLEL segments sharing a
+    // home connection one segment can take well over 30 s, and a total timeout
+    // would retry it forever and never write a byte.
+    let mut req = net::stream_client().get(url.clone());
     if !referer.is_empty() {
         req = req.header(REFERER, referer);
         if let Ok(r) = Url::parse(referer) {
@@ -447,6 +449,11 @@ pub async fn fetch_track_with(
             let keys = Arc::clone(&keys);
             async move {
                 let data = get_bytes(&seg.url, referer, cancelled).await?;
+                // Count on arrival, not when written in order: one slow segment
+                // would otherwise hide the ones finished behind it and make the
+                // speed / time left look several times worse than it is.
+                progress.done.fetch_add(1, Ordering::Relaxed);
+                progress.bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
                 match &seg.key {
                     Some((uri, iv)) => {
                         let iv = iv.unwrap_or_else(|| (seg.seq as u128).to_be_bytes());
@@ -470,10 +477,6 @@ pub async fn fetch_track_with(
         file.write_all(&data)
             .await
             .map_err(|e| format!("diske yazılamadı: {e}"))?;
-        progress.done.fetch_add(1, Ordering::Relaxed);
-        progress
-            .bytes
-            .fetch_add(data.len() as u64, Ordering::Relaxed);
     }
     file.flush()
         .await
