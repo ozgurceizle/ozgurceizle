@@ -1,0 +1,20 @@
+﻿.catalog { overflow: hidden; height: 95vh; margin: 2vh 0 0 6vw; padding-left: .7vw; }
+.catalog h1,.catalog h2 { margin: 1vh 0 2vh; }
+.catalog h2 { font-size: 3vh; }
+.catalog .rail, .catalog .grid, .catalog .vlist { transition: transform 170ms ease-out; }
+.catalog article { min-width: 0; }
+.catalog article button { width: calc(100% - .4em); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.catalog .tv-card { display: flex; flex-direction: column; justify-content: center; gap: 1vh; height: 34vh; padding: .4vw; }
+.tv-card img { width: 100%; height: 27vh; object-fit: contain; }
+.tv-card strong { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 2.1vh; }
+.catalog .grid article { padding: 1vh .4vw; }
+.catalog button[aria-pressed=true] { text-decoration: underline; }
+.tv-detail { position: fixed; inset: 0; z-index: 5; padding: 6vh 5vw; background: var(--surface); overflow: hidden; }
+.tv-detail p { max-height: 14vh; overflow: hidden; }
+.tv-detail .rail { margin-bottom: 3vh; }
+.key-line { display: flex; gap: .5vw; margin-bottom: 1vh; }
+.key-line button { min-width: 5vw; padding: .6vh 1vw; }
+.catalog.search .tv-card { height: 21vh; }
+.catalog.search .tv-card img { height: 14vh; }
+
+

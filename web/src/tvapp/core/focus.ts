@@ -1,0 +1,149 @@
+import {createSelector, createSignal, untrack, type Accessor} from 'solid-js';
+
+export type Dir = 'up' | 'down' | 'left' | 'right';
+export interface RowSpec {
+  id: string;
+  size: () => number;
+  wrap?: boolean;
+  onEdge?: (dir: Dir) => boolean;
+}
+export interface Screen {
+  id: string;
+  rows: () => RowSpec[];
+  onBack?: () => boolean;
+  onSelect?: (rowId: string, index: number) => void;
+  onFocus?: (rowId: string, index: number) => void;
+}
+
+type Position = {screen: string; row: string; index: number};
+interface Frame {
+  screen: Screen;
+  memory: Map<string, number>;
+  row: string;
+}
+const stack: Frame[] = [];
+const top = () => stack.at(-1);
+const empty = {screen: '', row: '', index: 0};
+const [position, publish] = createSignal<Position>(empty);
+export const focused: Accessor<Position> = position;
+const selected = createSelector(() => position().row + ':' + position().index);
+
+export function isFocused(row: string, index: number): Accessor<boolean> {
+  const key = row + ':' + index;
+  return () => selected(key);
+}
+
+function apply(frame: Frame, row: RowSpec | undefined, column: number) {
+  const index = row ? Math.max(0, Math.min(row.size() - 1, column)) : 0;
+  if (row) {
+    frame.memory.set(row.id, index);
+    frame.row = row.id;
+  }
+  publish({screen: frame.screen.id, row: row?.id ?? '', index});
+  if (row) frame.screen.onFocus?.(row.id, index);
+}
+
+function restore(frame: Frame, initial?: number) {
+  const rows = frame.screen.rows();
+  const row = rows.find(r => r.id === frame.row && r.size()) ?? rows.find(r => r.size());
+  apply(frame, row, initial ?? frame.memory.get(row?.id ?? '') ?? 0);
+}
+
+export function pushScreen(s: Screen, initial?: {row?: string; index?: number}): void {
+  const frame = {screen: s, memory: new Map<string, number>(), row: initial?.row ?? ''};
+  stack.push(frame);
+  untrack(() => restore(frame, initial?.index));
+}
+
+export function popScreen(): void {
+  stack.pop();
+  const frame = top();
+  if (frame) untrack(() => restore(frame));
+  else publish(empty);
+}
+
+export function setFocus(row: string, index: number): void {
+  untrack(() => {
+    const frame = top();
+    const target = frame?.screen.rows().find(r => r.id === row && r.size() > 0);
+    if (frame && target) apply(frame, target, index);
+  });
+}
+
+function move(frame: Frame, dir: Dir, stride: number) {
+  const rows = frame.screen.rows();
+  const {row, index} = position();
+  const at = rows.findIndex(r => r.id === row);
+  const current = rows[at];
+  if (!current?.size()) return restore(frame);
+  const step = dir === 'left' || dir === 'up' ? -1 : 1;
+  if (dir === 'up' || dir === 'down') {
+    for (let i = at + step; rows[i]; i += step) {
+      const target = rows[i];
+      if (target.size()) return apply(frame, target, frame.memory.get(target.id) ?? index);
+    }
+    current.onEdge?.(dir);
+    return;
+  }
+  const size = current.size();
+  const column = Math.min(index, size - 1);
+  const edge = step < 0 ? 0 : size - 1;
+  if (column === edge && (current.onEdge?.(dir) || !current.wrap)) return;
+  const next = column + step * stride;
+  apply(frame, current, current.wrap ? ((next % size) + size) % size : next);
+}
+
+const directions = new Map<string, Dir>([
+  ['ArrowLeft', 'left'], ['ArrowRight', 'right'], ['ArrowUp', 'up'], ['ArrowDown', 'down'],
+  ['MediaRewind', 'left'], ['MediaFastForward', 'right'],
+  ['MediaTrackPrevious', 'left'], ['MediaTrackNext', 'right'],
+]);
+const backKeys = ['Escape', 'Backspace', 'GoBack', 'BrowserBack', 'Back', 'MediaStop'];
+const selectKeys = ['Enter', 'OK', 'Select', 'MediaPlayPause', 'MediaPlay', 'MediaPause'];
+
+export function installRemote(): () => void {
+  let held: Dir | undefined;
+  let start = 0;
+  let pending: number | undefined;
+  function cancel() {
+    if (pending !== undefined) cancelAnimationFrame(pending);
+    pending = undefined;
+  }
+  function keydown(e: KeyboardEvent) {
+    const frame = top();
+    if (!frame || e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+    const dir = directions.get(e.key);
+    const back = backKeys.includes(e.key) || [4, 461, 10009].includes(e.keyCode);
+    if (!dir && !back && !selectKeys.includes(e.key) && e.keyCode !== 23) return;
+    e.preventDefault();
+    if (dir && e.repeat) {
+      if (pending !== undefined) return;
+      if (dir !== held) start = performance.now();
+      held = dir;
+      pending = requestAnimationFrame(() => {
+        pending = undefined;
+        const duration = performance.now() - start;
+        if (top() === frame) move(frame, dir, duration > 900 ? 3 : duration > 400 ? 2 : 1);
+      });
+      return;
+    }
+    if (e.repeat) return;
+    cancel();
+    held = dir;
+    start = performance.now();
+    if (dir) return move(frame, dir, 1);
+    if (back) {
+      if (!frame.screen.onBack?.() && top() === frame && stack.length > 1) popScreen();
+      return;
+    }
+    const {row, index} = position();
+    const active = frame.screen.rows().find(r => r.id === row);
+    if (!active?.size() || index >= active.size()) return restore(frame);
+    frame.screen.onSelect?.(row, index);
+  }
+  window.addEventListener('keydown', keydown);
+  return () => {
+    cancel();
+    window.removeEventListener('keydown', keydown);
+  };
+}
