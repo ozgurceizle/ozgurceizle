@@ -160,7 +160,10 @@ mod tests {
         assert_eq!(
             parse_doh_answer(&reply),
             DohAnswer::Found(
-                vec!["203.0.113.7".parse().unwrap(), "203.0.113.8".parse().unwrap()],
+                vec![
+                    "203.0.113.7".parse().unwrap(),
+                    "203.0.113.8".parse().unwrap()
+                ],
                 120
             )
         );
@@ -182,10 +185,7 @@ mod tests {
 
     #[test]
     fn doh_nxdomain_and_empty_replies() {
-        assert_eq!(
-            parse_doh_answer(&json!({"Status": 3})),
-            DohAnswer::NxDomain
-        );
+        assert_eq!(parse_doh_answer(&json!({"Status": 3})), DohAnswer::NxDomain);
         assert_eq!(
             parse_doh_answer(&json!({"Status": 0, "Answer": []})),
             DohAnswer::Empty

@@ -68,7 +68,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -79,6 +79,10 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import org.json.JSONArray
@@ -271,6 +275,7 @@ class PlayerActivity : Activity() {
   private var lastDropped = -1
   /** When the guard last saw a bad window or changed the limit (elapsedRealtime). */
   private var guardQuietSince = 0L
+  private lateinit var bandwidthMeter: DefaultBandwidthMeter
   private var guardToastShown = false
   private val guardTick = object : Runnable {
     override fun run() {
@@ -1177,9 +1182,11 @@ class PlayerActivity : Activity() {
     val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
     tier = detectTier(activityManager)
     val (minBufferMs, maxBufferMs, targetMb, backBufferMs) = when (tier) {
-      Tier.MISTICK -> listOf(15_000, 30_000, 20, 5_000)
-      Tier.ANDROID_TV -> listOf(30_000, 50_000, 40, 10_000)
-      Tier.PHONE -> listOf(25_000, 50_000, 35, 10_000)
+      // 24 MiB holds ~33 s at 6 Mbps. Spend it ahead of playback on 1 GB sticks.
+      Tier.MISTICK -> listOf(30_000, 60_000, 24, 0)
+      // Larger TVs can retain a short rewind window. Phones keep their heap budget.
+      Tier.ANDROID_TV -> listOf(40_000, 75_000, 48, 5_000)
+      Tier.PHONE -> listOf(30_000, 60_000, 35, 5_000)
     }
     val loadControl = DefaultLoadControl.Builder()
       .setBufferDurationsMs(
@@ -1193,8 +1200,7 @@ class PlayerActivity : Activity() {
       )
       .setTargetBufferBytes(targetMb * 1024 * 1024)
       .setPrioritizeTimeOverSizeThresholds(false)
-      // A short way back without a new request (rewind 10 s), started at a keyframe.
-      .setBackBuffer(backBufferMs, true)
+      .setBackBuffer(backBufferMs, backBufferMs > 0)
       .build()
     val codecs = hardwareCodecs()
     // Resolution limit: the tier (a stick stays at 1080p), the hardware decoders and the user's setting.
@@ -1225,13 +1231,18 @@ class PlayerActivity : Activity() {
         for (i in first until out.size) out[i] = DelayedTextRenderer(out[i], delay)
       }
     }.setEnableDecoderFallback(true)
-    val http = DefaultHttpDataSource.Factory()
-      .setAllowCrossProtocolRedirects(true)
-      .setConnectTimeoutMs(15_000)
-      .setReadTimeoutMs(30_000)
+    val http = OkHttpDataSource.Factory(playbackClient)
+    val retries = object : DefaultLoadErrorHandlingPolicy() {
+      override fun getMinimumLoadableRetryCount(dataType: Int): Int =
+        if (dataType == C.DATA_TYPE_MEDIA) 5 else super.getMinimumLoadableRetryCount(dataType)
+    }
+    bandwidthMeter = DefaultBandwidthMeter.Builder(this)
+      .setInitialBitrateEstimate(if (tier == Tier.MISTICK) 4_000_000L else 6_000_000L)
+      .build()
     val exo = ExoPlayer.Builder(this, renderers)
       .setLoadControl(loadControl)
-      .setMediaSourceFactory(DefaultMediaSourceFactory(http))
+      .setBandwidthMeter(bandwidthMeter)
+      .setMediaSourceFactory(DefaultMediaSourceFactory(http).setLoadErrorHandlingPolicy(retries))
       .setSeekBackIncrementMs(10_000)
       .setSeekForwardIncrementMs(10_000)
       .build()
@@ -1332,6 +1343,8 @@ class PlayerActivity : Activity() {
   }
 
   private fun resetFrameWindow() {
+    // Time paused, buffering or switching decoders cannot qualify for an upshift.
+    guardQuietSince = 0L
     frameSamples.clear()
     lastRendered = -1
     lastDropped = -1
@@ -1385,7 +1398,8 @@ class PlayerActivity : Activity() {
       }
       return
     }
-    if (guardCapHeight > 0 && now - guardQuietSince >= GUARD_RECOVER_MS) {
+    if (guardCapHeight > 0 && windowFull && total >= GUARD_MIN_FRAMES &&
+      now - guardQuietSince >= GUARD_RECOVER_MS) {
       guardQuietSince = now
       val higher = HEIGHT_STEPS.lastOrNull { it > guardCapHeight }
       guardCapHeight = if (higher == null || (baseCapHeight in 1..higher)) 0 else higher
@@ -1479,7 +1493,7 @@ class PlayerActivity : Activity() {
     val resolution = if (format != null && format.width > 0) "${format.width}×${format.height}" else "—"
     val sourceFps = format?.frameRate?.takeIf { it > 0f }?.let { String.format(Locale.ROOT, "%.2f", it) } ?: "—"
     val videoBitrate = format?.bitrate?.takeIf { it != Format.NO_VALUE }?.let { mbps(it.toLong()) } ?: "—"
-    val network = DefaultBandwidthMeter.getSingletonInstance(this).bitrateEstimate.let { mbps(it) }
+    val network = bandwidthMeter.bitrateEstimate.let { mbps(it) }
     val droppedPercent = if (rendered + dropped > 0) dropped * 100f / (rendered + dropped) else 0f
     val ahead = ((exo.bufferedPosition - exo.currentPosition).coerceAtLeast(0L)) / 1000f
     val cap = listOf(baseCapHeight, guardCapHeight).filter { it > 0 }.minOrNull()?.let { "${it}p" } ?: "yok"
@@ -2147,6 +2161,17 @@ class PlayerActivity : Activity() {
   }
 
   companion object {
+    // Reuse sockets across sources and activities. Defaults negotiate HTTP/2 over
+    // TLS and keep HTTP/1.1 for loopback. Bound idle reads, not the entire movie.
+    private val playbackClient by lazy {
+      OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(5, 2, TimeUnit.MINUTES))
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+    }
+
     const val EXTRA_PAYLOAD = "payload"
     private const val PREF_FILL = "fill"
     /** Heap limit (MB) at or under which the player keeps a small buffer. */

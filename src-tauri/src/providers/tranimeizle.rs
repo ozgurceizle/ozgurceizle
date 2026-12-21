@@ -25,9 +25,9 @@ use url::Url;
 
 use crate::models::{EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant};
 use crate::net;
+use crate::net::ProviderRequest;
 use crate::providers::common::{build_result, enc, variant_from};
 use crate::providers::trait_def::MediaProvider;
-use crate::sites::SendSite;
 
 pub struct TranimeizleProvider;
 

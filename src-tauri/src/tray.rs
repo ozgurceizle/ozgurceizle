@@ -27,7 +27,11 @@ pub fn show_main(app: &AppHandle) {
 
 fn label(count: usize, percent: f32) -> String {
     let pct = percent.round() as u32;
-    if count == 1 { format!("↓ %{pct}") } else { format!("↓ {count} · %{pct}") }
+    if count == 1 {
+        format!("↓ %{pct}")
+    } else {
+        format!("↓ {count} · %{pct}")
+    }
 }
 
 pub fn setup(app: &AppHandle) {
@@ -44,7 +48,12 @@ pub fn setup(app: &AppHandle) {
                 _ => {}
             })
             .on_tray_icon_event(|tray, event| {
-                if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } = event
+                {
                     show_main(tray.app_handle());
                 }
             });
@@ -74,9 +83,17 @@ pub fn setup(app: &AppHandle) {
                 shown = visible;
             }
             if visible {
-                let text = if count > 0 { label(count, percent) } else { "✓".to_string() };
+                let text = if count > 0 {
+                    label(count, percent)
+                } else {
+                    "✓".to_string()
+                };
                 let _ = tray.set_title(Some(&text));
-                let tip = if count > 0 { format!("Özgürce İzle — {count} indirme sürüyor") } else { "Özgürce İzle — indirmeler bitti".into() };
+                let tip = if count > 0 {
+                    format!("Özgürce İzle — {count} indirme sürüyor")
+                } else {
+                    "Özgürce İzle — indirmeler bitti".into()
+                };
                 let _ = tray.set_tooltip(Some(&tip));
             }
             tokio::time::sleep(Duration::from_secs(2)).await;

@@ -16,8 +16,8 @@ use serde::Deserialize;
 use tokio::sync::RwLock;
 use url::Url;
 
-use futures::future::{BoxFuture, FutureExt, Shared};
 use futures::StreamExt;
+use tokio::sync::oneshot;
 
 use crate::net;
 use crate::sites::SendSite;
@@ -612,8 +612,38 @@ async fn handle_stream_proxy(
         .and_then(parse_range);
     if method != Method::HEAD && !req_headers.contains_key(header::RANGE) {
         prefetch_after(&state.segments, &target_str);
-        if let Some(seg) = take_segment(&state.segments, &target_str).await {
-            return segment_response(&seg);
+        let takeover = {
+            let Ok(mut cache) = state.segments.lock() else {
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            };
+            cache.sweep(Instant::now());
+            if let Some(seg) = cache.take(&target_str) {
+                return segment_response(&seg);
+            }
+            cache.inflight.get_mut(&target_str).and_then(Option::take)
+        };
+        if let Some(request) = takeover {
+            let (tx, rx) = oneshot::channel();
+            if request.send(tx).is_ok() {
+                if let Ok((upstream, prefix, content_type)) = rx.await {
+                    let mut response = Response::new(segment_body(
+                        upstream,
+                        prefix,
+                        state.segments,
+                        target_str,
+                        content_type.clone(),
+                        SEGMENT_IDLE,
+                    ));
+                    if let Ok(value) = HeaderValue::from_str(&content_type) {
+                        response.headers_mut().insert(header::CONTENT_TYPE, value);
+                    }
+                    return response;
+                }
+            }
+            // A speculative failure must not mask the normal status/retry path.
+            if let Some(seg) = peek_segment(&state.segments, &target_str) {
+                return segment_response(&seg);
+            }
         }
     }
     // A Range request for a segment the read-ahead already holds: answer the
@@ -745,6 +775,14 @@ async fn handle_stream_proxy(
     // from URLs that look like playlists, so the body decides: its first bytes
     // are read, a playlist is buffered (up to MAX_PLAYLIST_BYTES), and
     // everything else is streamed through without being held in memory.
+    let cacheable = req_method == reqwest::Method::GET
+        && status == StatusCode::OK
+        && !req_headers.contains_key(header::RANGE)
+        && content_range.is_none()
+        && state
+            .segments
+            .lock()
+            .is_ok_and(|c| c.index.contains_key(target_str.as_str()));
     let mut content_type = content_type;
     let body = if req_method == reqwest::Method::HEAD {
         Body::empty()
@@ -752,8 +790,19 @@ async fn handle_stream_proxy(
         let mut head: Vec<u8> = Vec::new();
         let mut ended = false;
         while head.len() < PLAYLIST_SNIFF_BYTES {
-            match upstream.chunk().await {
-                Ok(Some(chunk)) => head.extend_from_slice(&chunk),
+            let Ok(result) = tokio::time::timeout(SEGMENT_FIRST, upstream.chunk()).await else {
+                return StatusCode::GATEWAY_TIMEOUT.into_response();
+            };
+            match result {
+                Ok(Some(chunk)) => {
+                    head.extend_from_slice(&chunk);
+                    if head
+                        .first()
+                        .is_some_and(|b| !matches!(b, b'#' | 0xef | b' ' | b'\t' | b'\r' | b'\n'))
+                    {
+                        break;
+                    }
+                }
                 Ok(None) => {
                     ended = true;
                     break;
@@ -787,6 +836,15 @@ async fn handle_stream_proxy(
         }
         if head.is_empty() {
             Body::empty()
+        } else if cacheable {
+            segment_body(
+                upstream,
+                head,
+                state.segments,
+                target_str,
+                content_type.clone(),
+                SEGMENT_IDLE,
+            )
         } else if ended {
             Body::from(head)
         } else {
@@ -803,7 +861,8 @@ async fn handle_stream_proxy(
     if let Ok(hv) = HeaderValue::from_str(&content_type) {
         resp.headers_mut().insert(header::CONTENT_TYPE, hv);
     }
-    if let Some(len) = content_length {
+    // Drive the cache tee through EOF even when the origin sent a length.
+    if let Some(len) = content_length.filter(|_| !cacheable) {
         if let Ok(hv) = HeaderValue::from_str(&len.to_string()) {
             resp.headers_mut().insert(header::CONTENT_LENGTH, hv);
         }
@@ -931,7 +990,8 @@ async fn whole_file(
 }
 
 fn peek_segment(cache: &Mutex<SegmentCache>, url: &str) -> Option<Arc<CachedSegment>> {
-    let c = cache.lock().ok()?;
+    let mut c = cache.lock().ok()?;
+    c.sweep(Instant::now());
     c.ready.get(url).map(|(seg, _)| Arc::clone(seg))
 }
 
@@ -1550,9 +1610,15 @@ pub fn ensure_webvtt(raw: &str) -> String {
 /// Segments fetched ahead of the one being requested.
 const PREFETCH_AHEAD: usize = 4;
 /// Memory the read-ahead may hold; phones and TV boxes get less.
-const SEG_CACHE_MAX_BYTES: usize = if cfg!(target_os = "android") { 40 } else { 96 } * 1024 * 1024;
-const MAX_SEGMENT_BYTES: usize = 24 * 1024 * 1024;
-const SEGMENT_TIMEOUT: Duration = Duration::from_secs(25);
+const SEG_CACHE_MAX_BYTES: usize = if cfg!(target_os = "android") { 16 } else { 96 } * 1024 * 1024;
+const MAX_SEGMENT_BYTES: usize = if cfg!(target_os = "android") { 6 } else { 24 } * 1024 * 1024;
+const SEGMENT_FIRST: Duration = Duration::from_secs(10);
+const SEGMENT_IDLE: Duration = Duration::from_secs(10);
+const MAX_PREFETCH: usize = if cfg!(target_os = "android") {
+    2
+} else {
+    PREFETCH_AHEAD
+};
 /// A read-ahead segment nobody asked for in this long is dropped: the viewer
 /// seeked away, paused, or closed the player. Without it such segments stayed
 /// until the byte limit pushed them out, which a stopped player never does.
@@ -1568,7 +1634,7 @@ pub struct CachedSegment {
     content_type: String,
 }
 
-type SegmentFuture = Shared<BoxFuture<'static, Option<Arc<CachedSegment>>>>;
+type Handoff = oneshot::Sender<(reqwest::Response, Vec<u8>, String)>;
 
 /// The segments of one media playlist in play order, and the headers its
 /// host wants. Every segment's index entry points here, so the order is
@@ -1588,7 +1654,7 @@ struct SegmentCache {
     ready: HashMap<String, (Arc<CachedSegment>, Instant)>,
     order: VecDeque<String>,
     bytes: usize,
-    inflight: HashMap<String, SegmentFuture>,
+    inflight: HashMap<String, Option<oneshot::Sender<Handoff>>>,
 }
 
 impl SegmentCache {
@@ -1602,6 +1668,7 @@ impl SegmentCache {
         if let Some((old, _)) = self.ready.insert(url.clone(), (seg, now)) {
             self.bytes -= old.bytes.len();
         }
+        self.order.retain(|key| key != &url);
         self.order.push_back(url);
         while self.bytes > SEG_CACHE_MAX_BYTES {
             let Some(oldest) = self.order.pop_front() else {
@@ -1741,17 +1808,15 @@ fn prefetch_after(cache: &Arc<Mutex<SegmentCache>>, url: &str) {
         if c.ready.contains_key(&next_url) || c.inflight.contains_key(&next_url) {
             continue;
         }
-        let fut = fetch_segment(
-            next_url.clone(),
-            playlist.referer.clone(),
-            playlist.user_agent.clone(),
-        )
-        .boxed()
-        .shared();
-        c.inflight.insert(next_url.clone(), fut.clone());
+        if c.inflight.len() >= MAX_PREFETCH {
+            break;
+        }
+        let (tx, rx) = oneshot::channel();
+        c.inflight.insert(next_url.clone(), Some(tx));
         let cache = Arc::clone(cache);
+        let playlist = Arc::clone(&playlist);
         tokio::spawn(async move {
-            let seg = fut.await;
+            let seg = fetch_segment(&next_url, &playlist, rx).await;
             let kept = match cache.lock() {
                 Ok(mut c) => {
                     c.inflight.remove(&next_url);
@@ -1777,83 +1842,113 @@ fn prefetch_after(cache: &Arc<Mutex<SegmentCache>>, url: &str) {
     }
 }
 
-/// A finished read-ahead segment, or the one still downloading (joined
-/// instead of being requested a second time).
-async fn take_segment(cache: &Mutex<SegmentCache>, url: &str) -> Option<Arc<CachedSegment>> {
-    let pending = {
-        let mut c = cache.lock().ok()?;
-        if let Some(seg) = c.take(url) {
-            return Some(seg);
-        }
-        c.inflight.get(url).cloned()?
-    };
-    let seg = pending.await?;
-    if let Ok(mut c) = cache.lock() {
-        c.take(url);
+/// Transfer the live response and bytes already read, without restarting the
+/// CDN request. The downstream body owns the socket, so dropping it cancels I/O.
+async fn fetch_segment(
+    url: &str,
+    playlist: &Playlist,
+    mut request: oneshot::Receiver<Handoff>,
+) -> Option<Arc<CachedSegment>> {
+    let req = apply_referer_and_origin(
+        net::stream_client().get(url).header(ACCEPT, "*/*"),
+        &playlist.referer,
+    );
+    let req = apply_user_agent(req, playlist.user_agent.as_deref());
+    let mut resp = tokio::time::timeout(SEGMENT_FIRST, req.send_site())
+        .await
+        .ok()?
+        .ok()?;
+    if resp.status() != StatusCode::OK
+        || resp.headers().contains_key(header::CONTENT_RANGE)
+        || resp
+            .content_length()
+            .is_some_and(|n| n > MAX_SEGMENT_BYTES as u64)
+    {
+        return None;
     }
-    Some(seg)
+    let mut content_type = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_owned();
+    let mut buf = Vec::new();
+    loop {
+        tokio::select! {
+            biased;
+            handoff = &mut request, if !buf.is_empty() => {
+                let _ = handoff.ok()?.send((resp, buf, content_type));
+                return None;
+            }
+            result = tokio::time::timeout(SEGMENT_IDLE, resp.chunk()) => {
+                let Some(chunk) = result.ok()?.ok()? else {break};
+                if chunk.len() > MAX_SEGMENT_BYTES - buf.len() {return None;}
+                buf.extend_from_slice(&chunk);
+                if is_genuine_hls_playlist(&buf[..buf.len().min(PLAYLIST_SNIFF_BYTES)]) {return None;}
+                if buf.first() == Some(&0x47) && content_type != "video/mp2t" {content_type = "video/mp2t".into();}
+            }
+        }
+    }
+    (!buf.is_empty()).then(|| {
+        Arc::new(CachedSegment {
+            bytes: buf.into(),
+            content_type,
+        })
+    })
 }
 
-async fn fetch_segment(
+/// Tee only bounded, complete segments into the cache. An error after headers
+/// must abort the body, since an ordinary EOF would accept truncated media.
+fn segment_body(
+    upstream: reqwest::Response,
+    prefix: Vec<u8>,
+    cache: Arc<Mutex<SegmentCache>>,
     url: String,
-    referer: String,
-    user_agent: Option<String>,
-) -> Option<Arc<CachedSegment>> {
-    for attempt in 0..2 {
-        if attempt > 0 {
-            tokio::time::sleep(Duration::from_millis(400)).await;
-        }
-        let req = apply_referer_and_origin(
-            net::stream_client().get(&url).header(ACCEPT, "*/*"),
-            &referer,
-        );
-        let req = apply_user_agent(req, user_agent.as_deref());
-        let Ok(Ok(mut resp)) = tokio::time::timeout(SEGMENT_TIMEOUT, req.send_site()).await else {
-            continue;
-        };
-        if resp.status().is_server_error() {
-            continue;
-        }
-        if !resp.status().is_success()
-            || resp
-                .content_length()
-                .is_some_and(|n| n as usize > MAX_SEGMENT_BYTES)
-        {
-            return None;
-        }
-        let content_type = resp
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("application/octet-stream")
-            .to_string();
-        let capacity = resp.content_length().unwrap_or(1 << 20) as usize;
-        let body = tokio::time::timeout(SEGMENT_TIMEOUT, async {
-            let mut buf = Vec::with_capacity(capacity);
-            while let Some(chunk) = resp.chunk().await.ok()? {
-                buf.extend_from_slice(&chunk);
-                if buf.len() > MAX_SEGMENT_BYTES {
-                    return None;
+    content_type: String,
+    idle: Duration,
+) -> Body {
+    let saved = (prefix.len() <= MAX_SEGMENT_BYTES
+        && upstream
+            .content_length()
+            .is_none_or(|n| n <= MAX_SEGMENT_BYTES as u64))
+    .then(Vec::new);
+    let prefix = Some(axum::body::Bytes::from(prefix));
+    let cache_state = (cache, url, content_type);
+    Body::from_stream(futures::stream::try_unfold(
+        (upstream, prefix, saved, cache_state),
+        move |(mut resp, first, mut saved, state)| async move {
+            let chunk = match first {
+                Some(bytes) => Some(bytes),
+                None => tokio::time::timeout(idle, resp.chunk())
+                    .await
+                    .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))?
+                    .map_err(std::io::Error::other)?,
+            };
+            let Some(bytes) = chunk else {
+                let (cache, url, content_type) = state;
+                if let Some(buf) = saved {
+                    if let Ok(mut c) = cache.lock() {
+                        c.insert(
+                            url,
+                            Arc::new(CachedSegment {
+                                bytes: buf.into(),
+                                content_type,
+                            }),
+                        );
+                    }
+                }
+                return Ok::<_, std::io::Error>(None);
+            };
+            if let Some(buf) = &mut saved {
+                if bytes.len() <= MAX_SEGMENT_BYTES - buf.len() {
+                    buf.extend_from_slice(&bytes);
+                } else {
+                    saved = None;
                 }
             }
-            Some(buf)
-        })
-        .await;
-        let Ok(Some(buf)) = body else { continue };
-        if buf.is_empty() || is_genuine_hls_playlist(&buf) {
-            return None;
-        }
-        let content_type = if buf[0] == 0x47 {
-            "video/mp2t".to_string()
-        } else {
-            content_type
-        };
-        return Some(Arc::new(CachedSegment {
-            bytes: axum::body::Bytes::from(buf),
-            content_type,
-        }));
-    }
-    None
+            Ok(Some((bytes, (resp, None, saved, state))))
+        },
+    ))
 }
 
 fn segment_response(seg: &CachedSegment) -> Response {
@@ -2208,6 +2303,90 @@ mod memory_tests {
 #[cfg(test)]
 mod stream_timeout_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn segment_caches_only_after_eof() {
+        let app = Router::new().route("/complete", get(|| async { "tail" }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/complete", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let resp = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(&url)
+            .send()
+            .await
+            .unwrap();
+        let cache = Arc::new(Mutex::new(SegmentCache::default()));
+        let mut stream = segment_body(
+            resp,
+            b"head".to_vec(),
+            cache.clone(),
+            url.clone(),
+            "video/mp2t".into(),
+            SEGMENT_IDLE,
+        )
+        .into_data_stream();
+        assert_eq!(stream.next().await.unwrap().unwrap(), "head");
+        assert!(peek_segment(&cache, &url).is_none());
+        assert_eq!(stream.next().await.unwrap().unwrap(), "tail");
+        assert!(stream.next().await.is_none());
+        assert_eq!(peek_segment(&cache, &url).unwrap().bytes, "headtail");
+    }
+
+    #[tokio::test]
+    async fn segment_forwards_prefix_then_errors_on_idle_without_caching() {
+        let app = Router::new().route(
+            "/slow",
+            get(|| async {
+                Body::from_stream(
+                    futures::stream::once(async { Ok::<_, std::io::Error>("G") })
+                        .chain(futures::stream::pending()),
+                )
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/slow", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut resp = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(&url)
+            .send()
+            .await
+            .unwrap();
+        let prefix = resp.chunk().await.unwrap().unwrap();
+        let cache = Arc::new(Mutex::new(SegmentCache::default()));
+        let mut stream = segment_body(
+            resp,
+            prefix.to_vec(),
+            cache.clone(),
+            url,
+            "video/mp2t".into(),
+            Duration::from_millis(100),
+        )
+        .into_data_stream();
+        assert_eq!(stream.next().await.unwrap().unwrap(), "G");
+        let error = tokio::time::timeout(Duration::from_secs(2), stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            error
+                .into_inner()
+                .downcast::<axum::Error>()
+                .unwrap()
+                .into_inner()
+                .downcast::<std::io::Error>()
+                .unwrap()
+                .kind(),
+            std::io::ErrorKind::TimedOut
+        );
+        assert!(cache.lock().unwrap().ready.is_empty());
+    }
 
     async fn read_all(client: &reqwest::Client, url: &str) -> Result<usize, reqwest::Error> {
         let mut resp = client.get(url).send().await?;

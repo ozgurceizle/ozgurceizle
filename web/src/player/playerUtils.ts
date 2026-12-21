@@ -1,5 +1,6 @@
 /** Oynatıcıların ortak, React'tan bağımsız yardımcıları. */
 import {scopedKey} from '../profiles';
+import type {DeviceTier} from './deviceProfile';
 
 export const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 export type PlaybackRate = (typeof PLAYBACK_RATES)[number];
@@ -62,7 +63,7 @@ export interface BufferProfile {
   aheadSeconds: number;
   /** Bayt sınırı izin verdikçe çıkılabilen en fazla saniye. */
   maxAheadSeconds: number;
-  /** İleri tamponun bayt sınırı (MB). */
+  /** hls.js için hedef MB. Asgari süre ve tam segmentler bu hedefi aşabilir. */
   megabytes: number;
 }
 
@@ -71,8 +72,14 @@ export interface BufferProfile {
  * 1080p bir yayında her saniye yaklaşık 1 MB eder. Az bellekli cihazda
  * (TV kutusu, zayıf telefon) küçük tutulur.
  */
-export function bufferProfile(isLowMemory: boolean): BufferProfile {
-  if (isLowMemory) return {backSeconds: 15, aheadSeconds: 40, maxAheadSeconds: 60, megabytes: 60};
+export function bufferProfile(tier: DeviceTier, kind: 'vod' | 'live'): BufferProfile;
+export function bufferProfile(isLowMemory: boolean): BufferProfile;
+export function bufferProfile(tier: DeviceTier | boolean, kind: 'vod' | 'live' = 'vod'): BufferProfile {
+  if (tier === true) return {backSeconds: 15, aheadSeconds: 40, maxAheadSeconds: 60, megabytes: 60};
+  if (tier === 'mistick') return {backSeconds: 5, aheadSeconds: 15, maxAheadSeconds: 30, megabytes: 20};
+  if (tier === 'androidtv') return {backSeconds: 10, aheadSeconds: 30, maxAheadSeconds: 50, megabytes: 40};
+  if (tier === 'mobile') return {backSeconds: 10, aheadSeconds: 25, maxAheadSeconds: 50, megabytes: 35};
+  if (kind === 'live') return {backSeconds: 30, aheadSeconds: 30, maxAheadSeconds: 60, megabytes: 60};
   return {backSeconds: 30, aheadSeconds: 60, maxAheadSeconds: 120, megabytes: 100};
 }
 

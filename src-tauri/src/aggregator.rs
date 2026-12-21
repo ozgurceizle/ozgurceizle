@@ -12,7 +12,7 @@ use reqwest::header::{ORIGIN, RANGE, REFERER};
 use tokio::sync::Mutex;
 use url::Url;
 
-use crate::health::{self, Kind};
+use crate::health;
 use crate::models::{
     AlternateMatch, EpisodeItem, MediaItem, MediaType, ProviderInfo, StreamResult, StreamVariant,
 };
@@ -41,8 +41,7 @@ const POPULAR_TIMEOUT: Duration = Duration::from_secs(10);
 const EXTRACT_TIMEOUT: Duration = Duration::from_secs(20);
 const REACH_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_MERGED_PROVIDERS: usize = 4;
-/// Once one provider has a verified source, the slower ones get this long.
-const RESOLVE_GRACE: Duration = Duration::from_millis(2500);
+const HEDGE_DELAY: Duration = Duration::from_secs(4);
 /// Resolved streams are reused this long (source picker, reopening, next episode).
 const STREAM_CACHE_TTL: Duration = Duration::from_secs(8 * 60);
 /// At most this many resolved streams are kept (prefetches add up quickly).
@@ -56,12 +55,18 @@ const MAX_QUERY_CHARS: usize = 120;
 
 type Provider = Arc<dyn MediaProvider>;
 
+type ListingReceiver = tokio::sync::watch::Receiver<Option<Vec<MediaItem>>>;
+#[derive(Default)]
+struct Listings {
+    popular: Option<(Instant, Vec<MediaItem>)>,
+    search: HashMap<String, (Instant, Vec<MediaItem>)>,
+    running: HashMap<Option<String>, ListingReceiver>,
+}
+
 pub struct Aggregator {
     providers: Vec<Provider>,
-    popular_cache: Mutex<Option<(Instant, Vec<MediaItem>)>>,
-    /// One front-page round at a time: the startup check and the home page share it.
-    popular_lock: Mutex<()>,
-    search_cache: Mutex<HashMap<String, (Instant, Vec<MediaItem>)>>,
+    listings: Arc<Mutex<Listings>>,
+    soft_limit: Duration,
     stream_cache: Mutex<HashMap<String, (Instant, StreamResult)>>,
     /// One resolve per stream at a time: a prefetch and a click on "Oynat"
     /// share the work instead of asking every site twice.
@@ -125,9 +130,8 @@ impl Aggregator {
         providers.sort_by_key(|p| p.priority());
         Self {
             providers,
-            popular_cache: Mutex::new(None),
-            popular_lock: Mutex::new(()),
-            search_cache: Mutex::new(HashMap::new()),
+            listings: Arc::default(),
+            soft_limit: Duration::from_millis(2200),
             stream_cache: Mutex::new(HashMap::new()),
             stream_locks: Mutex::new(HashMap::new()),
         }
@@ -163,114 +167,157 @@ impl Aggregator {
         if query.is_empty() {
             return Vec::new();
         }
-        let query_norm = net::normalize_title(query);
-        let cache_key = if query_norm.is_empty() {
-            query.to_lowercase()
-        } else {
-            query_norm.clone()
-        };
-        if let Some((at, items)) = self.search_cache.lock().await.get(&cache_key) {
-            if at.elapsed() < SEARCH_CACHE_TTL {
-                return items.clone();
-            }
-        }
-        // Sites resting after repeated failures are not asked (health.rs).
-        let tasks = self
-            .providers
-            .iter()
-            .filter(|p| health::allow(p.id()))
-            .map(|p| {
-                let p = p.clone();
-                async move {
-                    let started = Instant::now();
-                    let answer = health::scope(
-                        p.id(),
-                        tokio::time::timeout(SEARCH_TIMEOUT, p.search(query)),
-                    )
-                    .await;
-                    // A search may rightly find nothing; a timeout, or nothing behind a
-                    // Cloudflare check, is a failure.
-                    let ok = answer
-                        .as_ref()
-                        .is_ok_and(|items| !items.is_empty() || !health::block_seen(p.id()));
-                    health::record(p.id(), Kind::Listing, ok, started.elapsed());
-                    tag(answer.unwrap_or_default(), &p)
-                }
-            });
-        let lists: Vec<Vec<MediaItem>> = join_all(tasks)
-            .await
-            .into_iter()
-            .filter(|list| !is_filler(list, &query_norm))
-            .collect();
-        let mut merged = merge_lists(lists);
-        rank_by_query(&mut merged, query);
-        drop_unrelated(&mut merged, &query_norm);
-        // Even with no match at all, an unrelated title that is also on that
-        // site's front page is its "latest" filler, not an answer.
-        if let Some((_, popular)) = self.popular_cache.lock().await.as_ref() {
-            let front: HashSet<&str> = popular
-                .iter()
-                .flat_map(|p| {
-                    std::iter::once(p.url.as_str())
-                        .chain(p.alternate_matches.iter().map(|a| a.url.as_str()))
-                })
-                .collect();
-            merged.retain(|i| relevance(i, &query_norm) <= 2 || !front.contains(i.url.as_str()));
-        }
-        // Nothing found may be a passing network failure: only answers are kept.
-        if !merged.is_empty() {
-            let mut cache = self.search_cache.lock().await;
-            cache.retain(|_, (at, _)| at.elapsed() < SEARCH_CACHE_TTL);
-            evict_oldest(&mut cache, SEARCH_CACHE_MAX);
-            cache.insert(cache_key, (Instant::now(), merged.clone()));
-        }
-        merged
+        self.list(Some(query.to_owned()), false).await
     }
 
     pub async fn popular_all(&self, force_refresh: bool) -> Vec<MediaItem> {
-        let started_at = Instant::now();
-        let _round = self.popular_lock.lock().await;
-        // A round that finished while this call waited counts as fresh too.
-        let waited = started_at.elapsed() > Duration::from_millis(50);
-        if !force_refresh || waited {
-            if let Some((at, items)) = self.popular_cache.lock().await.as_ref() {
-                if at.elapsed() < POPULAR_CACHE_TTL && !items.is_empty() {
-                    return items.clone();
-                }
+        self.list(None, force_refresh).await
+    }
+
+    async fn list(&self, query: Option<String>, force: bool) -> Vec<MediaItem> {
+        let mut state = self.listings.lock().await;
+        let key = query.as_ref().map(|q| {
+            let norm = net::normalize_title(q);
+            if norm.is_empty() {
+                q.to_lowercase()
+            } else {
+                norm
+            }
+        });
+        if !force {
+            let (hit, ttl) = match &key {
+                Some(k) => (state.search.get(k), SEARCH_CACHE_TTL),
+                None => (state.popular.as_ref(), POPULAR_CACHE_TTL),
+            };
+            if let Some((_, items)) = hit.filter(|(at, _)| at.elapsed() < ttl) {
+                return items.clone();
             }
         }
-        let tasks = self
-            .providers
-            .iter()
-            .filter(|p| health::allow(p.id()))
-            .map(|p| {
-                let p = p.clone();
-                async move {
-                    let started = Instant::now();
-                    let items = health::scope(
-                        p.id(),
-                        tokio::time::timeout(POPULAR_TIMEOUT, p.get_popular()),
-                    )
-                    .await
-                    .unwrap_or_default();
-                    // A front page is never empty: an empty list means the site broke.
-                    health::record(p.id(), Kind::Listing, !items.is_empty(), started.elapsed());
-                    tag(items, &p)
+        // A startup refresh and a simultaneous home request share the same
+        // fan-out, including its background tail after the first response.
+        let mut rx = if let Some(rx) = state
+            .running
+            .get(&key)
+            .filter(|rx| rx.has_changed().is_ok())
+        {
+            rx.clone()
+        } else {
+            let (tx, rx) = tokio::sync::watch::channel(None);
+            state.running.insert(key.clone(), rx.clone());
+            let providers = self.providers.clone();
+            let cache = self.listings.clone();
+            let deadline = tokio::time::Instant::now() + self.soft_limit;
+            tokio::spawn(async move {
+                let norm = query.as_deref().map(net::normalize_title);
+                let mut lists = vec![Vec::new(); providers.len()];
+                let mut pending = FuturesUnordered::new();
+                for (index, p) in providers.iter().enumerate() {
+                    let q = query.as_deref();
+                    pending.push(async move {
+                        let permit = health::admit(p.id())?;
+                        health::scope(p.id(), async {
+                            let answer = match q {
+                                Some(q) => tokio::time::timeout(SEARCH_TIMEOUT, p.search(q)).await,
+                                None => {
+                                    tokio::time::timeout(POPULAR_TIMEOUT, p.get_popular()).await
+                                }
+                            };
+                            permit.finish(
+                                answer
+                                    .as_ref()
+                                    .is_ok_and(|items| !items.is_empty() || !health::failed()),
+                            );
+                            Some((index, tag(answer.unwrap_or_default(), p)))
+                        })
+                        .await
+                    });
                 }
+                let mut useful = 0;
+                let mut sent = false;
+                loop {
+                    let next = if sent {
+                        Ok(pending.next().await)
+                    } else {
+                        tokio::time::timeout_at(deadline, pending.next()).await
+                    };
+                    let done = matches!(next, Ok(None));
+                    if let Ok(Some(result)) = next {
+                        if let Some((index, items)) = result {
+                            if !items.is_empty()
+                                && norm.as_ref().is_none_or(|n| !is_filler(&items, n))
+                            {
+                                if norm
+                                    .as_ref()
+                                    .is_none_or(|n| items.iter().any(|i| relevance(i, n) <= 2))
+                                {
+                                    useful += 1;
+                                }
+                                lists[index] = items;
+                            }
+                        }
+                        if sent || useful < 4 {
+                            continue;
+                        }
+                    }
+                    // Preserve priority order regardless of completion order.
+                    let mut merged = merge_lists(lists.clone());
+                    let mut state = cache.lock().await;
+                    if let (Some(q), Some(n), Some(k)) = (&query, &norm, &key) {
+                        if let Some((_, popular)) = &state.popular {
+                            let front: HashSet<&str> = popular
+                                .iter()
+                                .flat_map(|p| {
+                                    std::iter::once(p.url.as_str())
+                                        .chain(p.alternate_matches.iter().map(|a| a.url.as_str()))
+                                })
+                                .collect();
+                            merged.retain(|i| {
+                                relevance(i, n) <= 2 || !front.contains(i.url.as_str())
+                            });
+                            // A site's search can be down while its catalogue
+                            // already contains an exact title match.
+                            if !n.is_empty() && !merged.iter().any(|i| relevance(i, n) == 0) {
+                                merged.extend(
+                                    popular.iter().filter(|i| relevance(i, n) == 0).cloned(),
+                                );
+                            }
+                        }
+                        rank_by_query(&mut merged, q);
+                        drop_unrelated(&mut merged, n);
+                        if !merged.is_empty() {
+                            state
+                                .search
+                                .retain(|_, (at, _)| at.elapsed() < SEARCH_CACHE_TTL);
+                            state.search.remove(k);
+                            evict_oldest(&mut state.search, SEARCH_CACHE_MAX);
+                            state
+                                .search
+                                .insert(k.clone(), (Instant::now(), merged.clone()));
+                        }
+                    } else if merged.is_empty() {
+                        if let Some((_, old)) = &state.popular {
+                            merged = old.clone();
+                        }
+                    } else {
+                        state.popular = Some((Instant::now(), merged.clone()));
+                    }
+                    tx.send_replace(Some(merged));
+                    sent = true;
+                    if done {
+                        state.running.remove(&key);
+                        break;
+                    }
+                }
+                health::save_if_due();
             });
-        let combined = merge_lists(join_all(tasks).await);
-        health::save_if_due();
-        let mut cache = self.popular_cache.lock().await;
-        if combined.is_empty() {
-            // Every site failed (offline, a refresh during a network blip): an
-            // older front page beats an empty home screen.
-            return cache
-                .as_ref()
-                .map(|(_, items)| items.clone())
-                .unwrap_or_default();
-        }
-        *cache = Some((Instant::now(), combined.clone()));
-        combined
+            rx
+        };
+        drop(state);
+        rx.wait_for(Option::is_some)
+            .await
+            .ok()
+            .and_then(|v| v.clone())
+            .unwrap_or_default()
     }
 
     /// Uygulama açılınca arka planda: her sitenin ön sayfası bir kez denenir.
@@ -308,10 +355,8 @@ impl Aggregator {
     pub async fn details(&self, item: &MediaItem) -> Option<MediaItem> {
         let primary = self.provider_for(&item.provider_id, &item.provider_name);
         let mut result = match &primary {
-            Some(p) => tokio::time::timeout(EXTRACT_TIMEOUT, p.get_details(&item.url))
+            Some(p) => provider_details(p, &item.url, EXTRACT_TIMEOUT)
                 .await
-                .ok()
-                .flatten()
                 .map(|d| tag_one(d, p)),
             None => None,
         };
@@ -330,10 +375,7 @@ impl Aggregator {
                 if !p.supports_series() {
                     continue;
                 }
-                let alt_details = tokio::time::timeout(EXTRACT_TIMEOUT, p.get_details(&alt.url))
-                    .await
-                    .ok()
-                    .flatten();
+                let alt_details = provider_details(&p, &alt.url, EXTRACT_TIMEOUT).await;
                 if let Some(d) = alt_details.filter(|d| !d.episodes.is_empty()) {
                     let mut d = tag_one(d, &p);
                     if let Some(orig) = &result {
@@ -401,10 +443,8 @@ impl Aggregator {
             return;
         }
         let lookups = alts.iter().map(|(p, url)| async move {
-            tokio::time::timeout(FILL_TIMEOUT, p.get_details(url))
+            provider_details(p, url, FILL_TIMEOUT)
                 .await
-                .ok()
-                .flatten()
                 .map(|d| d.episodes)
                 .unwrap_or_default()
         });
@@ -420,15 +460,6 @@ impl Aggregator {
     }
 
     // ---------------------------------------------------------------- streams
-
-    async fn extract_with(&self, p: &Provider, url: &str) -> Option<StreamResult> {
-        let mut res = tokio::time::timeout(EXTRACT_TIMEOUT, p.extract_stream(url))
-            .await
-            .ok()
-            .flatten()?;
-        res.ensure_primary_source(p.name());
-        (!res.sources.is_empty()).then_some(res)
-    }
 
     /// Movie (or episode-less series) playback: the item's own provider plus
     /// its alternate matches are resolved in parallel and merged.
@@ -499,9 +530,8 @@ impl Aggregator {
                 }
             }
         }
-        targets.truncate(MAX_MERGED_PROVIDERS);
 
-        if let Some(res) = self.resolve_targets(targets).await {
+        if let Some(res) = self.resolve_targets(targets, None).await {
             return Some(res);
         }
 
@@ -533,16 +563,24 @@ impl Aggregator {
             .cloned()
             .collect::<Vec<_>>();
         // Best-known sites first: the first hits are the ones kept.
-        candidates.sort_by(|a, b| health::score(b.id()).total_cmp(&health::score(a.id())));
+        candidates.sort_by_cached_key(|p| std::cmp::Reverse(health::score(p.id()).to_bits()));
         let title = strip_trailing_year(&item.title);
         let (title, wanted_variants) = (&title, &wanted_variants);
         let searches = candidates.into_iter().map(|p| {
             let item_ref = item;
             let media_type = item.media_type;
             async move {
-                let list = tokio::time::timeout(SEARCH_TIMEOUT, p.search(title))
-                    .await
-                    .unwrap_or_default();
+                let permit = health::admit(p.id())?;
+                let list = health::scope(p.id(), async {
+                    let answer = tokio::time::timeout(SEARCH_TIMEOUT, p.search(title)).await;
+                    permit.finish(
+                        answer
+                            .as_ref()
+                            .is_ok_and(|v| !v.is_empty() || !health::failed()),
+                    );
+                    answer.unwrap_or_default()
+                })
+                .await;
                 // Strict match: same media type, compatible release year, and matching title variant.
                 // Never fall back across movie <-> series or incompatible years (prevents e.g.
                 // "The Odyssey (2026)" playing "The Odyssey (1997)" series).
@@ -559,119 +597,139 @@ impl Aggregator {
                 hit.map(|u| (p, u))
             }
         });
-        let found: Vec<(Provider, String)> = join_all(searches)
-            .await
-            .into_iter()
-            .flatten()
-            .take(MAX_MERGED_PROVIDERS)
-            .collect();
-        self.resolve_targets(found).await
+        let mut pending: FuturesUnordered<_> = searches.collect();
+        let mut found = Vec::new();
+        let deadline = tokio::time::Instant::now() + self.soft_limit;
+        while let Ok(Some(hit)) = tokio::time::timeout_at(deadline, pending.next()).await {
+            if let Some(target) = hit {
+                found.push(target);
+                if found.len() == MAX_MERGED_PROVIDERS {
+                    break;
+                }
+            }
+        }
+        drop(pending);
+        self.resolve_targets(found, None).await
     }
 
-    /// Episode playback: the series' own provider first; if that fails, the
-    /// same season/episode is looked up on alternate providers.
+    /// Alternate series URLs need a season/episode lookup. Include it in
+    /// the hedge so a stalled lookup cannot delay the clicked episode.
     async fn episode_stream_uncached(
         &self,
         series: &MediaItem,
         episode: &EpisodeItem,
     ) -> Option<StreamResult> {
-        // Episodes borrowed from another site (fill_missing_episodes) carry
-        // that site's URL; the series' own site cannot open it.
+        let mut targets = Vec::new();
         if same_host(&series.url, &episode.url) {
             if let Some(p) = self.provider_for(&series.provider_id, &series.provider_name) {
-                if let Some(res) = self.resolve_targets(vec![(p, episode.url.clone())]).await {
-                    return Some(res);
+                targets.push((p, episode.url.clone()));
+            }
+        }
+        for alt in &series.alternate_matches {
+            if let Some(p) = self.provider_for(&alt.provider_id, &alt.provider_name) {
+                if p.supports_series() && !targets.iter().any(|(q, _)| q.id() == p.id()) {
+                    targets.push((p, alt.url.clone()));
                 }
             }
         }
-
-        let alts = series.alternate_matches.iter().filter_map(|alt| {
-            let p = self.provider_for(&alt.provider_id, &alt.provider_name)?;
-            if !p.supports_series() || p.id().eq_ignore_ascii_case(&series.provider_id) {
-                return None;
-            }
-            Some((p, alt.url.clone()))
-        });
-        let lookups = alts.map(|(p, url)| async move {
-            let d = tokio::time::timeout(EXTRACT_TIMEOUT, p.get_details(&url))
-                .await
-                .ok()
-                .flatten()?;
-            let ep = d
-                .episodes
-                .iter()
-                .find(|e| e.season == episode.season && e.episode == episode.episode)?;
-            Some((p, ep.url.clone()))
-        });
-        let targets: Vec<(Provider, String)> = join_all(lookups)
-            .await
-            .into_iter()
-            .flatten()
-            .take(MAX_MERGED_PROVIDERS)
-            .collect();
-        self.resolve_targets(targets).await
+        self.resolve_targets(targets, Some(episode)).await
     }
 
-    /// Extracts every target in parallel; each provider's sources are probed
-    /// and verified as soon as that provider answers. When one provider has a
-    /// verified source, the others get `RESOLVE_GRACE` instead of holding
-    /// playback hostage to the slowest site.
-    async fn resolve_targets(&self, targets: Vec<(Provider, String)>) -> Option<StreamResult> {
-        if targets.is_empty() {
-            return None;
-        }
-        let mut pending: FuturesUnordered<_> = targets
-            .iter()
+    async fn resolve_targets(
+        &self,
+        mut targets: Vec<(Provider, String)>,
+        episode: Option<&EpisodeItem>,
+    ) -> Option<StreamResult> {
+        targets.retain(|(p, _)| health::allow(p.id()));
+        // Snapshot scores once: concurrent health updates must not change
+        // the ordering during a sort. Stable ties favor the original card.
+        targets.sort_by_cached_key(|(p, _)| std::cmp::Reverse(health::score(p.id()).to_bits()));
+        let mut attempts = targets
+            .into_iter()
+            .take(MAX_MERGED_PROVIDERS)
             .enumerate()
             .map(|(idx, (p, url))| async move {
-                let started = Instant::now();
-                let checked = match self.extract_with(p, url).await {
-                    Some(res) => checked_sources(res).await,
-                    None => Vec::new(),
-                };
-                let ok = checked.iter().any(|(v, _)| *v == Verdict::Ok);
-                health::record(p.id(), Kind::Playback, ok, started.elapsed());
-                if checked.is_empty() {
+                let permit = health::admit(p.id())?;
+                let id = p.id();
+                for attempt in 1..=2 {
+                    let (answer, transient, failed) = health::scope(id, async {
+                        let work = async {
+                            let target = match episode {
+                                Some(ep) if ep.url != url => {
+                                    let d = p.get_details(&url).await?;
+                                    d.episodes
+                                        .into_iter()
+                                        .find(|e| e.season == ep.season && e.episode == ep.episode)?
+                                        .url
+                                }
+                                _ => url.clone(),
+                            };
+                            let mut res = p.extract_stream(&target).await?;
+                            res.ensure_primary_source(p.name());
+                            Some(res)
+                        };
+                        let result = tokio::time::timeout(EXTRACT_TIMEOUT, work).await;
+                        (result, health::transient(), health::failed())
+                    })
+                    .await;
+                    let reason = match answer {
+                        Ok(Some(res)) if !res.sources.is_empty() => {
+                            let checked = checked_sources(res).await;
+                            if !checked.is_empty() {
+                                permit.finish_playback(true);
+                                return Some((idx, id, p.name(), checked));
+                            }
+                            "verification"
+                        }
+                        Err(_) => "timeout",
+                        _ if transient => "network",
+                        _ if failed => "http_or_parse",
+                        _ => "no_source",
+                    };
+                    eprintln!("provider={id} operation=extract attempt={attempt} reason={reason}");
+                    if attempt == 1 && matches!(reason, "network" | "timeout") {
+                        continue;
+                    }
+                    if reason == "no_source" {
+                        permit.finish_empty_playback();
+                    } else {
+                        permit.finish_playback(false);
+                    }
                     return None;
                 }
-                Some((idx, p.id(), p.name(), checked))
-            })
-            .collect();
-
-        type Checked = (
-            usize,
-            &'static str,
-            &'static str,
-            Vec<(Verdict, StreamVariant)>,
-        );
-        let mut collected: Vec<Checked> = Vec::new();
-        let mut deadline: Option<tokio::time::Instant> = None;
+                None
+            });
+        let mut pending = FuturesUnordered::new();
+        let mut collected = Vec::new();
+        // Start another source on failure or after a head start. Dropping
+        // pending cancels losing requests and releases half-open permits.
         loop {
-            let next = match deadline {
-                Some(at) => match tokio::time::timeout_at(at, pending.next()).await {
-                    Ok(next) => next,
-                    Err(_) => break,
-                },
-                None => pending.next().await,
-            };
-            let Some(done) = next else { break };
-            let Some((idx, id, name, sources)) = done else {
-                continue;
-            };
-            if deadline.is_none() && sources.iter().any(|(v, _)| *v == Verdict::Ok) {
-                deadline = Some(tokio::time::Instant::now() + RESOLVE_GRACE);
+            if let Some(next) = attempts.next() {
+                pending.push(next);
             }
-            collected.push((idx, id, name, sources));
+            let done = if attempts.len() == 0 {
+                pending.next().await
+            } else {
+                match tokio::time::timeout(HEDGE_DELAY, pending.next()).await {
+                    Ok(done) => done,
+                    Err(_) => continue,
+                }
+            };
+            match done {
+                None => break,
+                Some(None) => continue,
+                Some(Some(result)) => {
+                    let verified = result.3.iter().any(|(v, _)| *v == Verdict::Ok);
+                    collected.push(result);
+                    if verified {
+                        break;
+                    }
+                }
+            }
         }
         drop(pending);
-
         health::save_if_due();
-        // Best-scoring site first (health.rs); the clicked card's own site wins ties.
-        collected.sort_by(|a, b| {
-            health::score(b.1)
-                .total_cmp(&health::score(a.1))
-                .then(a.0.cmp(&b.0))
-        });
+        collected.sort_by_key(|r| r.0);
         let prefix = collected.len() > 1;
         let mut ranked: Vec<(Verdict, StreamVariant)> = Vec::new();
         let mut seen = HashSet::new();
@@ -707,6 +765,20 @@ impl Aggregator {
             sources: reachable,
         })
     }
+}
+
+async fn provider_details(p: &Provider, url: &str, limit: Duration) -> Option<MediaItem> {
+    let permit = health::admit(p.id())?;
+    health::scope(p.id(), async {
+        let result = tokio::time::timeout(limit, p.get_details(url)).await;
+        permit.finish(
+            result
+                .as_ref()
+                .is_ok_and(|d| d.is_some() || !health::failed()),
+        );
+        result.ok().flatten()
+    })
+    .await
 }
 
 /// One provider's sources with defaults filled in, unreachable and broken
@@ -1275,6 +1347,97 @@ async fn probe_stream(stream_url: &str, referer: &str) -> Option<StreamKind> {
 
 #[cfg(test)]
 mod filler_tests {
+
+    struct Fake(&'static str, Duration);
+    #[async_trait::async_trait]
+    impl MediaProvider for Fake {
+        fn id(&self) -> &'static str {
+            self.0
+        }
+        fn name(&self) -> &'static str {
+            self.0
+        }
+        fn priority(&self) -> u8 {
+            1
+        }
+        fn supports_series(&self) -> bool {
+            false
+        }
+        async fn search(&self, _: &str) -> Vec<MediaItem> {
+            self.get_popular().await
+        }
+        async fn get_popular(&self) -> Vec<MediaItem> {
+            tokio::time::sleep(self.1).await;
+            let mut card = item(self.0);
+            card.url = format!("https://example.org/{}", self.0);
+            vec![card]
+        }
+        async fn get_details(&self, _: &str) -> Option<MediaItem> {
+            None
+        }
+        async fn extract_stream(&self, _: &str) -> Option<StreamResult> {
+            None
+        }
+    }
+
+    #[tokio::test]
+    async fn empty_search_uses_only_exact_catalogue_matches() {
+        let agg = Aggregator {
+            providers: Vec::new(),
+            ..Aggregator::new()
+        };
+        assert!(agg.search_all("sintel").await.is_empty());
+        let mut state = agg.listings.lock().await;
+        assert!(state.search.is_empty());
+        state.popular = Some((Instant::now(), vec![item("Sintel"), item("Other")]));
+        drop(state);
+        let hits = agg.search_all("sintel").await;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].title, "Sintel");
+    }
+
+    #[tokio::test]
+    async fn slow_search_updates_cache_after_deadline() {
+        let agg = Aggregator {
+            providers: vec![
+                Arc::new(Fake("Sintel Fast", Duration::ZERO)),
+                Arc::new(Fake("Sintel Late", Duration::from_millis(500))),
+            ],
+            soft_limit: Duration::from_millis(100),
+            ..Aggregator::new()
+        };
+        let first = tokio::time::timeout(Duration::from_millis(350), agg.search_all("sintel"))
+            .await
+            .unwrap();
+        assert_eq!(first.len(), 1);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !agg.listings.lock().await.running.is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(agg.search_all("sintel").await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn popular_returns_after_four_useful_answers() {
+        let mut agg = Aggregator::new();
+        agg.providers = ["Fast One", "Fast Two", "Fast Three", "Fast Four"]
+            .into_iter()
+            .map(|id| Arc::new(Fake(id, Duration::ZERO)) as Provider)
+            .collect();
+        agg.providers
+            .push(Arc::new(Fake("Slow", Duration::from_secs(6))));
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), agg.popular_all(false))
+                .await
+                .unwrap()
+                .len(),
+            4
+        );
+    }
+
     use super::*;
 
     fn item(title: &str) -> MediaItem {

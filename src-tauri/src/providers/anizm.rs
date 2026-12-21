@@ -11,12 +11,11 @@
 //!   - Diğer sunucular (Sibnet, Vidmoly, Ok.ru, Voe, UQload…): `net::resolve_embed`.
 
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
 
 use futures::future::join_all;
 use once_cell::sync::Lazy;
 use regex::Regex;
-use reqwest::header::{HeaderMap, HeaderValue, ACCEPT_LANGUAGE, LOCATION, REFERER};
+use reqwest::header::{LOCATION, REFERER};
 use scraper::ElementRef;
 use serde_json::Value;
 use url::Url;
@@ -25,7 +24,7 @@ use super::common::*;
 use super::trait_def::MediaProvider;
 use crate::models::{EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant};
 use crate::net;
-use crate::sites::SendSite;
+use crate::net::ProviderRequest;
 
 const BASE: &str = "https://anizm.com.tr";
 const NAME: &str = "Anizm";
@@ -43,23 +42,6 @@ static PUFFY_MASTER_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r#"masterUrl\s*=\s*["']([^"']+)["']"#).unwrap());
 static META_REFRESH_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?i)http-equiv\s*=\s*["']?refresh["']?[^>]*url\s*=\s*['"]?([^'"\s>]+)"#).unwrap()
-});
-
-static NO_REDIRECT_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        ACCEPT_LANGUAGE,
-        HeaderValue::from_static("tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7"),
-    );
-    reqwest::Client::builder()
-        .user_agent(net::USER_AGENT)
-        .default_headers(headers)
-        .timeout(Duration::from_secs(10))
-        .connect_timeout(Duration::from_secs(8))
-        .redirect(reqwest::redirect::Policy::none())
-        .dns_resolver(std::sync::Arc::new(crate::dns::DohResolver))
-        .build()
-        .expect("failed to build anizm no-redirect client")
 });
 
 pub struct AnizmProvider;
@@ -376,7 +358,7 @@ fn parse_translators(html: &str) -> Vec<(String, String)> {
 
 /// `/bolum/<id>/cevirmen/<çevirmen>` JSON cevabı → `(video_id, host_name)`.
 fn parse_translator_videos(json: &str) -> Vec<(u64, String)> {
-    let Ok(v) = serde_json::from_str::<Value>(json) else {
+    let Ok(v) = crate::net::parse_json(json) else {
         return Vec::new();
     };
     v["videos"]
@@ -436,7 +418,7 @@ fn parse_puffy_master(html: &str, base_url: &str) -> Option<String> {
 
 /// `anizmplayer.com` FirePlayer yanıtında `securedLink` 403 döner, `videoSource` (`master.txt`) 200 `#EXTM3U` döner.
 fn parse_anizmplayer_response(json: &str, base_url: &str) -> Option<String> {
-    let v: Value = serde_json::from_str(json).ok()?;
+    let v: Value = crate::net::parse_json(json).ok()?;
     let raw = ["videoSource", "securedLink"]
         .into_iter()
         .find_map(|k| v[k].as_str().map(str::trim).filter(|s| !s.is_empty()))?;
@@ -490,7 +472,7 @@ fn pick_candidates(videos: Vec<(u64, String, String)>) -> Vec<(u64, String, Stri
 
 async fn resolve_player_redirect(video_id: u64, page_url: &str) -> Option<String> {
     let player_url = format!("{BASE}/player/{video_id}");
-    let resp = NO_REDIRECT_CLIENT
+    let resp = net::NO_REDIRECT_CLIENT
         .get(&player_url)
         .header(REFERER, page_url)
         .send_site()

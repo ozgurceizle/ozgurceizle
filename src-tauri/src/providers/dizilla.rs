@@ -245,7 +245,7 @@ fn parse_pilavyer(player_html: &str, play_origin: &str) -> Option<StreamVariant>
         .captures(player_html)
         .or_else(|| PLAYER_JSON_B.captures(player_html))?[1]
         .to_string();
-    let root: Value = serde_json::from_str(&json).ok()?;
+    let root: Value = crate::net::parse_json(&json).ok()?;
     let stream_url = net::absolute_url(root.get("stream")?.as_str()?, play_origin);
     if stream_url.is_empty() {
         return None;

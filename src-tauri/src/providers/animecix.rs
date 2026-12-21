@@ -99,7 +99,7 @@ fn title_item(r: &Value) -> Option<MediaItem> {
 }
 
 fn parse_search(json: &str) -> Vec<MediaItem> {
-    let Ok(v) = serde_json::from_str::<Value>(json) else {
+    let Ok(v) = crate::net::parse_json(json) else {
         return Vec::new();
     };
     v["results"]
@@ -112,7 +112,7 @@ fn parse_search(json: &str) -> Vec<MediaItem> {
 
 /// Son eklenen bölümlerin dizileri (bir dizi bir kez).
 fn parse_latest(json: &str) -> Vec<MediaItem> {
-    let Ok(v) = serde_json::from_str::<Value>(json) else {
+    let Ok(v) = crate::net::parse_json(json) else {
         return Vec::new();
     };
     let mut seen = HashSet::new();
@@ -140,7 +140,7 @@ fn parse_latest(json: &str) -> Vec<MediaItem> {
 
 /// `related-videos` listesinden sıralı, tekil bölümler.
 fn parse_episodes(json: &str, base_url: &str) -> Vec<EpisodeItem> {
-    let Ok(v) = serde_json::from_str::<Value>(json) else {
+    let Ok(v) = crate::net::parse_json(json) else {
         return Vec::new();
     };
     let mut seen = HashSet::new();
@@ -165,7 +165,7 @@ fn parse_episodes(json: &str, base_url: &str) -> Vec<EpisodeItem> {
 
 /// Bölümün videoları: `(gömme adresi, etiket, video kimliği)`; Tau önce.
 fn parse_videos(json: &str) -> Vec<(String, String, u64)> {
-    let Ok(Value::Array(list)) = serde_json::from_str::<Value>(json) else {
+    let Ok(Value::Array(list)) = crate::net::parse_json(json) else {
         return Vec::new();
     };
     let mut out: Vec<(String, String, u64)> = list
@@ -192,7 +192,7 @@ fn parse_videos(json: &str) -> Vec<(String, String, u64)> {
 
 /// Tau Video `api/video` cevabı → en yüksek iki kalite (MP4).
 fn parse_tau(json: &str, label: &str) -> Vec<StreamVariant> {
-    let Ok(v) = serde_json::from_str::<Value>(json) else {
+    let Ok(v) = crate::net::parse_json(json) else {
         return Vec::new();
     };
     let mut urls: Vec<(u32, String, String)> = v["urls"]

@@ -11,9 +11,9 @@ use url::Url;
 
 use crate::models::{MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack};
 use crate::net;
+use crate::net::ProviderRequest;
 use crate::providers::common::{build_result, enc};
 use crate::providers::trait_def::MediaProvider;
-use crate::sites::SendSite;
 
 pub struct LegalArchiveProvider;
 
@@ -34,7 +34,10 @@ async fn get_json(url: &str) -> Option<Value> {
     if !res.status().is_success() {
         return None;
     }
-    res.json::<Value>().await.ok()
+    res.json::<Value>()
+        .await
+        .inspect_err(crate::net::record_error)
+        .ok()
 }
 
 fn ensure_https(url: &str) -> String {

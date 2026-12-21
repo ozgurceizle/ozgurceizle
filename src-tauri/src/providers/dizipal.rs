@@ -15,11 +15,11 @@ use crate::models::{
     EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack,
 };
 use crate::net;
+use crate::net::ProviderRequest;
 use crate::providers::common::{
     attr, build_result, doc, doc_first, enc, first, iframe_src, sel, text_of, variant_from,
 };
 use crate::providers::trait_def::MediaProvider;
-use crate::sites::SendSite;
 
 pub struct DizipalProvider;
 

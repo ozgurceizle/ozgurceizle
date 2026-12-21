@@ -258,7 +258,7 @@ fn item_from_json(obj: &Value) -> Option<MediaItem> {
 }
 
 fn parse_json_list(json: &str) -> Vec<MediaItem> {
-    let Ok(root) = serde_json::from_str::<Value>(json) else {
+    let Ok(root) = crate::net::parse_json(json) else {
         return Vec::new();
     };
     let entries = root
@@ -336,7 +336,7 @@ fn parse_html_cards(html: &str, base: &str) -> Vec<MediaItem> {
 }
 
 fn parse_details_json(json: &str, requested_url: &str) -> Option<MediaItem> {
-    let root: Value = serde_json::from_str(json).ok()?;
+    let root: Value = crate::net::parse_json(json).ok()?;
     let mut item = item_from_json(&root)?;
     let kind = root["type"].as_str().unwrap_or("SERIES");
     let slug = root["slug"].as_str().unwrap_or("").trim();
@@ -532,7 +532,7 @@ fn extract_sources_array(arr: &[Value]) -> Vec<(String, String)> {
 }
 
 fn parse_chapter_sources_json(json: &str) -> Vec<(String, String)> {
-    let Ok(root) = serde_json::from_str::<Value>(json) else {
+    let Ok(root) = crate::net::parse_json(json) else {
         return Vec::new();
     };
     let arr = root["chapter"]["chapterContent"]["sources"]
@@ -597,7 +597,7 @@ async fn api_get(path: &str) -> Option<String> {
 }
 
 fn first_episode_from_details_json(json: &str) -> Option<(String, u32, u32)> {
-    let root: Value = serde_json::from_str(json).ok()?;
+    let root: Value = crate::net::parse_json(json).ok()?;
     let kind = root["type"].as_str().unwrap_or("SERIES").to_string();
     let seasons = root["seasons"].as_array()?;
     let mut best: Option<(u32, u32)> = None;
@@ -1020,7 +1020,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "canlı site"]
     async fn live_diziasya_popular_search_details_and_hls_playback() {
-        use crate::sites::SendSite;
+        use crate::net::ProviderRequest;
         use reqwest::header::REFERER;
 
         let p = DiziasyaProvider;

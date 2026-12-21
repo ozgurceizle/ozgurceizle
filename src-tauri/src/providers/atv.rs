@@ -380,7 +380,7 @@ fn parse_season_ajax_params(html: &str) -> Option<(String, String, Vec<u32>)> {
 }
 
 fn parse_ajax_episodes(json: &str, season: u32) -> Vec<EpisodeItem> {
-    let Ok(v) = serde_json::from_str::<Value>(json) else {
+    let Ok(v) = crate::net::parse_json(json) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -430,7 +430,7 @@ fn extract_video_ids(html: &str) -> Option<(String, String)> {
 }
 
 fn parse_getvideo(json: &str) -> Option<StreamResult> {
-    let v: Value = serde_json::from_str(json).ok()?;
+    let v: Value = crate::net::parse_json(json).ok()?;
     if v["success"].as_bool() == Some(false) {
         return None;
     }

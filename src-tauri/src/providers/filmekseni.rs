@@ -51,7 +51,7 @@ fn kind_of(url: &str) -> MediaType {
 
 /// `/api/search` cevabı.
 fn parse_search(json: &str) -> Vec<MediaItem> {
-    let Ok(v) = serde_json::from_str::<Value>(json) else {
+    let Ok(v) = crate::net::parse_json(json) else {
         return Vec::new();
     };
     v["data"]

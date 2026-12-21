@@ -8,11 +8,11 @@ use serde_json::Value;
 
 use crate::models::{MediaItem, MediaType, StreamResult, StreamVariant};
 use crate::net;
+use crate::net::ProviderRequest;
 use crate::providers::common::{
     attr, build_result, doc, doc_first, enc, first, sel, text_of, variant_from,
 };
 use crate::providers::trait_def::MediaProvider;
-use crate::sites::SendSite;
 
 pub struct IzleMovieProvider;
 

@@ -23,8 +23,8 @@ use url::Url;
 
 use crate::models::{MediaItem, MediaType, StreamResult};
 use crate::net;
+use crate::net::ProviderRequest;
 use crate::providers::trait_def::MediaProvider;
-use crate::sites::SendSite;
 
 pub struct YoutubeProvider;
 

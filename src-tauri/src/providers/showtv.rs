@@ -23,7 +23,7 @@ use crate::models::{
     EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack,
 };
 use crate::net;
-use crate::sites::SendSite;
+use crate::net::ProviderRequest;
 
 const BASE: &str = "https://www.showtv.com.tr";
 const NAME: &str = "Show TV";
@@ -254,7 +254,7 @@ fn parse_search_html(html: &str) -> Vec<MediaItem> {
 }
 
 fn parse_suggest_json(json: &str) -> Vec<MediaItem> {
-    let Ok(val) = serde_json::from_str::<Value>(json) else {
+    let Ok(val) = crate::net::parse_json(json) else {
         return Vec::new();
     };
     let Some(arr) = val.get("items").and_then(Value::as_array) else {

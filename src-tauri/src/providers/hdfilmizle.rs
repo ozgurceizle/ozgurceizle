@@ -28,7 +28,7 @@ static AP_PARAM: Lazy<Regex> = Lazy::new(|| Regex::new(r"[?&]ap=1\b").unwrap());
 pub struct HdfilmizleProvider;
 
 fn parse_search_json(json: &str) -> Vec<MediaItem> {
-    let Ok(root) = serde_json::from_str::<Value>(json) else {
+    let Ok(root) = crate::net::parse_json(json) else {
         return Vec::new();
     };
     let rows: Vec<&Value> = match &root {

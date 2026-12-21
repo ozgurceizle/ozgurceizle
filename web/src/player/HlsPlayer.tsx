@@ -1,4 +1,5 @@
 import { DEFAULT_PICTURE, updateSettings, useSettings } from '../settings';
+import {detectDeviceTier} from './deviceProfile';
 import { VIDEO_FIT_OPTIONS, useVideoFitStyle } from './aspectFit';
 import type { VideoFit } from './aspectFit';
 import type { PictureSettings } from '../settings';
@@ -171,16 +172,6 @@ const STALL_TICK_MS = 2_000;
 const OFFLINE_POLL_MS = 8_000;
 /* Çevrimdışı bekleme en fazla bu kadar sürer; sonra olağan deneme/hata yoluna dönülür. */
 const OFFLINE_MAX_WAIT_MS = 120_000;
-
-/**
- * Az bellekli cihaz (TV kutusu, zayıf telefon): tampon küçük tutulur, yoksa
- * uzun filmde bellek dolup uygulama kapanabiliyor.
- */
-function isLowMemoryDevice() {
-  const nav = navigator as Navigator & { deviceMemory?: number };
-  if (document.documentElement.hasAttribute('data-tv')) return true;
-  return (nav.deviceMemory ?? 8) <= 4 || (nav.hardwareConcurrency ?? 8) <= 4;
-}
 
 interface ClockState { time: number; duration: number; buffered: number }
 
@@ -1047,12 +1038,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     import('hls.js').then(({ default: HlsClass }) => {
       if (cancelled) return;
       if (HlsClass.isSupported()) {
-        /* Özgürce İzle: the local proxy reads segments ahead, so a deeper
-           buffer fills fast and rides out slow CDN moments without stalling.
-           The buffer is the player's largest share of memory (it is held in
-           the webview, on top of the proxy's read-ahead), so its size follows
-           the device: TV boxes and phones keep a smaller window. */
-        const buffer = bufferProfile(isLowMemoryDevice());
+        const tier = detectDeviceTier();
+        const buffer = bufferProfile(tier, isLive ? 'live' : 'vod');
         const loadPolicy = {
           default: {
             maxTimeToFirstByteMs: 12_000,
@@ -1065,8 +1052,10 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         const hls = new HlsClass({
           enableWorker: true,
           lowLatencyMode: false,
-          abrEwmaDefaultEstimate: 6_000_000,
-          testBandwidth: true,
+          abrEwmaDefaultEstimate: isLive && tier === 'mistick' ? 3_000_000 : 6_000_000,
+          // Canlıda deneme segmenti yerine tahminle başla. Bir segment ek tampon bırak.
+          ...(isLive ? {startLevel: -1, liveSyncDurationCount: 4} : {}),
+          testBandwidth: !isLive,
           backBufferLength: buffer.backSeconds,
           maxBufferLength: buffer.aheadSeconds,
           maxMaxBufferLength: buffer.maxAheadSeconds,
@@ -1075,13 +1064,22 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
           frontBufferFlushThreshold: buffer.maxAheadSeconds,
           maxBufferSize: buffer.megabytes * 1000 * 1000,
           maxBufferHole: 0.5,
-          nudgeMaxRetry: 6,
+          nudgeOffset: 0.1,
+          nudgeMaxRetry: isLive ? 4 : 6,
           highBufferWatchdogPeriod: 2,
-          capLevelToPlayerSize: false,
+          capLevelToPlayerSize: isLive && tier !== 'desktop',
           startFragPrefetch: true,
           /* Parça akışı (deneysel) bazı CDN'lerde yarım parça ve takılma yapıyor; kapalı. */
           progressive: false,
-          fragLoadPolicy: loadPolicy,
+          fragLoadPolicy: isLive ? {
+            default: {
+              ...loadPolicy.default,
+              maxTimeToFirstByteMs: 8_000,
+              maxLoadTimeMs: 20_000,
+              timeoutRetry: { maxNumRetry: 2, retryDelayMs: 250, maxRetryDelayMs: 1_000 },
+              errorRetry: { maxNumRetry: 3, retryDelayMs: 300, maxRetryDelayMs: 1_200 },
+            },
+          } : loadPolicy,
           playlistLoadPolicy: loadPolicy,
           keyLoadPolicy: loadPolicy,
         });
@@ -1149,8 +1147,15 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
           }));
           if (tracks.length) setAvailableAudioTracks(tracks);
         });
+        let liveStall = false;
         hls.on(HlsClass.Events.ERROR, (_event, data) => {
-          if (!data.fatal || failed || cancelled) return;
+          if (failed || cancelled) return;
+          if (!data.fatal) {
+            // hls.js mikro sarmayı zaten yapıyor. İlerleme olmazsa bekçiyi hızlandır.
+            if (isLive && (data.details === HlsClass.ErrorDetails.BUFFER_STALLED_ERROR ||
+                data.details === HlsClass.ErrorDetails.BUFFER_NUDGE_ON_STALL)) liveStall = true;
+            return;
+          }
           /* Cihaz çevrimdışıyken deneme hakkı harcama: bağlantı gelince `online` sürdürür. */
           if (data.type === HlsClass.ErrorTypes.NETWORK_ERROR && !offlineWaitExpired && typeof navigator !== 'undefined' && navigator.onLine === false) {
             clearTimeout(recoveryTimerRef.current);
@@ -1190,11 +1195,16 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         let stalledReloads = 0;
         stallTimer = setInterval(() => {
           if (failed || element.paused || element.seeking || element.ended || !element.currentSrc || statusRef.current === 'error' || navigator.onLine === false) {
-            stuckFor = 0; lastTime = element.currentTime; return;
+            stuckFor = 0; lastTime = element.currentTime; liveStall = false; return;
           }
-          if (Math.abs(element.currentTime - lastTime) > 0.05) { stalledReloads = 0; stuckFor = 0; lastTime = element.currentTime; return; }
+          // 2 sn'de en düşük hızda bile 1 sn ilerler. Tek nudge (≤0,4 sn) yetmez.
+          const delta = Math.abs(element.currentTime - lastTime);
+          if (delta > (liveStall ? 0.5 : 0.05)) {
+            stalledReloads = 0; stuckFor = 0; lastTime = element.currentTime; liveStall = false; return;
+          }
+          lastTime = element.currentTime;
           stuckFor += STALL_TICK_MS;
-          if (stuckFor < 10_000) return;
+          if (stuckFor < (liveStall ? 6_000 : 10_000)) return;
           stuckFor = 0;
           const now = element.currentTime;
           if (stalledReloads++ >= 3) {
@@ -1204,9 +1214,17 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
           }
           const target = gapTarget(element.buffered, now);
           if (target !== null) {
-            try { element.currentTime = target; return; } catch { /* yüklemeyi sürdür */ }
+            try { element.currentTime = target; lastTime = target; return; } catch { /* yüklemeyi sürdür */ }
           }
-          hls.startLoad(now);
+          // İlk denemede devam eden segmenti iptal etme. Pencere geride kaldıysa
+          // veya ilk deneme yetmediyse güncel canlı konumuna dön.
+          const sync = isLive ? hls.liveSyncPosition : null;
+          if (sync != null && Number.isFinite(sync) && sync > now + 1 &&
+              (stalledReloads > 1 || (element.seekable.length && now < element.seekable.start(0)))) {
+            element.currentTime = sync;
+            lastTime = sync;
+            hls.startLoad(sync);
+          } else if (!liveStall || stalledReloads > 1) hls.startLoad(now);
         }, STALL_TICK_MS);
         /* İnternet koptu ve geri geldi: kalınan yerden yüklemeye devam et. */
         onOnline = () => {
@@ -1257,7 +1275,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     };
     // `tracks` bilerek bağımlılık değil: oda güncellemesi yeni dizi getirse de yayın yeniden yüklenmesin.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [media.format, media.playbackUrl, retryNonce, setStatus]);
+  }, [isLive, media.format, media.playbackUrl, retryNonce, setStatus]);
 
   useEffect(() => () => { if (videoRef.current) videoRef.current.playbackRate = 1; }, []);
 

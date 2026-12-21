@@ -4,9 +4,7 @@ use std::time::{Duration, Instant};
 use futures::future::join_all;
 use once_cell::sync::Lazy;
 use regex::Regex;
-use reqwest::header::{
-    HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, COOKIE, ORIGIN, REFERER, SET_COOKIE,
-};
+use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, COOKIE, ORIGIN, REFERER, SET_COOKIE};
 use scraper::{Html, Selector};
 use serde_json::Value;
 use tokio::sync::{Mutex, RwLock};
@@ -16,15 +14,14 @@ use crate::models::{
     EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack,
 };
 use crate::net;
+use crate::net::ProviderRequest;
 use crate::providers::trait_def::MediaProvider;
-use crate::sites::SendSite;
 
 pub struct FilmmoduProvider;
 
 const PRIMARY_BASE: &str = "https://filmmodu.cc";
 const FALLBACK_BASE: &str = "https://www.filmmodu.one";
 const SESSION_TTL: Duration = Duration::from_secs(20 * 60);
-const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 #[derive(Clone)]
 struct CachedSession {
@@ -33,27 +30,6 @@ struct CachedSession {
     base_url: String,
     expires_at: Instant,
 }
-
-static SESSION_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        ACCEPT_LANGUAGE,
-        HeaderValue::from_static("tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7"),
-    );
-
-    reqwest::Client::builder()
-        .user_agent(USER_AGENT)
-        .default_headers(headers)
-        .timeout(Duration::from_secs(12))
-        .connect_timeout(Duration::from_secs(8))
-        .gzip(true)
-        .brotli(true)
-        .deflate(true)
-        .redirect(reqwest::redirect::Policy::limited(8))
-        .pool_max_idle_per_host(16)
-        .build()
-        .expect("failed to build Filmmodu session client")
-});
 
 static CACHED_SESSION: Lazy<RwLock<Option<CachedSession>>> = Lazy::new(|| RwLock::new(None));
 static SESSION_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
@@ -172,7 +148,7 @@ async fn get_session(force: bool) -> Option<CachedSession> {
     };
 
     for base_candidate in candidates {
-        let Ok(res) = SESSION_CLIENT
+        let Ok(res) = net::client()
             .get(format!("{base_candidate}/"))
             .send_site()
             .await
@@ -257,7 +233,7 @@ async fn fetch_page(url: &str, referer: Option<&str>) -> Option<PageFetch> {
         let Ok(parsed) = Url::parse(&target) else {
             continue;
         };
-        let mut req = SESSION_CLIENT.get(parsed);
+        let mut req = net::client().get(parsed);
         if let Some(r) = referer.filter(|s| !s.trim().is_empty()) {
             if let Ok(hv) = HeaderValue::from_str(r) {
                 req = req.header(REFERER, hv);
@@ -320,7 +296,7 @@ fn read_psec_labels(doc: &Html) -> HashMap<usize, String> {
 
 fn parse_data_k_sources(json: &str) -> Vec<(usize, String, String)> {
     let mut list = Vec::new();
-    let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(json) else {
+    let Ok(Value::Array(arr)) = crate::net::parse_json(json) else {
         return list;
     };
 
@@ -373,7 +349,7 @@ async fn fetch_px_embed_url(
             (fresh.csrf, fresh.cookie, fresh.base_url)
         };
 
-        let mut req = SESSION_CLIENT
+        let mut req = net::client()
             .post(format!("{use_base}/px"))
             .form(&[("i", id), ("s", signature)])
             .header(ACCEPT, "application/json")
@@ -455,7 +431,7 @@ impl MediaProvider for FilmmoduProvider {
                 break;
             };
 
-            let mut req = SESSION_CLIENT
+            let mut req = net::client()
                 .post(format!("{}/arama/oneri", session.base_url))
                 .json(&serde_json::json!({ "q": q }))
                 .header(ACCEPT, "application/json")

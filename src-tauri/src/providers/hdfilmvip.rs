@@ -15,8 +15,8 @@ use crate::models::{
     EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack,
 };
 use crate::net;
+use crate::net::ProviderRequest;
 use crate::providers::trait_def::MediaProvider;
-use crate::sites::SendSite;
 
 pub struct HdfilmVipProvider;
 
@@ -391,7 +391,7 @@ impl MediaProvider for HdfilmVipProvider {
             return Vec::new();
         }
 
-        let Ok(root) = serde_json::from_str::<Value>(&json) else {
+        let Ok(root) = crate::net::parse_json(&json) else {
             return Vec::new();
         };
         let Some(data) = root.get("data").and_then(|v| v.as_array()) else {

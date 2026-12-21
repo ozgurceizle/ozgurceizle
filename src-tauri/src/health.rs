@@ -1,9 +1,7 @@
 //! Sağlayıcı sağlığı: her sitenin son denemeleri, devre kesici ve puan.
 //!
 //! - **Devre kesici:** bir site üst üste [`TRIP_AFTER`] kez zaman aşımına
-//!   uğrar ya da boş liste verirse bir süre sorulmaz (10 dk, her yeni açılışta
-//!   iki katı, en çok 1 saat). Süre dolunca tek bir istek geçer; başarılıysa
-//!   site geri gelir.
+//!   veya hata verirse 90 sn dinlenir. Sure ikiye katlanir (en cok 10 dk).
 //! - **Cloudflare engeli:** sitenin isteği Cloudflare doğrulamasına takılır
 //!   (gizli tarayıcı penceresi de geçemezse) ve liste boş dönerse site hemen
 //!   [`BLOCKED_COOLDOWN`] boyunca dinlenir: her açılışta boşuna denenip
@@ -25,8 +23,8 @@ use serde::{Deserialize, Serialize};
 
 /// Bu kadar art arda sert hatadan sonra site dinlenmeye alınır.
 pub const TRIP_AFTER: u32 = 3;
-const BASE_COOLDOWN: Duration = Duration::from_secs(10 * 60);
-const MAX_COOLDOWN: Duration = Duration::from_secs(6 * 60 * 60);
+const BASE_COOLDOWN: Duration = Duration::from_secs(90);
+const MAX_COOLDOWN: Duration = Duration::from_secs(600);
 /// Cloudflare engeline takılan site bu kadar sorulmaz.
 pub const BLOCKED_COOLDOWN: Duration = Duration::from_secs(24 * 60 * 60);
 /// Puan için tutulan son deneme sayısı.
@@ -65,6 +63,8 @@ struct Site {
     /// Bekleme bitti, deneme isteği yolda.
     #[serde(skip)]
     probing: bool,
+    #[serde(skip)]
+    generation: u64,
     /// Son dinlenme Cloudflare engeli yüzünden.
     #[serde(default)]
     blocked: bool,
@@ -73,18 +73,58 @@ struct Site {
     block_seen: bool,
 }
 
+// Providers often collapse transport errors into empty vectors. Track
+// errors per call so concurrent queries cannot poison one another.
+#[derive(Clone, Copy, Default)]
+enum Failure {
+    #[default]
+    None,
+    Permanent,
+    Transient,
+}
+
 tokio::task_local! {
+    static FAILURE: std::cell::Cell<Failure>;
     /// Şu an hangi sitenin adına istek atılıyor (net.rs engeli ona yazar).
     static CURRENT: &'static str;
 }
 
 /// `fut` içindeki ağ istekleri `id` sitesi adına sayılır.
 pub async fn scope<F: std::future::Future>(id: &'static str, fut: F) -> F::Output {
-    CURRENT.scope(id, fut).await
+    FAILURE
+        .scope(Default::default(), CURRENT.scope(id, fut))
+        .await
+}
+
+pub fn mark_transient() {
+    let _ = FAILURE.try_with(|f| f.set(Failure::Transient));
+}
+
+pub fn mark_error() {
+    let _ = FAILURE.try_with(|f| {
+        if matches!(f.get(), Failure::None) {
+            f.set(Failure::Permanent);
+        }
+    });
+}
+
+pub fn transient() -> bool {
+    matches!(
+        FAILURE.try_with(std::cell::Cell::get),
+        Ok(Failure::Transient)
+    )
+}
+
+pub fn failed() -> bool {
+    matches!(
+        FAILURE.try_with(std::cell::Cell::get),
+        Ok(Failure::Permanent | Failure::Transient)
+    )
 }
 
 /// net.rs: o anki sitenin isteği Cloudflare doğrulamasını geçemedi.
 pub fn note_blocked() {
+    mark_error();
     let Ok(id) = CURRENT.try_with(|id| *id) else {
         return;
     };
@@ -124,38 +164,118 @@ fn cooldown(trips: u32) -> u64 {
     secs.min(MAX_COOLDOWN.as_secs())
 }
 
-/// May this provider be asked now? A provider resting after repeated failures
-/// is skipped; when its rest is over, exactly one request goes through.
+/// Read-only prefilter. Reserve the probe only after selecting candidates.
 pub fn allow(id: &str) -> bool {
-    allow_at(id, now())
+    let Ok(st) = STATE.lock() else { return true };
+    match st.sites.get(id) {
+        None => true,
+        Some(site) => !site.probing && (site.strikes < TRIP_AFTER || now() >= site.open_until),
+    }
 }
 
+pub struct Permit {
+    id: String,
+    generation: u64,
+    started: std::time::Instant,
+    probe: bool,
+}
+
+pub fn admit(id: &str) -> Option<Permit> {
+    admit_at(id, now())
+}
+
+fn admit_at(id: &str, t: u64) -> Option<Permit> {
+    let mut st = STATE.lock().ok()?;
+    let site = st.sites.entry(id.to_owned()).or_default();
+    let probe = site.strikes >= TRIP_AFTER;
+    if site.probing || (probe && t < site.open_until) {
+        return None;
+    }
+    site.probing = probe;
+    Some(Permit {
+        id: id.to_owned(),
+        generation: site.generation,
+        started: std::time::Instant::now(),
+        probe,
+    })
+}
+
+impl Permit {
+    /// A successful response includes valid empty results.
+    pub fn finish(self, success: bool) {
+        self.complete(Kind::Listing, success, success);
+    }
+
+    pub fn finish_playback(self, success: bool) {
+        self.complete(Kind::Playback, success, success);
+    }
+
+    /// A healthy site with no source is less useful for playback.
+    pub fn finish_empty_playback(self) {
+        self.complete(Kind::Playback, false, true);
+    }
+
+    fn complete(mut self, kind: Kind, success: bool, healthy: bool) {
+        update(
+            &self.id,
+            kind,
+            success,
+            self.started.elapsed(),
+            now(),
+            Some(self.generation),
+            healthy,
+        );
+        self.probe = false;
+    }
+}
+
+// A cancelled hedge must release its probe without counting as a failure.
+impl Drop for Permit {
+    fn drop(&mut self) {
+        if !self.probe {
+            return;
+        }
+        let Ok(mut st) = STATE.lock() else { return };
+        if let Some(site) = st.sites.get_mut(&self.id) {
+            if site.generation == self.generation {
+                site.probing = false;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 fn allow_at(id: &str, t: u64) -> bool {
-    let Ok(mut st) = STATE.lock() else {
-        return true;
-    };
-    let Some(site) = st.sites.get_mut(id) else {
-        return true;
-    };
-    if site.open_until == 0 || site.strikes < TRIP_AFTER {
-        return true;
-    }
-    if t < site.open_until || site.probing {
+    let Some(mut permit) = admit_at(id, t) else {
         return false;
-    }
-    site.probing = true;
+    };
+    permit.probe = false;
     true
 }
 
-/// Records one attempt. `ok` for listings: answered in time with a non-empty
-/// list (search: answered in time); for playback: a verified source came back.
 pub fn record(id: &str, kind: Kind, ok: bool, elapsed: Duration) {
     record_at(id, kind, ok, elapsed, now());
 }
 
 fn record_at(id: &str, kind: Kind, ok: bool, elapsed: Duration, t: u64) {
+    update(id, kind, ok, elapsed, t, None, ok);
+}
+
+fn update(
+    id: &str,
+    kind: Kind,
+    ok: bool,
+    elapsed: Duration,
+    t: u64,
+    generation: Option<u64>,
+    healthy: bool,
+) {
     let Ok(mut st) = STATE.lock() else { return };
     let site = st.sites.entry(id.to_string()).or_default();
+    // Older concurrent calls cannot extend cooldown or settle a later probe.
+    if generation.is_some_and(|g| g != site.generation) {
+        return;
+    }
     site.events.push_back(Event {
         at: t,
         ok,
@@ -166,9 +286,12 @@ fn record_at(id: &str, kind: Kind, ok: bool, elapsed: Duration, t: u64) {
         site.events.pop_front();
     }
     let blocked_now = std::mem::take(&mut site.block_seen);
-    if kind == Kind::Listing {
+    if kind == Kind::Listing || generation.is_some() {
+        if site.probing {
+            site.generation += 1;
+        }
         site.probing = false;
-        if ok {
+        if healthy {
             site.strikes = 0;
             site.trips = 0;
             site.open_until = 0;
@@ -176,12 +299,14 @@ fn record_at(id: &str, kind: Kind, ok: bool, elapsed: Duration, t: u64) {
         } else if blocked_now {
             // Cloudflare engeli: üç deneme beklemeden uzun dinlenme.
             site.strikes = site.strikes.max(TRIP_AFTER);
+            site.generation += 1;
             site.trips += 1;
             site.blocked = true;
             site.open_until = t + BLOCKED_COOLDOWN.as_secs();
         } else {
             site.strikes += 1;
             if site.strikes >= TRIP_AFTER {
+                site.generation += 1;
                 site.trips += 1;
                 site.open_until = t + cooldown(site.trips);
             }
@@ -285,7 +410,11 @@ pub fn load(dir: Option<PathBuf>) {
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
     if let Ok(mut st) = STATE.lock() {
-        for (id, site) in saved {
+        for (id, mut site) in saved {
+            // Migrate the old six-hour network backoff.
+            if !site.blocked {
+                site.open_until = site.open_until.min(now() + MAX_COOLDOWN.as_secs());
+            }
             st.sites.entry(id).or_insert(site);
         }
         st.path = Some(path);
@@ -373,11 +502,44 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_probe_and_late_results() {
+        let id = "t-cancel";
+        let late = admit_at(id, 100).unwrap();
+        for _ in 0..TRIP_AFTER {
+            record_at(id, Kind::Listing, false, Duration::ZERO, 100);
+        }
+        late.finish(true);
+        assert!(admit_at(id, 101).is_none());
+        let t = 100 + cooldown(1);
+        let probe = admit_at(id, t).unwrap();
+        assert!(admit_at(id, t).is_none());
+        drop(probe);
+        admit_at(id, t).unwrap().finish(true);
+        assert!(admit_at(id, t).is_some());
+    }
+
+    #[tokio::test]
+    async fn empty_answers_are_healthy_and_errors_are_scoped() {
+        let id = "t-empty";
+        scope(id, async {
+            mark_transient();
+            assert!(transient() && failed());
+        })
+        .await;
+        for _ in 0..=TRIP_AFTER {
+            let permit = admit(id).unwrap();
+            let ok = scope(id, async { !failed() }).await;
+            permit.finish(ok);
+        }
+        assert!(allow(id));
+    }
+
+    #[test]
     fn cooldown_grows_and_caps() {
-        assert_eq!(cooldown(1), 600);
-        assert_eq!(cooldown(2), 1200);
-        assert_eq!(cooldown(3), 2400);
-        assert_eq!(cooldown(9), 6 * 3600);
+        assert_eq!(cooldown(1), 90);
+        assert_eq!(cooldown(2), 180);
+        assert_eq!(cooldown(3), 360);
+        assert_eq!(cooldown(9), 600);
     }
 
     #[test]

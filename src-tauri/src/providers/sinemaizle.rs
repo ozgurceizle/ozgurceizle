@@ -19,7 +19,7 @@ use super::common::*;
 use super::trait_def::MediaProvider;
 use crate::models::{EpisodeItem, MediaItem, MediaType, StreamResult};
 use crate::net;
-use crate::sites::SendSite;
+use crate::net::ProviderRequest;
 
 const BASE: &str = "https://sinemaizle.org";
 const NAME: &str = "SinemaIzle";
@@ -123,7 +123,7 @@ fn player_keys(html: &str) -> (Vec<(u64, String)>, Option<String>) {
         return (Vec::new(), csrf);
     };
     let json = net::decode_js_escapes(&raw);
-    let keys = serde_json::from_str::<Value>(&json)
+    let keys = crate::net::parse_json(&json)
         .ok()
         .and_then(|v| v.as_array().cloned())
         .unwrap_or_default()
@@ -135,7 +135,7 @@ fn player_keys(html: &str) -> (Vec<(u64, String)>, Option<String>) {
 
 /// `/px` cevabındaki gömme adresi.
 fn embed_from_px(json: &str) -> Option<String> {
-    let v: Value = serde_json::from_str(json).ok()?;
+    let v: Value = crate::net::parse_json(json).ok()?;
     let u = v["u"].as_str()?.trim();
     u.starts_with("http").then(|| u.to_string())
 }
