@@ -5,6 +5,7 @@
   "description": "Özgürce İzle — Rust, Tauri v2 ve Astryx ile yazılmış Türkçe film & dizi masaüstü istemcisi",
   "scripts": {
     "dev": "vite",
+    "tv:smoke": "node scripts/tv-smoke.mjs",
     "build": "tsc && vite build",
     "typecheck": "tsc",
     "tauri": "tauri",

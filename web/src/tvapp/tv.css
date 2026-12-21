@@ -1,0 +1,48 @@
+body {
+  --surface: hsl(225 32% 8%);
+  --panel: hsl(223 22% 18%);
+  --ink: hsl(210 40% 98%);
+  --accent: hsl(169 78% 67%);
+  background: var(--surface);
+  color: var(--ink);
+  margin: 0;
+  overflow: hidden;
+  font: 500 1.55vw/1.3 system-ui, sans-serif;
+}
+button {
+  font: inherit;
+  border: none;
+  border-radius: .5em;
+  background: var(--panel);
+  color: inherit;
+  padding: .6em .9em;
+  margin: .2em;
+  cursor: pointer;
+}
+button[data-focused=true] {
+  color: var(--surface);
+  background: var(--accent);
+  outline: .12em solid var(--ink);
+}
+.picker, .confirm { text-align: center; padding-top: 28vh; }
+.confirm { position: fixed; inset: 0; background: hsl(225 32% 8% / .96); z-index: 20 }
+.catalog { margin: 3vh 2vw 0 6vw }
+.drawer {
+  position: fixed; inset: 0 auto 0 0; z-index: 2;
+  display: flex; flex-direction: column; justify-content: center;
+  background: var(--surface); width: 5vw;
+}
+.drawer button { padding: .65em; background: transparent }
+.drawer button[aria-current] { color: var(--accent) }
+.drawer[data-open=true] { width: 21vw; padding: 0 1vw; z-index: 10 }
+.drawer[data-open=true] button { text-align: left }
+.drawer button[data-focused=true] { background: var(--accent); color: var(--surface) }
+.settings { margin: 4vh 12vw }
+.settings p { height: 4vh; color: var(--accent) }
+.options { height: 72vh; overflow: hidden; padding: 1vh }
+.options article { transition: transform 180ms ease }
+.options button { display: flex; justify-content: space-between; width: 99%; height: 7vh; margin: .5vh auto 1vh; align-items: center }
+@media (prefers-reduced-motion: no-preference) {
+  .rail, .grid, .vlist { transition: transform 170ms ease-out }
+}
+.shell[data-reduced=true] * { transition: none !important; animation: none !important }
