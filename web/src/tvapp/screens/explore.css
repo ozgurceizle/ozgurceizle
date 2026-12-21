@@ -1,0 +1,117 @@
+.tv-explore {
+  display:grid;
+  grid-template-columns: 34rem minmax(0,1fr);
+  gap:5rem;
+  padding:3.375rem 3rem 2.5rem 12rem;
+}
+.tv-explore > section {min-width:0}
+.tv-explore h1, .tv-explore h2 {margin:0 0 2.5rem;line-height:4rem}
+.tv-explore h1 {font-size:3.5rem;font-weight:700}
+.tv-explore h2 {font-size:1.75rem;font-weight:600}
+.tv-explore p {color:rgba(244,246,251,.7)}
+.tv-explore button {
+  margin:0;
+  font-size:1.5rem;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.tv-explore button:not([data-focused=true]) {background:var(--panel)}
+.tv-explore button[data-focused=true] {background:white;color:var(--surface)}
+.tv-query {
+  text-align:left;
+  padding:1rem 0;
+  margin:0 0 2rem;
+  font-size:2rem;
+  line-height:3rem;
+  overflow:hidden;
+  white-space:nowrap;
+  border-bottom:.1875rem solid var(--accent);
+}
+.tv-keyboard {display:grid;grid-template-columns:repeat(6,1fr);gap:.75rem}
+.tv-keyboard button {padding:0;height:4.75rem;font-size:1.75rem}
+.tv-keyboard button:nth-last-child(-n+3) {grid-column:span 2;font-size:1.5rem}
+.tv-explore .tv-viewport {height:51rem;padding:0 1rem;overflow-clip-margin:1.25rem !important}
+.tv-search .tv-viewport {height:49rem}
+.tv-search .tv-hit {
+  position:relative;
+  width:13.75rem;
+  height:20.625rem;
+  padding:0;
+  margin:1.25rem .875rem;
+  opacity:.85;
+  transition:transform 160ms cubic-bezier(.2,.8,.2,1),opacity 160ms;
+}
+.tv-hit img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.tv-hit strong {
+  position:absolute;
+  inset:auto 0 0;
+  color:white;
+  padding:3.5rem .85rem .85rem;
+  background:linear-gradient(transparent,rgba(0,0,0,.92));
+  font-size:1.25rem;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  text-align:left;
+}
+.tv-search .tv-hit[data-focused=true] {
+  background:var(--panel);
+  opacity:1;
+  outline:.25rem solid white;
+  transform:scale(1.08);
+}
+.tv-search .tv-recent, .tv-live button {display:block;text-align:left;padding:0 1.5rem;width:100%;height:4rem;margin-bottom:.5rem}
+.tv-live {grid-template-columns:26rem minmax(0,1fr)}
+.tv-live .tv-viewport {margin:0 -1rem;height:50rem;overflow-clip-margin:0rem !important}
+.tv-live .tv-group:not([data-focused=true]) {background:transparent}
+.tv-live .tv-group[aria-pressed=true]:not([data-focused=true]) {background:var(--panel);color:var(--accent)}
+.tv-live .tv-channel {
+  display:grid;
+  grid-template-columns:3rem 6rem minmax(0,1fr) auto;
+  align-items:center;
+  height:6.25rem;
+  column-gap:1.5rem;
+}
+.tv-live figure {width:6rem;height:4rem;border-radius:.5rem;display:grid;place-items:center;margin:0;background:rgba(244,246,251,.08)}
+.tv-live img {width:5rem;height:3.5rem;object-fit:contain}
+.tv-channel strong,.tv-channel small {display:block;overflow:hidden;text-overflow:ellipsis}
+.tv-channel small {font-size:1.25rem;opacity:.74;font-weight:500}
+.tv-again {text-align:center;padding:12rem 0}
+.tv-again strong {font-size:3.5rem}
+.tv-explore .tv-again button {display:inline-block;text-align:center;width:auto;padding:1rem 2rem}
+.tv-placeholders {display:grid;grid-template-columns:repeat(4,1fr);gap:2rem}
+.tv-placeholders i {height:20.625rem;background:var(--panel);border-radius:.75rem}
+.tv-live .tv-placeholders {grid-template-columns:1fr;gap:.75rem}
+.tv-live .tv-placeholders i {height:6.25rem}
+@media (prefers-reduced-motion:reduce) {
+  .tv-search .tv-hit[data-focused=true] {transform:none}
+  .tv-search .tv-hit {transition:none}
+}
+.shell[data-reduced=true] .tv-hit[data-focused=true] {transform:none}
+.tv-live h2 small {font-size:1.25rem;color:var(--accent);margin-left:.5rem}
+.tv-channel strong {font-weight:600}
+.tv-channel figure {background:linear-gradient(135deg,#344259,#283142);color:white}
+.tv-search .tv-hit.typographic {
+  background:linear-gradient(140deg,#364762,#141b27);
+  text-align:left;
+}
+.tv-search article:nth-child(3n+2) .typographic {background:linear-gradient(140deg,#47405b,#1e1827)}
+.tv-search article:nth-child(3n) .typographic {background:linear-gradient(140deg,#245051,#131d25)}
+.tv-hit.typographic small {
+  position:absolute;top:1.25rem;left:1.25rem;
+  font-size:1.25rem;font-weight:500;letter-spacing:.1em;color:white;opacity:.7;
+}
+.tv-hit.typographic strong {
+  background:none;
+  font-size:1.75rem;
+  padding:0;
+  margin:1.25rem;
+  white-space:normal;
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:5;
+  overflow-wrap:anywhere;
+  font-weight:600;
+}
+
+.tv-search .tv-recent {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

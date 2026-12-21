@@ -1,4 +1,7 @@
 /** @jsxImportSource solid-js */
+import logo from '../../../brand/logo/lockup-horizontal-on-dark.svg';
+import {avatarFor} from './data/avatar';
+import {createResource} from 'solid-js';
 import {render} from 'solid-js/web';
 import {createSignal, lazy, onCleanup, onMount, Show, For, Suspense, ErrorBoundary} from 'solid-js';
 import {onBackButtonPress, exit} from '@tauri-apps/api/app';
@@ -28,6 +31,12 @@ const [profile, setProfile] = createSignal(activeProfile());
 
 function Picker() {
   const profiles = getProfiles();
+  let reduced = false;
+  try { reduced = JSON.parse(localStorage.getItem('ozgurceizle.tvPreferences.v1') || '{}').reduced === true; }
+  catch { /* Invalid preferences use the system default. */ }
+  const [avatars] = createResource(async () => {
+    return Promise.all(profiles.map(avatarFor));
+  });
   const [locked, lock] = createSignal<Profile>();
   const [pin, type] = createSignal('');
   const [error, report] = createSignal('');
@@ -41,7 +50,7 @@ function Picker() {
     report('');
     const p = locked();
     if (!p) {
-      if (profiles[i].pin) lock(profiles[i]);
+      if (profiles[i].pin) { lock(profiles[i]); setFocus('profiles',0); }
       else enter(profiles[i]);
     } else if (i === 10) type(pin().slice(0, -1));
     else if (i === 11) {
@@ -69,18 +78,39 @@ function Picker() {
     },
   }));
   onCleanup(popScreen);
-  return <main class="picker">
+  return <main class="picker" data-reduced={reduced}>
+    <img class="signature" src={logo} alt="Özgürce İzle"/>
     <h1>{locked() ? locked()!.name + ' · PIN ' + '•'.repeat(pin().length) : 'Kim izliyor?'}</h1>
     <For each={labels()}>{(name, i) =>
-      <button data-focused={focused().index === i()} onClick={() => void choose(i())}>{name}</button>}
+      <button classList={{person:!locked()}} data-focused={focused().index === i()} onClick={() => void choose(i())}>
+        <Show when={!locked()}>
+          <figure><Show when={!avatars.error && avatars()?.[i()]} fallback={name[0]}>
+            {uri => <img decoding="async" src={uri()} alt=""/>}
+          </Show></figure>
+        </Show>
+        {name}
+      </button>}
     </For>
     <p role="alert">{error()}</p>
   </main>;
 }
 
-render(() => <ErrorBoundary fallback={<p>Uygulama açılamadı. <button onClick={() => location.reload()}>Tekrar dene</button></p>}>
+function StartupError() {
+  onMount(()=>pushScreen({id:'startup',rows:()=>[{id:'reload',size:()=>1}],onSelect:()=>location.reload()}));
+  onCleanup(popScreen);
+  return <section class="confirm"><h2>⚠　Uygulama açılamadı.</h2>
+    <button data-focused="true" onClick={()=>location.reload()}>Tekrar dene</button>
+  </section>;
+}
+
+const [offline, setOffline] = createSignal(!navigator.onLine);
+window.addEventListener('offline', () => setOffline(true));
+window.addEventListener('online', () => setOffline(false));
+render(() => <>
+  <Show when={offline()}><aside class="offline" role="status">İnternet bağlantısı yok</aside></Show>
+  <ErrorBoundary fallback={<StartupError/>}>
   <Suspense fallback={<p>Açılıyor…</p>}>
     <Show when={profile()} fallback={<Picker/>}><Shell/></Show>
   </Suspense>
-</ErrorBoundary>, document.getElementById('root')!);
+</ErrorBoundary></>, document.getElementById('root')!);
 hideSplash();

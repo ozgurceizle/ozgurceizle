@@ -36,9 +36,20 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
   let video!: HTMLVideoElement;
   let hls: import('hls.js').default | undefined;
   let cues: SubtitleCue[] = [];
+  const [visible, display] = createSignal(true);
+  const [paused, pause] = createSignal(false);
+  const [elapsed, tick] = createSignal(0);
+  const [duration, length] = createSignal(0);
+  let timer: number;
+  function reveal() {
+    display(true);
+    clearTimeout(timer);
+    timer = window.setTimeout(() => display(false), 4000);
+  }
   let resume = resumePosition(item ?? null, episode);
   let saved = Date.now();
   let last = resume;
+  const [unavailable, markUnavailable] = createSignal(false);
   let failed = false;
   let started = false;
   let advance: () => void = fail;
@@ -46,8 +57,9 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
   function fail() {
     if (abort.signal.aborted) return;
     failed = true;
+    markUnavailable(true);
     video.pause();
-    message('Yayın açılamadı. OK ile yeniden deneyin veya Geri ile dönün.');
+    message('');
   }
 
   function save() {
@@ -58,6 +70,8 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
   function progress() {
     if (!started) return;
     const time = video.currentTime;
+    tick(Math.floor(time));
+    length(Number.isFinite(video.duration) ? video.duration : 0);
     setCaption(cueAt(cues, time));
     const delta = time - last;
     last = time;
@@ -164,6 +178,7 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
     pushScreen({
       id: 'player',
       rows: () => [{id: 'video', size: () => 1, onEdge(dir) {
+        reveal();
         if (started && (dir === 'left' || dir === 'right') && video.seekable.length) {
           const ranges = video.seekable;
           const target = video.currentTime + (dir === 'left' ? -10 : 10);
@@ -179,6 +194,7 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
     void start().catch(fail);
   });
   onCleanup(() => {
+    clearTimeout(timer);
     abort.abort();
     save();
     popScreen();
@@ -196,16 +212,29 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
       }}
       onTimeUpdate={progress} onEnded={ended} onError={() => advance()}
       onWaiting={() => !failed && message('Yükleniyor…')}
-      onSeeked={() => {
-        if (video.paused && !failed) message(`${title} · ${formatTime(video.currentTime)} · OK ile devam edin`);
-      }}
-      onPlaying={() => message('')}
+      onSeeked={() => !failed && message('')}
+      onPlaying={() => { pause(false); reveal(); message(''); }}
       onPause={() => {
         save();
-        if (started && !failed) message(`${title} · ${formatTime(video.currentTime)} · OK ile devam edin`);
+        if (started && !failed && !abort.signal.aborted) { pause(true); reveal(); }
       }}/>
+    <Show when={unavailable()}>
+      <section class="confirm">
+        <h2>⚠　Yayın açılamadı.</h2>
+        <button data-focused="true" onClick={toggle}>Tekrar dene</button>
+      </section>
+    </Show>
+    <Show when={visible() && !unavailable()}>
+      <footer class="transport">
+        <h2>{title}</h2>
+        <Show when={!channel && duration() > 0} fallback={channel && <b>● CANLI</b>}>
+          {formatTime(elapsed())}<progress max={duration()} value={elapsed()}/>{formatTime(duration())}
+        </Show>
+      </footer>
+      <Show when={paused() && !status()}><strong class="paused">Ⅱ</strong></Show>
+    </Show>
     <output style={{position:'absolute', left:'5%', top:'5%'}}>{status()}</output>
-    <p style={{position:'absolute', bottom:'6%', width:'100%', 'text-align':'center',
+    <p style={{position:'absolute', bottom:visible() ? '18%' : '6%', width:'100%', 'text-align':'center',
       'font-size':settings.size * .03 + 'vh', 'text-shadow':'0 .08em .08em black'}}>{caption()}</p>
   </section>;
 }

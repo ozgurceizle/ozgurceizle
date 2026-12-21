@@ -75,3 +75,16 @@ it('coalesces repeated keydowns per frame and accelerates long presses', () => {
     expect(focused().index).toBe(index);
   }
 });
+it('enters an episode row at its requested column, then remembers navigation', () => {
+  pushScreen({id:'detail',rows:()=>[
+    {id:'season',size:()=>4}, {id:'episode',size:()=>8,initialIndex:0},
+  ]});
+  setFocus('season',3);
+  press('ArrowDown');
+  expect(focused().index).toBe(0);
+  press('ArrowRight');
+  press('ArrowUp');
+  expect(focused().index).toBe(3);
+  press('ArrowDown');
+  expect(focused().index).toBe(1);
+});
