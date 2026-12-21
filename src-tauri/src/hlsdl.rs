@@ -453,7 +453,9 @@ pub async fn fetch_track_with(
                 // would otherwise hide the ones finished behind it and make the
                 // speed / time left look several times worse than it is.
                 progress.done.fetch_add(1, Ordering::Relaxed);
-                progress.bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
+                progress
+                    .bytes
+                    .fetch_add(data.len() as u64, Ordering::Relaxed);
                 match &seg.key {
                     Some((uri, iv)) => {
                         let iv = iv.unwrap_or_else(|| (seg.seq as u128).to_be_bytes());

@@ -22,11 +22,11 @@ use crate::models::{
     EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack,
 };
 use crate::net;
+use crate::net::ProviderRequest;
 use crate::providers::common::{
     attr, build_result, doc, doc_first, enc, first, sel, text_of, variant_from,
 };
 use crate::providers::trait_def::MediaProvider;
-use crate::sites::SendSite;
 
 pub struct CizgimaxProvider;
 
@@ -207,7 +207,11 @@ async fn tau_captions(video: &Value, id: &str) -> Vec<SubtitleTrack> {
     else {
         return Vec::new();
     };
-    let Ok(Value::Array(entries)) = resp.json::<Value>().await else {
+    let Ok(Value::Array(entries)) = resp
+        .json::<Value>()
+        .await
+        .inspect_err(crate::net::record_error)
+    else {
         return Vec::new();
     };
     let needle = format!("/embed/{id}");
@@ -248,7 +252,10 @@ async fn resolve_tau(resolve_url: &str, page: &str, label: &str) -> Vec<StreamVa
             .await
             .ok()?
             .ok()?;
-        resp.json::<Value>().await.ok()
+        resp.json::<Value>()
+            .await
+            .inspect_err(crate::net::record_error)
+            .ok()
     };
     let Some(id) = get_json(resolve_url.to_string(), Some(page.to_string()))
         .await

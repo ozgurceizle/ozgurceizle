@@ -72,7 +72,7 @@ fn parse_rating(v: &Value) -> Option<String> {
 
 /// `/api/catalog` JSON yanıtını film kartlarına dönüştürür.
 fn parse_catalog(json: &str) -> Vec<MediaItem> {
-    let Ok(v) = serde_json::from_str::<Value>(json) else {
+    let Ok(v) = crate::net::parse_json(json) else {
         return Vec::new();
     };
     let mut seen = HashSet::new();

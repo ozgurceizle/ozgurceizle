@@ -34,13 +34,21 @@ pub fn open(title: Option<&str>) -> Result<(), String> {
 pub fn site_suggestion_url(site: &str, note: &str) -> Url {
     let site = site.trim().chars().take(200).collect::<String>();
     let note = note.trim().chars().take(1000).collect::<String>();
-    let mut url = Url::parse("https://github.com/ozgurceizle/ozgurceizle/issues/new").expect("sabit adres");
+    let mut url =
+        Url::parse("https://github.com/ozgurceizle/ozgurceizle/issues/new").expect("sabit adres");
     url.query_pairs_mut()
         .append_pair("template", "oneri.yml")
         .append_pair("labels", "öneri")
         .append_pair("title", &format!("Yeni site: {site}"))
         .append_pair("site", &site)
-        .append_pair("oneri", if note.is_empty() { "Bu sitenin kaynak olarak eklenmesini öneriyorum." } else { &note });
+        .append_pair(
+            "oneri",
+            if note.is_empty() {
+                "Bu sitenin kaynak olarak eklenmesini öneriyorum."
+            } else {
+                &note
+            },
+        );
     url
 }
 
@@ -83,8 +91,12 @@ mod tests {
         let u = site_suggestion_url(" filmsitesi.com ", "");
         assert_eq!(u.host_str(), Some("github.com"));
         assert_eq!(u.path(), "/ozgurceizle/ozgurceizle/issues/new");
-        assert!(u.query_pairs().any(|(k, v)| k == "site" && v == "filmsitesi.com"));
-        assert!(u.query_pairs().any(|(k, v)| k == "template" && v == "oneri.yml"));
+        assert!(u
+            .query_pairs()
+            .any(|(k, v)| k == "site" && v == "filmsitesi.com"));
+        assert!(u
+            .query_pairs()
+            .any(|(k, v)| k == "template" && v == "oneri.yml"));
     }
 
     #[test]

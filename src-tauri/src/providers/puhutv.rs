@@ -58,7 +58,7 @@ fn kind_of(t: &str) -> Option<MediaType> {
 }
 
 fn search_items(json: &str) -> Vec<MediaItem> {
-    let Ok(v) = serde_json::from_str::<Value>(json) else {
+    let Ok(v) = crate::net::parse_json(json) else {
         return Vec::new();
     };
     let mut seen = HashSet::new();
@@ -223,7 +223,7 @@ fn video_id_for(html: &str, slug: &str) -> Option<String> {
 
 /// `video_info` cevabındaki HLS adresi.
 fn hls_from_info(json: &str) -> Option<String> {
-    let v: Value = serde_json::from_str(json).ok()?;
+    let v: Value = crate::net::parse_json(json).ok()?;
     let f = &v["data"]["flavors"];
     let found = [f["hls"].as_str(), v["data"]["hls_link"].as_str()]
         .into_iter()

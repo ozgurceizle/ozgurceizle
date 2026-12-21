@@ -15,7 +15,43 @@ use serde_json::Value;
 use url::Url;
 
 use crate::models::{StreamResult, StreamVariant, SubtitleTrack};
-use crate::sites::SendSite;
+
+// Providers often collapse errors into None or an empty list. Capture the
+// cause before that conversion, keeping domain rewriting in sites::SendSite.
+pub(crate) trait ProviderRequest {
+    fn send_site(self) -> impl Future<Output = reqwest::Result<reqwest::Response>> + Send;
+}
+
+impl ProviderRequest for reqwest::RequestBuilder {
+    async fn send_site(self) -> reqwest::Result<reqwest::Response> {
+        let response = crate::sites::SendSite::send_site(self)
+            .await
+            .inspect_err(record_error)?;
+        record_status(response.status().as_u16());
+        Ok(response)
+    }
+}
+
+// Only use for endpoints expecting JSON, not speculative parsing of HTML fragments.
+pub(crate) fn parse_json(raw: &str) -> serde_json::Result<Value> {
+    serde_json::from_str(raw).inspect_err(|_| crate::health::mark_error())
+}
+
+pub(crate) fn record_error(error: &reqwest::Error) {
+    if error.is_timeout() || error.is_connect() || error.is_body() {
+        crate::health::mark_transient();
+    } else {
+        crate::health::mark_error();
+    }
+}
+
+fn record_status(status: u16) {
+    match status {
+        408 | 500 | 502..=504 => crate::health::mark_transient(),
+        400..=599 => crate::health::mark_error(),
+        _ => {}
+    }
+}
 
 type Aes256CbcDec = cbc::Decryptor<aes::Aes256>;
 
@@ -27,7 +63,7 @@ pub const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWeb
 /// the stream requests that follow it.
 static COOKIES: Lazy<std::sync::Arc<ScopedCookies>> = Lazy::new(Default::default);
 
-/// What the page client and the stream client share. Idle connections are
+/// Shared transport settings for pages, redirects and streams. Idle connections are
 /// closed after a short while: every kept one holds TLS buffers, and a
 /// session touches dozens of hosts.
 fn client_builder() -> reqwest::ClientBuilder {
@@ -51,9 +87,24 @@ fn client_builder() -> reqwest::ClientBuilder {
         .cookie_provider(std::sync::Arc::clone(&COOKIES))
 }
 
-static HTTP_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
+fn page_builder() -> reqwest::ClientBuilder {
     client_builder()
+        .connect_timeout(Duration::from_secs(4))
+        .read_timeout(Duration::from_secs(7))
         .timeout(Duration::from_secs(15))
+}
+
+// Anizm needs the Location header. Redirect policy is fixed per pool.
+pub(crate) static NO_REDIRECT_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
+    page_builder()
+        .timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("failed to build no-redirect client")
+});
+
+static HTTP_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
+    page_builder()
         .build()
         .expect("failed to build shared reqwest client")
 });
@@ -292,6 +343,7 @@ async fn cf_text_fetch(
         referer,
     };
     let Some(resp) = crate::cloudflare::fetch(req).await else {
+        crate::health::mark_error();
         // Gizli tarayıcı penceresi olmayan platformda Cloudflare sitesi açılamaz.
         if !crate::cloudflare::is_cf_webview_supported() {
             crate::health::note_blocked();
@@ -304,6 +356,7 @@ async fn cf_text_fetch(
         return None;
     }
     if !(200..300).contains(&resp.status) {
+        record_status(resp.status);
         return None;
     }
     Some(resp.body)
@@ -312,7 +365,11 @@ async fn cf_text_fetch(
 async fn inspect_reqwest_response(res: reqwest::Response) -> Result<String, bool> {
     let status = res.status();
     if status.is_success() {
-        return res.text().await.map_err(|_| false);
+        return res
+            .text()
+            .await
+            .inspect_err(record_error)
+            .map_err(|_| false);
     }
     let mitigated = res
         .headers()

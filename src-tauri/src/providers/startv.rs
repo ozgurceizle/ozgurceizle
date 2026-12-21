@@ -223,7 +223,7 @@ fn parse_catalog_html(html: &str) -> Vec<CatalogEntry> {
 }
 
 fn parse_catalog_api(json: &str) -> Vec<CatalogEntry> {
-    let Ok(v) = serde_json::from_str::<Value>(json) else {
+    let Ok(v) = crate::net::parse_json(json) else {
         return Vec::new();
     };
     let mut rows: Vec<(u64, usize, CatalogEntry)> = Vec::new();
@@ -529,7 +529,7 @@ fn parse_episode_number(ep_url: &str, text: &str, fallback: u32) -> u32 {
 }
 
 fn parse_episodes_api(json: &str, slug: &str) -> Vec<EpisodeItem> {
-    let Ok(v) = serde_json::from_str::<Value>(json) else {
+    let Ok(v) = crate::net::parse_json(json) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -659,7 +659,7 @@ fn format_dyg_reference_id(ref_id: &str) -> String {
 }
 
 fn parse_video_info(json: &str) -> Option<StreamResult> {
-    let v: Value = serde_json::from_str(json).ok()?;
+    let v: Value = crate::net::parse_json(json).ok()?;
     let data = &v["data"];
     let flavors = &data["flavors"];
 

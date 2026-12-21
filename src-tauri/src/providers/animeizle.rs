@@ -635,7 +635,7 @@ fn format_source_label(host_or_ad: &str, fansub: &str, tur: &str) -> String {
 
 /// Tau Video `/api/video/<id>` response → top two MP4 qualities.
 fn parse_tau(json: &str, label: &str) -> Vec<StreamVariant> {
-    let Ok(v) = serde_json::from_str::<Value>(json) else {
+    let Ok(v) = crate::net::parse_json(json) else {
         return Vec::new();
     };
     let mut urls: Vec<(u32, String, String)> = v["urls"]
@@ -1027,7 +1027,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "live site"]
     async fn live_animeizle_end_to_end() {
-        use crate::sites::SendSite;
+        use crate::net::ProviderRequest;
 
         let p = AnimeizleProvider;
 

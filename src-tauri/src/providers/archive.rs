@@ -20,9 +20,9 @@ use crate::models::{
     EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack,
 };
 use crate::net;
+use crate::net::ProviderRequest;
 use crate::providers::common::{build_result, enc};
 use crate::providers::trait_def::MediaProvider;
-use crate::sites::SendSite;
 
 pub struct ArchiveProvider;
 
@@ -60,7 +60,10 @@ async fn get_json(url: &str) -> Option<Value> {
     if !res.status().is_success() {
         return None;
     }
-    res.json::<Value>().await.ok()
+    res.json::<Value>()
+        .await
+        .inspect_err(crate::net::record_error)
+        .ok()
 }
 
 fn search_url(query: &str, sort_by_downloads: bool, rows: u32) -> String {
