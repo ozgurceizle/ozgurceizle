@@ -1,23 +1,17 @@
 /** @jsxImportSource solid-js */
-import {createMemo, createResource, createSignal, For, onCleanup, onMount} from 'solid-js';
+import {createMemo, createResource, createSignal, Show, For, onCleanup, onMount} from 'solid-js';
 import {invoke} from '@tauri-apps/api/core';
 import {api} from '../../api';
 import {qualityLabel, QUALITY_OPTIONS} from '../../quality';
 import {switchProfile} from '../../profiles';
 import {settings, saveSettings, preferences, change} from '../data/settings';
-import {focused, pushScreen, popScreen} from '../core/focus';
+import {focused, setFocus, pushScreen, popScreen} from '../core/focus';
 
 declare const __TV_VERSION__: string;
-function next<T>(items: readonly T[], current: T) {
-  return items[(items.indexOf(current)+1) % items.length];
-}
-
 export function Settings(props: {openNav: () => boolean; exit: () => boolean}) {
   const [providers, {refetch}] = createResource(api.providers);
   const [message, report] = createSignal('');
   const [position, scroll] = createSignal(0);
-  const state = (on: boolean) => on ? 'Açık' : 'Kapalı';
-
   async function check() {
     report('Güncellemeler denetleniyor…');
     try {
@@ -42,46 +36,99 @@ export function Settings(props: {openNav: () => boolean; exit: () => boolean}) {
     saveSettings({hiddenProviders:[...hidden]});
   }
 
+  const groups = ['Oynatma','Altyazılar','Kaynaklar','Uygulama'];
+  const [group, section] = createSignal(0);
+  const [inside, enter] = createSignal(false);
+  type Choice = {label:string; run:()=>void; checked:boolean};
+  const [sheet, show] = createSignal<{title:string; options:Choice[]}>();
+  function dismiss() {
+    popScreen();
+    show(undefined);
+    return true;
+  }
+  function choices(title:string, options:Choice[]) {
+    show({title,options});
+    pushScreen({
+      id:'settings-choice', rows:()=>options.map((_,i)=>({id:String(i),size:()=>1})),
+      onSelect:id=>{ dismiss(); options[Number(id)].run(); },
+      onBack:dismiss,
+    }, {row:String(options.findIndex(o=>o.checked))});
+  }
+
   const rows = createMemo(() => {
     const p = preferences();
-    const item = (label:string, value:string, run:()=>void) => ({label,value,run});
-    const list = providers.error ? [] : providers() ?? [];
-    return [
-      item('Oynatma · Varsayılan kalite',qualityLabel(p.quality),
-        () => change({quality:next(QUALITY_OPTIONS.map(o => o.value as number),p.quality)})),
-      item('Otomatik sonraki bölüm',state(p.autoNext),() => change({autoNext:!p.autoNext})),
-      item('Altyazı · Dil',p.subtitle === 'tr' ? 'Türkçe' : p.subtitle === 'en' ? 'İngilizce' : 'Kapalı',
-        () => change({subtitle:next(['tr','en','off'],p.subtitle)})),
-      item('Altyazı boyutu','%'+p.size,() => change({size:next([80,100,120,150],p.size)})),
-      item('Görünüm · Animasyonları azalt',state(p.reduced),() => change({reduced:!p.reduced})),
-      item('Depolama · Önbelleği temizle','',clearCache),
-      item('Profil değiştir','',switchProfile),
-      item('Klasik TV arayüzü','Yeniden başlat',classic),
-      item('Hakkında · v'+__TV_VERSION__,'Güncellemeleri denetle',check),
-      ...list.map(o => item('Kaynaklar · '+o.name,state(!settings().hiddenProviders.includes(o.id)),()=>toggle(o.id))),
-      ...(!list.length ? [item('Kaynaklar',providers.loading ? 'Yükleniyor…' : 'Kaynak bulunamadı · Tekrar dene',()=>void refetch())] : []),
-    ];
+    const item = (label:string, hint:string, run:()=>void, value:string|boolean='') => ({label,hint,value,run});
+    function pick<T>(label:string,hint:string,values:readonly T[],current:T,format:(v:T)=>string,save:(v:T)=>void) {
+      return item(label,hint,()=>choices(label,values.map(v=>({
+        label:format(v),checked:v===current,run:()=>save(v),
+      }))),format(current));
+    }
+    switch (group()) {
+      case 0: return [
+        pick('Varsayılan kalite','Bağlantına uygun en yüksek çözünürlüğü seç.',QUALITY_OPTIONS.map(o=>Number(o.value)),p.quality,qualityLabel,quality=>change({quality})),
+        item('Otomatik sonraki bölüm','Bölüm bittiğinde sıradakini başlat.',()=>change({autoNext:!p.autoNext}),p.autoNext),
+        item('Animasyonları azalt','Kart büyütme ve geçiş efektlerini kapat.',()=>change({reduced:!p.reduced}),p.reduced),
+      ];
+      case 1: return [
+        pick('Altyazı dili','Varsa bu dildeki altyazıyı aç.',['tr','en','off'],p.subtitle,v=>v==='tr'?'Türkçe':v==='en'?'İngilizce':'Kapalı',subtitle=>change({subtitle})),
+        pick('Yazı boyutu','Web oynatıcısının altyazı boyutunu ayarla.',[80,100,120,150],p.size,v=>'%'+v,size=>change({size})),
+      ];
+      case 2: {
+        const list = providers.error ? [] : providers() ?? [];
+        return list.length ? list.map(o=>item(o.name,'Bu kaynağı katalogda göster.',()=>toggle(o.id),!settings().hiddenProviders.includes(o.id)))
+          : [item(providers.loading?'Yükleniyor…':'Tekrar dene','Kaynak listesini yenile.',()=>void refetch())];
+      }
+      default: return [
+        item('Önbelleği temizle','Kayıtlı katalog, içerik bilgisi ve avatarları sil.',clearCache),
+        item('Profil değiştir','Profil seçimine dön.',switchProfile),
+        item('Klasik TV arayüzü','Uygulamayı klasik görünümde yeniden başlat.',classic),
+        item('Güncellemeleri denetle','Yüklü sürüm · '+__TV_VERSION__,check),
+      ];
+    }
   });
+  function pane(right:boolean) {
+    enter(right);
+    setFocus(String(right ? 0 : group()),0);
+    return true;
+  }
   function select(i:number) {
     report('');
     try { rows()[i]?.run(); }
     catch { report('İşlem yapılamadı. Depolama alanını kontrol edin.'); }
   }
   onMount(() => pushScreen({
-    id:'settings', rows:() => rows().map((_,i) => ({id:String(i),size:()=>1,
-      onEdge:d => d === 'left' && props.openNav()})),
-    onSelect:id => select(Number(id)), onBack:props.exit, onFocus:id => scroll(Number(id)),
+    id:'settings', rows:() => (inside()?rows():groups).map((_,i) => ({id:String(i),size:()=>1,
+      onEdge:d => d==='left' ? (inside()?pane(false):props.openNav()) : d==='right' && !inside() && pane(true)})),
+    onSelect:id => inside()?select(Number(id)):pane(true),
+    onBack:()=>inside()?pane(false):props.openNav(),
+    onFocus:id => { if (inside()) scroll(Number(id)); else { section(Number(id)); scroll(0); report(''); } },
   }));
   onCleanup(popScreen);
+  const active = (i:number,right:boolean) => focused().screen==='settings' && inside()===right && focused().row===String(i);
   return <section class="settings">
     <h1>Ayarlar</h1>
-    <p role="status">{message()}</p>
+    <aside>
+      <For each={groups}>{(name,i)=>
+        <button data-focused={active(i(),false)} aria-current={group()===i()?'true':undefined}
+          onClick={()=>{section(i());pane(true);}}>{name}</button>}
+      </For>
+    </aside>
     <section class="options">
-      <article style={{transform:'translate3d(0,-'+Math.max(0,position()-3)*8+'vh,0)'}}>
-        <For each={rows()}>{(row,i) => <button
-          data-focused={focused().screen === 'settings' && focused().row === String(i())}
-          onClick={() => select(i())}>{row.label}<strong>{row.value}</strong></button>}</For>
+      <article style={{transform:'translate3d(0,-'+Math.max(0,position()-4)*7.5+'rem,0)'}}>
+        <For each={rows()}>{(row,i) => <button data-focused={active(i(),true)}
+          onClick={() => {enter(true);setFocus(String(i()),0);select(i());}}>
+          <strong>{row.label}<small>{row.hint}</small></strong>
+          {typeof row.value==='boolean'
+            ? <i role="switch" aria-checked={row.value} aria-label={row.label}/>
+            : <b>{row.value}　›</b>}
+        </button>}</For>
       </article>
     </section>
+    <p role="status">{message()}</p>
+    <Show when={sheet()}>{data=><section class="choice" role="dialog">
+      <h2>{data().title}</h2>
+      <For each={data().options}>{(o,i)=><button data-focused={focused().row===String(i())}
+        onClick={()=>{dismiss();o.run();}}>{o.label}<b>{o.checked?'✓':''}</b></button>}</For>
+    </section>}</Show>
   </section>;
 }

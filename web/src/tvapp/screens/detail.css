@@ -1,0 +1,111 @@
+﻿.tv-detail {
+  position: fixed;
+  inset: 0;
+  z-index: 12;
+  isolation: isolate;
+  background: var(--surface);
+  overflow: hidden;
+  padding: 3.375rem 6rem 2.5rem;
+  display: flex;
+  align-items: center;
+}
+.detail-art, .tv-detail::before {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: -2;
+}
+.detail-art[data-poster=true] { left: auto; width: 50%; object-position: center 25% }
+.tv-detail::before {
+  content: '';
+  z-index: -1;
+  background: linear-gradient(90deg,var(--surface) 1%,rgba(11,13,18,.91) 32%,transparent 84%),
+    linear-gradient(0deg,var(--surface),transparent 64%);
+}
+.tv-detail[data-series=true]::before {
+  background: linear-gradient(90deg,var(--surface),rgba(11,13,18,.8) 30%,transparent 82%),
+    linear-gradient(0deg,var(--surface) 28%,transparent 85%);
+}
+.tv-detail[data-series=true] header { align-self: start; margin-top: 4rem }
+.tv-detail header { width: 66rem }
+.tv-detail header h1, .tv-detail header p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin: 0;
+}
+.tv-detail header p { -webkit-line-clamp: 4; width: 50rem; margin: 1.625rem 0 2rem }
+.detail-meta, .detail-actions { display: flex; gap: 1rem }
+.detail-meta { margin-top: 1.5rem; gap: .65rem }
+.tv-detail small { font: 500 1.25rem/1.75rem Roboto,Arial,sans-serif }
+.detail-meta small, .detail-sources small {
+  padding: .2rem .75rem;
+  border-radius: .5rem;
+  background: rgba(255,255,255,.11);
+  white-space: nowrap;
+}
+.detail-meta small:first-child { color: var(--accent) }
+.detail-episodes { position: absolute; inset: auto 0 2.6rem 6rem }
+.detail-episodes .tv-viewport { overflow-clip-margin: 1.4rem !important }
+.detail-episodes button { width: 100%; margin: 0 }
+.detail-episodes [data-row=season] { margin-bottom: 2.3rem }
+.detail-episodes [aria-pressed=true]:not([data-focused=true]) {
+  color: var(--accent);
+  background: var(--panel);
+}
+.detail-episodes [data-row=episode] button {
+  display: block;
+  padding: 0;
+  color: var(--ink);
+  text-align: left;
+  background: transparent;
+  opacity: .85;
+  transition: transform 160ms cubic-bezier(.2,.8,.2,1), opacity 160ms;
+}
+.detail-episodes figure {
+  margin: 0 0 .8rem;
+  position: relative;
+  height: 14.0625rem;
+  background: var(--panel);
+  border-radius: .8rem;
+  overflow: hidden;
+}
+.detail-episodes img { height:100%; width:100%; object-fit:cover }
+.detail-episodes i { position:absolute; inset:auto auto 0 0; height:.35rem; background:var(--accent) }
+.detail-episodes [data-row=episode] button[data-focused=true] { opacity:1 }
+.detail-episodes button[data-focused=true] figure { outline:.25rem solid white }
+@media (prefers-reduced-motion:no-preference) {
+  .shell:not([data-reduced=true]) .detail-episodes [data-row=episode] button[data-focused=true] { transform:scale(1.08) }
+}
+.tv-detail strong,.detail-sources p { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.detail-episodes small,.detail-sources p { color: var(--dim) }
+.detail-sources {
+  position:absolute;
+  inset:0 0 0 auto;
+  width:42rem;
+  padding:4rem 3rem;
+  background:var(--surface);
+}
+.detail-sources::before {
+  content:'';
+  position:absolute;
+  right:100%; top:0; bottom:0;
+  width:100vw;
+  background:rgba(0,0,0,.68);
+}
+.detail-sources h2 { margin:0 }
+.detail-sources button {
+  display:flex;
+  width:100%;
+  gap:1rem;
+  justify-content:space-between;
+  align-items:center;
+  margin:.8rem 0;
+  height:5rem;
+}
+.detail-sources button[data-focused=true] small { background:rgba(0,0,0,.09) }
+.detail-video { position:absolute; inset:0; background:var(--surface); text-align:center }
+.detail-video iframe { width:100%; height:90%; border:0; display:block; margin-bottom:.8rem }

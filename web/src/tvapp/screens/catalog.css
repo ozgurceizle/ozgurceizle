@@ -1,20 +1,92 @@
-﻿.catalog { overflow: hidden; height: 95vh; margin: 2vh 0 0 6vw; padding-left: .7vw; }
-.catalog h1,.catalog h2 { margin: 1vh 0 2vh; }
-.catalog h2 { font-size: 3vh; }
-.catalog .rail, .catalog .grid, .catalog .vlist { transition: transform 170ms ease-out; }
-.catalog article { min-width: 0; }
-.catalog article button { width: calc(100% - .4em); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.catalog .tv-card { display: flex; flex-direction: column; justify-content: center; gap: 1vh; height: 34vh; padding: .4vw; }
-.tv-card img { width: 100%; height: 27vh; object-fit: contain; }
-.tv-card strong { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 2.1vh; }
-.catalog .grid article { padding: 1vh .4vw; }
-.catalog button[aria-pressed=true] { text-decoration: underline; }
-.tv-detail { position: fixed; inset: 0; z-index: 5; padding: 6vh 5vw; background: var(--surface); overflow: hidden; }
-.tv-detail p { max-height: 14vh; overflow: hidden; }
-.tv-detail .rail { margin-bottom: 3vh; }
-.key-line { display: flex; gap: .5vw; margin-bottom: 1vh; }
-.key-line button { min-width: 5vw; padding: .6vh 1vw; }
-.catalog.search .tv-card { height: 21vh; }
-.catalog.search .tv-card img { height: 14vh; }
+﻿.drawer {
+  position:fixed; inset:0 auto 0 0; width:6rem; z-index:3;
+  background:var(--surface); padding:3.375rem .75rem 0;
+}
+.drawer[data-open=true] {width:20rem}
+.drawer[data-open=true]::after {
+  content:''; position:absolute; inset:0 auto 0 100%; width:53rem; pointer-events:none;
+  background:linear-gradient(90deg,var(--surface),transparent);
+}
+.drawer img,.nav-user {display:block;margin:auto;width:3rem;height:3rem}
+.nav-user {overflow:hidden;
+  border-radius:50%;background:linear-gradient(135deg,#7789a6,#23374b);
+  text-align:center;font-size:1.4rem;line-height:3rem;margin:2rem auto 5rem;
+}
+.drawer button {
+  display:flex;align-items:center;gap:1.5rem;white-space:nowrap;position:relative;
+  width:100%;height:4.5rem;margin-bottom:.75rem;padding:0 1.25rem;
+}
+.drawer button:not([data-focused=true]) {background:none;color:var(--dim)}
+.drawer button[aria-current]:not([data-focused=true]) {color:var(--ink)}
+.drawer button[aria-current]::before {
+  content:'';position:absolute;left:-.75rem;height:2.5rem;width:.3rem;
+  background:var(--accent);border-radius:0 .3rem .3rem 0;
+}
+.drawer svg {width:2rem;height:2rem;flex:none}
+.catalog {padding-left:12rem;height:100vh}
+.catalog>aside {position:absolute;top:3.375rem;right:3rem;background:var(--panel);padding:.75rem}
+.billboard {height:37.8rem;display:flex;align-items:center}
+.billboard img,.billboard::after {
+  position:absolute;inset:0 0 auto auto;height:47rem;width:85rem;object-fit:cover;
+  transition:opacity 220ms ease;
+}
+.billboard::after {
+  content:'';background:linear-gradient(0deg,var(--surface),transparent 42%),
+    linear-gradient(90deg,var(--surface),rgba(11,13,18,.65) 24%,transparent 75%);
+}
+.billboard section {z-index:1;width:51rem}
+.billboard strong {font-size:1.25rem;letter-spacing:.27rem;color:var(--accent)}
+.billboard h1 {margin:.7rem 0;letter-spacing:-.08rem}
+.billboard p {font:500 1.25rem/1.75rem Roboto,Arial,sans-serif;color:rgba(244,246,251,.7);white-space:pre;overflow:hidden;text-overflow:ellipsis;margin:.75rem 0}
+.billboard article,.billboard h1 {
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;
+}
+.billboard article {margin-top:1.25rem}
+.billboard footer {margin-top:2.25rem;display:flex;gap:1rem}
+.billboard button {height:4.25rem;padding:0 2rem}
+.compact .billboard {height:23rem}
+.compact .billboard img,.compact .billboard::after {height:34rem}
+.compact .billboard h1 {-webkit-line-clamp:1}
+.catalog>.tv-viewport {position:relative;margin-left:-1.25rem;padding-left:1.25rem;height:100%;overflow-clip-margin:0!important}
+.catalog [data-row] h2 {margin:0;font-size:1.75rem;line-height:2.125rem;padding-bottom:1.75rem}
+.catalog [data-row]>.tv-viewport {overflow-clip-margin:1.25rem!important}
+.catalog .rail,.catalog .vlist {transition:transform 160ms cubic-bezier(.2,.8,.2,1)}
+.catalog .rail article {min-width:0}
+.tv-card,.tv-card[data-focused=true] {
+  position:relative;width:100%;height:20.625rem;display:block;overflow:hidden;
+  background:var(--panel);color:var(--ink);opacity:.85;padding:1rem;
+  transition:transform 160ms cubic-bezier(.2,.8,.2,1),opacity 160ms;
+}
+.tv-card[data-focused=true] {outline:.25rem solid white;transform:scale(1.08);opacity:1;z-index:1}
+.tv-card img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+[data-row=resume] .tv-card {height:14.0625rem}
+.tv-card footer {
+  position:absolute;inset:auto 0 0;text-align:left;background:linear-gradient(transparent,black);
+  padding:4rem 1rem 1rem;font-size:1.25rem;
+}
+.tv-card footer strong {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tv-card progress {display:block;width:100%;height:.4rem;accent-color:var(--accent);margin-top:.6rem}
+.catalog-state {height:100%;display:flex;align-items:center;gap:1.5rem}
+.catalog-state article {width:13.75rem;height:20.625rem;border-radius:.75rem;background:var(--panel)}
+.shell[data-reduced=true] .tv-card[data-focused=true] {transform:none}
+@media (prefers-reduced-motion:reduce) {
+  .tv-card[data-focused=true] {transform:none}
+}
 
+.tv-card:not([data-focused=true]),.tv-card[data-focused=true] {
+  background:linear-gradient(145deg,#30465e, var(--panel) 65%);
+}
+.rail article:nth-child(3n+1) .tv-card {background:linear-gradient(155deg,#513943,var(--panel) 75%)}
+.rail article:nth-child(3n+2) .tv-card {background:linear-gradient(155deg,#2b5051,var(--panel) 75%)}
+.nav-user {overflow:hidden}
+.catalog:not(.compact)>.tv-viewport {height:26.5rem}
+.tv-card:not(.resuming)>strong {
+  position:absolute;z-index:1;inset:auto 0 0;padding:4rem .9rem 1rem;
+  background:linear-gradient(transparent,rgba(5,7,13,.94));
+  text-align:left;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;
+  font-size:1.25rem;line-height:1.75rem;font-weight:600;
+}
+.tv-card.resuming>strong {display:none}
 
+[data-row=channels] .tv-card {height:12rem}
+[data-row=channels] .tv-card img {object-fit:contain;padding:1.25rem 2rem 4rem}

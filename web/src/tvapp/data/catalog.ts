@@ -30,11 +30,11 @@ export function fallbackCatalog() {
 
 export function shelves(items: MediaItem[], listsOnly: boolean) {
   const lists = useLists().map(list => ({
-    id: 'list-' + list.id, title: list.name, items: visible(listItems(list, items)),
+    id: 'list-' + list.id, title: list.id === 'later' ? 'Listem' : list.name, items: visible(listItems(list, items)),
   })).filter(row => row.items.length);
   if (listsOnly) return lists;
   return [
-    {id: 'resume', title: 'Kaldığın yerden devam et', items: visible(useContinueWatching(items).map(e => e.item))},
+    {id: 'resume', title: 'Devam et', items: visible(useContinueWatching(items).map(e => e.item))},
     {id: 'updates', title: 'Yeni bölümler', items: visible(useNewEpisodeSeries(items).map(e => e.item))},
     ...lists,
     ...buildRails(items),
@@ -119,9 +119,11 @@ export function buildRails(items: MediaItem[]): Rail[] {
     const popularSorted = mainCatalog
       .slice()
       .sort((a, b) => (scores.get(b) ?? 0) - (scores.get(a) ?? 0));
-    const movies = mainCatalog.filter(i => i.mediaType === 'movie');
-    const series = mainCatalog.filter(i => i.mediaType === 'series');
+    const movies = popularSorted.filter(i => i.mediaType === 'movie');
+    const series = popularSorted.filter(i => i.mediaType === 'series');
     const list: Rail[] = [
+      {id:'movies', title:'Popüler filmler', subtitle:'', items:movies.slice(0, RAIL_SIZE), target:'movie'},
+      {id:'series', title:'Popüler diziler', subtitle:'', items:series.slice(0, RAIL_SIZE), target:'series'},
       {
         id: 'popular',
         title: 'Popüler içerikler',
@@ -130,7 +132,7 @@ export function buildRails(items: MediaItem[]): Rail[] {
       },
       {
         id: 'pick',
-        title: 'Robotun bugünkü seçimi',
+        title: 'Robotun seçimi',
         subtitle: 'Her gün yenilenen karışık seçki',
         items: seededShuffle(mainCatalog, todaySeed()).slice(0, RAIL_SIZE),
       },
@@ -155,8 +157,8 @@ export function buildRails(items: MediaItem[]): Rail[] {
           .sort((a, b) => b.alternateMatches.length - a.alternateMatches.length)
           .slice(0, RAIL_SIZE),
       },
-      {id: 'series', title: 'Popüler diziler', subtitle: `${series.length} dizi`, items: series.slice(0, RAIL_SIZE), target: 'series'},
-      {id: 'movies', title: 'Popüler filmler', subtitle: `${movies.length} film`, items: movies.slice(0, RAIL_SIZE), target: 'movie'},
+
+
       {id: 'anime', title: 'Anime', subtitle: 'Türkçe altyazılı anime', items: anime.slice(0, RAIL_SIZE), target: 'anime'},
       // Hazır listeler: puan, ödül, yıl ve (sitelerin sayfalarından okunan) süreye göre.
       {
@@ -204,4 +206,3 @@ export function buildRails(items: MediaItem[]): Rail[] {
     return list.filter(r => r.items.length >= (curated.has(r.id) ? 4 : 1));
   }
 }
-

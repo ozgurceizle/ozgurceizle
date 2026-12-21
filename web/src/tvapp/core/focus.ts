@@ -5,6 +5,7 @@ export interface RowSpec {
   id: string;
   size: () => number;
   wrap?: boolean;
+  initialIndex?: number;
   onEdge?: (dir: Dir) => boolean;
 }
 export interface Screen {
@@ -80,7 +81,7 @@ function move(frame: Frame, dir: Dir, stride: number) {
   if (dir === 'up' || dir === 'down') {
     for (let i = at + step; rows[i]; i += step) {
       const target = rows[i];
-      if (target.size()) return apply(frame, target, frame.memory.get(target.id) ?? index);
+      if (target.size()) return apply(frame, target, frame.memory.get(target.id) ?? target.initialIndex ?? index);
     }
     current.onEdge?.(dir);
     return;
