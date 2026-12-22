@@ -320,6 +320,12 @@ export function SettingsDialog({
             value={settings.audio}
             onChange={v => updateSettings({audio: (v as AudioChoice | null) ?? 'any'})}
           />
+          <Switch
+            label="Oynatmadan önce kaynak sor"
+            description="Kapalıyken Oynat’a basınca en iyi kaynak doğrudan başlar; kaynak seçici detay sayfasından yine açılabilir."
+            value={settings.askSourceBeforePlay}
+            onChange={v => updateSettings({askSourceBeforePlay: v})}
+          />
           {settings.advancedMode && (
           <Switch
             label={t('settings.normalizeVolume')}

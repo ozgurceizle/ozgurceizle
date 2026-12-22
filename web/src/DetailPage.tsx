@@ -34,6 +34,7 @@ import {
   PlayCircle,
   SpeakerHigh,
   SpeakerSlash,
+  Stack as StackIcon,
   Star,
   Television,
   UsersThree,
@@ -46,7 +47,7 @@ import {useSettings} from './settings';
 import {isTvForced} from './tv';
 import type {EpisodeItem, MediaItem} from './api';
 import {useT} from './i18n';
-import {currentTmdbId, isManualMatch, searchTmdbCandidates, setTmdbMatch, tmdbImage, useArtwork, useIsDarkLogo} from './artwork';
+import {currentTmdbId, isManualMatch, isUpcomingItem, searchTmdbCandidates, setTmdbMatch, tmdbImage, useArtwork, useIsDarkLogo} from './artwork';
 import type {TmdbCandidate, TmdbRef} from './artwork';
 import {continueEpisode, episodeKey, markWatched, progressRatio, remainingLabel, useHistoryEntry} from './history';
 import {TasteButtons, WatchedMenu} from './WatchedMenu';
@@ -64,11 +65,12 @@ import {
 } from './tmdbData';
 import type {TmdbDetails, TmdbEpisode, Video} from './tmdbData';
 import {GENRES} from './meta';
-import {rememberCertification} from './parental';
+import {isAgeBlocked, rememberCertification} from './parental';
 import {PersonCard, TmdbTitleCard, matchCatalog} from './TmdbCards';
 import type {TmdbTitle} from './TmdbCards';
 import styles from './detail.module.css';
-import {isTauriRuntime} from './webApi';
+import {prefetchEpisode, prefetchMovie} from './streamPrefetch';
+import {youtubeVideoOf} from './youtube';
 import {openWatchTogether} from './watchTogether';
 
 export interface DetailPageProps {
@@ -86,6 +88,9 @@ export interface DetailPageProps {
   onResolved: (item: MediaItem) => void;
   onPlayMovie: (item: MediaItem) => Promise<void>;
   onPlayEpisode: (series: MediaItem, episode: EpisodeItem) => Promise<boolean>;
+  /** Ayardan bağımsız olarak film/dizi için kaynak seçici penceresini açar. */
+  onPickMovieSource?: (item: MediaItem) => Promise<void>;
+  onPickEpisodeSource?: (series: MediaItem, episode: EpisodeItem) => Promise<boolean>;
   onOpenPerson: (id: number) => void;
   onOpenTitle: (title: TmdbTitle) => void;
   onSearch: (query: string) => void;
@@ -117,9 +122,6 @@ function catalogGenre(tmdbName: string): string | null {
  * sezon seçici ve bölüm görselleri/açıklamalarıyla bölüm listesi; bölümler
  * sağlayıcının bölüm listesiyle sezon/bölüm numarasından eşleşir.
  */
-/** Sayfada bu kadar kalınca kaynaklar önceden çözülür. */
-const PREFETCH_AFTER_MS = 2500;
-
 export function DetailPage(props: DetailPageProps) {
   const {item, tmdbRef, fallbackTitle, onClose} = props;
   const fromItem = useTmdbDetails(tmdbRef ? null : item);
@@ -127,16 +129,6 @@ export function DetailPage(props: DetailPageProps) {
   const details = tmdbRef ? fromRef : fromItem;
   const tmdb = details.status === 'ready' ? details.data : null;
   const title = item?.title ?? tmdb?.title ?? fallbackTitle ?? '';
-
-  // ÖzgürceStream: sayfada birkaç saniye kalınca filmin kaynakları arka planda çözülür;
-  // "Oynat"a basınca arka ucun akış önbelleğinden (8 dk) hemen gelir. Yalnız uygulamada.
-  useEffect(() => {
-    if (props.hasPlayFocus || !item || item.mediaType !== 'movie' || !isTauriRuntime()) return undefined;
-    const timer = window.setTimeout(() => {
-      void api.movieStream(item).catch(() => undefined);
-    }, PREFETCH_AFTER_MS);
-    return () => window.clearTimeout(timer);
-  }, [item, props.hasPlayFocus]);
 
   // Bilgisayarda Netflix'teki gibi ortada açılan pencere; telefonda ve TV'de tam ekran.
   const isPhone = useMediaQuery('(max-width: 720px)', false);
@@ -170,6 +162,8 @@ function DetailBody({
   onResolved,
   onPlayMovie,
   onPlayEpisode,
+  onPickMovieSource,
+  onPickEpisodeSource,
   onOpenPerson,
   onOpenTitle,
   onSearch,
@@ -251,31 +245,58 @@ function DetailBody({
   const listIds = useListIdsFor(item);
   const inFavorites = listIds.has(FAVORITES_ID);
   const [pendingUrl, setPendingUrl] = useState<string | null>(null);
+  const targetEpisode = isSeries ? (resume?.episode ?? episodes[0] ?? null) : null;
+  const isUpcoming = !isSeries && isFuture(tmdb?.releaseDate);
+
+  // Anında başlama: film detay sayfası açılınca, dizide ise kalınan/ilk bölüm belli olunca
+  // akış arka planda çözülmeye başlanır (`streamPrefetch` düşük bellekli TV'yi atlar).
+  useEffect(() => {
+    if (!item || item.mediaType !== 'movie' || isUpcoming || isUpcomingItem(item) || isAgeBlocked(item) || youtubeVideoOf(item)) return;
+    prefetchMovie(item);
+  }, [item, isUpcoming]);
+
+  useEffect(() => {
+    if (!item || !isSeries || !targetEpisode || isAgeBlocked(item) || youtubeVideoOf(item)) return;
+    prefetchEpisode(item, targetEpisode);
+  }, [item, isSeries, targetEpisode]);
 
   const playEpisode = async (ep: EpisodeItem) => {
-    if (!item) return;
+    if (!item || pendingUrl === ep.url || loadingEpisodeUrl === ep.url) return;
     muteHeroTrailer();
     setPendingUrl(ep.url);
     try {
       await onPlayEpisode(item, ep);
     } finally {
       // Oynatma hata verse de düğme sonsuza dek "yükleniyor"da kalmasın.
-      setPendingUrl(null);
+      setPendingUrl(prev => (prev === ep.url ? null : prev));
     }
   };
   const play = async () => {
-    if (!item) return;
-    if (isUpcoming) return;
-    if (isSeries) {
-      const target = resume?.episode ?? episodes[0];
-      if (target) return playEpisode(target);
+    if (!item || isUpcoming) return;
+    if (isSeries && targetEpisode) {
+      return playEpisode(targetEpisode);
     }
+    if (pendingUrl === item.url || busyUrl === item.url) return;
     muteHeroTrailer();
     setPendingUrl(item.url);
     try {
       await onPlayMovie(item);
     } finally {
-      setPendingUrl(null);
+      setPendingUrl(prev => (prev === item.url ? null : prev));
+    }
+  };
+  const canPickSource = Boolean(
+    item && !isUpcoming && (isSeries ? (targetEpisode ? onPickEpisodeSource : onPickMovieSource) : onPickMovieSource),
+  );
+  const pickSource = async () => {
+    if (!item || isUpcoming) return;
+    muteHeroTrailer();
+    if (isSeries && targetEpisode && onPickEpisodeSource) {
+      await onPickEpisodeSource(item, targetEpisode);
+      return;
+    }
+    if (onPickMovieSource) {
+      await onPickMovieSource(item);
     }
   };
 
@@ -313,8 +334,10 @@ function DetailBody({
       window.removeEventListener('keydown', cancel, true);
     };
   }, [hasPlayFocus]);
-  const isPlayBusy = pendingUrl !== null && (pendingUrl === item?.url || pendingUrl === (resume?.episode ?? episodes[0])?.url);
-  const isUpcoming = !isSeries && isFuture(tmdb?.releaseDate);
+  const isPlayBusy =
+    (pendingUrl !== null && (pendingUrl === item?.url || pendingUrl === targetEpisode?.url)) ||
+    (item !== null && busyUrl === item.url) ||
+    (targetEpisode !== null && loadingEpisodeUrl === targetEpisode.url);
 
   const year = item?.year ?? tmdb?.releaseDate?.slice(0, 4) ?? null;
   const rating = item?.rating ? `IMDb ${item.rating}` : tmdb && tmdb.voteCount > 20 ? `TMDB ${tmdb.rating.toFixed(1)}` : null;
@@ -438,10 +461,21 @@ function DetailBody({
                   variant="primary"
                   size="lg"
                   icon={<Icon icon={Play} />}
-                  isLoading={isPlayBusy || busyUrl === item.url}
+                  isLoading={isPlayBusy}
                   isDisabled={isUpcoming || (isSeries && isLoadingEpisodes)}
                   onClick={() => void play()}
                 />
+                {canPickSource && (
+                  <Button
+                    label="Kaynak seç"
+                    aria-label={`Kaynak seç — ${title}`}
+                    variant="secondary"
+                    size="lg"
+                    icon={<Icon icon={StackIcon} />}
+                    isDisabled={isUpcoming || (isSeries && isLoadingEpisodes)}
+                    onClick={() => void pickSource()}
+                  />
+                )}
                 {hasPlayFocus && isSeries && episodes.length > 0 && (
                   <Button
                     label="Bölümler"

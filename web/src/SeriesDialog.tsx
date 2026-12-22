@@ -111,12 +111,12 @@ export function SeriesDialog({
   const seasonEpisodes = useMemo(() => episodes.filter(e => String(e.season) === season), [episodes, season]);
 
   const play = async (ep: EpisodeItem) => {
-    if (pendingUrl) return; // çift tıklamada aynı bölüm iki kez açılmasın
+    if (pendingUrl === ep.url) return; // çift tıklamada aynı bölüm iki kez açılmasın
     setPendingUrl(ep.url);
     try {
       await onPlayEpisode(item, ep);
     } finally {
-      setPendingUrl(null);
+      setPendingUrl(prev => (prev === ep.url ? null : prev));
     }
   };
 
@@ -125,12 +125,12 @@ export function SeriesDialog({
       await play(episodes[0]);
       return;
     }
-    if (pendingUrl) return;
+    if (pendingUrl === item.url) return;
     setPendingUrl(item.url);
     try {
       await onPlayWhole(item);
     } finally {
-      setPendingUrl(null);
+      setPendingUrl(prev => (prev === item.url ? null : prev));
     }
   };
 

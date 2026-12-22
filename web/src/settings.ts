@@ -34,6 +34,8 @@ export interface Settings {
   language: Language;
   /** Kaynak listesinde önce gelen ses türü. */
   audio: AudioChoice;
+  /** Oynatmadan önce kaynak seçici penceresini aç (kapalıyken en iyi kaynak doğrudan başlar). */
+  askSourceBeforePlay: boolean;
   /** Hiç gösterilmeyecek sağlayıcı kimlikleri. */
   hiddenProviders: string[];
   /** Kaynak listelerinde ve kartlarda sitelerin gerçek adı (kapalıyken platform adları: Vega, Orion…). */
@@ -95,6 +97,7 @@ const DEFAULTS: Settings = {
   tvLayout: false,
   language: 'tr',
   audio: 'any',
+  askSourceBeforePlay: false,
   hiddenProviders: [],
   showSiteNames: false,
   advancedMode: false,
@@ -137,6 +140,7 @@ function load(): Settings {
       look: LOOKS.includes(saved.look as Look) && saved.lookPicked === true ? (saved.look as Look) : DEFAULT_BRAND_LOOK,
       lookPicked: saved.lookPicked === true,
       tvLayout: saved.tvLayout === true,
+      askSourceBeforePlay: saved.askSourceBeforePlay === true,
       advancedMode: saved.advancedMode === true,
       videoFit: saved.videoFit === 'fit' || saved.videoFit === 'fill' ? saved.videoFit : 'smart',
       language: saved.language === 'en' ? 'en' : 'tr',

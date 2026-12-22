@@ -545,7 +545,7 @@ export function App() {
     setIsSearchOpen(false);
     openDetail(item);
   };
-  /** Vitrindeki Oynat: film doğrudan kaynak seçimine, dizi kendi sayfasına. */
+  /** Vitrindeki Oynat: film doğrudan oynatılır (ayar açıksa kaynak seçici), dizi kendi sayfasına. */
   const playOrOpen = (item: MediaItem) => (item.mediaType === 'series' ? openDetail(item) : void openMovie(item));
   const topPage = pages[pages.length - 1] ?? null;
   /** İçerik sayfasındaki tür etiketi: o türün bütün içerikleri. */
@@ -1104,6 +1104,8 @@ export function App() {
           }
           onPlayMovie={openMovie}
           onPlayEpisode={playEpisode}
+          onPickMovieSource={zs.pickMovieSource}
+          onPickEpisodeSource={zs.pickEpisodeSource}
           onOpenPerson={id => pushPage({kind: 'person', id})}
           onOpenTitle={openTitle}
           onSearch={searchFor}
