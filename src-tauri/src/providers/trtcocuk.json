@@ -1,0 +1,36 @@
+{
+  "title": "Rafadan Tayfa",
+  "path": "/rafadan-tayfa",
+  "videos": [
+    {
+      "id": 4570703,
+      "type": "video",
+      "title": "Rafadan Kuşu",
+      "episodeNo": 112,
+      "contentFormat": "Episode",
+      "mainImageUrl": "https://cdn-i.pr.trt.com.tr/trtcocuk/10446464.jpeg",
+      "linkedShow": "Rafadan Tayfa",
+      "show": [
+        {
+          "logo": "https://cdn-i.pr.trt.com.tr/trtcocuk/7698899.png",
+          "backgroundImage": "https://cdn-i.pr.trt.com.tr/trtcocuk/8021688.png",
+          "artWork": "https://cdn-i.pr.trt.com.tr/trtcocuk/8021691.jpeg",
+          "mobileCover": "https://cdn-i.pr.trt.com.tr/trtcocuk/8021698.jpeg",
+          "title": "Rafadan Tayfa",
+          "description": "TRT Çocuk Rafadan Tayfa İzle",
+          "type": "show",
+          "path": "/rafadan-tayfa",
+          "contentId": 14751354,
+          "badge": "",
+          "badgeName": " ",
+          "badgeEndTime": "",
+          "badgeBackgroundColor": ""
+        }
+      ],
+      "video": "https://cdn-v.pr.trt.com.tr/trtcocuk/website/f25ee5e0-ae3a-4318-a1f7-495dd790e3fc/master.m3u8",
+      "path": "/video/rafadan-kusu",
+      "publishedDate": "2026-08-10T12:26:42.844Z"
+    }
+  ],
+  "artWork": "https://cdn-i.pr.trt.com.tr/trtcocuk/8021691.jpeg"
+}

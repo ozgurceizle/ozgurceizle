@@ -128,6 +128,9 @@ impl Aggregator {
             Arc::new(ArchiveProvider),
             Arc::new(LegalArchiveProvider),
             Arc::new(YoutubeProvider),
+            Arc::new(crate::providers::nowtv::NowTv),
+            Arc::new(crate::providers::minikago::MinikaGo),
+            Arc::new(crate::providers::trtcocuk::TrtCocuk),
         ];
         // hdfilmcehennemi ve filmmakinesi kaldırıldı: Cloudflare doğrulaması gizli
         // tarayıcı penceresinde de geçilemiyordu, her açılışta boşuna zaman aşımı veriyorlardı.
