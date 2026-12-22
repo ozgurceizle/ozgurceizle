@@ -1,0 +1,30 @@
+{
+  "title": "50. Sabotage auf der Rennbahn",
+  "api": {
+    "id": "sabotage-auf-der-rennbahn-100",
+    "url": "https://www.kika.de/ackley/v1/videos/sabotage-auf-der-rennbahn-100"
+  },
+  "videoDetails": {
+    "description": "Panda und Paul nehmen an den Jugendmeisterschaften im Fahrradrennen teil. Panda liegt in F\u00fchrung, als er pl\u00f6tzlich bemerkt, dass sein Lenker anges\u00e4gt ist. Er st\u00fcrzt, verletzt sich den Fu\u00df und kann somit auch nicht am Finale teilnehmen. Die Pfefferk\u00f6rner verd\u00e4chtigen Pandas Konkurrenten Kai Sontheim, doch der hat ein Alibi. Paul will im Finale starten, wird aber von Pandas sch\u00f6ner Cousine Gong-Mai aus China abgelenkt.",
+    "episodeNumber": "50",
+    "fsk": 6,
+    "ageRating": 6,
+    "ageRatingDescriptors": [
+      "Bedrohung"
+    ],
+    "duration": "00:26:20",
+    "durationInSeconds": 1580,
+    "hasAssets": true,
+    "hasSubtitle": false,
+    "hasOriginalVideo": true,
+    "hasDgsVideo": false,
+    "hasAdVideo": false,
+    "thresholdDaysUntilOffline": 6,
+    "videoType": "mainContent",
+    "isFeaturedVideo": false,
+    "transmissionType": "online",
+    "season": "4",
+    "seasonTitle": "Staffel 4",
+    "additionalContent": null
+  }
+}
