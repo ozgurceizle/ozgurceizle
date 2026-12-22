@@ -4,7 +4,10 @@
 //!   and subtitle renditions, so the user can choose before downloading.
 //! * `fetch_track()` downloads a media playlist's segments in order with a few
 //!   in flight at once, retries each segment with back-off, and decrypts
-//!   AES-128 segments (`#EXT-X-KEY`) on the way.
+//!   AES-128 segments (`#EXT-X-KEY`) on the way. A dropped connection (VPN
+//!   switched off, Wi-Fi gone) is waited out for a few minutes, and how far the
+//!   file got is kept in a `.resume` file beside it, so "Devam et" continues
+//!   from the last written segment instead of starting over.
 //! * `fetch_subtitle()` saves a subtitle as WebVTT, joining segmented
 //!   (`.m3u8`) WebVTT renditions into one file.
 
@@ -12,7 +15,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use cbc::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
@@ -34,6 +37,9 @@ type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
 /// without hammering the host (retries with back-off handle a 429).
 pub const PARALLEL: usize = 24;
 const RETRIES: u32 = 5;
+/// Bağlantı hatasında (istek gitmedi, gövde yarıda kaldı, 5xx / 429) bu kadar
+/// beklenir: VPN kapatılıp açılırken ya da ağ değişirken indirme düşmez.
+const WAIT_FOR_NETWORK: Duration = Duration::from_secs(5 * 60);
 
 /* --------------------------------------------------------------- types */
 
@@ -314,28 +320,54 @@ fn request(url: &Url, referer: &str) -> reqwest::RequestBuilder {
 }
 
 /// GET with retries and exponential back-off; 404 / 410 fail at once.
+/// Connection errors, 5xx and 429 keep retrying for up to `WAIT_FOR_NETWORK`
+/// (the network may be coming back); other answers (403 …) give up after
+/// `RETRIES` tries, since waiting will not change them.
 pub async fn get_bytes(url: &Url, referer: &str, cancelled: &AtomicBool) -> Result<Bytes, String> {
-    let mut last = String::new();
-    for attempt in 0..RETRIES {
+    let mut last;
+    let mut hard_failures = 0u32;
+    let mut first_failure: Option<Instant> = None;
+    let mut attempt = 0u32;
+    loop {
         if cancelled.load(Ordering::Relaxed) {
             return Err("iptal edildi".into());
         }
         if attempt > 0 {
             tokio::time::sleep(Duration::from_millis(400 * (1 << attempt.min(4)))).await;
         }
-        match request(url, referer).send_site().await {
+        attempt += 1;
+        let transient = match request(url, referer).send_site().await {
             Ok(resp) if resp.status().is_success() => match resp.bytes().await {
                 Ok(b) => return Ok(b),
-                Err(e) => last = format!("okunamadı: {e}"),
+                Err(e) => {
+                    last = format!("okunamadı: {e}");
+                    true
+                }
             },
             Ok(resp) if matches!(resp.status().as_u16(), 404 | 410) => {
                 return Err(format!("HTTP {}", resp.status()));
             }
-            Ok(resp) => last = format!("HTTP {}", resp.status()),
-            Err(e) => last = e.to_string(),
+            Ok(resp) => {
+                last = format!("HTTP {}", resp.status());
+                resp.status().is_server_error() || resp.status().as_u16() == 429
+            }
+            Err(e) => {
+                last = e.to_string();
+                true
+            }
+        };
+        if transient {
+            let since = *first_failure.get_or_insert_with(Instant::now);
+            if since.elapsed() > WAIT_FOR_NETWORK {
+                return Err(format!("bağlantı geri gelmedi: {last}"));
+            }
+        } else {
+            hard_failures += 1;
+            if hard_failures >= RETRIES {
+                return Err(format!("{RETRIES} denemede alınamadı: {last}"));
+            }
         }
     }
-    Err(format!("{RETRIES} denemede alınamadı: {last}"))
 }
 
 pub async fn get_text(url: &Url, referer: &str, cancelled: &AtomicBool) -> Result<String, String> {
@@ -435,16 +467,46 @@ pub async fn fetch_track_with(
     }
     let keys = Arc::new(keys);
 
-    let mut file = tokio::fs::File::create(out)
-        .await
-        .map_err(|e| format!("dosya oluşturulamadı: {e}"))?;
-    if let Some(init) = &pl.init {
-        let b = get_bytes(init, referer, cancelled).await?;
-        file.write_all(&b)
-            .await
-            .map_err(|e| format!("diske yazılamadı: {e}"))?;
-    }
-    let mut stream = futures::stream::iter(pl.segments.iter().cloned())
+    // Önceki denemeden kalan dosya: yazılan parçalar korunur, kalanlardan devam edilir.
+    let resume_path = resume_file(out);
+    let total = pl.segments.len();
+    let resumed = read_resume(&resume_path, total, out).await;
+    let (mut file, skip, mut written) = match resumed {
+        Some((segments, bytes)) => {
+            let file = tokio::fs::OpenOptions::new()
+                .write(true)
+                .open(out)
+                .await
+                .map_err(|e| format!("dosya açılamadı: {e}"))?;
+            // Yarım yazılmış son parça kesilir; dosya kaydedilen noktadan sürer.
+            file.set_len(bytes)
+                .await
+                .map_err(|e| format!("dosya hazırlanamadı: {e}"))?;
+            let mut file = file;
+            tokio::io::AsyncSeekExt::seek(&mut file, std::io::SeekFrom::End(0))
+                .await
+                .map_err(|e| format!("dosya hazırlanamadı: {e}"))?;
+            progress.done.fetch_add(segments as u64, Ordering::Relaxed);
+            progress.bytes.fetch_add(bytes, Ordering::Relaxed);
+            (file, segments, bytes)
+        }
+        None => {
+            let mut file = tokio::fs::File::create(out)
+                .await
+                .map_err(|e| format!("dosya oluşturulamadı: {e}"))?;
+            let mut written = 0u64;
+            if let Some(init) = &pl.init {
+                let b = get_bytes(init, referer, cancelled).await?;
+                file.write_all(&b)
+                    .await
+                    .map_err(|e| format!("diske yazılamadı: {e}"))?;
+                written = b.len() as u64;
+            }
+            (file, 0, written)
+        }
+    };
+    let mut segments_written = skip;
+    let mut stream = futures::stream::iter(pl.segments.iter().skip(skip).cloned())
         .map(|seg| {
             let keys = Arc::clone(&keys);
             async move {
@@ -466,24 +528,62 @@ pub async fn fetch_track_with(
             }
         })
         .buffered(parallel.max(1));
-    let mut written: u64 = 0;
     while let Some(res) = stream.next().await {
         if cancelled.load(Ordering::Relaxed) {
             return Err("iptal edildi".into());
         }
         let data = res?;
-        written += data.len() as u64;
-        if max_bytes.is_some_and(|m| written > m) {
+        if max_bytes.is_some_and(|m| written + data.len() as u64 > m) {
             return Err("Depolama sınırı aşıldı".into());
         }
         file.write_all(&data)
             .await
             .map_err(|e| format!("diske yazılamadı: {e}"))?;
+        written += data.len() as u64;
+        segments_written += 1;
+        // Diske inen her parçadan sonra: bağlantı koparsa buradan devam edilir.
+        file.flush()
+            .await
+            .map_err(|e| format!("diske yazılamadı: {e}"))?;
+        let _ = tokio::fs::write(
+            &resume_path,
+            format!("v1 {total} {segments_written} {written}"),
+        )
+        .await;
     }
     file.flush()
         .await
         .map_err(|e| format!("dosya kapatılamadı: {e}"))?;
+    let _ = tokio::fs::remove_file(&resume_path).await;
     Ok(())
+}
+
+/// The `.resume` file beside a track: "v1 <segments in playlist> <segments written> <bytes written>".
+pub fn resume_file(out: &Path) -> std::path::PathBuf {
+    let mut name = out.as_os_str().to_owned();
+    name.push(".resume");
+    name.into()
+}
+
+/// How far a previous try got, if it can be continued: the same playlist
+/// length (a different quality or a changed playlist starts over) and the
+/// file still holds at least the recorded bytes.
+async fn read_resume(resume_path: &Path, total: usize, out: &Path) -> Option<(usize, u64)> {
+    let text = tokio::fs::read_to_string(resume_path).await.ok()?;
+    let (segments, bytes) = parse_resume(&text, total)?;
+    let len = tokio::fs::metadata(out).await.ok()?.len();
+    (len >= bytes).then_some((segments, bytes))
+}
+
+fn parse_resume(text: &str, total: usize) -> Option<(usize, u64)> {
+    let mut it = text.split_whitespace();
+    if it.next()? != "v1" {
+        return None;
+    }
+    let saved_total: usize = it.next()?.parse().ok()?;
+    let segments: usize = it.next()?.parse().ok()?;
+    let bytes: u64 = it.next()?.parse().ok()?;
+    (saved_total == total && segments > 0 && segments < total).then_some((segments, bytes))
 }
 
 /// Saves a subtitle (single file or segmented WebVTT playlist) as WebVTT.
@@ -573,6 +673,121 @@ pub async fn options(url: &Url, referer: &str) -> Result<DownloadOptions, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_record_matches_only_the_same_unfinished_playlist() {
+        assert_eq!(
+            parse_resume("v1 900 250 81920000", 900),
+            Some((250, 81_920_000))
+        );
+        // Başka bir kalite / değişmiş liste: baştan.
+        assert_eq!(parse_resume("v1 900 250 81920000", 944), None);
+        // Bitmiş ya da hiç başlamamış kayıt devam sayılmaz.
+        assert_eq!(parse_resume("v1 900 900 1", 900), None);
+        assert_eq!(parse_resume("v1 900 0 0", 900), None);
+        assert_eq!(parse_resume("bozuk", 900), None);
+    }
+
+    /// Uçtan uca: bağlantı 4. parçada kopar; ikinci deneme yalnız kalan parçaları indirir
+    /// ve dosya baştan sona doğru olur.
+    #[tokio::test]
+    async fn interrupted_track_continues_from_the_last_written_segment() {
+        use std::sync::atomic::AtomicUsize;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt as _};
+
+        const SEGMENTS: usize = 8;
+        let seg_body = |i: usize| vec![b'a' + i as u8; 1000 + i];
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Bu sayıdan sonraki parçalar 404 döner (bağlantı koptu); 0 = hepsi çalışır.
+        let fail_from = Arc::new(AtomicUsize::new(4));
+        let hits: Arc<Vec<AtomicUsize>> =
+            Arc::new((0..SEGMENTS).map(|_| AtomicUsize::new(0)).collect());
+        {
+            let (fail_from, hits) = (Arc::clone(&fail_from), Arc::clone(&hits));
+            tokio::spawn(async move {
+                loop {
+                    let Ok((mut sock, _)) = listener.accept().await else {
+                        return;
+                    };
+                    let (fail_from, hits) = (Arc::clone(&fail_from), Arc::clone(&hits));
+                    tokio::spawn(async move {
+                        let mut buf = vec![0u8; 2048];
+                        let n = sock.read(&mut buf).await.unwrap_or(0);
+                        let req = String::from_utf8_lossy(&buf[..n]);
+                        let path = req.split_whitespace().nth(1).unwrap_or("");
+                        let i: usize = path
+                            .trim_start_matches("/s")
+                            .trim_end_matches(".ts")
+                            .parse()
+                            .unwrap_or(99);
+                        let limit = fail_from.load(Ordering::SeqCst);
+                        let (status, body) = if i < SEGMENTS && (limit == 0 || i < limit) {
+                            hits[i].fetch_add(1, Ordering::SeqCst);
+                            ("200 OK", seg_body(i))
+                        } else {
+                            ("404 Not Found", Vec::new())
+                        };
+                        let head = format!(
+                            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = sock.write_all(head.as_bytes()).await;
+                        let _ = sock.write_all(&body).await;
+                    });
+                }
+            });
+        }
+        let base = Url::parse(&format!("http://127.0.0.1:{port}/index.m3u8")).unwrap();
+        let mut text = String::from("#EXTM3U\n#EXT-X-TARGETDURATION:4\n");
+        for i in 0..SEGMENTS {
+            text.push_str(&format!("#EXTINF:4,\ns{i}.ts\n"));
+        }
+        text.push_str("#EXT-X-ENDLIST\n");
+        let pl = parse_media_playlist(&text, &base);
+
+        let dir = std::env::temp_dir().join(format!("oz-hls-resume-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("film.part.ts");
+        let never = AtomicBool::new(false);
+
+        // 1. deneme: sıralı (paralel 1) iner, 4. parçada kopar.
+        let first = fetch_track_with(&pl, "", &out, &Progress::default(), None, &never, 1).await;
+        assert!(first.is_err());
+        assert!(resume_file(&out).exists());
+
+        // 2. deneme ("Devam et"): bağlantı geri geldi.
+        fail_from.store(0, Ordering::SeqCst);
+        let progress = Progress::default();
+        fetch_track_with(&pl, "", &out, &progress, None, &never, 1)
+            .await
+            .unwrap();
+
+        let expected: Vec<u8> = (0..SEGMENTS).flat_map(seg_body).collect();
+        assert_eq!(std::fs::read(&out).unwrap(), expected);
+        // Kopmadan önce inen parçalar bir daha istenmedi.
+        for (i, h) in hits.iter().enumerate() {
+            assert_eq!(h.load(Ordering::SeqCst), 1, "parça {i}");
+        }
+        assert_eq!(progress.done.load(Ordering::Relaxed), SEGMENTS as u64);
+        assert!(!resume_file(&out).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn resume_needs_the_bytes_on_disk() {
+        let dir = std::env::temp_dir().join(format!("oz-resume-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("a.part.ts");
+        std::fs::write(&out, vec![0u8; 1000]).unwrap();
+        let rec = resume_file(&out);
+        std::fs::write(&rec, "v1 10 3 900").unwrap();
+        assert_eq!(read_resume(&rec, 10, &out).await, Some((3, 900)));
+        // Dosya kayıttan kısa: yarıda silinmiş / bozulmuş, devam edilmez.
+        std::fs::write(&rec, "v1 10 3 5000").unwrap();
+        assert_eq!(read_resume(&rec, 10, &out).await, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     const MASTER: &str = r#"#EXTM3U
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Türkçe Dublaj",LANGUAGE="tr",DEFAULT=YES,URI="audio/tr.m3u8"

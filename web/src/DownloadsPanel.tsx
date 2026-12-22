@@ -100,9 +100,11 @@ export function DownloadsPanel() {
   const active = items.filter(isActive);
   const recent = items.filter(d => d.status === 'completed').slice(0, 3);
   const done = active.reduce((sum, d) => sum + d.bytesDownloaded, 0);
-  const total = active.reduce((sum, d) => sum + (totalOf(d) || d.bytesDownloaded), 0);
+  // Toplam yalnız her indirmenin boyutu tahmin edilebiliyorsa (yüzde ≥ 1) gösterilir;
+  // yoksa inen miktar toplam sanılıp "%100" görünürdü.
+  const total = active.every(d => totalOf(d) > 0) ? active.reduce((sum, d) => sum + totalOf(d), 0) : 0;
   const speed = active.reduce((sum, d) => sum + (d.status === 'downloading' ? d.speedBps ?? 0 : 0), 0);
-  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+  const pct = active.length ? Math.round(active.reduce((sum, d) => sum + pctOf(d), 0) / active.length) : 0;
   const eta = speed > 0 && total > done ? formatEta((total - done) / speed).replace(' kaldı', '') : '—';
 
   return (
