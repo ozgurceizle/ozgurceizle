@@ -122,6 +122,9 @@ function catalogGenre(tmdbName: string): string | null {
  * sezon seçici ve bölüm görselleri/açıklamalarıyla bölüm listesi; bölümler
  * sağlayıcının bölüm listesiyle sezon/bölüm numarasından eşleşir.
  */
+/** Sayfada bu kadar kalınca kaynaklar önceden çözülür. */
+const PREFETCH_AFTER_MS = 1500;
+
 export function DetailPage(props: DetailPageProps) {
   const {item, tmdbRef, fallbackTitle, onClose} = props;
   const fromItem = useTmdbDetails(tmdbRef ? null : item);
@@ -222,7 +225,6 @@ function DetailBody({
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item?.url]);
 
   const episodes = useMemo(
@@ -248,17 +250,20 @@ function DetailBody({
   const targetEpisode = isSeries ? (resume?.episode ?? episodes[0] ?? null) : null;
   const isUpcoming = !isSeries && isFuture(tmdb?.releaseDate);
 
-  // Anında başlama: film detay sayfası açılınca, dizide ise kalınan/ilk bölüm belli olunca
-  // akış arka planda çözülmeye başlanır (`streamPrefetch` düşük bellekli TV'yi atlar).
+  // Anında başlama: sayfada kısa bir süre kalınca film, dizide ise kalınan/ilk bölüm
+  // arka planda çözülür; hızlı gezinmede boşuna istek atılmaz (`streamPrefetch` düşük bellekli TV'yi atlar).
+  const targetEpisodeUrl = targetEpisode?.url ?? null;
   useEffect(() => {
-    if (!item || item.mediaType !== 'movie' || isUpcoming || isUpcomingItem(item) || isAgeBlocked(item) || youtubeVideoOf(item)) return;
-    prefetchMovie(item);
-  }, [item, isUpcoming]);
-
-  useEffect(() => {
-    if (!item || !isSeries || !targetEpisode || isAgeBlocked(item) || youtubeVideoOf(item)) return;
-    prefetchEpisode(item, targetEpisode);
-  }, [item, isSeries, targetEpisode]);
+    if (!item || isUpcoming || isUpcomingItem(item) || isAgeBlocked(item) || youtubeVideoOf(item)) return undefined;
+    if (isSeries && !targetEpisode) return undefined;
+    const episode = targetEpisode;
+    const timer = window.setTimeout(() => {
+      if (!isSeries) prefetchMovie(item);
+      else if (episode) prefetchEpisode(item, episode);
+    }, PREFETCH_AFTER_MS);
+    return () => window.clearTimeout(timer);
+    // targetEpisode nesnesi her çizimde yenilenebilir; adresi yeterli.
+  }, [item, isSeries, isUpcoming, targetEpisodeUrl]);
 
   const playEpisode = async (ep: EpisodeItem) => {
     if (!item || pendingUrl === ep.url || loadingEpisodeUrl === ep.url) return;

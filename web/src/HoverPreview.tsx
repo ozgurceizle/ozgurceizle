@@ -17,6 +17,7 @@ import {useTmdbDetails} from './tmdbData';
 import {useTrailer} from './useTrailer';
 import {isTv} from './tv';
 import {youtubeVideoOf} from './youtube';
+import {isTauriRuntime} from './webApi';
 import styles from './preview.module.css';
 
 /**
@@ -145,7 +146,8 @@ function PreviewCard({item, rect, onClose, onPlay, onOpen}: PreviewActions & {it
 
   // Masaüstünde önizleme en az 1,2 sn açık kalınca akışı arka planda hazırla (`streamPrefetch` mistick'i atlar).
   useEffect(() => {
-    if (isUpcomingItem(item) || isAgeBlocked(item) || youtubeVideoOf(item)) return undefined;
+    // Web sürümünde paylaşılan sunucuyu yormamak için yalnız masaüstü uygulamasında.
+    if (!isTauriRuntime() || isUpcomingItem(item) || isAgeBlocked(item) || youtubeVideoOf(item)) return undefined;
     const timer = window.setTimeout(() => {
       if (item.mediaType === 'movie') {
         prefetchMovie(item);
