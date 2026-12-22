@@ -7,10 +7,16 @@
 use std::collections::HashSet;
 
 use futures::future::join_all;
+use once_cell::sync::Lazy;
+use regex::Regex;
 use scraper::{ElementRef, Html, Selector};
 
 use crate::models::{StreamResult, StreamVariant, SubtitleTrack};
 use crate::net;
+
+const TAU_BASE: &str = "https://tau-video.xyz";
+static TAU_EMBED_ID: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)tau-video\.[a-z]+/embed/([A-Za-z0-9]+)").unwrap());
 
 /// Parses a CSS selector, panicking on programmer error (selectors are static).
 pub fn sel(css: &str) -> Selector {
@@ -135,6 +141,84 @@ pub fn push_embed(
     }
     out.push((abs, label.into()));
     true
+}
+
+/// Tau Video `/api/video/<id>` yanıtını en yüksek iki MP4 kalitesine çevirir.
+pub fn parse_tau_video(json: &str, label: &str) -> Vec<StreamVariant> {
+    let Ok(v) = net::parse_json(json) else {
+        return Vec::new();
+    };
+    let mut urls: Vec<(u32, String, String)> = v["urls"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|u| {
+            let url = u["url"].as_str()?.trim().to_string();
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                return None;
+            }
+            let quality = u["label"].as_str().unwrap_or("").trim().to_string();
+            let height = quality
+                .trim_end_matches(['p', 'P'])
+                .parse::<u32>()
+                .unwrap_or(0);
+            Some((height, quality, url))
+        })
+        .collect();
+    urls.sort_by_key(|a| std::cmp::Reverse(a.0));
+    urls.truncate(2);
+    urls.into_iter()
+        .map(|(_, q, stream_url)| StreamVariant {
+            label: if q.is_empty() {
+                label.to_string()
+            } else {
+                format!("{label} · {q}")
+            },
+            quality: if q.is_empty() { "MP4".into() } else { q },
+            is_hls: false,
+            referer: format!("{TAU_BASE}/"),
+            subtitles: Vec::new(),
+            stream_url,
+        })
+        .collect()
+}
+
+/// `tau-video.<tld>/embed/<id>` gömmesini `/api/video/<id>` üzerinden MP4'e çözer.
+pub async fn resolve_tau_video(embed_url: &str, label: &str) -> Vec<StreamVariant> {
+    let Some(id) = TAU_EMBED_ID.captures(embed_url).map(|c| c[1].to_string()) else {
+        return Vec::new();
+    };
+    let api_url = format!("{TAU_BASE}/api/video/{id}");
+    match net::get_html(&api_url, Some(embed_url)).await {
+        Some(json) => parse_tau_video(&json, label),
+        None => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_tau_video_variants() {
+        let json = r#"{"urls":[
+            {"label":"480p","url":"https://a.example/480.mp4"},
+            {"label":"1080p","url":"https://b.example/1080.mp4"},
+            {"label":"720p","url":"https://c.example/720.mp4"},
+            {"label":"bad","url":"ftp://no.example/v.mp4"}
+        ]}"#;
+        let variants = parse_tau_video(json, "Tau Video");
+        assert_eq!(variants.len(), 2);
+        assert_eq!(variants[0].stream_url, "https://b.example/1080.mp4");
+        assert_eq!(variants[0].label, "Tau Video · 1080p");
+        assert_eq!(variants[0].quality, "1080p");
+        assert!(!variants[0].is_hls);
+        assert_eq!(variants[0].referer, "https://tau-video.xyz/");
+        assert_eq!(variants[1].stream_url, "https://c.example/720.mp4");
+
+        assert!(parse_tau_video("not json", "Tau").is_empty());
+        assert!(parse_tau_video(r#"{"urls":[]}"#, "Tau").is_empty());
+    }
 }
 
 /// Shared checks for the parser tests that run on saved pages
