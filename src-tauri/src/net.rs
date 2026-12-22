@@ -1863,6 +1863,12 @@ fn extract_vidmoxy_or_obfuscated_from_html(html: &str, embed_url: &str) -> Optio
         .contains("eval(function(p,a,c,k,e,")
     {
         if let Some(unpacked) = unpack_dean_edwards(html) {
+            // Vidmoxy /fl wraps jwSetup.sources in a second packer.
+            if unpacked.contains("eval(function(p,a,c,k,e,") {
+                if let Some(inner) = unpack_dean_edwards(&unpacked) {
+                    candidates.push(decode_js_escapes(&inner));
+                }
+            }
             candidates.push(unpacked);
         }
     }
@@ -2289,6 +2295,18 @@ mod tests {
             .collect();
         let step2 = STANDARD_NO_PAD.encode(&shifted);
         step2.chars().rev().collect()
+    }
+
+    #[test]
+    fn nested_vidmoxy_sources() {
+        let page = "https://vidmoxy.net/fl/v1xdb89b33e";
+        let res = extract_vidmoxy_or_obfuscated_from_html(
+            include_str!("providers/filmanya_player.html"),
+            page,
+        )
+        .unwrap();
+        assert!(res.is_hls && res.stream_url.contains(".myimgbox.org/fy/"));
+        assert_eq!(res.referer, page);
     }
 
     #[test]
