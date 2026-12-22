@@ -1,7 +1,8 @@
 //! Menü çubuğu (tray) göstergesi: süren indirmelerin yüzdesi. Sol tık simgenin altında
 //! indirme panelini açar (afiş, ilerleme, boyut, kalan süre; `web/src/DownloadsPanel.tsx`),
 //! sağ tık "Aç / Çık" menüsünü. Pencere ✕ ile kapatılsa da indirme sürerken uygulama
-//! çalışmaya devam eder; buradan geri açılır.
+//! çalışmaya devam eder; buradan geri açılır. Panel açıkken simge, macOS'un kendi
+//! menü çubuğu öğeleri gibi vurgulu (seçili) görünür.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -19,6 +20,7 @@ use tauri::window::{Effect as WindowEffect, EffectState as WindowEffectState};
 use crate::download::DownloadManager;
 
 const PANEL: &str = "tray-panel";
+const TRAY: &str = "downloads";
 const PANEL_WIDTH: f64 = 360.0;
 
 /// Son yoklamada süren indirme var mıydı (pencere kapatma olayı eşzamanlı okur).
@@ -36,6 +38,29 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
+/// Simgenin vurgusu: panel açıkken açık, kapanınca kapalı (macOS'ta sistem hapı / cam görünümü).
+fn set_highlight(app: &AppHandle, on: bool) {
+    #[cfg(target_os = "macos")]
+    if let Some(tray) = app.tray_by_id(TRAY) {
+        let _ = tray.with_inner_tray_icon(move |inner| {
+            let (Some(item), Some(mtm)) = (inner.ns_status_item(), objc2::MainThreadMarker::new())
+            else {
+                return;
+            };
+            if let Some(button) = item.button(mtm) {
+                button.highlight(on);
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, on);
+}
+
+fn hide_panel(panel: &tauri::WebviewWindow) {
+    let _ = panel.hide();
+    set_highlight(panel.app_handle(), false);
+}
+
 /// Panel penceresi kapatılır (ana pencere kapanınca; gizli panel uygulamayı açık tutmasın).
 pub fn close_panel(app: &AppHandle) {
     if let Some(panel) = app.get_webview_window(PANEL) {
@@ -46,7 +71,7 @@ pub fn close_panel(app: &AppHandle) {
 /// Paneldeki "Tümünü gör": ana pencere ve İndirilenler.
 pub fn open_downloads(app: &AppHandle) {
     if let Some(panel) = app.get_webview_window(PANEL) {
-        let _ = panel.hide();
+        hide_panel(&panel);
     }
     show_main(app);
     let _ = app.emit_to("main", "open-downloads", ());
@@ -57,7 +82,7 @@ fn toggle_panel(app: &AppHandle, icon: Rect) {
     let panel = match app.get_webview_window(PANEL) {
         Some(panel) => {
             if panel.is_visible().unwrap_or(false) {
-                let _ = panel.hide();
+                hide_panel(&panel);
                 return;
             }
             panel
@@ -90,7 +115,7 @@ fn toggle_panel(app: &AppHandle, icon: Rect) {
             // Başka yere tıklanınca panel kapanır (macOS menü çubuğu panelleri gibi).
             panel.on_window_event(move |event| {
                 if let WindowEvent::Focused(false) = event {
-                    let _ = handle.hide();
+                    hide_panel(&handle);
                 }
             });
             panel
@@ -99,6 +124,7 @@ fn toggle_panel(app: &AppHandle, icon: Rect) {
     let _ = panel.set_position(panel_position(app, icon));
     let _ = panel.show();
     let _ = panel.set_focus();
+    set_highlight(app, true);
 }
 
 /// Panelin sol üst köşesi (mantıksal nokta): simgenin altında ortalı, simgenin ekranından taşmaz.
@@ -156,7 +182,7 @@ pub fn setup(app: &AppHandle) {
             None::<&str>,
         )?;
         let menu = Menu::with_items(app, &[&show, &quit])?;
-        let mut builder = TrayIconBuilder::with_id("downloads")
+        let mut builder = TrayIconBuilder::with_id(TRAY)
             .menu(&menu)
             .show_menu_on_left_click(false)
             .on_menu_event(|app, event| match event.id.as_ref() {

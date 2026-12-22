@@ -50,6 +50,11 @@ tauri-plugin-process = "2"
 # Panic key: a system-wide shortcut hides the window even when it has no focus.
 tauri-plugin-global-shortcut = "2"
 
+# Menü çubuğu simgesi panel açıkken vurgulu kalır (tray.rs); tray-icon'un kullandığı sürümler.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSResponder"] }
+
 [profile.release]
 opt-level = 3
 lto = "thin"
