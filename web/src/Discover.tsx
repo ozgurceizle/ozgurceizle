@@ -147,7 +147,7 @@ function isSideCatalogItem(item: MediaItem): boolean {
 
 export type RailTarget = 'movie' | 'series' | 'anime' | 'all';
 
-const ANIME_PROVIDERS = new Set(['tranimeizle', 'anizm', 'animeizle']);
+const ANIME_PROVIDERS = new Set(['tranimeizle', 'anizm', 'animeizle', 'turkceanime']);
 
 /** Anime: from an anime site, or tagged so by its metadata. */
 export function isAnime(item: MediaItem): boolean {
