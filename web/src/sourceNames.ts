@@ -47,6 +47,8 @@ const SOURCES: Record<string, readonly [site: string, alias: string]> = {
   filmcix: ['Filmcix', 'Vela'],
   filmanya: ['Filmanya', 'Hadar'],
   filmizleyin: ['Film İzleyin', 'Electra'],
+  dramakolik: ['DramaKolik', 'Byeol'],
+  turkceanime: ['Türkçe Anime', 'Hoshi'],
   // Kullanıcının kendi IPTV listesi: kendi adıyla.
   iptv: ['IPTV', 'IPTV'],
   xtream: ['IPTV (Xtream)', 'IPTV'],
