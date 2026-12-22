@@ -506,6 +506,8 @@ pub async fn fetch_track_with(
         }
     };
     let mut segments_written = skip;
+    // `max_bytes` is what is still free; bytes already on disk are counted in it.
+    let written_before = written;
     let mut stream = futures::stream::iter(pl.segments.iter().skip(skip).cloned())
         .map(|seg| {
             let keys = Arc::clone(&keys);
@@ -533,7 +535,7 @@ pub async fn fetch_track_with(
             return Err("iptal edildi".into());
         }
         let data = res?;
-        if max_bytes.is_some_and(|m| written + data.len() as u64 > m) {
+        if max_bytes.is_some_and(|m| written - written_before + data.len() as u64 > m) {
             return Err("Depolama sınırı aşıldı".into());
         }
         file.write_all(&data)

@@ -148,7 +148,13 @@ fn label(count: usize, percent: f32) -> String {
 pub fn setup(app: &AppHandle) {
     let built = (|| -> tauri::Result<_> {
         let show = MenuItem::with_id(app, "show", "Özgürce İzle'yi aç", true, None::<&str>)?;
-        let quit = MenuItem::with_id(app, "quit", "Çık (indirmeler durur)", true, None::<&str>)?;
+        let quit = MenuItem::with_id(
+            app,
+            "quit",
+            "Çık (indirmeler açılışta sürer)",
+            true,
+            None::<&str>,
+        )?;
         let menu = Menu::with_items(app, &[&show, &quit])?;
         let mut builder = TrayIconBuilder::with_id("downloads")
             .menu(&menu)

@@ -2085,6 +2085,13 @@ pub fn run() {
             // Arka plan kaynak doğrulaması: güncel adreslerle her site bir kez denenir,
             // çalışmayan / Cloudflare engelli olanlar dinlenmeye alınır (health.rs).
             let aggregator = app.state::<AppState>().aggregator.clone();
+            // Uygulama kapanırken süren indirmeler kaldıkları yerden devam eder.
+            if let Some(base) = dir.clone() {
+                let downloads = app.state::<download::DownloadManager>().inner().clone();
+                tauri::async_runtime::spawn(
+                    async move { downloads.resume_interrupted(base).await },
+                );
+            }
             tauri::async_runtime::spawn(async move {
                 sites::refresh(dir).await;
                 aggregator.startup_check().await;

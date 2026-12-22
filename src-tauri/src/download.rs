@@ -317,7 +317,31 @@ async fn resolve_media_playlist(start_url: &Url, referer: &str) -> Result<(Url, 
     Ok((final_url, body))
 }
 
+/// Uygulama indirme sürerken kapandı; açılışta `resume_interrupted` bunları sürdürür.
+const INTERRUPTED: &str = "Önceki oturumda yarım kaldı";
+
 impl DownloadManager {
+    /// Açılışta: önceki oturumda sürerken uygulama kapanan indirmeleri kaldıkları
+    /// yerden sürdürür. Kullanıcının iptal ettikleri ve ağ yüzünden düşenler beklemede kalır.
+    pub async fn resume_interrupted(&self, base_dir: PathBuf) {
+        self.ensure_loaded(&base_dir).await;
+        let ids: Vec<String> = {
+            let map = self.items.lock().await;
+            map.values()
+                .filter(|d| {
+                    d.kind == DownloadKind::Offline
+                        && d.status == DownloadStatus::Failed
+                        && d.error.as_deref() == Some(INTERRUPTED)
+                        && d.request.is_some()
+                })
+                .map(|d| d.id.clone())
+                .collect()
+        };
+        for id in ids {
+            let _ = self.retry(base_dir.clone(), &id).await;
+        }
+    }
+
     async fn ensure_loaded(&self, base_dir: &Path) {
         if self.loaded.swap(true, Ordering::SeqCst) {
             return;
@@ -337,7 +361,7 @@ impl DownloadManager {
                 DownloadStatus::Downloading | DownloadStatus::Queued
             ) {
                 item.status = DownloadStatus::Failed;
-                item.error = Some("Önceki oturumda yarım kaldı".into());
+                item.error = Some(INTERRUPTED.into());
             }
             map.entry(item.id.clone()).or_insert(item);
         }
@@ -1296,6 +1320,44 @@ async fn run_hls_download(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Uygulama indirme sürerken kapandı: açılışta yalnız o indirme yeniden başlar;
+    /// kullanıcının iptal ettiği beklemede kalır.
+    #[tokio::test]
+    async fn interrupted_downloads_restart_on_launch() {
+        let base = std::env::temp_dir().join(format!("oz-dl-launch-{}", std::process::id()));
+        std::fs::create_dir_all(base.join("downloads")).unwrap();
+        let item = |id: &str, status: &str| {
+            serde_json::json!({
+                "id": id, "title": id, "kind": "offline", "status": status, "filePath": "",
+                "bytesDownloaded": 0, "totalSegments": 0, "completedSegments": 0, "progress": 0.0,
+                "deleteAfterWatch": false, "createdAt": 1,
+                // Ulaşılamaz adres: yeniden başlatılan indirme ağa gitmeden düşer.
+                "request": {"url": "http://127.0.0.1:9/a.m3u8", "referer": ""}
+            })
+        };
+        let index = serde_json::json!([item("suren", "downloading"), item("iptal", "cancelled")]);
+        std::fs::write(base.join("downloads").join(INDEX_FILE), index.to_string()).unwrap();
+
+        let mgr = DownloadManager::default();
+        mgr.resume_interrupted(base.clone()).await;
+        let list = mgr.list(None).await;
+        let status = |id: &str| list.iter().find(|d| d.id == id).unwrap().status;
+        assert!(matches!(
+            status("suren"),
+            DownloadStatus::Queued | DownloadStatus::Downloading | DownloadStatus::Failed
+        ));
+        assert!(
+            list.iter()
+                .find(|d| d.id == "suren")
+                .unwrap()
+                .error
+                .as_deref()
+                != Some(INTERRUPTED)
+        );
+        assert_eq!(status("iptal"), DownloadStatus::Cancelled);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn master_playlist_picks_highest_bandwidth() {
