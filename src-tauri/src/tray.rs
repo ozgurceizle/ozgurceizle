@@ -8,7 +8,10 @@ use std::time::Duration;
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, LogicalPosition, Position, Rect, Size, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, LogicalPosition, Manager, Position, Rect, Size, WebviewUrl,
+    WebviewWindowBuilder, WindowEvent,
+};
 
 use tauri::utils::config::WindowEffectsConfig;
 use tauri::window::{Effect as WindowEffect, EffectState as WindowEffectState};
@@ -60,24 +63,28 @@ fn toggle_panel(app: &AppHandle, icon: Rect) {
             panel
         }
         None => {
-            let built = WebviewWindowBuilder::new(app, PANEL, WebviewUrl::App("index.html?panel=downloads".into()))
-                .title("İndirmeler")
-                .inner_size(PANEL_WIDTH, 120.0)
-                .decorations(false)
-                .resizable(false)
-                .always_on_top(true)
-                .skip_taskbar(true)
-                .shadow(true)
-                // macOS menü çubuğu panellerinin bulanık, yuvarlak köşeli arka planı.
-                .transparent(true)
-                .effects(WindowEffectsConfig {
-                    effects: vec![WindowEffect::Popover],
-                    state: Some(WindowEffectState::Active),
-                    radius: Some(14.0),
-                    ..Default::default()
-                })
-                .visible(false)
-                .build();
+            let built = WebviewWindowBuilder::new(
+                app,
+                PANEL,
+                WebviewUrl::App("index.html?panel=downloads".into()),
+            )
+            .title("İndirmeler")
+            .inner_size(PANEL_WIDTH, 120.0)
+            .decorations(false)
+            .resizable(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .shadow(true)
+            // macOS menü çubuğu panellerinin bulanık, yuvarlak köşeli arka planı.
+            .transparent(true)
+            .effects(WindowEffectsConfig {
+                effects: vec![WindowEffect::Popover],
+                state: Some(WindowEffectState::Active),
+                radius: Some(14.0),
+                ..Default::default()
+            })
+            .visible(false)
+            .build();
             let Ok(panel) = built else { return };
             let handle = panel.clone();
             // Başka yere tıklanınca panel kapanır (macOS menü çubuğu panelleri gibi).
@@ -105,7 +112,10 @@ fn panel_position(app: &AppHandle, icon: Rect) -> LogicalPosition<f64> {
     let monitor = app.available_monitors().ok().and_then(|list| {
         list.into_iter().find(|m| {
             let (o, s) = (m.position(), m.size());
-            px >= o.x as f64 && px < o.x as f64 + s.width as f64 && py >= o.y as f64 && py < o.y as f64 + s.height as f64
+            px >= o.x as f64
+                && px < o.x as f64 + s.width as f64
+                && py >= o.y as f64
+                && py < o.y as f64 + s.height as f64
         })
     });
     let scale = match icon.position {
@@ -128,7 +138,11 @@ fn panel_position(app: &AppHandle, icon: Rect) -> LogicalPosition<f64> {
 
 fn label(count: usize, percent: f32) -> String {
     let pct = percent.round() as u32;
-    if count == 1 { format!("↓ %{pct}") } else { format!("↓ {count} · %{pct}") }
+    if count == 1 {
+        format!("↓ %{pct}")
+    } else {
+        format!("↓ {count} · %{pct}")
+    }
 }
 
 pub fn setup(app: &AppHandle) {
@@ -145,7 +159,13 @@ pub fn setup(app: &AppHandle) {
                 _ => {}
             })
             .on_tray_icon_event(|tray, event| {
-                if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, rect, .. } = event {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    rect,
+                    ..
+                } = event
+                {
                     toggle_panel(tray.app_handle(), rect);
                 }
             });
@@ -175,9 +195,17 @@ pub fn setup(app: &AppHandle) {
                 shown = visible;
             }
             if visible {
-                let text = if count > 0 { label(count, percent) } else { "✓".to_string() };
+                let text = if count > 0 {
+                    label(count, percent)
+                } else {
+                    "✓".to_string()
+                };
                 let _ = tray.set_title(Some(&text));
-                let tip = if count > 0 { format!("Özgürce İzle — {count} indirme sürüyor") } else { "Özgürce İzle — indirmeler bitti".into() };
+                let tip = if count > 0 {
+                    format!("Özgürce İzle — {count} indirme sürüyor")
+                } else {
+                    "Özgürce İzle — indirmeler bitti".into()
+                };
                 let _ = tray.set_tooltip(Some(&tip));
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
@@ -192,5 +220,4 @@ mod tests {
         assert_eq!(super::label(1, 12.4), "↓ %12");
         assert_eq!(super::label(3, 40.0), "↓ 3 · %40");
     }
-
 }

@@ -360,10 +360,21 @@ impl DownloadManager {
         let map = self.items.lock().await;
         let active: Vec<f32> = map
             .values()
-            .filter(|i| matches!(i.status, DownloadStatus::Queued | DownloadStatus::Downloading | DownloadStatus::Converting))
+            .filter(|i| {
+                matches!(
+                    i.status,
+                    DownloadStatus::Queued
+                        | DownloadStatus::Downloading
+                        | DownloadStatus::Converting
+                )
+            })
             .map(|i| i.progress.clamp(0.0, 100.0))
             .collect();
-        let avg = if active.is_empty() { 0.0 } else { active.iter().sum::<f32>() / active.len() as f32 };
+        let avg = if active.is_empty() {
+            0.0
+        } else {
+            active.iter().sum::<f32>() / active.len() as f32
+        };
         (active.len(), avg)
     }
 
@@ -383,14 +394,30 @@ impl DownloadManager {
         let (title, delete_after_watch, req) = {
             let map = self.items.lock().await;
             let item = map.get(id).ok_or("indirme bulunamadı")?;
-            if !matches!(item.status, DownloadStatus::Failed | DownloadStatus::Cancelled) {
+            if !matches!(
+                item.status,
+                DownloadStatus::Failed | DownloadStatus::Cancelled
+            ) {
                 return Err("bu indirme zaten sürüyor ya da tamamlandı".into());
             }
-            let req = item.request.clone().ok_or("bu indirme eski bir sürümle başlatılmış; oynatıcıdan yeniden indirin")?;
+            let req = item
+                .request
+                .clone()
+                .ok_or("bu indirme eski bir sürümle başlatılmış; oynatıcıdan yeniden indirin")?;
             (item.title.clone(), item.delete_after_watch, req)
         };
-        self.start_download(base_dir, id.to_string(), title, req.url, req.referer, req.subtitle_url, req.max_mb, delete_after_watch, req.choice)
-            .await
+        self.start_download(
+            base_dir,
+            id.to_string(),
+            title,
+            req.url,
+            req.referer,
+            req.subtitle_url,
+            req.max_mb,
+            delete_after_watch,
+            req.choice,
+        )
+        .await
     }
 
     pub async fn cancel(&self, id: &str) -> bool {
@@ -1033,8 +1060,7 @@ async fn run_hls_download(
                 let bytes = progress.bytes.load(Ordering::Relaxed);
                 let now = Instant::now();
                 samples.push_back((now, bytes));
-                while samples.len() > 2
-                    && now.duration_since(samples[0].0) > Duration::from_secs(8)
+                while samples.len() > 2 && now.duration_since(samples[0].0) > Duration::from_secs(8)
                 {
                     samples.pop_front();
                 }

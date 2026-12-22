@@ -22,9 +22,9 @@ pub mod subtitles;
 pub mod tmdb;
 pub mod together;
 pub mod transfer;
-pub mod tvpage;
 #[cfg(desktop)]
 mod tray;
+pub mod tvpage;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -986,7 +986,8 @@ mod cf_window {
     #[cfg(test)]
     #[test]
     fn reads_safari_version() {
-        let plist = "<dict>\n\t<key>CFBundleShortVersionString</key>\n\t<string>27.2</string>\n</dict>";
+        let plist =
+            "<dict>\n\t<key>CFBundleShortVersionString</key>\n\t<string>27.2</string>\n</dict>";
         assert_eq!(safari_version_from_plist(plist).as_deref(), Some("27.2"));
         assert_eq!(safari_version_from_plist("<dict></dict>"), None);
     }
@@ -1964,7 +1965,14 @@ async fn download_reveal<R: tauri::Runtime>(
         cmd.spawn().map_err(|e| e.to_string())?;
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    together::open_url(&shown.parent().filter(|_| file.is_some()).unwrap_or(&shown).display().to_string())?;
+    together::open_url(
+        &shown
+            .parent()
+            .filter(|_| file.is_some())
+            .unwrap_or(&shown)
+            .display()
+            .to_string(),
+    )?;
     Ok(shown.display().to_string())
 }
 
@@ -1972,7 +1980,11 @@ async fn download_reveal<R: tauri::Runtime>(
 #[tauri::command]
 fn download_folder<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<String, String> {
     use tauri::Manager;
-    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("downloads");
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("downloads");
     Ok(dir.display().to_string())
 }
 
