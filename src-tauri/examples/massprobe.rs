@@ -27,6 +27,7 @@ fn providers() -> Vec<Arc<dyn MediaProvider>> {
         Arc::new(drfilm::DrfilmProvider),
         Arc::new(diziyou::DiziyouProvider),
         Arc::new(filmizle::FilmizleProvider),
+        Arc::new(infilmizle::InfilmizleProvider),
         Arc::new(dizifon::DizifonProvider),
         Arc::new(dizipub::DizipubProvider),
         Arc::new(dizilla::DizillaProvider),

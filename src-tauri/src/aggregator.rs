@@ -97,6 +97,7 @@ impl Aggregator {
             Arc::new(FilmekseniProvider),
             Arc::new(SinemaizleProvider),
             Arc::new(HdfilmcennetiProvider),
+            Arc::new(crate::providers::infilmizle::InfilmizleProvider),
             Arc::new(PuhutvProvider),
             Arc::new(ShowtvProvider),
             Arc::new(KanaldProvider),
