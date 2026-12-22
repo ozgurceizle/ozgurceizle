@@ -10,6 +10,7 @@ import {Center} from '@astryxdesign/core/Center';
 import {RadioList, RadioListItem} from '@astryxdesign/core/RadioList';
 import {CheckboxList, CheckboxListItem} from '@astryxdesign/core/CheckboxList';
 import {Icon} from '@astryxdesign/core/Icon';
+import {MetadataList, MetadataListItem} from '@astryxdesign/core/MetadataList';
 import {DownloadSimple} from '@phosphor-icons/react';
 
 import type {SubtitleTrack} from './api';
@@ -94,6 +95,8 @@ export function DownloadChoiceDialog({
   const estimate = (bandwidth: number) =>
     durationSec && bandwidth > 0 ? `≈ ${formatBytes((bandwidth / 8) * durationSec)}` : undefined;
 
+  const chosen = options?.variants.find(x => x.url === variant) ?? (options?.variants.length === 1 ? options.variants[0] : undefined);
+
   const confirm = () => {
     if (!options) return;
     const v = options.variants.find(x => x.url === variant);
@@ -126,16 +129,37 @@ export function DownloadChoiceDialog({
               </Center>
             ) : (
               <VStack gap={5}>
+                <MetadataList label={{width: 120}}>
+                  <MetadataListItem label="Kalite">
+                    <Text>{chosen?.label || (options.kind === 'hls' ? 'Kaynağın tek kalitesi' : 'Orijinal dosya')}</Text>
+                  </MetadataListItem>
+                  {chosen && estimate(chosen.bandwidth) && (
+                    <MetadataListItem label="Tahmini boyut">
+                      <Text hasTabularNumbers>{estimate(chosen.bandwidth)}</Text>
+                    </MetadataListItem>
+                  )}
+                  <MetadataListItem label="Ses">
+                    <Text>{options.audio.length > 1 ? `${audio.length} / ${options.audio.length} parça seçili` : options.audio[0]?.name || 'Varsayılan'}</Text>
+                  </MetadataListItem>
+                  <MetadataListItem label="Altyazı">
+                    <Text color={subtitleChoices.length ? undefined : 'secondary'}>
+                      {subtitleChoices.length ? `${subs.length} / ${subtitleChoices.length} seçili` : 'Bu kaynakta yok'}
+                    </Text>
+                  </MetadataListItem>
+                  <MetadataListItem label="Kayıt biçimi">
+                    <Text>{options.kind === 'hls' ? 'MP4 (tek dosya)' : 'Olduğu gibi'}</Text>
+                  </MetadataListItem>
+                </MetadataList>
                 {options.kind === 'hls' && options.variants.length > 1 && (
-                  <RadioList label="Kalite" value={variant} onChange={setVariant}>
+                  <RadioList label="Kalite seç" value={variant} onChange={setVariant}>
                     {options.variants.map(v => (
                       <RadioListItem key={v.url} value={v.url} label={v.label} description={estimate(v.bandwidth)} />
                     ))}
                   </RadioList>
                 )}
-                {options.audio.length > 0 && (
+                {options.audio.length > 1 && (
                   <CheckboxList
-                    label="Ses"
+                    label="Ses parçaları"
                     description="Seçilenler tek dosyada ayrı ses parçaları olur; oynatırken değiştirilebilir."
                     value={audio}
                     onChange={setAudio}>
@@ -144,19 +168,18 @@ export function DownloadChoiceDialog({
                     ))}
                   </CheckboxList>
                 )}
-                {subtitleChoices.length > 0 ? (
-                  <CheckboxList label="Altyazı" description="Video ile birlikte .vtt olarak kaydedilir." value={subs} onChange={setSubs}>
+                {subtitleChoices.length > 0 && (
+                  <CheckboxList label="Altyazılar" description="Video ile birlikte .vtt olarak kaydedilir." value={subs} onChange={setSubs}>
                     {subtitleChoices.map(s => (
                       <CheckboxListItem key={s.url} value={s.url} label={s.name} description={s.language || undefined} />
                     ))}
                   </CheckboxList>
-                ) : (
-                  <Text color="secondary">Bu kaynakta altyazı yok.</Text>
                 )}
                 <Text type="supporting" color="secondary">
                   {options.kind === 'hls'
-                    ? 'İndirme bitince parçalar tek bir MP4 dosyasında birleştirilir (yeniden kodlama yok, kalite kaybı yok).'
-                    : 'Bu kaynak doğrudan video dosyası; olduğu gibi indirilir. Bağlantı koparsa kaldığı yerden devam eder.'}
+                    ? 'Parçalar indirilip yeniden kodlanmadan tek dosyada birleştirilir; kalite kaybı olmaz.'
+                    : 'Bağlantı koparsa indirme kaldığı yerden devam eder.'}
+                  {' '}İlerlemeyi menü çubuğundan ve İndirilenler'den izleyebilirsin.
                 </Text>
               </VStack>
             )}

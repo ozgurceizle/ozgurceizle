@@ -187,3 +187,31 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
+
+/**
+ * İndirmenin afişi (menü çubuğu paneli için). Profil dışı tek anahtarda tutulur ki
+ * profil seçmeyen menü çubuğu penceresi de okuyabilsin.
+ * shortcut: afiş indirme kaydında değil localStorage'da; İndirilenler de afiş gösterecekse DownloadItem'a taşı.
+ */
+const POSTERS_KEY = 'ozgurceizle.downloadPosters';
+
+export function rememberDownloadPoster(id: string, poster: string | undefined) {
+  if (!poster) return;
+  try {
+    const map = JSON.parse(window.localStorage.getItem(POSTERS_KEY) ?? '{}') as Record<string, string>;
+    map[id] = poster;
+    // Eski kayıtlar birikmesin: son 50 indirme.
+    const trimmed = Object.fromEntries(Object.entries(map).slice(-50));
+    window.localStorage.setItem(POSTERS_KEY, JSON.stringify(trimmed));
+  } catch {
+    // Depolama kapalıysa panel afişsiz gösterir.
+  }
+}
+
+export function downloadPosters(): Record<string, string> {
+  try {
+    return JSON.parse(window.localStorage.getItem(POSTERS_KEY) ?? '{}') as Record<string, string>;
+  } catch {
+    return {};
+  }
+}

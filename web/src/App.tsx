@@ -1,5 +1,6 @@
 import type {ReactNode} from 'react';
 import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {isTauriRuntime} from './webApi';
 import {AppShell} from '@astryxdesign/core/AppShell';
 import {Divider} from '@astryxdesign/core/Divider';
 import {NavItem, Navigation} from './Navigation';
@@ -71,6 +72,7 @@ import {ensureTmdbLanguage} from './artwork';
 import {useOzgurceizle} from './useOzgurceizle';
 import {hideSplash} from './splash';
 import {reloadSettings, useSettings} from './settings';
+import type {BottomNavItemId} from './settings';
 import {useT} from './i18n';
 import {fold, ratingOf, yearOf} from './robot';
 import {GENRES, metaOf, useMetaVersion} from './meta';
@@ -227,7 +229,9 @@ export function App() {
   const isNarrow = useMediaQuery(NARROW_QUERY, false);
   const isPhone = useMediaQuery(PHONE_QUERY, false);
   // Sade mod (varsayılan): akış platformu kadar az düğme. Araçlar Gelişmiş modda.
-  const {advancedMode: advanced} = useSettings();
+  const {advancedMode: advanced, bottomNavHidden} = useSettings();
+  /** Alt menüde görünen düğme mi (Ayarlar → Görünüm → Alt menüdeki düğmeler). İndirilenler yalnız uygulamada. */
+  const navShown = (id: BottomNavItemId) => !bottomNavHidden.includes(id) && (id !== 'downloads' || isTauriRuntime());
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isTmdbOpen, setIsTmdbOpen] = useState(false);
   const [pages, setPages] = useState<Page[]>([]);
@@ -348,6 +352,17 @@ export function App() {
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isDownloadsOpen, setIsDownloadsOpen] = useState(false);
+  // Menü çubuğu panelindeki "Tümünü gör" (tray.rs → "open-downloads").
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let stop: (() => void) | undefined;
+    void import('@tauri-apps/api/event').then(({listen}) =>
+      listen('open-downloads', () => setIsDownloadsOpen(true)).then(un => {
+        stop = un;
+      }),
+    );
+    return () => stop?.();
+  }, []);
   const [isRemoteOpen, setIsRemoteOpen] = useState(false);
   const showToast = useToast();
   // Android TV sesli arama (`ozgurceizle:voice`) ve LAN telefon kumandasından gelen arama komutları.
@@ -703,16 +718,21 @@ export function App() {
           {([
             ['anime', Sparkle, 'Anime'],
             ['docs', Planet, sectionTitles.docs],
+            ['downloads', DownloadSimple, 'İndirilenler'],
             ['live', Broadcast, t('nav.live')],
             ...(hasIptv ? [['iptv', FilmReel, sectionTitles.iptv] as const] : []),
             ['all', SquaresFour, t('nav.allTitles')],
-          ] as const).map(([target, icon, label]) => (
-            <BottomNavItem key={target} label={label} icon={icon}
-              isSelected={section === target && !searching} onClick={() => goTo(target)} />
-          ))}
-          <BottomNavDivider />
-          <BottomNavItem label={t('action.random')} icon={Shuffle} disabled={catalog.length === 0} onClick={() => setIsRandomOpen(true)} />
-          <BottomNavItem label={t('nav.party')} icon={UsersThree} onClick={() => openWatchTogether()} />
+          ] as const).filter(([target]) => navShown(target)).map(([target, icon, label]) =>
+            target === 'downloads' ? (
+              <BottomNavItem key={target} label={label} icon={icon} isSelected={isDownloadsOpen} onClick={() => setIsDownloadsOpen(true)} />
+            ) : (
+              <BottomNavItem key={target} label={label} icon={icon}
+                isSelected={section === target && !searching} onClick={() => goTo(target)} />
+            ),
+          )}
+          {(navShown('random') || navShown('party')) && <BottomNavDivider />}
+          {navShown('random') && <BottomNavItem label={t('action.random')} icon={Shuffle} disabled={catalog.length === 0} onClick={() => setIsRandomOpen(true)} />}
+          {navShown('party') && <BottomNavItem label={t('nav.party')} icon={UsersThree} onClick={() => openWatchTogether()} />}
         </>
       )}
     </BottomNav>

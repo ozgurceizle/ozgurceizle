@@ -26,7 +26,8 @@ use crate::providers::{
     dizirella::DizirellaProvider, diziyou::DiziyouProvider, drfilm::DrfilmProvider,
     filmekseni::FilmekseniProvider, filmizle::FilmizleProvider, filmkovasi::FilmkovasiProvider,
     filmmodu::FilmmoduProvider, fullhdfilm::FullhdfilmProvider,
-    hdfilmcenneti::HdfilmcennetiProvider, hdfilmvip::HdfilmVipProvider,
+    hdfilmcehennemi::{self, HdfilmcehennemiProvider}, hdfilmcenneti::HdfilmcennetiProvider,
+    hdfilmvip::HdfilmVipProvider,
     izlemovie::IzleMovieProvider, jetfilm::JetfilmProvider, kanald::KanaldProvider,
     koreanturk::KoreanturkProvider, kultfilmler::KultfilmlerProvider, legal::LegalArchiveProvider,
     puhutv::PuhutvProvider, rarefilmm::RarefilmmProvider, showtv::ShowtvProvider,
@@ -119,8 +120,12 @@ impl Aggregator {
             Arc::new(LegalArchiveProvider),
             Arc::new(YoutubeProvider),
         ];
-        // hdfilmcehennemi ve filmmakinesi kaldırıldı: Cloudflare doğrulaması gizli
-        // tarayıcı penceresinde de geçilemiyordu, her açılışta boşuna zaman aşımı veriyorlardı.
+        // filmmakinesi kaldırıldı: Cloudflare doğrulaması gizli pencerede de geçilemiyordu.
+        // hdfilmcehennemi doğrulama penceresi WebKit kimliğiyle açıldığından geri eklendi.
+        if crate::cloudflare::is_cf_webview_supported() {
+            crate::cloudflare::register_cf_host(hdfilmcehennemi::CF_HOST);
+            providers.push(Arc::new(HdfilmcehennemiProvider));
+        }
         // Stable sort keeps the declared order inside each priority tier.
         providers.sort_by_key(|p| p.priority());
         Self {
@@ -1345,7 +1350,10 @@ mod registry_tests {
         assert!(!provider_ids.iter().any(|id| id == "cizgimax"));
         assert!(!provider_ids.iter().any(|id| id == "hdfilmizle"));
         assert!(provider_ids.iter().any(|id| id == "fullhdfilm"));
-        assert!(!provider_ids.iter().any(|id| id == "hdfilmcehennemi"));
+        assert_eq!(
+            provider_ids.iter().any(|id| id == "hdfilmcehennemi"),
+            crate::cloudflare::is_cf_webview_supported()
+        );
         assert!(!provider_ids.iter().any(|id| id == "filmmakinesi"));
     }
 }

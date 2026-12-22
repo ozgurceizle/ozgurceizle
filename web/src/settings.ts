@@ -66,7 +66,13 @@ export interface Settings {
   discordPresence: boolean;
   /** İsteğe bağlı özel Discord Application ID (boşsa derlemedeki kimlik kullanılır). */
   discordClientId: string;
+  /** Alt menüde gizlenen düğmeler (gelişmiş mod; `BOTTOM_NAV_ITEMS` kimlikleri). */
+  bottomNavHidden: string[];
 }
+
+/** Alt menüde açılıp kapatılabilen düğmeler, çubuktaki sırasıyla. */
+export const BOTTOM_NAV_ITEMS = ['anime', 'docs', 'downloads', 'live', 'iptv', 'all', 'random', 'party'] as const;
+export type BottomNavItemId = (typeof BOTTOM_NAV_ITEMS)[number];
 
 export interface PictureSettings {
   brightness: number;
@@ -109,6 +115,8 @@ const DEFAULTS: Settings = {
   density: 'normal',
   discordPresence: true,
   discordClientId: '',
+  // İndirilenler, Belgesel & NASA'nın yerinde gelir.
+  bottomNavHidden: ['docs'],
 };
 
 const CARD_SIZES: Record<Density, {gridMin: number; gridMax: number; rail: number}> = {
@@ -143,6 +151,7 @@ function load(): Settings {
       hiddenProviders: Array.isArray(saved.hiddenProviders) ? saved.hiddenProviders : [],
       discordPresence: typeof saved.discordPresence === 'boolean' ? saved.discordPresence : true,
       discordClientId: typeof saved.discordClientId === 'string' ? saved.discordClientId : '',
+      bottomNavHidden: Array.isArray(saved.bottomNavHidden) ? saved.bottomNavHidden.filter(id => typeof id === 'string') : DEFAULTS.bottomNavHidden,
       audioDelayMs: numberIn(saved.audioDelayMs, 0, 500, 0),
       audioBalance: numberIn(saved.audioBalance, -1, 1, 0),
       picture: {

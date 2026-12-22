@@ -10,6 +10,7 @@ import {Center} from '@astryxdesign/core/Center';
 import {Spinner} from '@astryxdesign/core/Spinner';
 import {DEFAULT_THEME, loadLook, loadedLook} from './looks';
 import {UpdateNotice} from './UpdateNotice';
+import {DownloadsPanel} from './DownloadsPanel';
 import {ProfileGate} from './ProfileGate';
 import {installTvNavigation, isTvForced} from './tv';
 import {getSettings, useSettings, useThemeMode} from './settings';
@@ -81,7 +82,22 @@ function Screen() {
 }
 
 const root = document.getElementById('root');
-if (root) {
+// Menü çubuğu indirme paneli (tray.rs): profil ve uygulama yüklenmez.
+const isDownloadsPanel = new URLSearchParams(window.location.search).get('panel') === 'downloads';
+if (root && isDownloadsPanel) {
+  // Açılış logosu yalnızca ana pencere için; panelde hemen kalkar.
+  document.getElementById('boot-splash')?.remove();
+  // Pencere saydam (tray.rs): arka planı macOS'un bulanık panel yüzeyi verir.
+  document.documentElement.style.background = 'transparent';
+  document.body.style.background = 'transparent';
+  createRoot(root).render(
+    <StrictMode>
+      <ThemedRoot>
+        <DownloadsPanel />
+      </ThemedRoot>
+    </StrictMode>,
+  );
+} else if (root) {
   createRoot(root).render(
     <StrictMode>
       <ThemedRoot>

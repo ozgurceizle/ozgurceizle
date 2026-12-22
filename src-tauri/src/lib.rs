@@ -958,6 +958,39 @@ mod cf_window {
         }
     }
 
+    /// Kurulu Safari'nin kimliği. WKWebView o Safari'nin motoru; Cloudflare kimlikteki sürümü
+    /// motorun özellikleriyle karşılaştırır, sabit eski bir sürüm doğrulamayı döngüye sokar.
+    /// Okunamazsa `None`: WKWebView'in kendi kimliği kalır.
+    #[cfg(target_os = "macos")]
+    fn safari_user_agent() -> Option<String> {
+        static UA: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        UA.get_or_init(|| {
+            let plist = std::fs::read_to_string("/Applications/Safari.app/Contents/Info.plist").ok()?;
+            let version = safari_version_from_plist(&plist)?;
+            Some(format!(
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{version} Safari/605.1.15"
+            ))
+        })
+        .clone()
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn safari_version_from_plist(plist: &str) -> Option<String> {
+        let rest = &plist[plist.find("<key>CFBundleShortVersionString</key>")?..];
+        let start = rest.find("<string>")? + "<string>".len();
+        let version = &rest[start..start + rest[start..].find("</string>")?];
+        let ok = !version.is_empty() && version.chars().all(|c| c.is_ascii_digit() || c == '.');
+        ok.then(|| version.to_string())
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn reads_safari_version() {
+        let plist = "<dict>\n\t<key>CFBundleShortVersionString</key>\n\t<string>27.2</string>\n</dict>";
+        assert_eq!(safari_version_from_plist(plist).as_deref(), Some("27.2"));
+        assert_eq!(safari_version_from_plist("<dict></dict>"), None);
+    }
+
     async fn ensure_ready_window(
         app: &AppHandle,
         site: &str,
@@ -1006,14 +1039,25 @@ mod cf_window {
 
         let title = format!("{site} — site doğrulaması");
         let (app2, label2, target) = (app.clone(), label.clone(), origin_url.clone());
+        // Kimlik motorla tutarlı olmalı: WebKit'in "Windows Chrome" demesini Cloudflare bot
+        // sayar ve her açılışta etkileşimli doğrulama ister. Linux'ta WebKitGTK'nin kendi kimliği kalır.
+        #[cfg(target_os = "macos")]
+        let webview_ua: Option<String> = safari_user_agent();
+        #[cfg(target_os = "windows")]
+        let webview_ua: Option<String> = Some(crate::net::USER_AGENT.to_string());
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let webview_ua: Option<String> = None;
         let window = tauri::async_runtime::spawn_blocking(move || {
-            WebviewWindowBuilder::new(&app2, &label2, WebviewUrl::External(target))
-                .title(title)
-                .inner_size(520.0, 680.0)
-                .center()
-                .visible(false)
-                .user_agent(crate::net::USER_AGENT)
-                .build()
+            let mut builder =
+                WebviewWindowBuilder::new(&app2, &label2, WebviewUrl::External(target))
+                    .title(title)
+                    .inner_size(520.0, 680.0)
+                    .center()
+                    .visible(false);
+            if let Some(ua) = webview_ua.as_deref() {
+                builder = builder.user_agent(ua);
+            }
+            builder.build()
         })
         .await
         .ok()?
@@ -1993,6 +2037,13 @@ async fn remote_stop() {
     remote::stop().await;
 }
 
+/// Menü çubuğu panelindeki "Tümünü gör" (tray.rs); telefonda panel yok.
+#[tauri::command]
+fn tray_open_downloads(_app: tauri::AppHandle) {
+    #[cfg(desktop)]
+    tray::open_downloads(&_app);
+}
+
 #[tauri::command]
 async fn remote_status() -> remote::RemoteInfo {
     remote::status().await
@@ -2051,6 +2102,7 @@ pub fn run() {
                 )
             {
                 cf_window::close_all(window.app_handle());
+                tray::close_panel(window.app_handle());
             }
         });
 
@@ -2063,6 +2115,7 @@ pub fn run() {
             proxy,
         })
         .invoke_handler(tauri::generate_handler![
+            tray_open_downloads,
             open_watch_together,
             suggest_site,
             get_providers,

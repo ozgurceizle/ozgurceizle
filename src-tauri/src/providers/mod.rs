@@ -25,6 +25,7 @@ pub mod filmmodu;
 pub mod fullhdfilm;
 pub mod hdfilmcenneti;
 pub mod hdfilmizle;
+pub mod hdfilmcehennemi;
 pub mod hdfilmvip;
 pub mod izlemovie;
 pub mod jetfilm;
