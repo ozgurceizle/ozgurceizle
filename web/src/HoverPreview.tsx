@@ -6,13 +6,17 @@ import {IconButton} from '@astryxdesign/core/IconButton';
 import {Check, CaretDown, Play, Plus, SpeakerHigh, SpeakerSlash, ThumbsUp} from '@phosphor-icons/react';
 
 import type {MediaItem} from './api';
-import {useArtwork, useIsDarkLogo} from './artwork';
+import {isUpcomingItem, useArtwork, useIsDarkLogo} from './artwork';
+import {continueEpisode, episodeKey, historyEntryFor} from './history';
 import {WATCH_LATER_ID, toggleInList, useListIdsFor} from './lists';
+import {isAgeBlocked} from './parental';
+import {prefetchEpisode, prefetchMovie} from './streamPrefetch';
 import {setTaste, useTaste} from './tastes';
 import {useMetaGenres} from './meta';
 import {useTmdbDetails} from './tmdbData';
 import {useTrailer} from './useTrailer';
 import {isTv} from './tv';
+import {youtubeVideoOf} from './youtube';
 import styles from './preview.module.css';
 
 /**
@@ -25,6 +29,7 @@ import styles from './preview.module.css';
  */
 
 const OPEN_DELAY_MS = 450;
+const HOVER_PREFETCH_DELAY_MS = 1200;
 const SCALE = 1.5;
 
 interface PreviewActions {
@@ -137,6 +142,23 @@ function PreviewCard({item, rect, onClose, onPlay, onOpen}: PreviewActions & {it
     const timer = window.setTimeout(() => setShowTrailer(true), 1200);
     return () => window.clearTimeout(timer);
   }, [trailer]);
+
+  // Masaüstünde önizleme en az 1,2 sn açık kalınca akışı arka planda hazırla (`streamPrefetch` mistick'i atlar).
+  useEffect(() => {
+    if (isUpcomingItem(item) || isAgeBlocked(item) || youtubeVideoOf(item)) return undefined;
+    const timer = window.setTimeout(() => {
+      if (item.mediaType === 'movie') {
+        prefetchMovie(item);
+        return;
+      }
+      if (item.episodes.length === 0) return;
+      const episodes = [...item.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode);
+      const target = continueEpisode(historyEntryFor(item));
+      const episode = (target && episodes.find(e => episodeKey(e) === episodeKey(target.episode))) ?? episodes[0];
+      if (episode) prefetchEpisode(item, episode);
+    }, HOVER_PREFETCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [item]);
 
   // Kenardaki kart ekran dışına taşmasın: ilk kart sağa, son kart sola doğru büyür.
   const margin = 12;
