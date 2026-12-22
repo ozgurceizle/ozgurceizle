@@ -12,7 +12,7 @@ Registration lines in `mod.rs` / `aggregator.rs` / `examples/massprobe.rs` are p
 1. For each: verify the site works live today (search, popular, details with seasons/episodes, a stream whose bytes are real: m3u8 + first TS segment byte 0x47, or MP4 `ftyp`). If a site does not work, delete its files and registration and say why.
 2. Rewrite the code to the project's normal readable style (toruko.rs is minified one-liners; it must look like other providers, e.g. `animecix.rs`, `koreanturk.rs`): proper formatting (`cargo fmt`), clear names, doc comments where non-obvious. Move fixtures next to the provider like other providers do (`src-tauri/src/providers/<id>_*.html`), not `tests/fixtures`. Give `toruko` a clear id (`turkceanime`) and Turkish display name.
 3. Each provider: unit test on its fixture + `#[ignore]` live test (search → details → extract_stream → fetch first bytes).
-4. Anime providers: add the new anime provider id to `ANIME_PROVIDERS` sets in `web/src/Discover.tsx` and `web/src/aniskip.ts` (just the id string). Add display aliases in `web/src/sourceNames.ts` `SOURCES` (pick unused star/Japanese/Korean style names, like existing entries).
+4. Do NOT edit `web/` (this branch is behind main there; Claude adds UI aliases/anime lists after merging). Just list in the report each new provider id and whether it is anime.
 5. Run from `src-tauri`: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --lib --locked`, and each live test with `cargo test --lib --locked providers::<id> -- --include-ignored`. All must pass. Then `git add` and commit with a Turkish message (do not push). Do not touch other providers' files.
 
 ## Context
