@@ -54,6 +54,7 @@ import {isAndroid} from './tv';
 import {isTauriRuntime} from './webApi';
 import {DownloadChoiceDialog} from './DownloadChoiceDialog';
 import type {DownloadChoice} from './downloads';
+import {rememberDownloadPoster} from './downloads';
 import {sourceDisplayName} from './sourceLabel';
 
 interface PlayerProps {
@@ -820,6 +821,7 @@ export function Player({
       const downloadTitle = episode ? `${series?.title ?? title} — ${episodeTitle(episode)}` : title;
       const subtitleUrl = subtitlesFor(variant, currentStream)[0]?.file || undefined;
       const id = `offline-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      rememberDownloadPoster(id, series?.poster || historyItem?.poster);
       await invoke('download_start', {
         id,
         title: downloadTitle,
@@ -837,7 +839,7 @@ export function Player({
     } finally {
       setIsDownloadBusy(false);
     }
-  }, [canOfflineDownload, currentStream, episode, isDownloadBusy, series?.title, showToast, title, variant]);
+  }, [canOfflineDownload, currentStream, episode, historyItem?.poster, isDownloadBusy, series?.poster, series?.title, showToast, title, variant]);
 
   const toggleIptvRecord = useCallback(async () => {
     if (!canRecordIptv || !variant || isRecordBusy) return;

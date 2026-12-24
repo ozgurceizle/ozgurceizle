@@ -317,7 +317,31 @@ async fn resolve_media_playlist(start_url: &Url, referer: &str) -> Result<(Url, 
     Ok((final_url, body))
 }
 
+/// Uygulama indirme sürerken kapandı; açılışta `resume_interrupted` bunları sürdürür.
+const INTERRUPTED: &str = "Önceki oturumda yarım kaldı";
+
 impl DownloadManager {
+    /// Açılışta: önceki oturumda sürerken uygulama kapanan indirmeleri kaldıkları
+    /// yerden sürdürür. Kullanıcının iptal ettikleri ve ağ yüzünden düşenler beklemede kalır.
+    pub async fn resume_interrupted(&self, base_dir: PathBuf) {
+        self.ensure_loaded(&base_dir).await;
+        let ids: Vec<String> = {
+            let map = self.items.lock().await;
+            map.values()
+                .filter(|d| {
+                    d.kind == DownloadKind::Offline
+                        && d.status == DownloadStatus::Failed
+                        && d.error.as_deref() == Some(INTERRUPTED)
+                        && d.request.is_some()
+                })
+                .map(|d| d.id.clone())
+                .collect()
+        };
+        for id in ids {
+            let _ = self.retry(base_dir.clone(), &id).await;
+        }
+    }
+
     async fn ensure_loaded(&self, base_dir: &Path) {
         if self.loaded.swap(true, Ordering::SeqCst) {
             return;
@@ -337,7 +361,7 @@ impl DownloadManager {
                 DownloadStatus::Downloading | DownloadStatus::Queued
             ) {
                 item.status = DownloadStatus::Failed;
-                item.error = Some("Önceki oturumda yarım kaldı".into());
+                item.error = Some(INTERRUPTED.into());
             }
             map.entry(item.id.clone()).or_insert(item);
         }
@@ -360,10 +384,21 @@ impl DownloadManager {
         let map = self.items.lock().await;
         let active: Vec<f32> = map
             .values()
-            .filter(|i| matches!(i.status, DownloadStatus::Queued | DownloadStatus::Downloading | DownloadStatus::Converting))
+            .filter(|i| {
+                matches!(
+                    i.status,
+                    DownloadStatus::Queued
+                        | DownloadStatus::Downloading
+                        | DownloadStatus::Converting
+                )
+            })
             .map(|i| i.progress.clamp(0.0, 100.0))
             .collect();
-        let avg = if active.is_empty() { 0.0 } else { active.iter().sum::<f32>() / active.len() as f32 };
+        let avg = if active.is_empty() {
+            0.0
+        } else {
+            active.iter().sum::<f32>() / active.len() as f32
+        };
         (active.len(), avg)
     }
 
@@ -377,20 +412,37 @@ impl DownloadManager {
         out
     }
 
-    /// Yarım kalan / iptal edilen / başarısız indirmeyi aynı ayarlarla baştan başlatır.
+    /// Yarım kalan / iptal edilen / başarısız indirmeyi aynı ayarlarla yeniden başlatır.
+    /// Diskte kalan parçalar korunur: HLS `.resume` kaydından, düz dosya Range ile kaldığı yerden sürer.
     pub async fn retry(&self, base_dir: PathBuf, id: &str) -> Result<DownloadItem, String> {
         self.ensure_loaded(&base_dir).await;
         let (title, delete_after_watch, req) = {
             let map = self.items.lock().await;
             let item = map.get(id).ok_or("indirme bulunamadı")?;
-            if !matches!(item.status, DownloadStatus::Failed | DownloadStatus::Cancelled) {
+            if !matches!(
+                item.status,
+                DownloadStatus::Failed | DownloadStatus::Cancelled
+            ) {
                 return Err("bu indirme zaten sürüyor ya da tamamlandı".into());
             }
-            let req = item.request.clone().ok_or("bu indirme eski bir sürümle başlatılmış; oynatıcıdan yeniden indirin")?;
+            let req = item
+                .request
+                .clone()
+                .ok_or("bu indirme eski bir sürümle başlatılmış; oynatıcıdan yeniden indirin")?;
             (item.title.clone(), item.delete_after_watch, req)
         };
-        self.start_download(base_dir, id.to_string(), title, req.url, req.referer, req.subtitle_url, req.max_mb, delete_after_watch, req.choice)
-            .await
+        self.start_download(
+            base_dir,
+            id.to_string(),
+            title,
+            req.url,
+            req.referer,
+            req.subtitle_url,
+            req.max_mb,
+            delete_after_watch,
+            req.choice,
+        )
+        .await
     }
 
     pub async fn cancel(&self, id: &str) -> bool {
@@ -439,6 +491,15 @@ impl DownloadManager {
                 let _ = tokio::fs::remove_file(sub.path).await;
             }
             if let Some(dir) = base_dir.as_deref() {
+                // Yarım kalan parçalar ve devam kayıtları: "<id>.part.ts", "<id>.audio0.part", "….resume".
+                let prefix = format!("{}.", sanitize_id(id));
+                if let Ok(mut entries) = tokio::fs::read_dir(dir.join("downloads")).await {
+                    while let Ok(Some(entry)) = entries.next_entry().await {
+                        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                            let _ = tokio::fs::remove_file(entry.path()).await;
+                        }
+                    }
+                }
                 self.persist(dir).await;
             }
             true
@@ -757,13 +818,49 @@ async fn run_offline_download(
     } else {
         // Direct progressive MP4 download.
         let out_path = dl_dir.join(format!("{safe_id}.mp4"));
-        let mut file = tokio::fs::File::create(&out_path)
-            .await
-            .map_err(|e| format!("dosya oluşturulamadı: {e}"))?;
         if let Some(entry) = mgr.items.lock().await.get_mut(id) {
             entry.file_path = out_path.display().to_string();
             entry.total_segments = 1;
         }
+        // Önceki denemeden kalan dosya: sunucu Range destekliyorsa kalınan bayttan devam.
+        let existing = tokio::fs::metadata(&out_path)
+            .await
+            .map(|m| m.len())
+            .unwrap_or(0);
+        if existing > 0 {
+            let ranged = with_referer(net::stream_client().get(start_url.clone()), referer)
+                .header(reqwest::header::RANGE, format!("bytes={existing}-"))
+                .send_site()
+                .await;
+            if let Ok(r) = ranged {
+                if r.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+                    let file = tokio::fs::OpenOptions::new()
+                        .append(true)
+                        .open(&out_path)
+                        .await
+                        .map_err(|e| format!("dosya açılamadı: {e}"))?;
+                    let total_len = r.content_length().map(|l| l + existing);
+                    return download_body(
+                        mgr,
+                        id,
+                        &out_path,
+                        file,
+                        r,
+                        existing,
+                        total_len,
+                        &start_url,
+                        referer,
+                        cap_bytes,
+                        existing_bytes.saturating_sub(existing),
+                        token,
+                    )
+                    .await;
+                }
+            }
+        }
+        let mut file = tokio::fs::File::create(&out_path)
+            .await
+            .map_err(|e| format!("dosya oluşturulamadı: {e}"))?;
         let mut written: u64 = 0;
         if !first_chunk.is_empty() {
             written = written.saturating_add(first_chunk.len() as u64);
@@ -778,18 +875,61 @@ async fn run_offline_download(
                 .await
                 .map_err(|e| format!("diske yazılamadı: {e}"))?;
         }
-        let mut resumes = 0u32;
-        loop {
-            let chunk = match resp.chunk().await {
-                Ok(Some(c)) => c,
-                Ok(None) => break,
-                Err(e) => {
-                    // Bağlantı koptu: kalınan bayttan (Range) devam et.
-                    resumes += 1;
-                    if resumes > 6 || token.is_cancelled() {
-                        return Err(format!("indirme kesildi: {e}"));
+        let cap_base = existing_bytes.saturating_sub(existing);
+        download_body(
+            mgr,
+            id,
+            &out_path,
+            file,
+            resp,
+            written,
+            content_len,
+            &start_url,
+            referer,
+            cap_bytes,
+            cap_base,
+            token,
+        )
+        .await
+    }
+}
+
+/// Writes a direct video's body to `file` (already holding `written` bytes).
+/// A dropped connection is retried with `Range` from the bytes on disk for up to
+/// five minutes (VPN switched off, network changing); the file is kept, so a
+/// later "Devam et" continues from it too.
+#[allow(clippy::too_many_arguments)]
+async fn download_body(
+    mgr: &DownloadManager,
+    id: &str,
+    out_path: &Path,
+    mut file: tokio::fs::File,
+    mut resp: reqwest::Response,
+    mut written: u64,
+    total_len: Option<u64>,
+    start_url: &Url,
+    referer: &str,
+    cap_bytes: Option<u64>,
+    cap_base: u64,
+    token: &Arc<CancelToken>,
+) -> Result<(), String> {
+    const WAIT_FOR_NETWORK: Duration = Duration::from_secs(5 * 60);
+    loop {
+        let chunk = match resp.chunk().await {
+            Ok(Some(c)) => c,
+            Ok(None) => break,
+            Err(e) => {
+                // Bağlantı koptu: ağ geri gelene kadar (en çok WAIT_FOR_NETWORK) kalınan bayttan
+                // (Range) yeniden istenir. Bozuk yanıt bir daha okunmaz; yarım dosya bitmiş sayılmasın.
+                let since = Instant::now();
+                let mut tries = 0u32;
+                loop {
+                    if since.elapsed() > WAIT_FOR_NETWORK || token.is_cancelled() {
+                        let _ = file.flush().await;
+                        return Err(format!("bağlantı geri gelmedi: {e}"));
                     }
-                    tokio::time::sleep(Duration::from_millis(800 * resumes as u64)).await;
+                    tries = (tries + 1).min(6);
+                    tokio::time::sleep(Duration::from_millis(800 * tries as u64)).await;
                     let retry = with_referer(net::stream_client().get(start_url.clone()), referer)
                         .header(reqwest::header::RANGE, format!("bytes={written}-"))
                         .send_site()
@@ -797,53 +937,54 @@ async fn run_offline_download(
                     match retry {
                         Ok(r) if r.status() == reqwest::StatusCode::PARTIAL_CONTENT => {
                             resp = r;
-                            continue;
+                            break;
                         }
                         Ok(r) if r.status().is_success() => {
                             // Sunucu Range desteklemiyor: baştan yaz.
-                            file = tokio::fs::File::create(&out_path)
+                            file = tokio::fs::File::create(out_path)
                                 .await
                                 .map_err(|e| format!("dosya oluşturulamadı: {e}"))?;
                             written = 0;
                             resp = r;
-                            continue;
+                            break;
                         }
-                        _ => continue,
+                        _ => {}
                     }
                 }
-            };
-            if token.is_cancelled() {
+                continue;
+            }
+        };
+        if token.is_cancelled() {
+            // Dosya kalır: "Devam et" buradan sürer.
+            let _ = file.flush().await;
+            return Ok(());
+        }
+        written = written.saturating_add(chunk.len() as u64);
+        if let Some(cap) = cap_bytes {
+            if cap_base.saturating_add(written) > cap {
                 drop(file);
-                let _ = tokio::fs::remove_file(&out_path).await;
-                return Ok(());
-            }
-            written = written.saturating_add(chunk.len() as u64);
-            if let Some(cap) = cap_bytes {
-                if existing_bytes.saturating_add(written) > cap {
-                    drop(file);
-                    let _ = tokio::fs::remove_file(&out_path).await;
-                    return Err("Depolama sınırı aşıldı".into());
-                }
-            }
-            file.write_all(&chunk)
-                .await
-                .map_err(|e| format!("diske yazılamadı: {e}"))?;
-            if let Some(entry) = mgr.items.lock().await.get_mut(id) {
-                entry.bytes_downloaded = written;
-                if let Some(total_len) = content_len.filter(|&l| l > 0) {
-                    entry.progress = ((written as f64 / total_len as f64) * 100.0).min(99.9) as f32;
-                }
+                let _ = tokio::fs::remove_file(out_path).await;
+                return Err("Depolama sınırı aşıldı".into());
             }
         }
-        file.flush()
+        file.write_all(&chunk)
             .await
-            .map_err(|e| format!("dosya kapatılamadı: {e}"))?;
+            .map_err(|e| format!("diske yazılamadı: {e}"))?;
         if let Some(entry) = mgr.items.lock().await.get_mut(id) {
-            entry.completed_segments = 1;
             entry.bytes_downloaded = written;
+            if let Some(total_len) = total_len.filter(|&l| l > 0) {
+                entry.progress = ((written as f64 / total_len as f64) * 100.0).min(99.9) as f32;
+            }
         }
-        Ok(())
     }
+    file.flush()
+        .await
+        .map_err(|e| format!("dosya kapatılamadı: {e}"))?;
+    if let Some(entry) = mgr.items.lock().await.get_mut(id) {
+        entry.completed_segments = 1;
+        entry.bytes_downloaded = written;
+    }
+    Ok(())
 }
 
 async fn run_iptv_recording(
@@ -1033,8 +1174,7 @@ async fn run_hls_download(
                 let bytes = progress.bytes.load(Ordering::Relaxed);
                 let now = Instant::now();
                 samples.push_back((now, bytes));
-                while samples.len() > 2
-                    && now.duration_since(samples[0].0) > Duration::from_secs(8)
+                while samples.len() > 2 && now.duration_since(samples[0].0) > Duration::from_secs(8)
                 {
                     samples.pop_front();
                 }
@@ -1084,8 +1224,13 @@ async fn run_hls_download(
         entry.eta_sec = None;
     }
     if let Err(e) = result {
-        for p in &parts {
-            let _ = tokio::fs::remove_file(p).await;
+        // Yarım parçalar (ve .resume kayıtları) kalır: "Devam et" kaldığı yerden sürer.
+        // Yalnız depolama sınırında silinir; yer açmak için zaten durduruldu.
+        if e.contains("Depolama sınırı") {
+            for p in &parts {
+                let _ = tokio::fs::remove_file(p).await;
+                let _ = tokio::fs::remove_file(hlsdl::resume_file(p)).await;
+            }
         }
         return Err(e);
     }
@@ -1175,6 +1320,44 @@ async fn run_hls_download(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Uygulama indirme sürerken kapandı: açılışta yalnız o indirme yeniden başlar;
+    /// kullanıcının iptal ettiği beklemede kalır.
+    #[tokio::test]
+    async fn interrupted_downloads_restart_on_launch() {
+        let base = std::env::temp_dir().join(format!("oz-dl-launch-{}", std::process::id()));
+        std::fs::create_dir_all(base.join("downloads")).unwrap();
+        let item = |id: &str, status: &str| {
+            serde_json::json!({
+                "id": id, "title": id, "kind": "offline", "status": status, "filePath": "",
+                "bytesDownloaded": 0, "totalSegments": 0, "completedSegments": 0, "progress": 0.0,
+                "deleteAfterWatch": false, "createdAt": 1,
+                // Ulaşılamaz adres: yeniden başlatılan indirme ağa gitmeden düşer.
+                "request": {"url": "http://127.0.0.1:9/a.m3u8", "referer": ""}
+            })
+        };
+        let index = serde_json::json!([item("suren", "downloading"), item("iptal", "cancelled")]);
+        std::fs::write(base.join("downloads").join(INDEX_FILE), index.to_string()).unwrap();
+
+        let mgr = DownloadManager::default();
+        mgr.resume_interrupted(base.clone()).await;
+        let list = mgr.list(None).await;
+        let status = |id: &str| list.iter().find(|d| d.id == id).unwrap().status;
+        assert!(matches!(
+            status("suren"),
+            DownloadStatus::Queued | DownloadStatus::Downloading | DownloadStatus::Failed
+        ));
+        assert!(
+            list.iter()
+                .find(|d| d.id == "suren")
+                .unwrap()
+                .error
+                .as_deref()
+                != Some(INTERRUPTED)
+        );
+        assert_eq!(status("iptal"), DownloadStatus::Cancelled);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn master_playlist_picks_highest_bandwidth() {

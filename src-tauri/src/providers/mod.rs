@@ -23,6 +23,7 @@ pub mod filmizle;
 pub mod filmkovasi;
 pub mod filmmodu;
 pub mod fullhdfilm;
+pub mod hdfilmcehennemi;
 pub mod hdfilmcenneti;
 pub mod hdfilmizle;
 pub mod hdfilmvip;

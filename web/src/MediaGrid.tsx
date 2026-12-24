@@ -29,6 +29,7 @@ import {isTv} from './tv';
 import {useCardSizes, useSettings} from './settings';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
 import {CardFallback} from './CardFallback';
+import {QuickDownloadButton} from './QuickDownloadButton';
 import styles from './card.module.css';
 
 const SKELETON_COUNT = 18;
@@ -172,6 +173,7 @@ export const MediaCard = memo(function MediaCard({
             <CardFallback title={item.title} isFilling />
           )}
         </AspectRatio>
+        <QuickDownloadButton item={item} />
         {watch.progress && (
           <ProgressBar
             label="İzlenen kısım"
@@ -345,6 +347,7 @@ export const BackdropCard = memo(function BackdropCard({
           {isBare && newEpisodes > 0 && (
             <span className={styles.flag}>{newEpisodes === 1 ? 'Yeni bölüm' : `${newEpisodes} yeni bölüm`}</span>
           )}
+          <QuickDownloadButton item={item} hasPreview={isBare} />
           {isBusy && (
             <div className={styles.busy}>
               <Spinner size="md" label="Kaynaklar hazırlanıyor…" />
@@ -451,6 +454,7 @@ export const Top10Card = memo(function Top10Card({
             <CardFallback title={item.title} isFilling />
           )}
           <strong className={styles.rank} aria-hidden="true">{rank}</strong>
+          <QuickDownloadButton item={item} hasPreview />
         </figure>
         <VStack gap={0.5}>
           <Text weight="semibold" maxLines={1}>{item.title}</Text>
