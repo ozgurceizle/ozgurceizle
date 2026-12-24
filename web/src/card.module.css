@@ -258,3 +258,11 @@
   outline: 2px solid white;
   outline-offset: -2px;
 }
+
+/* Kartın yüzündeki hızlı indirme düğmesi: afişin sağ üst köşesi. */
+.quickDownload {
+  position: absolute;
+  top: var(--spacing-2);
+  right: var(--spacing-2);
+  z-index: 2;
+}

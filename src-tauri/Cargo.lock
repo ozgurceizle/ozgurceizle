@@ -3083,6 +3083,8 @@ dependencies = [
  "md-5",
  "mdns-sd",
  "mp4",
+ "objc2",
+ "objc2-app-kit",
  "once_cell",
  "regex",
  "reqwest 0.12.28",
