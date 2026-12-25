@@ -12,6 +12,7 @@ import {Heading, Text} from '@astryxdesign/core/Text';
 import {Button} from '@astryxdesign/core/Button';
 import {Selector} from '@astryxdesign/core/Selector';
 import {Switch} from '@astryxdesign/core/Switch';
+import {CheckboxList, CheckboxListItem} from '@astryxdesign/core/CheckboxList';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {Link} from '@astryxdesign/core/Link';
 import {Banner} from '@astryxdesign/core/Banner';
@@ -27,10 +28,10 @@ import type {TranslationKey} from './i18n';
 import {isTauriRuntime} from './webApi';
 import {alwaysAskProfile, setAlwaysAskProfile} from './profiles';
 import {PartyIntro} from './party/PartyIntro';
-import {updateSettings, useSettings} from './settings';
+import {BOTTOM_NAV_ITEMS, updateSettings, useSettings} from './settings';
 import {BRAND_LOOKS, BRAND_LOOK_NAMES, DEFAULT_BRAND_LOOK} from './brandLooks';
 import {clearErrorLog, errorLogCount, saveErrorLog} from './errorLog';
-import type {AudioChoice, Density, Language, Look, ThemeChoice} from './settings';
+import type {AudioChoice, BottomNavItemId, Density, Language, Look, ThemeChoice} from './settings';
 import {
   disconnectTrakt,
   importTraktLibrary,
@@ -258,6 +259,17 @@ export function SettingsDialog({
     updateSettings({hiddenProviders: [...hidden]});
   };
 
+  const bottomNavLabels: Record<BottomNavItemId, string> = {
+    anime: 'Anime',
+    docs: 'Belgesel & NASA',
+    downloads: 'İndirilenler',
+    live: t('nav.live'),
+    iptv: 'IPTV Arşivi',
+    all: t('nav.allTitles'),
+    random: t('action.random'),
+    party: t('nav.party'),
+  };
+
   const section_appearance = (
         <VStack gap={3}>
           <Heading level={3}>{t('settings.appearance')}</Heading>
@@ -306,6 +318,15 @@ export function SettingsDialog({
             value={settings.tvLayout}
             onChange={v => updateSettings({tvLayout: v})}
           />
+          <CheckboxList
+            label="Alt menüdeki düğmeler"
+            description="İşaretlediğin düğmeler alt menüde görünür. Ana sayfa, Diziler, Filmler ve Listelerim hep yerinde kalır."
+            value={BOTTOM_NAV_ITEMS.filter(id => !settings.bottomNavHidden.includes(id))}
+            onChange={visible => updateSettings({bottomNavHidden: BOTTOM_NAV_ITEMS.filter(id => !visible.includes(id))})}>
+            {BOTTOM_NAV_ITEMS.filter(id => id !== 'downloads' || isTauriRuntime()).map(id => (
+              <CheckboxListItem key={id} value={id} label={bottomNavLabels[id]} />
+            ))}
+          </CheckboxList>
           </>
           )}
         </VStack>

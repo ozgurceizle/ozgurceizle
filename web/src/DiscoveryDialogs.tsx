@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {getVersion} from '@tauri-apps/api/app';
 import {Dialog, DialogHeader} from '@astryxdesign/core/Dialog';
@@ -11,32 +11,20 @@ import {List, ListItem} from '@astryxdesign/core/List';
 import {Spinner} from '@astryxdesign/core/Spinner';
 import {Center} from '@astryxdesign/core/Center';
 import {Icon} from '@astryxdesign/core/Icon';
-import {DownloadSimple, FolderOpen, Play} from '@phosphor-icons/react';
-import {IconButton} from '@astryxdesign/core/IconButton';
+import {DownloadSimple} from '@phosphor-icons/react';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {Link} from '@astryxdesign/core/Link';
 import {Banner} from '@astryxdesign/core/Banner';
-import {Divider} from '@astryxdesign/core/Divider';
-import {Selector} from '@astryxdesign/core/Selector';
-import {Switch} from '@astryxdesign/core/Switch';
 import {Token} from '@astryxdesign/core/Token';
-import {ProgressBar} from '@astryxdesign/core/ProgressBar';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
 
 import type {MediaItem} from './api';
 import {errorText} from './api';
 import {resolveTmdbRef, useTmdbKey} from './artwork';
 import {
-  cancelDownload,
-  deleteDownload,
-  downloadFolder,
   formatBytes,
   formatEta,
   listDownloads,
-  retryDownload,
-  revealDownload,
-  updateDownloadSettings,
-  useDownloadSettings,
 } from './downloads';
 import type {DownloadItem} from './downloads';
 import {followedSeries} from './follow';
@@ -520,240 +508,7 @@ export function ActiveDownloads({onOpen}: {onOpen: () => void}) {
   );
 }
 
-/** Çevrimdışı indirmeler listesi, depolama sınırı ve izlendikten sonra silme ayarı. */
-export function DownloadsDialog({onClose, onPlay}: {onClose: () => void; onPlay?: (item: DownloadItem) => void}) {
-  const settings = useDownloadSettings();
-  const [items, setItems] = useState<DownloadItem[] | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const supported = isTauriRuntime();
-  const [folder, setFolder] = useState<string | null>(null);
-  useEffect(() => {
-    if (supported) downloadFolder().then(setFolder, () => {});
-  }, [supported]);
-  const reveal = (id?: string) => revealDownload(id).catch(err => setError(errorText(err)));
-  // Üst üste binen yenilemelerde (zamanlayıcı + düğme) eski yanıt yenisinin üstüne yazmasın;
-  // pencere kapandıktan sonra gelen yanıt da durumu değiştirmesin.
-  const requestRef = useRef(0);
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const refresh = useCallback(async () => {
-    const id = ++requestRef.current;
-    try {
-      const list = await listDownloads();
-      if (!mountedRef.current || id !== requestRef.current) return;
-      setItems(list);
-      setError(null);
-    } catch (err) {
-      if (!mountedRef.current || id !== requestRef.current) return;
-      setError(errorText(err));
-      setItems(prev => prev ?? []);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (supported) void refresh();
-    else setItems([]);
-  }, [refresh, supported]);
-
-  const hasActive = useMemo(
-    () => Boolean(items?.some(i => i.status === 'queued' || i.status === 'downloading' || i.status === 'converting')),
-    [items],
-  );
-
-  useEffect(() => {
-    if (!hasActive) return undefined;
-    // Uygulama arka plandayken boşuna sorgulama yapılmasın.
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void refresh();
-    }, 2500);
-    return () => window.clearInterval(timer);
-  }, [hasActive, refresh]);
-
-  const totalBytes = useMemo(
-    () => (items ?? []).reduce((sum, i) => sum + (Number.isFinite(i.bytesDownloaded) ? i.bytesDownloaded : 0), 0),
-    [items],
-  );
-
-  const handleAction = async (item: DownloadItem, retry = false) => {
-    setBusyId(item.id);
-    setError(null);
-    try {
-      if (retry) {
-        await retryDownload(item.id);
-      } else if (item.status === 'queued' || item.status === 'downloading') {
-        await cancelDownload(item.id);
-      } else {
-        await deleteDownload(item.id);
-      }
-      await refresh();
-    } catch (err) {
-      if (mountedRef.current) setError(errorText(err));
-    } finally {
-      if (mountedRef.current) setBusyId(null);
-    }
-  };
-
-  return (
-    <Dialog isOpen width={640} maxHeight="88dvh" onOpenChange={open => !open && onClose()}>
-      <Layout
-        header={<DialogHeader title="İndirilenler" onOpenChange={open => !open && onClose()} />}
-        content={
-          <LayoutContent padding={5}>
-            <VStack gap={5}>
-              <HStack gap={2} vAlign="center">
-                <StackItem size="fill">
-                  <HStack gap={2} vAlign="center">
-                    <Heading level={3}>Dosyalar</Heading>
-                    {items && items.length > 0 && <Token label={`${items.length} • ${formatBytes(totalBytes)}`} size="sm" />}
-                  </HStack>
-                </StackItem>
-                <Button label="Yenile" variant="ghost" size="sm" isDisabled={!supported} onClick={() => void refresh()} />
-              </HStack>
-              {folder && (
-                <HStack gap={2} vAlign="center">
-                  <StackItem size="fill">
-                    <Text type="supporting" maxLines={1}>
-                      {folder}
-                    </Text>
-                  </StackItem>
-                  <Button
-                    label={/Mac/i.test(navigator.userAgent) ? "Finder'da göster" : 'Klasörü aç'}
-                    variant="secondary"
-                    size="sm"
-                    icon={<Icon icon={FolderOpen} />}
-                    onClick={() => void reveal()}
-                  />
-                </HStack>
-              )}
-              {error && <Banner status="error" title="İndirme hatası" description={error} collapsible={false} />}
-              {!supported ? (
-                <EmptyState
-                  isCompact
-                  title="Masaüstü uygulaması gerekli"
-                  description="Çevrimdışı indirme özelliği yalnızca masaüstü uygulamasında çalışır."
-                />
-              ) : items === null ? (
-                <Center padding={6}>
-                  <Spinner size="md" label="İndirilenler yükleniyor" />
-                </Center>
-              ) : items.length === 0 ? (
-                <EmptyState
-                  isCompact
-                  title="Henüz indirilen içerik yok"
-                  description="Bir film, bölüm veya IPTV yayınını oynatırken “İndir” ya da “Kaydet” düğmesiyle buraya ekleyebilirsin."
-                />
-              ) : (
-                <List hasDividers density="compact">
-                  {items.map(item => {
-                    const active = item.status === 'queued' || item.status === 'downloading' || item.status === 'converting';
-                    const canResume = Boolean(item.request) && (item.status === 'failed' || item.status === 'cancelled');
-                    const kindLabel = item.kind === 'recording' ? 'IPTV Kaydı' : 'Çevrimdışı';
-                    const fileType = item.filePath.toLowerCase().endsWith('.mp4') ? 'MP4' : item.filePath ? 'TS' : null;
-                    const extras = item.status === 'completed'
-                      ? [
-                          fileType,
-                          item.quality,
-                          (item.audioLabels?.length ?? 0) > 1 ? `${item.audioLabels!.length} ses: ${item.audioLabels!.join(', ')}` : null,
-                          (item.subtitles?.length ?? 0) > 0 ? `${item.subtitles!.length} altyazı` : null,
-                        ]
-                      : [];
-                    const desc = [kindLabel, downloadStatusLabel(item), formatBytes(item.bytesDownloaded), ...extras, item.note]
-                      .filter(Boolean)
-                      .join(' • ');
-                    return (
-                      <ListItem
-                        key={item.id}
-                        label={item.title}
-                        description={
-                          active ? (
-                            <VStack gap={1}>
-                              <ProgressBar
-                                label={`${item.title} indirme ilerlemesi`}
-                                isLabelHidden
-                                value={Math.max(0, Math.min(100, item.progress))}
-                                isIndeterminate={item.status !== 'downloading'}
-                              />
-                              <Text type="supporting">{desc}</Text>
-                            </VStack>
-                          ) : (
-                            desc
-                          )
-                        }
-                        endContent={
-                          <HStack gap={1} vAlign="center">
-                            {item.status === 'completed' && onPlay && (
-                              <Button
-                                label="Oynat"
-                                variant="primary"
-                                size="sm"
-                                icon={<Icon icon={Play} />}
-                                onClick={() => onPlay(item)}
-                              />
-                            )}
-                            {item.status === 'completed' && item.filePath && (
-                              <IconButton
-                                label="Dosyayı klasörde göster"
-                                variant="ghost"
-                                size="sm"
-                                icon={<Icon icon={FolderOpen} />}
-                                onClick={() => void reveal(item.id)}
-                              />
-                            )}
-                            {canResume && (
-                              <Button
-                                label="Devam et"
-                                variant="primary"
-                                size="sm"
-                                icon={<Icon icon={Play} />}
-                                isDisabled={busyId === item.id}
-                                onClick={() => void handleAction(item, true)}
-                              />
-                            )}
-                            <Button
-                              label={active ? 'İptal et' : 'Sil'}
-                              variant={active ? 'secondary' : 'ghost'}
-                              size="sm"
-                              isLoading={busyId === item.id}
-                              onClick={() => void handleAction(item)}
-                            />
-                          </HStack>
-                        }
-                      />
-                    );
-                  })}
-                </List>
-              )}
-              <Divider />
-              <VStack gap={3}>
-                <Heading level={3}>Ayarlar</Heading>
-                <Selector
-                  label="Depolama sınırı"
-                  description="Yeni çevrimdışı indirmeler için toplam disk üst sınırı."
-                  options={STORAGE_LIMIT_OPTIONS}
-                  value={String(settings.maxMb)}
-                  onChange={v => updateDownloadSettings({maxMb: Number(v ?? '4096') || 0})}
-                />
-                <Switch
-                  label="İzlendikten sonra otomatik sil"
-                  description="İndirilen içerik izlenip bitince depolama alanı açmak için işaretlenir."
-                  value={settings.deleteAfterWatch}
-                  onChange={v => updateDownloadSettings({deleteAfterWatch: v})}
-                />
-              </VStack>
-            </VStack>
-          </LayoutContent>
-        }
-      />
-    </Dialog>
-  );
-}
+export {DownloadsDialog} from './DownloadsDialog';
 
 /* ──────────── Telefon Kumandası ──────────── */
 
