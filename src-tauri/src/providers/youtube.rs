@@ -57,6 +57,12 @@ static ENTRY_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?s)<entry>(.*?)</entry
 static VIDEO_ID_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"<yt:videoId>([A-Za-z0-9_-]{6,20})</yt:videoId>").unwrap());
 static TITLE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?s)<title>(.*?)</title>").unwrap());
+/// Yapım yılı: başlıkta "(1989)" (TRT Arşiv) ya da açıklamada "1977 yapımı" (Arzu Film).
+/// Yükleme tarihi yapım yılı değildir, kullanılmaz.
+static TITLE_YEAR_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\((19[0-9]{2}|20[0-2][0-9])\)").unwrap());
+static MADE_IN_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)\b(19[0-9]{2}|20[0-2][0-9])\s+yapımı").unwrap());
 static DESCRIPTION_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?s)<media:description>(.*?)</media:description>").unwrap());
 
@@ -183,10 +189,12 @@ fn video_item(
     if id.is_empty() || title.is_empty() || is_skipped(&title) {
         return None;
     }
-    let summary: String = one_line(raw_description)
-        .chars()
-        .take(SUMMARY_CHARS)
-        .collect();
+    let full_summary = one_line(raw_description);
+    let year = TITLE_YEAR_RE
+        .captures(&title)
+        .or_else(|| MADE_IN_RE.captures(&full_summary))
+        .map(|found| found[1].to_string());
+    let summary: String = full_summary.chars().take(SUMMARY_CHARS).collect();
     let description = if summary.is_empty() {
         format!("{channel} · YouTube")
     } else {
@@ -196,6 +204,7 @@ fn video_item(
         title,
         url: watch_url(id),
         poster: format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"),
+        year,
         description: Some(description),
         media_type: MediaType::Movie,
         provider_id: "youtube".into(),
@@ -529,6 +538,27 @@ mod tests {
     }
 
     #[test]
+    fn reads_production_year_from_title_or_description() {
+        let year = |title: &str, description: &str| {
+            video_item("CCCCCCCCCCC", title, description, "A").and_then(|item| item.year)
+        };
+        assert_eq!(
+            year("Ali Şen ve Şener Şen (1989) | TRT Arşiv", ""),
+            Some("1989".to_string())
+        );
+        assert_eq!(
+            year(
+                "Şaban Oğlu Şaban | FULL HD",
+                "Kemal Sunal'ın canlandırdığı karakter üzerine çekilen, 1977 yapımı bir Türk filmidir."
+            ),
+            Some("1977".to_string())
+        );
+        // A year that is not marked as the production year is left alone.
+        assert_eq!(year("Yeni Film", "Kanal 2015 yılında açıldı."), None);
+        assert_eq!(year("AKASYA DURAĞI 108. BÖLÜM | 4K", ""), None);
+    }
+
+    #[test]
     fn parses_playlist_response() {
         let payload = json!({
             "nextPageToken": "abc",
@@ -591,6 +621,33 @@ mod tests {
         assert_eq!(cached().map(|items| items.len()), Some(1));
         set_api_key("");
         assert!(cached().is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "canlı site"]
+    async fn live_feeds() {
+        let started = Instant::now();
+        let items = collect("", QUICK).await;
+        let with_year = items.iter().filter(|item| item.year.is_some()).count();
+        println!(
+            "{} video, {} yıllı ({:?})",
+            items.len(),
+            with_year,
+            started.elapsed()
+        );
+        assert!(items.len() >= 100, "video az: {}", items.len());
+        assert!(with_year > 0);
+        let words = vec!["hababam".to_string()];
+        assert!(items.iter().any(|item| matches(item, &words)));
+        let first = &items[0];
+        assert_eq!(video_id(&first.url).map(|id| id.len()), Some(11));
+        let poster = net::client()
+            .get(&first.poster)
+            .timeout(FEED_TIMEOUT)
+            .send_site()
+            .await
+            .expect("afiş isteği");
+        assert!(poster.status().is_success());
     }
 
     #[test]

@@ -28,6 +28,33 @@ static RATING_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"([0-9]+(?:\.[0-9])?)")
 static BASLIK_COMMENT_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)<!--\s*baslik\s*:\s*([^-]+?)-->").unwrap());
 static WS_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s+").unwrap());
+// "The Batman (2022) İzle": `clean_title` büyük İ ile yazılan "İzle"yi tanımıyor.
+static IZLE_TAIL_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\s+(?:\((?:19|20)\d{2}\)\s*)?[İIiı]zle\s*$").unwrap());
+static YEAR_TAIL_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s*\((?:19|20)\d{2}\)\s*$").unwrap());
+static SEL_YEAR_LINK: Lazy<Selector> =
+    Lazy::new(|| Selector::parse(r#"a[href*="/yil/"]"#).unwrap());
+
+/// Başlığın sonundaki "(2022) İzle" / "(2022)" ekini atar.
+fn tidy_title(raw: &str) -> String {
+    let cleaned = net::clean_title(raw);
+    let cut = IZLE_TAIL_RE.replace(&cleaned, "");
+    let cut = YEAR_TAIL_RE.replace(&cut, "");
+    let cut = cut.trim();
+    if cut.is_empty() {
+        cleaned
+    } else {
+        cut.to_string()
+    }
+}
+
+/// Arama sonuçlarındaki `?utm_source=…` ekini atar; adres ana sayfadakiyle aynı olur.
+fn strip_tracking(href: String) -> String {
+    match href.split_once('?') {
+        Some((path, query)) if query.contains("utm_") => path.to_string(),
+        _ => href,
+    }
+}
 
 static SEL_LISTMOVIE: Lazy<Selector> = Lazy::new(|| Selector::parse("div.listmovie").unwrap());
 static SEL_TITLE_LINK_1: Lazy<Selector> =
@@ -78,8 +105,10 @@ impl FilmkovasiProvider {
                 continue;
             };
 
-            let href =
-                net::absolute_url(title_link.value().attr("href").unwrap_or(""), &base_slash);
+            let href = strip_tracking(net::absolute_url(
+                title_link.value().attr("href").unwrap_or(""),
+                &base_slash,
+            ));
             if href.is_empty()
                 || SKIP_PATH_RE.is_match(&href)
                 || !seen.insert(href.to_ascii_lowercase())
@@ -107,7 +136,7 @@ impl FilmkovasiProvider {
                 continue;
             }
 
-            let decoded_title = net::clean_title(&raw_title);
+            let decoded_title = tidy_title(&raw_title);
             if decoded_title.is_empty() {
                 continue;
             }
@@ -354,7 +383,7 @@ impl MediaProvider for FilmkovasiProvider {
             .next()
             .map(|n| n.text().collect::<String>())
             .unwrap_or_default();
-        let clean_h1 = net::clean_title(&raw_h1);
+        let clean_h1 = tidy_title(&raw_h1);
         let parts: Vec<&str> = SPLIT_DASH_RE.split(&clean_h1).collect();
         let mut title = net::clean_title(parts[0]);
         if title.is_empty() {
@@ -371,8 +400,9 @@ impl MediaProvider for FilmkovasiProvider {
             .map(|n| n.text().collect::<String>())
             .unwrap_or_default();
         let original_title = if !orig_node_text.trim().is_empty() {
-            let c = net::clean_title(&orig_node_text);
-            if c.is_empty() {
+            // Çoğu sayfada bu alan Türkçe adın aynısı; o zaman özgün ad yok.
+            let c = tidy_title(&orig_node_text);
+            if c.is_empty() || c.eq_ignore_ascii_case(&title) {
                 None
             } else {
                 Some(c)
@@ -413,7 +443,12 @@ impl MediaProvider for FilmkovasiProvider {
             })
             .filter(|s| !s.is_empty());
 
-        let year = net::extract_year(&format!("{raw_h1} {url}"));
+        // Başlıkta yıl yoksa künyedeki "Yapım Yılı" bağlantısı (/yil/2025/).
+        let year = net::extract_year(&format!("{raw_h1} {url}")).or_else(|| {
+            doc.select(&SEL_YEAR_LINK)
+                .next()
+                .and_then(|a| net::extract_year(&a.text().collect::<String>()))
+        });
 
         Some(MediaItem {
             title,
@@ -552,6 +587,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn titles_and_tracking_are_cleaned() {
+        assert_eq!(tidy_title("The Batman (2022) İzle"), "The Batman");
+        assert_eq!(
+            tidy_title("Batman: Kara Şövalye Dönüyor 2.Bölüm (2013) İzle"),
+            "Batman: Kara Şövalye Dönüyor 2.Bölüm"
+        );
+        assert_eq!(
+            tidy_title("Kutsal Damacana 5: Zombi"),
+            "Kutsal Damacana 5: Zombi"
+        );
+        assert_eq!(
+            tidy_title("Kötü Kız Kardeş (Bad Sister)"),
+            "Kötü Kız Kardeş (Bad Sister)"
+        );
+        assert_eq!(
+            strip_tracking(
+                "https://filmkovasi.co/batman/?utm_source=google&utm_medium=organic".into()
+            ),
+            "https://filmkovasi.co/batman/"
+        );
+        assert_eq!(
+            strip_tracking("https://filmkovasi.co/?s=batman".into()),
+            "https://filmkovasi.co/?s=batman"
+        );
+
+        let html = r#"<div class="listmovie"><div class="movie-box">
+            <div class="film-yil"><i class="fas fa-calendar-alt"></i> 2022</div>
+            <div class="poster"><a href="https://filmkovasi.co/the-batman-2022-izle-2/?utm_source=google&#038;utm_medium=organic">
+            <img src="data:image/svg+xml;base64,AAAA" data-src="https://filmkovasi.co/wp-content/uploads/b.jpg" alt="The Batman (2022) İzle"></a></div>
+            <div class="film-ismi"><a href="https://filmkovasi.co/the-batman-2022-izle-2/?utm_source=google&#038;utm_medium=organic">The Batman (2022) İzle</a></div>
+            </div></div>"#;
+        let cards = FilmkovasiProvider.parse_cards(html);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].title, "The Batman");
+        assert_eq!(
+            cards[0].url,
+            "https://filmkovasi.co/the-batman-2022-izle-2/"
+        );
+        assert_eq!(cards[0].year.as_deref(), Some("2022"));
+        assert_eq!(
+            cards[0].poster,
+            "https://filmkovasi.co/wp-content/uploads/b.jpg"
+        );
+    }
+
+    #[test]
     fn hidden_embeds_are_decoded() {
         let html = r#"<script>(function(){var d=atob("WyJodHRwczpcL1wvb2Rub2tsYXNzbmlraS5ydVwvdmlkZW9lbWJlZFwvMTAxOTEwNTY4MDAzMzc/bm9jaGF0PTEiXQ==");})()</script>
             <script>var e=atob("WyJcL1wvb2Rub2tsYXNzbmlraS5ydVwvdmlkZW9lbWJlZFwvNzUxNzU0NzY2MTkwNT9ub2NoYXQ9MSJd");</script>"#;
@@ -563,5 +644,119 @@ mod tests {
                 "https://odnoklassniki.ru/videoembed/7517547661905?nochat=1".to_string(),
             ]
         );
+    }
+
+    /// Akış adresinin durum kodu; gövde HLS listesi mi, onu da yazar.
+    async fn stream_status(s: &StreamResult) -> u16 {
+        let Ok(mut r) = net::client()
+            .get(&s.stream_url)
+            .header(reqwest::header::REFERER, &s.referer)
+            .header(reqwest::header::RANGE, "bytes=0-2047")
+            .send()
+            .await
+        else {
+            return 0;
+        };
+        let status = r.status().as_u16();
+        let kind = r
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        let head = r.chunk().await.ok().flatten();
+        let head = head.map(|b| b.starts_with(b"#EXTM3U"));
+        println!("  içerik: {kind} | m3u={head:?} | is_hls={}", s.is_hls);
+        status
+    }
+
+    #[tokio::test]
+    #[ignore = "canlı site"]
+    async fn live_popular_search_details_and_stream() {
+        let p = FilmkovasiProvider;
+
+        let t = std::time::Instant::now();
+        let popular = p.get_popular().await;
+        println!(
+            "popular: {} ({} ms), yıl: {}, puan: {}, dizi: {}",
+            popular.len(),
+            t.elapsed().as_millis(),
+            popular.iter().filter(|i| i.year.is_some()).count(),
+            popular.iter().filter(|i| i.rating.is_some()).count(),
+            popular
+                .iter()
+                .filter(|i| i.media_type == MediaType::Series)
+                .count()
+        );
+
+        for q in ["batman"] {
+            let t = std::time::Instant::now();
+            let found = p.search(q).await;
+            println!(
+                "search({q}): {} ({} ms) ilk: {:?}",
+                found.len(),
+                t.elapsed().as_millis(),
+                found
+                    .first()
+                    .map(|i| (&i.title, &i.url, &i.year, &i.rating))
+            );
+            assert!(!found.is_empty(), "search({q}) boş");
+        }
+        assert!(popular.len() >= 10, "popular: {}", popular.len());
+
+        let mut played = None;
+        for item in popular.iter().take(6) {
+            let t = std::time::Instant::now();
+            let Some(d) = p.get_details(&item.url).await else {
+                println!("details yok: {}", item.url);
+                continue;
+            };
+            println!(
+                "details: {} | orj {:?} | {:?} | puan {:?} | afiş {} | özet {} | bölüm {} ({} ms)",
+                d.title,
+                d.original_title,
+                d.year,
+                d.rating,
+                d.poster,
+                d.description.as_deref().map(str::len).unwrap_or(0),
+                d.episodes.len(),
+                t.elapsed().as_millis()
+            );
+            let target = d.episodes.first().map(|e| e.url.clone()).unwrap_or(d.url);
+            let t = std::time::Instant::now();
+            let Some(s) = p.extract_stream(&target).await else {
+                println!("akış yok: {target} ({} ms)", t.elapsed().as_millis());
+                continue;
+            };
+            println!("akış: {target} ({} ms)", t.elapsed().as_millis());
+            for v in &s.sources {
+                println!(
+                    "  {} | {} | hls={} | altyazı {} | {}",
+                    v.label,
+                    v.quality,
+                    v.is_hls,
+                    v.subtitles.len(),
+                    v.stream_url
+                );
+            }
+            let status = stream_status(&s).await;
+            println!("  durum: {status}");
+            if matches!(status, 200 | 206) {
+                played = Some(target);
+                break;
+            }
+        }
+        assert!(played.is_some(), "hiçbir akış 200/206 dönmedi");
+
+        // Çok kaynaklı bir film: kaynak adları ve çözülebilenler.
+        let found = p.search("the batman").await;
+        if let Some(item) = found.iter().find(|i| i.url.contains("the-batman-2022")) {
+            let t = std::time::Instant::now();
+            let s = p.extract_stream(&item.url).await;
+            println!("{} ({} ms)", item.url, t.elapsed().as_millis());
+            for v in s.iter().flat_map(|s| &s.sources) {
+                println!("  {} | {} | hls={}", v.label, v.quality, v.is_hls);
+            }
+        }
     }
 }

@@ -30,6 +30,8 @@ const ID: &str = "animeizle";
 const BASE: &str = "https://animeizle.net";
 const NAME: &str = "AniKare";
 const TAU: &str = "https://tau-video.xyz";
+/// Sitenin kendi akışlarından (`/api/oynat/`) en çok bu kadarı sunulur.
+const MAX_OWN: usize = 8;
 
 static EP_PATH_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)/sezon-(\d+)/bolum-(\d+)/?").unwrap());
@@ -670,6 +672,27 @@ fn parse_tau(json: &str, label: &str) -> Vec<StreamVariant> {
         .collect()
 }
 
+/// Kendi akışlarını fansublara yayar: önce her fansubun en yüksek kalitesi,
+/// sonra ikinci kaliteler. Böylece ilk fansubun 1080p/720p/480p kopyaları
+/// öteki çevirilerin yerini kaplamaz.
+fn spread_own(mut own: Vec<(u32, String, StreamVariant)>) -> Vec<StreamVariant> {
+    own.sort_by_key(|(h, _, v)| (std::cmp::Reverse(*h), v.is_hls));
+    let mut seen = HashSet::new();
+    let mut rank: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut ranked: Vec<(usize, StreamVariant)> = own
+        .into_iter()
+        .filter(|(_, _, v)| seen.insert((v.label.clone(), v.is_hls)))
+        .map(|(_, group, v)| {
+            let n = rank.entry(group).or_insert(0);
+            *n += 1;
+            (*n, v)
+        })
+        .collect();
+    // Kararlı sıralama: aynı sıradakiler kalite düzenini korur.
+    ranked.sort_by_key(|(n, _)| *n);
+    ranked.into_iter().take(MAX_OWN).map(|(_, v)| v).collect()
+}
+
 fn embed_host_priority(url: &str) -> u8 {
     let l = url.to_ascii_lowercase();
     if l.contains("ok.ru") || l.contains("odnoklassniki.ru") {
@@ -763,8 +786,8 @@ impl MediaProvider for AnimeizleProvider {
         let mut tau_embeds: Vec<(String, String, String)> = Vec::new();
         let mut seen_tau = HashSet::new();
 
-        let mut direct_own: Vec<(u32, StreamVariant)> = Vec::new();
-        let mut seen_own_group = HashSet::new();
+        // (yükseklik, fansub grubu, akış)
+        let mut direct_own: Vec<(u32, String, StreamVariant)> = Vec::new();
 
         let mut other_embeds: Vec<(u8, String, String)> = Vec::new();
         let mut seen_embeds = HashSet::new();
@@ -807,7 +830,7 @@ impl MediaProvider for AnimeizleProvider {
                     subtitles: Vec::new(),
                 };
                 if src.url.starts_with("/api/oynat/") {
-                    direct_own.push((height, variant));
+                    direct_own.push((height, label_base, variant));
                 } else if !abs.to_ascii_lowercase().contains("player.animeniz.com") {
                     direct_third_party.push((height, variant));
                 }
@@ -823,16 +846,7 @@ impl MediaProvider for AnimeizleProvider {
             other_embeds.push((prio, abs, label));
         }
 
-        direct_own.sort_by_key(|(h, v)| (std::cmp::Reverse(*h), v.is_hls));
-        let own_variants: Vec<StreamVariant> = direct_own
-            .into_iter()
-            .filter(|(_, v)| {
-                let key = (v.label.clone(), v.is_hls);
-                seen_own_group.insert(key)
-            })
-            .take(3)
-            .map(|(_, v)| v)
-            .collect();
+        let own_variants = spread_own(direct_own);
 
         other_embeds.sort_by_key(|(prio, _, _)| *prio);
 
@@ -1022,6 +1036,54 @@ mod tests {
         assert_eq!(variants[0].stream_url, "https://cdn.example/1080.mp4");
         assert_eq!(variants[1].quality, "720p");
         assert!(!variants[0].is_hls);
+    }
+
+    #[test]
+    fn own_streams_spread_over_fansubs() {
+        let v = |group: &str, q: &str, hls: bool| {
+            (
+                parse_quality_height(q),
+                group.to_string(),
+                StreamVariant {
+                    label: format!("{group} · {q}"),
+                    stream_url: format!("https://animeizle.net/api/oynat/{group}{q}/"),
+                    quality: q.into(),
+                    is_hls: hls,
+                    ..Default::default()
+                },
+            )
+        };
+        let own = vec![
+            v("A", "1080p", false),
+            v("A", "720p", false),
+            v("A", "480p", false),
+            v("A", "1080p", false), // aynı etiketli kopya
+            v("B", "720p", true),
+            v("C", "1080p", false),
+        ];
+        let labels: Vec<String> = spread_own(own).into_iter().map(|x| x.label).collect();
+        assert_eq!(
+            labels,
+            ["A · 1080p", "C · 1080p", "B · 720p", "A · 720p", "A · 480p"]
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "live site"]
+    async fn live_fansub_variants() {
+        let res = AnimeizleProvider
+            .extract_stream("https://animeizle.net/anime/sousou-no-frieren/sezon-1/bolum-1/")
+            .await
+            .expect("akış yok");
+        for s in &res.sources {
+            println!("{} | hls={} | {}", s.label, s.is_hls, s.quality);
+        }
+        let fansubs: HashSet<&str> = res
+            .sources
+            .iter()
+            .filter_map(|s| s.label.split(" · ").nth(1))
+            .collect();
+        assert!(fansubs.len() >= 4, "{fansubs:?}");
     }
 
     #[tokio::test]

@@ -14,6 +14,8 @@ use crate::net;
 
 const BASE_URL: &str = "https://koreanturk.tv";
 const NAME: &str = "KoreanTurk";
+/// Arama sayfası tek seferde 40 kadar kart verir.
+const SEARCH_LIMIT: usize = 48;
 
 static SITE_SUFFIX: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)\s*[-|–—]\s*KoreanT[uü]rk.*$").unwrap());
@@ -474,7 +476,7 @@ impl MediaProvider for KoreanturkProvider {
         }
         let url = format!("{BASE_URL}/?s={}", enc(q));
         match net::get_html(&url, Some(&format!("{BASE_URL}/"))).await {
-            Some(html) => parse_cards(&html, BASE_URL, MediaType::Movie, 24),
+            Some(html) => parse_cards(&html, BASE_URL, MediaType::Movie, SEARCH_LIMIT),
             None => Vec::new(),
         }
     }
@@ -771,7 +773,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
+    #[ignore = "canlı site"]
     async fn live_koreanturk_end_to_end() {
         let provider = KoreanturkProvider;
 

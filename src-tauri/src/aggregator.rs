@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use futures::future::join_all;
 use futures::stream::{FuturesUnordered, StreamExt};
+use futures::FutureExt;
 use reqwest::header::{ORIGIN, RANGE, REFERER};
 use tokio::sync::Mutex;
 use url::Url;
@@ -259,11 +260,22 @@ impl Aggregator {
                         let permit = health::admit(p.id())?;
                         health::scope(p.id(), async {
                             let answer = match q {
-                                Some(q) => tokio::time::timeout(SEARCH_TIMEOUT, p.search(q)).await,
-                                None => {
-                                    tokio::time::timeout(POPULAR_TIMEOUT, p.get_popular()).await
+                                Some(q) => {
+                                    tokio::time::timeout(
+                                        SEARCH_TIMEOUT,
+                                        guarded(p.id(), p.search(q)),
+                                    )
+                                    .await
                                 }
-                            };
+                                None => {
+                                    tokio::time::timeout(
+                                        POPULAR_TIMEOUT,
+                                        guarded(p.id(), p.get_popular()),
+                                    )
+                                    .await
+                                }
+                            }
+                            .map(Option::unwrap_or_default);
                             permit.finish(
                                 answer
                                     .as_ref()
@@ -614,7 +626,10 @@ impl Aggregator {
             async move {
                 let permit = health::admit(p.id())?;
                 let list = health::scope(p.id(), async {
-                    let answer = tokio::time::timeout(SEARCH_TIMEOUT, p.search(title)).await;
+                    let answer =
+                        tokio::time::timeout(SEARCH_TIMEOUT, guarded(p.id(), p.search(title)))
+                            .await
+                            .map(Option::unwrap_or_default);
                     permit.finish(
                         answer
                             .as_ref()
@@ -710,7 +725,9 @@ impl Aggregator {
                             res.ensure_primary_source(p.name());
                             Some(res)
                         };
-                        let result = tokio::time::timeout(EXTRACT_TIMEOUT, work).await;
+                        let result = tokio::time::timeout(EXTRACT_TIMEOUT, guarded(id, work))
+                            .await
+                            .map(Option::flatten);
                         (result, health::transient(), health::failed())
                     })
                     .await;
@@ -809,10 +826,25 @@ impl Aggregator {
     }
 }
 
+/// Beklenmedik site verisinde çöken (panic) sağlayıcı yalnız kendi cevabını
+/// kaybeder: hata sayılır, öteki sitelerin sonuçları yine gelir.
+async fn guarded<T>(id: &str, fut: impl std::future::Future<Output = T>) -> Option<T> {
+    match std::panic::AssertUnwindSafe(fut).catch_unwind().await {
+        Ok(value) => Some(value),
+        Err(_) => {
+            health::mark_error();
+            eprintln!("provider={id} operation=panic");
+            None
+        }
+    }
+}
+
 async fn provider_details(p: &Provider, url: &str, limit: Duration) -> Option<MediaItem> {
     let permit = health::admit(p.id())?;
     health::scope(p.id(), async {
-        let result = tokio::time::timeout(limit, p.get_details(url)).await;
+        let result = tokio::time::timeout(limit, guarded(p.id(), p.get_details(url)))
+            .await
+            .map(Option::flatten);
         permit.finish(
             result
                 .as_ref()
@@ -1555,6 +1587,140 @@ mod registry_tests {
             crate::cloudflare::is_cf_webview_supported()
         );
         assert!(!provider_ids.iter().any(|id| id == "filmmakinesi"));
+    }
+
+    /// Every module in `providers/mod.rs` is registered exactly once; the only
+    /// ones left out are the two retired sites (and HDFilmCehennemi where the
+    /// hidden browser window does not exist).
+    #[test]
+    fn every_provider_module_is_registered_once() {
+        let infos = Aggregator::new().provider_infos();
+        let mut ids = HashSet::new();
+        let mut names = HashSet::new();
+        for p in &infos {
+            assert!(ids.insert(p.id.to_lowercase()), "id iki kez: {}", p.id);
+            assert!(
+                names.insert(p.name.to_lowercase()),
+                "ad iki kez: {}",
+                p.name
+            );
+        }
+        let helpers = ["common", "trait_def"];
+        let retired = ["cizgimax", "hdfilmizle"];
+        let modules: Vec<&str> = include_str!("providers/mod.rs")
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("pub mod ")?.strip_suffix(';'))
+            .filter(|m| !helpers.contains(m) && !retired.contains(m))
+            .collect();
+        let mut expected = modules.len();
+        assert!(modules.contains(&"hdfilmcehennemi"));
+        if !crate::cloudflare::is_cf_webview_supported() {
+            expected -= 1;
+        }
+        assert_eq!(
+            infos.len(),
+            expected,
+            "kayıtlı: {ids:?}\nmodüller: {modules:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod fanout_tests {
+    use super::*;
+
+    enum Mode {
+        Good,
+        Panics,
+        Hangs,
+    }
+
+    struct Fake(&'static str, Mode);
+
+    #[async_trait::async_trait]
+    impl MediaProvider for Fake {
+        fn id(&self) -> &'static str {
+            self.0
+        }
+        fn name(&self) -> &'static str {
+            self.0
+        }
+        fn priority(&self) -> u8 {
+            1
+        }
+        fn supports_series(&self) -> bool {
+            false
+        }
+        async fn search(&self, _query: &str) -> Vec<MediaItem> {
+            self.get_popular().await
+        }
+        async fn get_popular(&self) -> Vec<MediaItem> {
+            match self.1 {
+                Mode::Good => vec![MediaItem {
+                    title: "Deneme Filmi".into(),
+                    url: format!("https://{}.example/deneme-filmi", self.0),
+                    ..Default::default()
+                }],
+                Mode::Panics => panic!("beklenmedik site verisi"),
+                Mode::Hangs => {
+                    tokio::time::sleep(Duration::from_secs(600)).await;
+                    Vec::new()
+                }
+            }
+        }
+        async fn get_details(&self, _url: &str) -> Option<MediaItem> {
+            match self.1 {
+                Mode::Panics => panic!("beklenmedik site verisi"),
+                _ => None,
+            }
+        }
+        async fn extract_stream(&self, _url: &str) -> Option<StreamResult> {
+            None
+        }
+    }
+
+    fn aggregator(providers: Vec<Provider>) -> Aggregator {
+        Aggregator {
+            providers,
+            listings: Arc::default(),
+            soft_limit: Duration::from_millis(300),
+            stream_cache: Mutex::new(HashMap::new()),
+            stream_locks: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// A provider that panics and one that never answers cost the others
+    /// nothing: the good site's result arrives at the soft limit.
+    #[tokio::test]
+    async fn dead_and_panicking_providers_do_not_block_the_rest() {
+        let agg = aggregator(vec![
+            Arc::new(Fake("t-fan-panic", Mode::Panics)),
+            Arc::new(Fake("t-fan-hang", Mode::Hangs)),
+            Arc::new(Fake("t-fan-good", Mode::Good)),
+        ]);
+        let started = Instant::now();
+        let found = agg.search_all("deneme filmi").await;
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].provider_id, "t-fan-good");
+
+        let popular = agg.popular_all(true).await;
+        assert_eq!(popular.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn panicking_details_is_a_failed_answer() {
+        let p: Provider = Arc::new(Fake("t-fan-details", Mode::Panics));
+        assert!(
+            provider_details(&p, "https://x.example/a", Duration::from_secs(2))
+                .await
+                .is_none()
+        );
+        assert!(guarded("t-fan-ok", async { 7 }).await == Some(7));
     }
 }
 

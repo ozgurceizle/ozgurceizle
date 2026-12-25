@@ -24,6 +24,7 @@ pub struct DizirellaProvider;
 const BASE: &str = "https://dizirella.one";
 const NAME: &str = "Dizirella";
 
+static RATING_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b(\d{1,2}\.\d)\b").unwrap());
 static EP_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)(\d+)\.\s*Sezon\s*(\d+)\.\s*B[öo]l[üu]m").unwrap());
 
@@ -130,6 +131,12 @@ fn parse_details(html: &str, url: &str) -> MediaItem {
     let description = doc_first(&d, "meta[name=description]")
         .map(|m| net::decode_entities(&attr(&m, "content")))
         .filter(|s| !s.is_empty());
+    let year = doc_first(&d, "a.r-chip-yil")
+        .and_then(|n| net::extract_year(&text_of(&n)))
+        .or_else(|| doc_first(&d, ".r-meta").and_then(|n| net::extract_year(&text_of(&n))));
+    let rating = doc_first(&d, ".r-meta .r-imdb")
+        .and_then(|n| RATING_RE.captures(&text_of(&n)).map(|c| c[1].to_string()))
+        .filter(|r| r != "0.0");
     let mut seen = HashSet::new();
     let episodes = d
         .select(&sel(".bolumust a[href]"))
@@ -161,6 +168,8 @@ fn parse_details(html: &str, url: &str) -> MediaItem {
         url: url.to_string(),
         poster,
         description,
+        year,
+        rating,
         media_type: MediaType::Series,
         provider_name: NAME.into(),
         episodes,
@@ -317,6 +326,7 @@ mod fixture_tests {
         let item = parse_details(SERIES, SERIES_URL);
         assert_eq!(item.title, "The Melody of Love");
         assert!(is_abs_url(&item.poster));
+        assert!(item.year.is_some(), "no year");
         assert_episodes(&item.episodes);
     }
 
@@ -325,5 +335,58 @@ mod fixture_tests {
         let embeds = page_embeds(EPISODE, EPISODE_URL);
         assert!(!embeds.is_empty(), "no player iframe");
         assert!(embeds.iter().all(|u| is_abs_url(u)));
+    }
+
+    #[tokio::test]
+    #[ignore = "canlı site"]
+    async fn live_dizirella() {
+        let p = DizirellaProvider;
+        let t = std::time::Instant::now();
+        let popular = p.get_popular().await;
+        println!("popüler: {} ({:?})", popular.len(), t.elapsed());
+        assert_cards(&popular, 5);
+
+        let t = std::time::Instant::now();
+        let found = p.search("love").await;
+        println!("arama: {} ({:?})", found.len(), t.elapsed());
+        assert_cards(&found, 1);
+
+        let t = std::time::Instant::now();
+        let item = p.get_details(&found[0].url).await.expect("ayrıntı yok");
+        let seasons: HashSet<u32> = item.episodes.iter().map(|e| e.season).collect();
+        println!(
+            "{}: {} bölüm, {} sezon, yıl {:?}, afiş {} ({:?})",
+            item.title,
+            item.episodes.len(),
+            seasons.len(),
+            item.year,
+            item.poster,
+            t.elapsed()
+        );
+        assert_episodes(&item.episodes);
+
+        let t = std::time::Instant::now();
+        let res = p
+            .extract_stream(&item.episodes[0].url)
+            .await
+            .expect("akış yok");
+        println!("akış: {} kaynak ({:?})", res.sources.len(), t.elapsed());
+        for v in &res.sources {
+            let status = net::client()
+                .get(&v.stream_url)
+                .header(reqwest::header::REFERER, &v.referer)
+                .send()
+                .await
+                .map(|r| r.status().as_u16())
+                .unwrap_or(0);
+            println!(
+                "  {} [{}] alt yazı {} → HTTP {status} {}",
+                v.label,
+                v.quality,
+                v.subtitles.len(),
+                v.stream_url
+            );
+            assert!(is_abs_url(&v.stream_url));
+        }
     }
 }

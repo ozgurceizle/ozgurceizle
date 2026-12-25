@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use futures::future::join_all;
+use futures::stream::{self, StreamExt};
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde_json::Value;
@@ -24,10 +25,15 @@ const MIRRORS: [&str; 3] = [
     "https://dizigom.news",
 ];
 static ACTIVE_MIRROR: AtomicUsize = AtomicUsize::new(0);
+const MAX_SEASONS: usize = 40;
+/// Aynı anda çekilen sezon sayfası sayısı.
+const SEASON_FETCHES: usize = 6;
 
 static NUM: Lazy<Regex> = Lazy::new(|| Regex::new(r"(\d+(?:\.\d+)?)").unwrap());
 static YEAR: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b((?:19|20)\d{2})\b").unwrap());
 static EP_NUMS: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)-(\d+)-sezon-(\d+)-bolum").unwrap());
+static SEASON_NO: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)[?&]sezon=(\d+)").unwrap());
+static PAREN_YEAR: Lazy<Regex> = Lazy::new(|| Regex::new(r"\(((?:19|20)\d{2})\)").unwrap());
 static CORE_JS: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?i)<script[^>]+src=["'](https?://[^"']+/(?:assets/js/core|e/c)\.js[^"']*)["']"#)
         .unwrap()
@@ -164,19 +170,34 @@ fn parse_details_head(html: &str, url: &str) -> (MediaItem, Vec<String>) {
             .unwrap_or_default();
     }
     let title = clean(if raw.trim().is_empty() { "Dizi" } else { &raw });
-    let poster = net::absolute_url(
-        &doc_first(&d, "meta[property='og:image']")
+    let meta = |css: &str| {
+        doc_first(&d, css)
             .map(|m| attr(&m, "content"))
-            .unwrap_or_default(),
-        url,
-    );
-    let desc = net::decode_entities(
-        &doc_first(&d, "meta[name='description']")
-            .map(|m| attr(&m, "content"))
-            .unwrap_or_default(),
-    )
-    .trim()
-    .to_string();
+            .unwrap_or_default()
+    };
+    // `og:image` yatay kapaktır; dikey afiş başlığın yanındadır.
+    let mut poster = image_of(doc_first(&d, ".shadow-poster img"), url);
+    if poster.is_empty() {
+        poster = net::absolute_url(&meta("meta[property='og:image']"), url);
+    }
+    // Meta açıklaması kırpılmıştır; tam özet başlığın altındaki paragraftır.
+    let mut desc = doc_first(&d, "h1 ~ p.leading-relaxed")
+        .map(|p| text_of(&p))
+        .unwrap_or_default();
+    if desc.is_empty() {
+        desc = net::decode_entities(&meta("meta[name='description']"))
+            .trim()
+            .to_string();
+    }
+    let year = PAREN_YEAR
+        .captures(&format!(
+            "{} {}",
+            meta("meta[property='og:image:alt']"),
+            meta("meta[name='description']")
+        ))
+        .map(|c| c[1].to_string());
+    let rating = doc_first(&d, "dd .text-star")
+        .and_then(|n| NUM.captures(&text_of(&n)).map(|c| c[1].to_string()));
     let is_movie = url.to_lowercase().contains("/film/");
 
     let mut seasons = Vec::new();
@@ -196,6 +217,8 @@ fn parse_details_head(html: &str, url: &str) -> (MediaItem, Vec<String>) {
             title,
             poster,
             description: (!desc.is_empty()).then_some(desc),
+            year,
+            rating,
             provider_name: NAME.into(),
             media_type: if is_movie {
                 MediaType::Movie
@@ -206,6 +229,30 @@ fn parse_details_head(html: &str, url: &str) -> (MediaItem, Vec<String>) {
         },
         seasons,
     )
+}
+
+/// Dizi sayfasında bölümleri zaten listelenen sezonları ayıklar. Sayfadaki
+/// "İlk Bölüm" düğmesi tek başına bir sezonu listelenmiş saydırmaz.
+fn missing_seasons(season_urls: Vec<String>, listed: &[EpisodeItem]) -> Vec<String> {
+    season_urls
+        .into_iter()
+        .filter(|u| {
+            let Some(n) = SEASON_NO.captures(u).and_then(|c| c[1].parse::<u32>().ok()) else {
+                return true;
+            };
+            listed.iter().filter(|e| e.season == n).count() < 2
+        })
+        .take(MAX_SEASONS)
+        .collect()
+}
+
+/// Sayfaları sırasını koruyarak, aynı anda en çok `SEASON_FETCHES` istekle çeker.
+async fn fetch_pages(urls: &[String], referer: &str) -> Vec<Option<String>> {
+    let tasks: Vec<_> = urls
+        .iter()
+        .map(|u| net::get_html(u, Some(referer)))
+        .collect();
+    stream::iter(tasks).buffered(SEASON_FETCHES).collect().await
 }
 
 /// Returns `(first episode url, pilavyer slugs, core.js url, iframe urls)`.
@@ -379,13 +426,8 @@ impl MediaProvider for DizillaProvider {
         let mut eps = Vec::new();
         let mut seen = HashSet::new();
         collect_episodes(&html, url, &mut eps, &mut seen);
-        let has_s1 = eps.iter().any(|e| e.season == 1);
-        let season_urls: Vec<String> = season_urls
-            .into_iter()
-            .filter(|u| !(has_s1 && u.to_lowercase().contains("sezon=1")))
-            .take(15)
-            .collect();
-        let pages = join_all(season_urls.iter().map(|u| net::get_html(u, Some(url)))).await;
+        let season_urls = missing_seasons(season_urls, &eps);
+        let pages = fetch_pages(&season_urls, url).await;
         for (u, h) in season_urls.iter().zip(pages) {
             if let Some(h) = h {
                 collect_episodes(&h, u, &mut eps, &mut seen);
@@ -474,9 +516,40 @@ mod fixture_tests {
         let (item, _seasons) = parse_details_head(SERIES, SERIES_URL);
         assert_eq!(item.title, "Carrie");
         assert_eq!(item.media_type, MediaType::Series);
+        assert_eq!(item.year.as_deref(), Some("2026"));
+        assert_eq!(item.rating.as_deref(), Some("7.5"));
+        assert!(
+            item.poster.contains("/posters/"),
+            "poster: {:?}",
+            item.poster
+        );
+        assert!(item
+            .description
+            .as_deref()
+            .is_some_and(|d| !d.ends_with("....")));
         let mut eps = Vec::new();
         collect_episodes(SERIES, SERIES_URL, &mut eps, &mut HashSet::new());
         assert_episodes(&eps);
+    }
+
+    #[test]
+    fn season_pages_to_fetch() {
+        let ep = |season, episode| EpisodeItem {
+            season,
+            episode,
+            ..Default::default()
+        };
+        let urls: Vec<String> = (1..=12)
+            .map(|n| format!("https://dizigom2.biz/diziler/x/?sezon={n}"))
+            .collect();
+        // 1. sezon sayfada listeli; 3. sezondan yalnız tek bağlantı var.
+        let listed = vec![ep(1, 1), ep(1, 2), ep(1, 3), ep(3, 1)];
+        let left = missing_seasons(urls, &listed);
+        assert_eq!(left.len(), 11);
+        assert!(!left.iter().any(|u| u.ends_with("sezon=1")));
+        for n in [3, 10, 11, 12] {
+            assert!(left.iter().any(|u| u.ends_with(&format!("sezon={n}"))));
+        }
     }
 
     #[test]
@@ -486,5 +559,65 @@ mod fixture_tests {
             (core.is_some() && !slugs.is_empty()) || !iframes.is_empty(),
             "no player: slugs {slugs:?}, core {core:?}, iframes {iframes:?}"
         );
+    }
+
+    #[tokio::test]
+    #[ignore = "canlı site"]
+    async fn live_popular_search_details_and_stream() {
+        let p = DizillaProvider;
+        let popular = p.get_popular().await;
+        assert_cards(&popular, 10);
+        println!("popular: {}", popular.len());
+
+        let found = p.search("the walking dead").await;
+        let hit = found
+            .iter()
+            .find(|i| i.url.ends_with("/diziler/the-walking-dead/"))
+            .expect("dizi bulunamadı");
+        println!(
+            "search: {} sonuç, {} -> {}",
+            found.len(),
+            hit.title,
+            hit.url
+        );
+
+        let details = p.get_details(&hit.url).await.expect("ayrıntı yok");
+        assert_episodes(&details.episodes);
+        let seasons: HashSet<u32> = details.episodes.iter().map(|e| e.season).collect();
+        println!(
+            "details: {} ({:?}, {:?}), {} bölüm, {} sezon, poster {}",
+            details.title,
+            details.year,
+            details.rating,
+            details.episodes.len(),
+            seasons.len(),
+            details.poster
+        );
+        assert!(seasons.len() >= 11, "eksik sezon: {seasons:?}");
+        assert!(details.year.is_some());
+
+        let ep = details
+            .episodes
+            .iter()
+            .find(|e| e.season == 10)
+            .expect("10. sezon yok");
+        let res = p.extract_stream(&ep.url).await.expect("akış yok");
+        let resp = net::client()
+            .get(&res.stream_url)
+            .header("Referer", &res.referer)
+            .send()
+            .await
+            .expect("akış isteği başarısız");
+        let status = resp.status().as_u16();
+        let body = resp.text().await.unwrap_or_default();
+        println!(
+            "stream {}: HTTP {status} kaynak={} altyazı={} m3u8={}",
+            ep.url,
+            res.sources.len(),
+            res.subtitles.len(),
+            body.contains("#EXTM3U")
+        );
+        assert_eq!(status, 200);
+        assert!(body.contains("#EXTM3U"));
     }
 }

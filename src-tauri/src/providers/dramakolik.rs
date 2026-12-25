@@ -9,6 +9,7 @@
 //!   (`live.php?...m3u8`) veya MP4 (`/video/...`) ile Türkçe `.vtt` altyazı verir.
 
 use std::collections::{BTreeSet, HashSet};
+use std::time::Duration;
 
 use scraper::Html;
 use serde_json::Value;
@@ -18,13 +19,15 @@ use super::trait_def::MediaProvider;
 use crate::models::{
     EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack,
 };
-use crate::net;
+use crate::net::{self, ProviderRequest};
 
 const ID: &str = "dramakolik";
 const NAME: &str = "DramaKolik";
 const BASE: &str = "https://dramakolik.co";
 const MAX_EPISODES: u32 = 500;
 const MAX_CARDS: usize = 30;
+/// Oynatıcı sayfası kaynağı sunucuda çözer; ilk bayt 6–10 sn sürer.
+const EMBED_TIMEOUT: Duration = Duration::from_secs(25);
 
 pub struct DramaKolikProvider;
 
@@ -186,9 +189,28 @@ fn parse_details(html: &str, url: &str) -> Option<MediaItem> {
     })
 }
 
+/// Oynatıcı sayfasını uzun süre sınırıyla çeker: paylaşılan sayfa istemcisinin
+/// 7 sn'lik okuma sınırı bu sayfaya çoğu zaman yetmez.
+async fn fetch_embed(url: &str) -> Option<String> {
+    let res = net::stream_client()
+        .get(url)
+        .header(reqwest::header::REFERER, BASE)
+        .timeout(EMBED_TIMEOUT)
+        .send_site()
+        .await
+        .ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    res.text().await.ok()
+}
+
 fn parse_stream(html: &str, page_url: &str) -> Option<StreamResult> {
     let d = doc(html);
-    let src = attr(&doc_first(&d, "video source[src]")?, "src");
+    let src = attr(
+        &doc_first(&d, "video source[src]").or_else(|| doc_first(&d, "video[src]"))?,
+        "src",
+    );
     let stream_url = net::absolute_url(&src, BASE);
     if !stream_url.starts_with("https://dramakolik.co/live.php?")
         && !stream_url.starts_with("https://dramakolik.co/video/")
@@ -270,7 +292,10 @@ impl MediaProvider for DramaKolikProvider {
         if !url.starts_with("https://dramakolik.co/embed/") {
             return None;
         }
-        let html = net::get_html(url, Some(BASE)).await?;
+        let html = match fetch_embed(url).await {
+            Some(html) => html,
+            None => net::get_html(url, Some(BASE)).await?,
+        };
         parse_stream(&html, url)
     }
 }
@@ -336,10 +361,26 @@ mod tests {
         assert!(parse_cards("").is_empty());
         assert!(parse_details("", "https://dramakolik.co/dizi/ornek-dizi").is_none());
         assert!(parse_stream("", BASE).is_none());
+
+        // `<source>` yoksa `<video src>` kullanılır; site dışı adres kabul edilmez.
+        let page = "https://dramakolik.co/embed/ornek-dizi";
+        let mp4 = parse_stream(
+            r#"<video src="/live.php?url=eA&amp;t=mp4&amp;ext=.mp4"></video>"#,
+            page,
+        )
+        .expect("video[src] fallback");
+        assert!(!mp4.is_hls);
+        assert_eq!(
+            mp4.stream_url,
+            "https://dramakolik.co/live.php?url=eA&t=mp4&ext=.mp4"
+        );
+        assert!(
+            parse_stream(r#"<video src="https://evil.example/a.mp4"></video>"#, page).is_none()
+        );
     }
 
     #[tokio::test]
-    #[ignore = "live"]
+    #[ignore = "canlı site"]
     async fn live_dramakolik() {
         let provider = DramaKolikProvider;
         let popular = provider.get_popular().await;

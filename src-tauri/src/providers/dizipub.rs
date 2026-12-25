@@ -72,6 +72,16 @@ static FILE_URL: Lazy<Regex> =
 static SEASON_SUFFIX: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\s+\d+\.\s*Sezon\s*$").unwrap());
 static SITE_SUFFIX: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\s*\|\s*DiziBOX.*$").unwrap());
 static NON_ALNUM: Lazy<Regex> = Lazy::new(|| Regex::new(r"[^a-z0-9]+").unwrap());
+static SEASON_NO: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)/(\d+)-sezon-[^/]*/?$").unwrap());
+static WRITE_ATOB: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"document\.write\(\s*atob\(\s*unescape\(\s*["']([^"']+)["']\s*\)\s*\)\s*\)"#)
+        .unwrap()
+});
+
+/// Uzun dizilerde (The Simpsons: 38 sezon) üst sınır.
+const MAX_SEASONS: usize = 60;
+/// Sezon sayfaları ~900 KB; hepsi birden istenmez.
+const SEASON_BATCH: usize = 8;
 
 const EP_LINKS: &str = "#category-posts a[href*='bolum']";
 
@@ -332,11 +342,17 @@ fn parse_details_head(html: &str, url: &str) -> (MediaItem, Vec<String>) {
     if poster.is_empty() {
         poster = fallback_poster(url);
     }
-    let desc = doc_first(&d, "meta[name='description']")
-        .map(|m| attr(&m, "content"))
-        .or_else(|| doc_first(&d, "div[class*='tv-story']").map(|n| text_of(&n)))
+    // Meta açıklaması yalnız SEO metni; gerçek özet `.tv-story` içinde.
+    let desc = doc_first(&d, "div.tv-story")
+        .map(|n| text_of(&n))
+        .filter(|s| !s.is_empty())
+        .or_else(|| doc_first(&d, "meta[name='description']").map(|m| attr(&m, "content")))
         .unwrap_or_default();
     let desc = net::decode_entities(&desc).trim().to_string();
+    let year = doc_first(&d, ".title-terms a[href*='/yil/']")
+        .and_then(|a| YEAR.captures(&text_of(&a)).map(|c| c[1].to_string()));
+    let rating = doc_first(&d, ".title-terms .label-imdb")
+        .and_then(|n| NUM.captures(&text_of(&n)).map(|c| c[1].to_string()));
 
     let mut seasons = Vec::new();
     let mut seen = HashSet::new();
@@ -360,12 +376,27 @@ fn parse_details_head(html: &str, url: &str) -> (MediaItem, Vec<String>) {
             title,
             poster,
             description: (!desc.is_empty()).then_some(desc),
+            year,
+            rating,
             provider_name: NAME.into(),
             media_type: MediaType::Series,
             ..Default::default()
         },
         seasons,
     )
+}
+
+/// Bölümleri zaten elde olan sezonların sayfalarını listeden çıkarır.
+fn missing_seasons(seasons: Vec<String>, eps: &[EpisodeItem]) -> Vec<String> {
+    let have: HashSet<u32> = eps.iter().map(|e| e.season).collect();
+    seasons
+        .into_iter()
+        .filter(|s| {
+            let no = SEASON_NO.captures(s).and_then(|c| c[1].parse::<u32>().ok());
+            !matches!(no, Some(n) if have.contains(&n))
+        })
+        .take(MAX_SEASONS)
+        .collect()
 }
 
 fn first_episode(html: &str, page_url: &str) -> Option<String> {
@@ -439,6 +470,14 @@ fn page_iframes(html: &str, page_url: &str) -> Vec<String> {
         .collect()
 }
 
+/// Moly+ sayfası gövdesini `document.write(atob(unescape("%50%43...")))` ile yazar.
+fn unwrap_written_html(html: &str) -> Option<String> {
+    let c = WRITE_ATOB.captures(html)?;
+    let b64 = urlencoding::decode(&c[1]).ok()?;
+    let decoded = try_decode_base64_utf8(&b64);
+    (!decoded.is_empty()).then_some(decoded)
+}
+
 fn try_decode_base64_utf8(input: &str) -> String {
     let s = input.trim().trim_end_matches('=');
     base64::engine::general_purpose::STANDARD_NO_PAD
@@ -494,7 +533,8 @@ async fn extract_vidmoly(embed_url: &str, referer: &str) -> Option<StreamResult>
             });
         }
     }
-    net::resolve_embed(embed_url, referer).await
+    // Genel çözücüyü çağıran taraf dener.
+    None
 }
 
 async fn extract_molystream(embed_url: &str, referer: &str) -> Option<StreamResult> {
@@ -546,6 +586,7 @@ async fn resolve_option(page_url: &str, label: &str, page_html: &str) -> Option<
         let Some(outer_html) = net::get_html(&outer_url, Some(page_url)).await else {
             continue;
         };
+        let outer_html = unwrap_written_html(&outer_html).unwrap_or(outer_html);
         let inner = page_iframes(&outer_html, &outer_url).into_iter().next();
 
         if let Some(inner_url) = inner {
@@ -637,11 +678,13 @@ impl MediaProvider for DizipubProvider {
         let mut seen = HashSet::new();
         collect_episodes(&html, url, &mut eps, &mut seen);
 
-        let seasons: Vec<String> = seasons.into_iter().take(15).collect();
-        let pages = join_all(seasons.iter().map(|s| net::get_html(s, Some(url)))).await;
-        for (s, h) in seasons.iter().zip(pages) {
-            if let Some(h) = h {
-                collect_episodes(&h, s, &mut eps, &mut seen);
+        let seasons = missing_seasons(seasons, &eps);
+        for batch in seasons.chunks(SEASON_BATCH) {
+            let pages = join_all(batch.iter().map(|s| net::get_html(s, Some(url)))).await;
+            for (s, h) in batch.iter().zip(pages) {
+                if let Some(h) = h {
+                    collect_episodes(&h, s, &mut eps, &mut seen);
+                }
             }
         }
         eps.sort_by_key(|e| (e.season, e.episode));
@@ -732,12 +775,44 @@ mod fixture_tests {
 
     #[test]
     fn series_page() {
-        let (item, _seasons) = parse_details_head(SERIES, SERIES_URL);
+        let (item, seasons) = parse_details_head(SERIES, SERIES_URL);
         assert_eq!(item.title, "Fool Night");
         assert!(is_abs_url(&item.poster));
+        assert!(item.year.is_some(), "no year");
+        let desc = item.description.unwrap_or_default();
+        assert!(!desc.is_empty() && !desc.contains("Full HD izle"), "{desc}");
         let mut eps = Vec::new();
         collect_episodes(SERIES, SERIES_URL, &mut eps, &mut HashSet::new());
         assert_episodes(&eps);
+        // Sayfadaki sezon yeniden istenmez.
+        assert!(missing_seasons(seasons, &eps).is_empty());
+    }
+
+    #[test]
+    fn season_pages_to_fetch() {
+        let ep = |season| EpisodeItem {
+            season,
+            episode: 1,
+            ..Default::default()
+        };
+        let all: Vec<String> = (1..=70)
+            .map(|n| format!("https://www.dizibox.live/dizi/x/{n}-sezon-x/"))
+            .collect();
+        let rest = missing_seasons(all, &[ep(1), ep(3)]);
+        assert_eq!(rest.len(), MAX_SEASONS);
+        assert!(rest[0].contains("/2-sezon-") && rest[1].contains("/4-sezon-"));
+    }
+
+    #[test]
+    fn moly_wrapper_is_decoded() {
+        // "<iframe src="https://vidmoly.biz/embed-abc.html"></iframe>"
+        let page = r#"<script type="text/javascript">document.write(atob(unescape("%50%47%6c%6d%63%6d%46%74%5a%53%42%7a%63%6d%4d%39%49%6d%68%30%64%48%42%7a%4f%69%38%76%64%6d%6c%6b%62%57%39%73%65%53%35%69%61%58%6f%76%5a%57%31%69%5a%57%51%74%59%57%4a%6a%4c%6d%68%30%62%57%77%69%50%6a%77%76%61%57%5a%79%59%57%31%6c%50%67%3d%3d")));</script>"#;
+        let html = unwrap_written_html(page).expect("wrapper not decoded");
+        assert_eq!(
+            page_iframes(&html, "https://www.dizibox.live/player/moly/moly.php"),
+            vec!["https://vidmoly.biz/embed-abc.html".to_string()]
+        );
+        assert!(unwrap_written_html("<iframe src='x'></iframe>").is_none());
     }
 
     #[test]
@@ -751,5 +826,57 @@ mod fixture_tests {
             !page_iframes(EPISODE, EPISODE_URL).is_empty(),
             "no player iframe"
         );
+    }
+
+    #[tokio::test]
+    #[ignore = "canlı site"]
+    async fn live_dizibox() {
+        let p = DizipubProvider;
+        let t = std::time::Instant::now();
+        let popular = p.get_popular().await;
+        println!("popüler: {} ({:?})", popular.len(), t.elapsed());
+        assert_cards(&popular, 5);
+
+        let t = std::time::Instant::now();
+        let found = p.search("Grey's Anatomy").await;
+        println!("arama: {} ({:?})", found.len(), t.elapsed());
+        assert_cards(&found, 1);
+
+        let t = std::time::Instant::now();
+        let item = p.get_details(&found[0].url).await.expect("ayrıntı yok");
+        let seasons: HashSet<u32> = item.episodes.iter().map(|e| e.season).collect();
+        println!(
+            "{}: {} bölüm, {} sezon, yıl {:?}, afiş {} ({:?})",
+            item.title,
+            item.episodes.len(),
+            seasons.len(),
+            item.year,
+            item.poster,
+            t.elapsed()
+        );
+        assert_episodes(&item.episodes);
+
+        let t = std::time::Instant::now();
+        // Eski bölümlerin VidMoly kopyaları silinmiş olabiliyor; son bölüm denenir.
+        let last = item.episodes.last().expect("bölüm yok");
+        let res = p.extract_stream(&last.url).await.expect("akış yok");
+        println!("akış: {} kaynak ({:?})", res.sources.len(), t.elapsed());
+        for v in &res.sources {
+            let status = net::client()
+                .get(&v.stream_url)
+                .header(reqwest::header::REFERER, &v.referer)
+                .send()
+                .await
+                .map(|r| r.status().as_u16())
+                .unwrap_or(0);
+            println!(
+                "  {} [{}] alt yazı {} → HTTP {status} {}",
+                v.label,
+                v.quality,
+                v.subtitles.len(),
+                v.stream_url
+            );
+            assert!(is_abs_url(&v.stream_url));
+        }
     }
 }

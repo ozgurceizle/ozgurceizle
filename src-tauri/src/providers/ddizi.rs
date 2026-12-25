@@ -16,9 +16,10 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use futures::future::join_all;
+use futures::stream::{self, StreamExt};
 use once_cell::sync::Lazy;
 use regex::Regex;
-use scraper::Html;
+use scraper::{ElementRef, Html};
 
 use crate::models::{
     EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack,
@@ -34,7 +35,10 @@ pub struct DdiziProvider;
 
 const BASE: &str = "https://www.ddizi.tel";
 const NAME: &str = "DDizi";
-const MAX_EXTRA_PAGES: usize = 5;
+// Sayfa başına 10 bölüm: uzun diziler 15+ sayfa tutar.
+const MAX_EXTRA_PAGES: usize = 60;
+/// Aynı anda çekilen bölüm sayfası sayısı.
+const PAGE_FETCHES: usize = 8;
 const MAX_PART_TABS: usize = 4;
 
 static TRAILING_SITE_RE: Lazy<Regex> = Lazy::new(|| {
@@ -123,6 +127,26 @@ fn strip_episode_suffix(raw: &str) -> String {
     s = DATE_SUFFIX_RE.replace(&s, "").trim().to_string();
     s = TRAILING_TAG_RE.replace(&s, "").trim().to_string();
     s
+}
+
+/// Bağlantının kendi metni. Küçük resmin üstündeki bölüm etiketi
+/// (`span.bolum-etiket`) başlığa karışmasın diye alt öğeler sayılmaz.
+fn link_text(a: &ElementRef<'_>) -> String {
+    let own = a
+        .children()
+        .filter_map(|n| n.value().as_text().map(|t| t.to_string()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let own = own.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !own.is_empty() {
+        return own;
+    }
+    let title = attr(a, "title");
+    if title.is_empty() {
+        text_of(a)
+    } else {
+        title
+    }
 }
 
 fn unescape_js_string(raw: &str) -> String {
@@ -239,14 +263,7 @@ fn parse_popular(html: &str) -> Vec<MediaItem> {
             continue;
         }
         let poster = image_of(first(&card, "img"), BASE);
-        let raw_text = {
-            let t = text_of(&a);
-            if t.is_empty() {
-                attr(&a, "title")
-            } else {
-                t
-            }
-        };
+        let raw_text = link_text(&a);
         let (title, url) = if raw_url.contains("/diziler/") {
             (strip_ddizi_suffix(&raw_text), raw_url)
         } else {
@@ -292,14 +309,7 @@ fn parse_search(html: &str) -> Vec<MediaItem> {
             if !(url.contains("/diziler/") || url.contains("/izle/")) || !seen.insert(url.clone()) {
                 return None;
             }
-            let raw_title = {
-                let t = text_of(&a);
-                if t.is_empty() {
-                    attr(&a, "title")
-                } else {
-                    t
-                }
-            };
+            let raw_title = link_text(&a);
             let title = if url.contains("/diziler/") {
                 strip_ddizi_suffix(&raw_title)
             } else {
@@ -354,14 +364,7 @@ fn parse_episodes_from_doc(d: &Html) -> (Vec<ParsedEpisode>, String, Option<Stri
                 .map(|p| text_of(&p))
                 .filter(|s| !s.is_empty());
         }
-        let raw_title = {
-            let t = text_of(&a);
-            if t.is_empty() {
-                attr(&a, "title")
-            } else {
-                t
-            }
-        };
+        let raw_title = link_text(&a);
         let ep_title = strip_ddizi_suffix(&raw_title);
         if ep_title.is_empty() {
             continue;
@@ -878,10 +881,15 @@ impl MediaProvider for DdiziProvider {
 
         if !extra_pages.is_empty() {
             let ref_url = series_url.as_str();
-            let page_tasks = extra_pages
-                .into_iter()
-                .map(|p| async move { net::get_html(&p, Some(ref_url)).await });
-            for page_html in join_all(page_tasks).await.into_iter().flatten() {
+            let page_tasks: Vec<_> = extra_pages
+                .iter()
+                .map(|p| net::get_html(p, Some(ref_url)))
+                .collect();
+            let pages: Vec<Option<String>> = stream::iter(page_tasks)
+                .buffered(PAGE_FETCHES)
+                .collect()
+                .await;
+            for page_html in pages.into_iter().flatten() {
                 let d = doc(&page_html);
                 let (more_eps, more_poster, more_desc) = parse_episodes_from_doc(&d);
                 if item.poster.is_empty() && !more_poster.is_empty() {
@@ -1114,6 +1122,42 @@ player.setup({
     }
 
     #[test]
+    fn episode_badge_stays_out_of_titles() {
+        let html = r#"<div class="content_">
+  <ul class="breadcrumbX"><li><a href="/"></a></li><li>Yeraltı son bölüm izle</li></ul>
+  <div class="dizi-boxpost-cat"><a href="https://www.ddizi.tel/izle/93764/yeralti-28-bolum-izle-hd2.htm" title="Yeraltı 28.Bölüm izle"><span class="img-back-cat"><img class="lazyload" data-src="https://www.ddizi.tel/diziresimleri/yeraltikapakmin.jpg" alt="Yeraltı 28.Bölüm" /><span class="bolum-etiket">28.Bölüm</span></span>Yeraltı 28.Bölüm</a><p>Özet.</p></div>
+  <div class="dizi-boxpost-cat"><a href="https://www.ddizi.tel/izle/93700/yeralti-27-bolum-izle-hd2.htm" title="Yeraltı 27.Bölüm izle"><span class="img-back-cat"><img data-src="/diziresimleri/yeraltikapakmin.jpg" /><span class="bolum-etiket">27.Bölüm</span></span></a></div>
+</div>"#;
+        let (item, _, raw) = parse_series_page(
+            html,
+            "https://www.ddizi.tel/diziler/2158/yeralti-9-son-bolum-izle",
+        );
+        let eps = finalize_episodes(raw);
+        assert_eq!(item.title, "Yeraltı");
+        assert_eq!(eps.len(), 2);
+        assert_eq!(eps[0].title, "Yeraltı 27.Bölüm");
+        assert_eq!(eps[1].title, "Yeraltı 28.Bölüm");
+        assert_eq!((eps[1].season, eps[1].episode), (1, 28));
+    }
+
+    #[test]
+    fn pagination_keeps_every_page_of_a_long_series() {
+        let links: String = (0..16)
+            .map(|n| {
+                format!(
+                    r#"<li><a href="/diziler/1952/kizilcik/sayfa-{n}">{}</a></li>"#,
+                    n + 1
+                )
+            })
+            .collect();
+        let html = format!(r#"<ul class="pagination pagination-sm">{links}</ul>"#);
+        let pages =
+            parse_pagination_urls(&doc(&html), "https://www.ddizi.tel/diziler/1952/kizilcik");
+        assert_eq!(pages.len(), 15);
+        assert!(pages[14].ends_with("/sayfa-15"));
+    }
+
+    #[test]
     fn parses_episode_embeds_tabs_and_skips_telif() {
         let ep_url = "https://www.ddizi.tel/izle/72226/dark-3-sezon-8-bolum-izle.htm";
         assert_eq!(
@@ -1171,7 +1215,7 @@ player.setup({
     }
 
     #[tokio::test]
-    #[ignore]
+    #[ignore = "canlı site"]
     async fn live_popular_search_details_and_hls_stream() {
         let provider = DdiziProvider;
 
@@ -1208,6 +1252,33 @@ player.setup({
             details.episodes.last().unwrap().title,
             details.episodes.last().unwrap().url
         );
+
+        assert!(
+            details
+                .episodes
+                .iter()
+                .all(|e| e.title.starts_with("Yeraltı")),
+            "bölüm başlığına etiket karışmış: {:?}",
+            details.episodes.last().map(|e| &e.title)
+        );
+
+        // Uzun dizi: bütün sayfalar gelmeli (sayfa başına 10 bölüm).
+        let long = provider.search("kizilcik serbeti").await;
+        let long = provider
+            .get_details(&long.first().expect("kızılcık şerbeti bulunamadı").url)
+            .await
+            .expect("get_details failed for the long series");
+        println!(
+            "long series: {} | episodes: {}",
+            long.title,
+            long.episodes.len()
+        );
+        assert!(
+            long.episodes.len() >= 150,
+            "eksik bölüm: {}",
+            long.episodes.len()
+        );
+        assert_eq!(long.episodes[0].episode, 1);
 
         // Try the latest episode of the searched series first, then fall back to
         // popular series if that specific episode has no HLS stream.

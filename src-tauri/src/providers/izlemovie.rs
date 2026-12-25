@@ -79,10 +79,13 @@ fn servers(html: &str, slug: &str) -> Vec<(String, String)> {
         .filter_map(|s| {
             let kind = s["s"].as_str()?;
             let i = s["i"].as_i64().unwrap_or(0);
+            // "fragman" YouTube'a gider; film kaynağı değildir.
             let audio = if kind.contains("dublaj") {
                 "Türkçe Dublaj"
-            } else {
+            } else if kind.contains("altyaz") {
                 "Türkçe Altyazılı"
+            } else {
+                return None;
             };
             let label = format!("{audio} • {}", s["label"].as_str().unwrap_or("Sunucu"));
             Some((
@@ -91,6 +94,46 @@ fn servers(html: &str, slug: &str) -> Vec<(String, String)> {
             ))
         })
         .collect()
+}
+
+fn parse_details(html: &str, url: &str) -> MediaItem {
+    let d = doc(html);
+    let title = doc_first(&d, "h1")
+        .map(|h| net::clean_title(&text_of(&h)))
+        .unwrap_or_default();
+    let meta = |css: &str| {
+        doc_first(&d, css)
+            .map(|m| attr(&m, "content"))
+            .filter(|s| !s.is_empty())
+    };
+    // og:image yatay arka plan; afiş sayfadaki ilk `/img/poster/` görseli.
+    let poster = doc_first(&d, "img[itemprop=image][src*='/img/poster/']")
+        .map(|i| net::get_image_src(&i, BASE))
+        .filter(|p| !p.is_empty())
+        .or_else(|| meta("meta[property='og:image']"))
+        .unwrap_or_default();
+    // meta description kırpılmış; tam özet gövdede.
+    let description = doc_first(&d, "p[itemprop=description]")
+        .map(|p| text_of(&p))
+        .filter(|t| !t.is_empty())
+        .or_else(|| meta("meta[name=description]").map(|s| net::decode_entities(&s)));
+    let year = meta("meta[itemprop=datePublished]")
+        .and_then(|t| net::extract_year(&t))
+        .or_else(|| meta("meta[property='og:title']").and_then(|t| net::extract_year(&t)));
+    MediaItem {
+        title: if title.is_empty() {
+            "Film".into()
+        } else {
+            title
+        },
+        url: url.to_string(),
+        poster,
+        description,
+        year,
+        media_type: MediaType::Movie,
+        provider_name: NAME.into(),
+        ..Default::default()
+    }
 }
 
 #[async_trait::async_trait]
@@ -138,29 +181,7 @@ impl MediaProvider for IzleMovieProvider {
 
     async fn get_details(&self, url: &str) -> Option<MediaItem> {
         let html = net::get_html(url, Some(BASE)).await?;
-        let d = doc(&html);
-        let title = doc_first(&d, "h1")
-            .map(|h| net::clean_title(&text_of(&h)))
-            .unwrap_or_default();
-        let meta = |css: &str| {
-            doc_first(&d, css)
-                .map(|m| attr(&m, "content"))
-                .filter(|s| !s.is_empty())
-        };
-        Some(MediaItem {
-            title: if title.is_empty() {
-                "Film".into()
-            } else {
-                title
-            },
-            url: url.to_string(),
-            poster: meta("meta[property='og:image']").unwrap_or_default(),
-            description: meta("meta[name=description]").map(|s| net::decode_entities(&s)),
-            year: meta("meta[property='og:title']").and_then(|t| net::extract_year(&t)),
-            media_type: MediaType::Movie,
-            provider_name: NAME.into(),
-            ..Default::default()
-        })
+        Some(parse_details(&html, url))
     }
 
     async fn extract_stream(&self, url: &str) -> Option<StreamResult> {
@@ -220,16 +241,56 @@ mod fixture_tests {
 
     #[test]
     fn movie_page_and_servers() {
-        let d = doc(MOVIE);
-        let h1 = doc_first(&d, "h1")
-            .map(|h| net::clean_title(&text_of(&h)))
-            .unwrap_or_default();
-        assert_eq!(h1, "Forrest Gump");
+        let it = parse_details(MOVIE, MOVIE_URL);
+        assert_eq!(it.title, "Forrest Gump");
+        assert_eq!(it.year.as_deref(), Some("1994"));
+        assert!(
+            it.poster.contains("/img/poster/forrest-gump"),
+            "{}",
+            it.poster
+        );
+        let desc = it.description.expect("özet yok");
+        assert!(desc.len() > 200 && !desc.ends_with('…'), "{desc}");
         let slug = slug_of(MOVIE_URL).expect("slug");
         let list = servers(WATCH, &slug);
-        assert!(!list.is_empty(), "no servers in data-psrc");
-        assert!(list
-            .iter()
-            .all(|(u, l)| u.starts_with(BASE) && !l.is_empty()));
+        // Fragman ve henüz çözülmeyen "mobi" oynatıcı listeye girmez.
+        let labels: Vec<_> = list.iter().map(|(_, l)| l.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["Türkçe Dublaj • Sunucu 1", "Türkçe Altyazılı • Sunucu 2"]
+        );
+        assert!(list.iter().all(|(u, _)| u.starts_with(BASE)));
+    }
+
+    #[tokio::test]
+    #[ignore = "canlı site"]
+    async fn live_search_details_and_stream() {
+        let p = IzleMovieProvider;
+        let popular = p.get_popular().await;
+        assert!(popular.len() >= 20, "popüler: {}", popular.len());
+        let found = p.search("batman").await;
+        assert!(found.iter().any(|i| i.title.contains("Batman")));
+        let info = p.get_details(MOVIE_URL).await.expect("ayrıntı yok");
+        assert_eq!(info.year.as_deref(), Some("1994"));
+        let started = std::time::Instant::now();
+        let res = p.extract_stream(MOVIE_URL).await.expect("akış yok");
+        println!("{} kaynak, {:?}", res.sources.len(), started.elapsed());
+        for s in &res.sources {
+            let status = net::stream_client()
+                .get(&s.stream_url)
+                .header("Referer", &s.referer)
+                .send()
+                .await
+                .map(|r| r.status().as_u16())
+                .unwrap_or(0);
+            println!(
+                "{} | {} | hls={} | alt yazı={} | HTTP {status}",
+                s.label,
+                s.quality,
+                s.is_hls,
+                s.subtitles.len()
+            );
+        }
+        assert!(res.sources.iter().any(|s| s.label.contains("Dublaj")));
     }
 }

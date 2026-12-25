@@ -25,6 +25,8 @@ static RATING_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"([0-9]+(?:\.[0-9])?)")
 static BASLIK_COMMENT_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)<!--\s*baslik\s*:\s*([^-]+?)-->").unwrap());
 static WS_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s+").unwrap());
+static TRAILING_YEAR_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\s*(\()?((?:19|20)\d{2})\)?\s*$").unwrap());
 
 static SEL_LISTMOVIE: Lazy<Selector> = Lazy::new(|| Selector::parse("div.listmovie").unwrap());
 static SEL_TITLE_LINK_1: Lazy<Selector> =
@@ -45,6 +47,9 @@ static SEL_OG_IMG: Lazy<Selector> =
     Lazy::new(|| Selector::parse(r#"meta[property="og:image"]"#).unwrap());
 static SEL_META_DESC: Lazy<Selector> =
     Lazy::new(|| Selector::parse(r#"meta[name="description"]"#).unwrap());
+static SEL_SYNOPSIS: Lazy<Selector> = Lazy::new(|| Selector::parse("#film-aciklama").unwrap());
+static SEL_YEAR_LINK: Lazy<Selector> =
+    Lazy::new(|| Selector::parse(r#"#filmbilgileri a[href*="/yil/"]"#).unwrap());
 
 static SEL_VIDEO_IFRAMES: Lazy<Selector> = Lazy::new(|| {
     Selector::parse("div.video-container iframe, div.filmalani iframe, iframe").unwrap()
@@ -53,6 +58,39 @@ static SEL_CURRENT_DIL: Lazy<Selector> =
     Lazy::new(|| Selector::parse("div.sources span.current_dil").unwrap());
 static SEL_PART_LINKS: Lazy<Selector> =
     Lazy::new(|| Selector::parse("div.sources a[href], a.post-page-numbers[href]").unwrap());
+
+/// Başlığın sonundaki yapım yılını atar ("Odyssey (2026)", "The Batman 2022").
+/// Parantezsiz yıl yalnızca bilinen yapım yılıyla aynıysa atılır; "Blade Runner 2049" kalır.
+fn strip_year(title: &str, known_year: Option<&str>) -> String {
+    let Some(c) = TRAILING_YEAR_RE.captures(title) else {
+        return title.to_string();
+    };
+    let rest = title[..c.get(0).map_or(title.len(), |m| m.start())].trim();
+    if rest.is_empty() || (c.get(1).is_none() && known_year != Some(&c[2])) {
+        return title.to_string();
+    }
+    rest.to_string()
+}
+
+/// Detay başlığı Türkçe adın ardına orijinal adı da ekler; orijinal ad ayrı alanda durur.
+fn strip_original(title: &str, original: &str) -> String {
+    let (t, o) = (title.to_lowercase(), original.trim().to_lowercase());
+    if o.is_empty() {
+        return title.to_string();
+    }
+    for suffix in [format!("({o})"), o] {
+        if t.len() > suffix.len() && t.ends_with(&suffix) {
+            // Küçük harfe çevirmek bayt uzunluğunu değiştirebilir; karakter sayısıyla kes.
+            let keep = title.chars().count().saturating_sub(suffix.chars().count());
+            let cut: String = title.chars().take(keep).collect();
+            let cut = cut.trim().trim_end_matches(['-', '–', '—', ':']).trim();
+            if !cut.is_empty() {
+                return cut.to_string();
+            }
+        }
+    }
+    title.to_string()
+}
 
 impl DrfilmProvider {
     fn parse_cards(&self, html: &str) -> Vec<MediaItem> {
@@ -104,7 +142,14 @@ impl DrfilmProvider {
                 continue;
             }
 
-            let decoded_title = net::clean_title(&raw_title);
+            let year_text = card
+                .select(&SEL_FILM_YIL)
+                .next()
+                .map(|n| n.text().collect::<String>())
+                .unwrap_or_default();
+            let year = net::extract_year(&format!("{year_text} {raw_title}"));
+
+            let decoded_title = strip_year(&net::clean_title(&raw_title), year.as_deref());
             if decoded_title.is_empty() {
                 continue;
             }
@@ -129,13 +174,6 @@ impl DrfilmProvider {
             let poster = img
                 .map(|i| net::get_image_src(&i, &base_slash))
                 .unwrap_or_default();
-
-            let year_text = card
-                .select(&SEL_FILM_YIL)
-                .next()
-                .map(|n| n.text().collect::<String>())
-                .unwrap_or_default();
-            let year = net::extract_year(&format!("{year_text} {raw_title}"));
 
             let rating_text = card
                 .select(&SEL_RATING)
@@ -308,7 +346,20 @@ impl MediaProvider for DrfilmProvider {
             .next()
             .map(|n| n.text().collect::<String>())
             .unwrap_or_default();
-        let clean_h1 = net::clean_title(&raw_h1);
+        let year = doc
+            .select(&SEL_YEAR_LINK)
+            .next()
+            .and_then(|a| net::extract_year(&a.text().collect::<String>()))
+            .or_else(|| net::extract_year(&format!("{raw_h1} {url}")));
+        let orig_node_text = doc
+            .select(&SEL_BOLUM_ISMI)
+            .next()
+            .map(|n| n.text().collect::<String>())
+            .unwrap_or_default();
+        let clean_h1 = strip_original(
+            &strip_year(&net::clean_title(&raw_h1), year.as_deref()),
+            &net::clean_title(&orig_node_text),
+        );
         let parts: Vec<&str> = SPLIT_DASH_RE.split(&clean_h1).collect();
         let mut title = net::clean_title(parts[0]);
         if title.is_empty() {
@@ -319,11 +370,6 @@ impl MediaProvider for DrfilmProvider {
             };
         }
 
-        let orig_node_text = doc
-            .select(&SEL_BOLUM_ISMI)
-            .next()
-            .map(|n| n.text().collect::<String>())
-            .unwrap_or_default();
         let original_title = if !orig_node_text.trim().is_empty() {
             let c = net::clean_title(&orig_node_text);
             if c.is_empty() {
@@ -356,18 +402,26 @@ impl MediaProvider for DrfilmProvider {
             })
             .unwrap_or_default();
 
+        // Film özeti `#film-aciklama` içinde; meta description sitenin reklam metni.
         let description = doc
-            .select(&SEL_META_DESC)
+            .select(&SEL_SYNOPSIS)
             .next()
-            .and_then(|m| m.value().attr("content"))
-            .map(|c| {
-                net::decode_entities(WS_RE.replace_all(c, " ").trim())
-                    .trim()
-                    .to_string()
+            .map(|n| {
+                let text = n.text().collect::<String>();
+                WS_RE.replace_all(text.trim(), " ").into_owned()
             })
-            .filter(|s| !s.is_empty());
-
-        let year = net::extract_year(&format!("{raw_h1} {url}"));
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                doc.select(&SEL_META_DESC)
+                    .next()
+                    .and_then(|m| m.value().attr("content"))
+                    .map(|c| {
+                        net::decode_entities(WS_RE.replace_all(c, " ").trim())
+                            .trim()
+                            .to_string()
+                    })
+                    .filter(|s| !s.is_empty())
+            });
 
         Some(MediaItem {
             title,
@@ -538,5 +592,92 @@ mod fixture_tests {
         DrfilmProvider::collect_embeds_from_page(MOVIE, MOVIE_URL, None, &mut embeds, &mut seen);
         assert!(!embeds.is_empty(), "no player iframe");
         assert!(embeds.iter().all(|(u, l)| is_abs_url(u) && !l.is_empty()));
+    }
+    #[test]
+    fn titles_without_year_and_original() {
+        assert_eq!(strip_year("Odyssey (2026)", None), "Odyssey");
+        assert_eq!(strip_year("The Batman 2022", Some("2022")), "The Batman");
+        assert_eq!(
+            strip_year("Blade Runner 2049", Some("2017")),
+            "Blade Runner 2049"
+        );
+        assert_eq!(strip_year("2012", Some("2012")), "2012");
+        assert_eq!(
+            strip_original("Vahşinin Kalbi Heart of the Beast", "Heart of the Beast"),
+            "Vahşinin Kalbi"
+        );
+        assert_eq!(
+            strip_original(
+                "Örümcek-Adam: Yepyeni Bir Gün – Spider-Man: Brand New Day",
+                "Spider-Man: Brand New Day"
+            ),
+            "Örümcek-Adam: Yepyeni Bir Gün"
+        );
+        assert_eq!(
+            strip_original("Kardeş Kardeş (Steps)", "Steps"),
+            "Kardeş Kardeş"
+        );
+        assert_eq!(strip_original("Odyssey", "Odyssey"), "Odyssey");
+        assert_eq!(strip_original("Odyssey", ""), "Odyssey");
+    }
+
+    #[test]
+    fn card_titles_drop_the_year() {
+        let html = r#"<div class="listmovie"><div class="movie-box">
+            <div class="film-yil"> 2022 </div>
+            <div class="poster"><a href="https://drfilmizle.com/filmizle/the-batman-izle/"><img class="lazy" data-src="https://drfilmizle.com/b.jpg" alt="The Batman 2022"></a></div>
+            <div class="film-ismi"><a href="https://drfilmizle.com/filmizle/the-batman-izle/">The Batman 2022</a></div>
+            </div></div>
+            <div class="listmovie"><div class="movie-box">
+            <div class="film-yil"> 2026 </div>
+            <div class="film-ismi"><a href="/filmizle/orumcek-adam-izle/">Örümcek-Adam: Yepyeni Bir Gün &#8211; Spider-Man: Brand New Day (2026)</a></div>
+            </div></div>"#;
+        let cards = DrfilmProvider.parse_cards(html);
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].title, "The Batman");
+        assert_eq!(cards[0].year.as_deref(), Some("2022"));
+        assert_eq!(cards[0].poster, "https://drfilmizle.com/b.jpg");
+        assert_eq!(cards[1].title, "Örümcek-Adam: Yepyeni Bir Gün");
+        assert_eq!(
+            cards[1].original_title.as_deref(),
+            Some("Spider-Man: Brand New Day")
+        );
+        assert_eq!(
+            cards[1].url,
+            "https://drfilmizle.com/filmizle/orumcek-adam-izle/"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "canlı site"]
+    async fn live_search_and_play() {
+        let p = DrfilmProvider;
+        let popular = p.get_popular().await;
+        assert!(popular.len() >= 20, "popüler: {}", popular.len());
+        let found = p.search("batman").await;
+        let film = found
+            .iter()
+            .find(|i| i.url.ends_with("/the-batman-izle/"))
+            .expect("arama sonucu yok");
+        assert_eq!(film.title, "The Batman");
+        let d = p.get_details(&film.url).await.expect("detay yok");
+        println!("{} | {:?} | {:?}", d.title, d.original_title, d.year);
+        assert_eq!(d.year.as_deref(), Some("2022"));
+        assert!(is_abs_url(&d.poster));
+        assert!(d
+            .description
+            .is_some_and(|t| !t.contains("Full HD kalitede")));
+        // İki dilli sayfa: dublaj ve altyazılı ayrı kaynak.
+        let s = p
+            .extract_stream("https://drfilmizle.com/filmizle/odyssey-izle-s2/")
+            .await
+            .expect("akış yok");
+        println!("{:#?}", s.sources);
+        assert!(s.sources.len() >= 2);
+        assert_eq!(s.sources[0].label, "Türkçe Dublaj");
+        let body = net::get_html(&s.stream_url, Some(&s.referer))
+            .await
+            .expect("çalma listesi yok");
+        assert!(body.starts_with("#EXTM3U"));
     }
 }

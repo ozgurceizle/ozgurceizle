@@ -112,7 +112,10 @@ fn parse_popular(html: &str) -> Vec<MediaItem> {
         }
         let poster = image_of(img, BASE);
         let kind = kind_of(&href);
-        out.push(item(href, title, poster, kind));
+        let mut it = item(href, title, poster, kind);
+        it.year =
+            first(&a, "span[class*='text-gray-300']").and_then(|s| net::extract_year(&text_of(&s)));
+        out.push(it);
     }
     out
 }
@@ -124,15 +127,29 @@ fn parse_details(html: &str, url: &str) -> MediaItem {
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| NAME.into());
     let mut it = item(url.into(), title, String::new(), kind_of(url));
-    if let Some(og) = doc_first(&d, "meta[property='og:image']") {
-        it.poster = net::absolute_url(&attr(&og, "content"), url);
-    }
-    if let Some(desc) = doc_first(&d, "meta[name='description']") {
-        let t = attr(&desc, "content");
-        if !t.is_empty() {
-            it.description = Some(net::decode_entities(&t));
-        }
-    }
+    // Sayfada og:image yok; afiş ve tarih JSON-LD'de (bölüm sayfasında o da yok).
+    let ld = d
+        .select(&sel("script[type='application/ld+json']"))
+        .filter_map(|s| serde_json::from_str::<Value>(&s.inner_html()).ok())
+        .find(|v| v["image"].is_string() || v["dateCreated"].is_string())
+        .unwrap_or(Value::Null);
+    it.poster = doc_first(&d, "meta[property='og:image']")
+        .map(|og| attr(&og, "content"))
+        .filter(|p| !p.is_empty())
+        .or_else(|| ld["image"].as_str().map(String::from))
+        .or_else(|| doc_first(&d, "img[src*='/uploads/posters/']").map(|i| attr(&i, "src")))
+        .map(|p| net::absolute_url(&p, url))
+        .unwrap_or_default();
+    it.year = ld["dateCreated"].as_str().and_then(net::extract_year);
+    // "Özet" kutusu gerçek konu; meta description site reklam metni.
+    it.description = doc_first(&d, "div[x-ref='content']")
+        .map(|c| text_of(&c))
+        .filter(|t| !t.is_empty())
+        .or_else(|| {
+            doc_first(&d, "meta[name='description']")
+                .map(|m| net::decode_entities(&attr(&m, "content")))
+                .filter(|t| !t.is_empty())
+        });
     let mut seen = HashSet::new();
     for a in d.select(&sel("a[href*='/sezon-'][href*='/bolum-']")) {
         let href = net::absolute_url(&attr(&a, "href"), url);
@@ -252,6 +269,10 @@ impl MediaProvider for FilmekseniProvider {
     }
 
     async fn search(&self, query: &str) -> Vec<MediaItem> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Vec::new();
+        }
         let url = format!("{BASE}/api/search?q={}", enc(query));
         match net::get_html(&url, Some(BASE)).await {
             Some(j) => parse_search(&j),
@@ -260,10 +281,21 @@ impl MediaProvider for FilmekseniProvider {
     }
 
     async fn get_popular(&self) -> Vec<MediaItem> {
-        match net::get_html(&format!("{BASE}/"), None).await {
-            Some(h) => parse_popular(&h),
-            None => Vec::new(),
-        }
+        // Ana sayfada neredeyse yalnızca film var; diziler kendi listesinden gelir.
+        let home_url = format!("{BASE}/");
+        let series_url = format!("{BASE}/diziler/");
+        let (home, series) = tokio::join!(
+            net::get_html(&home_url, None),
+            net::get_html(&series_url, Some(BASE))
+        );
+        let mut seen = HashSet::new();
+        home.as_deref()
+            .map(parse_popular)
+            .unwrap_or_default()
+            .into_iter()
+            .chain(series.as_deref().map(parse_popular).unwrap_or_default())
+            .filter(|i| seen.insert(i.url.clone()))
+            .collect()
     }
 
     async fn get_details(&self, url: &str) -> Option<MediaItem> {
@@ -338,7 +370,7 @@ mod tests {
             <a href="https://filmekseni.pro/dizi/moon-knight/sezon-1/bolum-2">2</a>
             <a href="https://filmekseni.pro/dizi/moon-knight/sezon-1/bolum-1">1</a>
             <a href="https://filmekseni.pro/dizi/moon-knight/sezon-1/bolum-1">1</a>
-            <a href="https://filmekseni.pro/clayface/" class="group/poster block"><img src="https://filmekseni.pro/p/c.webp" alt="Clayface"><h3> Clayface </h3></a>
+            <a href="https://filmekseni.pro/clayface/" class="group/poster block"><img src="https://filmekseni.pro/p/c.webp" alt="Clayface"><h3> Clayface </h3><span class="text-gray-300 text-sm">2026</span></a>
             <a href="https://filmekseni.pro/dizi/moon-knight/" class="group/poster block"><img src="https://filmekseni.pro/p/m.webp" alt="Moon Knight"></a>
             </body></html>"#;
         let it = parse_details(html, "https://filmekseni.pro/dizi/moon-knight/");
@@ -350,8 +382,31 @@ mod tests {
         let cards = parse_popular(html);
         assert_eq!(cards.len(), 2);
         assert_eq!(cards[0].title, "Clayface");
+        assert_eq!(cards[0].year.as_deref(), Some("2026"));
+        assert_eq!(cards[1].year, None);
         assert_eq!(cards[0].media_type, MediaType::Movie);
         assert_eq!(cards[1].media_type, MediaType::Series);
+    }
+
+    #[test]
+    fn details_without_og_image() {
+        let html = r#"<html><head><meta name="description" content="Batman izle ⭐️ reklam">
+            <script type="application/ld+json">{"@type":"Movie","name":"Batman izle","image":"https://filmekseni.pro/uploads/posters/webp/batman.webp","dateCreated":"1989-06-21"}</script>
+            </head><body><h1>Batman</h1>
+            <div x-ref="content" class="text-gray-300"> Gotham City&#039;de Bruce Wayne iki hayat sürer. </div>
+            </body></html>"#;
+        let it = parse_details(html, "https://filmekseni.pro/hd-batman-izle/");
+        assert_eq!(it.title, "Batman");
+        assert_eq!(it.media_type, MediaType::Movie);
+        assert_eq!(
+            it.poster,
+            "https://filmekseni.pro/uploads/posters/webp/batman.webp"
+        );
+        assert_eq!(it.year.as_deref(), Some("1989"));
+        assert_eq!(
+            it.description.as_deref(),
+            Some("Gotham City'de Bruce Wayne iki hayat sürer.")
+        );
     }
 
     #[tokio::test]
@@ -359,10 +414,38 @@ mod tests {
     async fn live_search_and_play() {
         let found = FilmekseniProvider.search("moon knight").await;
         assert!(!found.is_empty());
+        let popular = FilmekseniProvider.get_popular().await;
+        let series = popular
+            .iter()
+            .filter(|i| i.media_type == MediaType::Series)
+            .count();
+        println!("popüler: {} (dizi {series})", popular.len());
+        assert!(popular.len() >= 30 && series >= 10);
+        let film = FilmekseniProvider
+            .get_details("https://filmekseni.pro/hd-batman-izle/")
+            .await
+            .expect("detay yok");
+        assert!(film.poster.ends_with("batman.webp"), "{}", film.poster);
+        assert_eq!(film.year.as_deref(), Some("1989"));
+        let show = FilmekseniProvider
+            .get_details("https://filmekseni.pro/dizi/fhd-squid-game-izle/")
+            .await
+            .expect("dizi yok");
+        assert!(show.episodes.len() >= 22 && show.episodes.iter().any(|e| e.season == 3));
         let res = FilmekseniProvider
             .extract_stream("https://filmekseni.pro/dizi/moon-knight/sezon-1/bolum-1")
             .await
             .expect("akış yok");
         println!("{:#?}", res.sources);
+        let playlist = net::get_html(&res.stream_url, Some(&res.referer))
+            .await
+            .expect("çalma listesi yok");
+        assert!(playlist.starts_with("#EXTM3U"));
+        // Film sayfası: tek akışta Türkçe ve orijinal ses.
+        let film = FilmekseniProvider
+            .extract_stream("https://filmekseni.pro/ev-ajani-2/")
+            .await
+            .expect("film akışı yok");
+        assert!(film.sources[0].label.starts_with("Dublaj + Altyazı"));
     }
 }

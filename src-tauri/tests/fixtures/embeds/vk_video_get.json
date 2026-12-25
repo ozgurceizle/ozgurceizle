@@ -1,0 +1,25 @@
+{
+ "response": {
+  "count": 1,
+  "items": [
+   {
+    "id": 456239079,
+    "owner_id": -239043372,
+    "title": "tnt.mp4",
+    "duration": 9009,
+    "files": {
+     "dash_sep": "https://vkvd423.okcdn.ru/?expires=1798499038901&srcIp=203.0.113.7&pr=40&srcAg=CHROME&rjz=65&ch=-195550607&ms=178.237.23.167&type=1&sig=qBIS7jKh4_c&ct=6&urls=176.112.172.167&clientType=13&appId=512000384397&zs=65&id=20308069124646&rjr=8&scl=5",
+     "failover_host": "vkvd1.okcdn.ru",
+     "hls": "https://vkvd423.okcdn.ru/video.m3u8?cmd=videoPlayerCdn&expires=1798499038901&srcIp=203.0.113.7&pr=40&srcAg=CHROME&rjz=65&ch=-536166974&ms=178.237.23.167&mid=17233011157030&type=2&sig=TUsLDI3Pjuk&ct=8&urls=176.112.172.167&clientType=13&zs=65&id=20308069124646&rjr=8&scl=5",
+     "hls_fmp4": "https://vkvd423.okcdn.ru/video.m3u8?cmd=videoPlayerCdn&expires=1798499038901&srcIp=203.0.113.7&pr=40&srcAg=CHROME&rjz=65&ch=-195550607&ms=178.237.23.167&mid=17233011157030&type=4&sig=6QG51RkHSK8&ct=8&urls=176.112.172.167&clientType=13&zs=65&id=20308069124646&rjr=8&scl=5",
+     "mp4_1080": "https://vkvd423.okcdn.ru/?expires=1798499038901&srcIp=203.0.113.7&pr=40&srcAg=CHROME&rjz=65&ms=178.237.23.167&type=5&sig=iv_elDd2_vo&ct=0&urls=176.112.172.167&clientType=13&appId=512000384397&zs=65&id=20308069124646&rjr=8&scl=5",
+     "mp4_144": "https://vkvd423.okcdn.ru/?expires=1798499038901&srcIp=203.0.113.7&pr=40&srcAg=CHROME&rjz=65&ms=178.237.23.167&type=4&sig=VwL54z7pgIM&ct=0&urls=176.112.172.167&clientType=13&appId=512000384397&zs=65&id=20308069124646&rjr=8&scl=5",
+     "mp4_240": "https://vkvd423.okcdn.ru/?expires=1798499038901&srcIp=203.0.113.7&pr=40&srcAg=CHROME&rjz=65&ms=178.237.23.167&type=0&sig=h8DLTpyc93U&ct=0&urls=176.112.172.167&clientType=13&appId=512000384397&zs=65&id=20308069124646&rjr=8&scl=5",
+     "mp4_360": "https://vkvd423.okcdn.ru/?expires=1798499038901&srcIp=203.0.113.7&pr=40&srcAg=CHROME&rjz=65&ms=178.237.23.167&type=1&sig=tiQ6G33cYIk&ct=0&urls=176.112.172.167&clientType=13&appId=512000384397&zs=65&id=20308069124646&rjr=8&scl=5",
+     "mp4_480": "https://vkvd423.okcdn.ru/?expires=1798499038901&srcIp=203.0.113.7&pr=40&srcAg=CHROME&rjz=65&ms=178.237.23.167&type=2&sig=dUG37929-40&ct=0&urls=176.112.172.167&clientType=13&appId=512000384397&zs=65&id=20308069124646&rjr=8&scl=5",
+     "mp4_720": "https://vkvd423.okcdn.ru/?expires=1798499038901&srcIp=203.0.113.7&pr=40&srcAg=CHROME&rjz=65&ms=178.237.23.167&type=3&sig=UshE5QrCmRE&ct=0&urls=176.112.172.167&clientType=13&appId=512000384397&zs=65&id=20308069124646&rjr=8&scl=5"
+    }
+   }
+  ]
+ }
+}

@@ -5,6 +5,7 @@ use crate::{
     models::{EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant},
     net,
 };
+use futures::future::join_all;
 use serde_json::Value;
 use std::{collections::HashSet, time::Duration};
 
@@ -64,30 +65,28 @@ impl Session {
             .ok()?;
         (json["code"] == 200).then_some(json)
     }
+    async fn page(&self, path: &str, params: &[(&str, &str)], page: u64) -> Option<(String, u64)> {
+        let index = page.to_string();
+        let mut form = params.to_vec();
+        form.extend([
+            ("count", "30"),
+            ("page", index.as_str()),
+            ("orderBy", "id"),
+            ("sorting", "DESC"),
+        ]);
+        let json = self.post(path, &form).await?;
+        let html = json["data"].as_str()?;
+        html.contains("list-item")
+            .then(|| (html.to_owned(), json["count"].as_u64().unwrap_or_default()))
+    }
+    // İlk sayfa toplamı verir; kalan sayfalar aynı anda istenir.
     async fn pages(&self, path: &str, params: &[(&str, &str)]) -> String {
-        let mut output = String::new();
-        for page in 0..20 {
-            let index = page.to_string();
-            let mut form = params.to_vec();
-            form.extend([
-                ("count", "30"),
-                ("page", index.as_str()),
-                ("orderBy", "id"),
-                ("sorting", "DESC"),
-            ]);
-            let Some(json) = self.post(path, &form).await else {
-                break;
-            };
-            let Some(html) = json["data"].as_str() else {
-                break;
-            };
-            if !html.contains("list-item") {
-                break;
-            }
-            output.push_str(html);
-            if (page + 1) * 30 >= json["count"].as_u64().unwrap_or_default() {
-                break;
-            }
+        let Some((mut output, count)) = self.page(path, params, 0).await else {
+            return String::new();
+        };
+        let rest = (1..count.div_ceil(30).min(20)).map(|page| self.page(path, params, page));
+        for (html, _) in join_all(rest).await.into_iter().flatten() {
+            output.push_str(&html);
         }
         output
     }
@@ -185,6 +184,55 @@ fn episodes(html: &str, base: &str, season: u32) -> Vec<EpisodeItem> {
         .collect()
 }
 
+/// Sezon seçicideki numaralar; son videonun sezonu yanlış girilmiş olabildiği
+/// için yalnız yedek olarak kullanılır.
+fn season_numbers(html: &str, latest: u64) -> Vec<u32> {
+    let mut seasons: Vec<u32> = doc(html)
+        .select(&sel("#video-filter-changer option[value]"))
+        .filter_map(|o| attr(&o, "value").parse().ok())
+        .filter(|s| (1..=40).contains(s))
+        .collect();
+    if seasons.is_empty() {
+        seasons.extend(1..=latest.clamp(1, 40) as u32);
+    }
+    seasons.sort_unstable();
+    seasons.dedup();
+    seasons
+}
+
+/// Numaralar sezonlar boyunca sürüyorsa, eski bir sezona yazılmış yeni bölümü
+/// son sezona taşır (site yeni bölümü bazen 1. sezona kaydediyor).
+fn fix_latest_season(eps: &mut [EpisodeItem]) {
+    let Some(last) = eps.iter().map(|e| e.season).max() else {
+        return;
+    };
+    let current = || eps.iter().filter(|e| e.season == last).map(|e| e.episode);
+    let (Some(lo), Some(hi)) = (current().min(), current().max()) else {
+        return;
+    };
+    let overlaps = eps
+        .iter()
+        .any(|e| e.season < last && (lo..=hi).contains(&e.episode));
+    if lo <= 1 || overlaps {
+        return;
+    }
+    for e in eps.iter_mut().filter(|e| e.season < last && e.episode > hi) {
+        e.season = last;
+    }
+}
+
+fn plain_text(html: &str) -> Option<String> {
+    let text = scraper::Html::parse_fragment(html)
+        .root_element()
+        .text()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!text.is_empty()).then_some(text)
+}
+
 #[async_trait::async_trait]
 impl MediaProvider for NowTv {
     fn id(&self) -> &'static str {
@@ -219,26 +267,32 @@ impl MediaProvider for NowTv {
         let video = metadata(&html, "video:")?;
         let program = metadata(&html, "program:")?;
         let id = video["program_id"].as_u64()?.to_string();
-        let seasons = u32::try_from(video["season"].as_u64()?).ok()?.clamp(1, 40);
+        let seasons = season_numbers(&html, video["season"].as_u64().unwrap_or(1));
         let mut item = series(
             program["name"].as_str()?.into(),
             url.into(),
             format!("{BASE}/i/thumbnail/{id}"),
         );
-        for season in 1..=seasons {
+        item.description = program["description"].as_str().and_then(plain_text);
+        let (session, id) = (&session, id.as_str());
+        let lists = join_all(seasons.into_iter().map(|season| async move {
+            let number = season.to_string();
             let data = session
                 .pages(
                     "videos",
                     &[
                         ("filter", "season"),
-                        ("program_id", &id),
+                        ("program_id", id),
                         ("type", "2"),
-                        ("season", &season.to_string()),
+                        ("season", &number),
                     ],
                 )
                 .await;
-            item.episodes.extend(episodes(&data, base, season));
-        }
+            episodes(&data, base, season)
+        }))
+        .await;
+        item.episodes = lists.into_iter().flatten().collect();
+        fix_latest_season(&mut item.episodes);
         item.episodes.sort_by_key(|e| (e.season, e.episode));
         item.episodes.dedup_by(|a, b| a.url == b.url);
         (!item.episodes.is_empty()).then_some(item)
@@ -272,6 +326,31 @@ mod tests {
         assert_eq!(eps[0].episode, 27);
         assert!(episodes("", BASE, 1).is_empty());
     }
+    #[test]
+    fn nowtv_seasons_and_misfiled_latest_episode() {
+        let html = r#"<select id="video-filter-changer">
+            <option value="2">2. SEZON</option><option value="1">1. SEZON</option></select>"#;
+        assert_eq!(season_numbers(html, 1), [1, 2]);
+        assert_eq!(season_numbers("", 3), [1, 2, 3]);
+        let ep = |season, episode| EpisodeItem {
+            season,
+            episode,
+            ..Default::default()
+        };
+        // Yeraltı: 28. bölüm sitede 1. sezona yazılmış, 2. sezon 17-27.
+        let mut eps = vec![ep(1, 1), ep(1, 16), ep(1, 28), ep(2, 17), ep(2, 27)];
+        fix_latest_season(&mut eps);
+        assert_eq!((eps[2].season, eps[2].episode), (2, 28));
+        assert_eq!(eps[1].season, 1);
+        // Her sezon 1'den başlıyorsa dokunulmaz.
+        let mut eps = vec![ep(1, 1), ep(1, 30), ep(2, 1), ep(2, 12)];
+        fix_latest_season(&mut eps);
+        assert_eq!(eps[1].season, 1);
+        assert_eq!(
+            plain_text("<p>&ldquo;Yeraltı&rdquo;,  bir&nbsp;dram.</p>").as_deref(),
+            Some("“Yeraltı”, bir dram.")
+        );
+    }
     #[tokio::test]
     #[ignore]
     async fn live_nowtv_flow() {
@@ -283,9 +362,19 @@ mod tests {
             let ep = detail.episodes.last().unwrap();
             let stream = NowTv.extract_stream(&ep.url).await.unwrap();
             assert!(stream.is_hls);
+            let playlist = net::client()
+                .get(&stream.stream_url)
+                .header(reqwest::header::REFERER, &stream.referer)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(playlist.status(), reqwest::StatusCode::OK);
+            assert!(playlist.text().await.unwrap().starts_with("#EXTM3U"));
             println!(
-                "{title} {} episodes, {:?}",
+                "{title} {} episodes, last S{}E{}, {:?} HLS 200",
                 detail.episodes.len(),
+                ep.season,
+                ep.episode,
                 reqwest::Url::parse(&stream.stream_url).unwrap().host_str()
             );
         }

@@ -390,5 +390,9 @@ mod tests {
             .await
             .expect("akış yok");
         println!("{} bölüm; {:#?}", item.episodes.len(), res.sources);
+        let body = net::get_html(&res.stream_url, Some(&res.referer))
+            .await
+            .expect("HLS listesi açılmadı");
+        assert!(body.trim_start().starts_with("#EXTM3U"), "{body:.200}");
     }
 }

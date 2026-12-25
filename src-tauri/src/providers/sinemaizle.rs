@@ -29,6 +29,11 @@ static BX_DATA: Lazy<Regex> =
 static CSRF: Lazy<Regex> =
     Lazy::new(|| Regex::new(r#"name="csrf-token"\s+content="([^"]+)""#).unwrap());
 static EP_NUMS: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)/sezon-(\d+)/bolum-(\d+)/?$").unwrap());
+static YEAR_ONLY: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(?:19|20)\d{2}$").unwrap());
+static SCORE_ONLY: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\d{1,2}(?:\.\d)?$").unwrap());
+// og:title: "Başlangıç - Inception (2010) | HD Film izle"
+static OG_ORIGINAL: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^.+? - (.+?) \((?:19|20)\d{2}\)").unwrap());
 
 pub struct SinemaizleProvider;
 
@@ -73,18 +78,41 @@ fn parse_cards(html: &str) -> Vec<MediaItem> {
             continue;
         }
         let poster = net::get_image_src(&img, BASE);
-        out.push(item(href, title, poster));
+        let mut it = item(href, title, poster);
+        // Yıl ve IMDb puanı sınıfsız span'lerde: "2010", "8.8".
+        for span in a.select(&sel("span")) {
+            let t = text_of(&span);
+            if it.year.is_none() && YEAR_ONLY.is_match(&t) {
+                it.year = Some(t);
+            } else if it.rating.is_none() && SCORE_ONLY.is_match(&t) {
+                it.rating = Some(t);
+            }
+        }
+        out.push(it);
     }
     out
 }
 
 fn parse_details(html: &str, url: &str) -> MediaItem {
     let d = doc(html);
-    let title = doc_first(&d, "h1")
-        .map(|h| net::clean_title(&text_of(&h)))
+    // h1: "<a>Başlangıç</a> <span>(2010)</span>"
+    let h1 = doc_first(&d, "h1").map(|h| text_of(&h)).unwrap_or_default();
+    let year = net::extract_year(&h1);
+    let title = doc_first(&d, "h1 a")
+        .map(|a| text_of(&a))
+        .or_else(|| {
+            let cut = year.as_ref().and_then(|y| h1.rfind(&format!("({y})")));
+            Some(h1[..cut.unwrap_or(h1.len())].to_string())
+        })
+        .map(|t| net::clean_title(&t))
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| NAME.into());
     let mut it = item(url.into(), title, String::new());
+    it.year = year;
+    it.original_title = doc_first(&d, "meta[property='og:title']")
+        .map(|m| net::decode_entities(&attr(&m, "content")))
+        .and_then(|t| Some(OG_ORIGINAL.captures(&t)?[1].trim().to_string()))
+        .filter(|t| !t.is_empty() && *t != it.title);
     if let Some(og) = doc_first(&d, "meta[property='og:image']") {
         it.poster = net::absolute_url(&attr(&og, "content"), url);
     }
@@ -241,8 +269,8 @@ mod tests {
     #[test]
     fn cards_and_details() {
         let html = r#"<html><head><meta property="og:image" content="https://img.sinemaizle.org/p.webp"></head><body>
-            <h1>Breaking Bad</h1>
-            <a href="https://sinemaizle.org/dizi/breaking-bad" class="group block"><img src="https://img.sinemaizle.org/dizi/poster/bb.webp" alt="Breaking Bad"><p>Breaking Bad</p></a>
+            <h1><a href="https://sinemaizle.org/dizi/breaking-bad">Breaking Bad</a> <span> (2008)</span></h1>
+            <a href="https://sinemaizle.org/dizi/breaking-bad" class="group block"><img src="https://img.sinemaizle.org/dizi/poster/bb.webp" alt="Breaking Bad"><span><svg></svg> 9.5 </span><p>Breaking Bad</p><span>2008</span><span>1080p</span></a>
             <a href="https://sinemaizle.org/film/baslangic-izle" class="group block"><img src="https://img.sinemaizle.org/film/b.webp" alt="Başlangıç"></a>
             <a href="https://sinemaizle.org/film/baslangic-izle">Başlangıç</a>
             <a href="https://sinemaizle.org/dizi/breaking-bad/sezon-1/bolum-2">2</a>
@@ -252,10 +280,22 @@ mod tests {
         let cards = parse_cards(html);
         assert_eq!(cards.len(), 2);
         assert_eq!(cards[0].media_type, MediaType::Series);
+        assert_eq!(cards[0].year.as_deref(), Some("2008"));
+        assert_eq!(cards[0].rating.as_deref(), Some("9.5"));
+        assert_eq!(cards[1].year, None);
         assert_eq!(cards[1].title, "Başlangıç");
         assert_eq!(cards[1].media_type, MediaType::Movie);
         let it = parse_details(html, "https://sinemaizle.org/dizi/breaking-bad");
         assert_eq!(it.title, "Breaking Bad");
+        assert_eq!(it.year.as_deref(), Some("2008"));
+        assert_eq!(it.original_title, None);
+        let movie = parse_details(
+            r#"<meta property="og:title" content="Başlangıç - Inception (2010) | HD Film izle">
+               <h1>Başlangıç (2010)</h1>"#,
+            "https://sinemaizle.org/film/baslangic-izle",
+        );
+        assert_eq!(movie.title, "Başlangıç");
+        assert_eq!(movie.original_title.as_deref(), Some("Inception"));
         assert_eq!(it.episodes.len(), 3);
         assert_eq!((it.episodes[2].season, it.episodes[2].episode), (2, 1));
     }
@@ -265,6 +305,17 @@ mod tests {
     async fn live_movie_and_episode() {
         let found = SinemaizleProvider.search("inception").await;
         assert!(!found.is_empty());
+        assert!(found[0].year.is_some() && found[0].rating.is_some());
+        let popular = SinemaizleProvider.get_popular().await;
+        assert!(popular.len() >= 20, "popüler: {}", popular.len());
+        let info = SinemaizleProvider
+            .get_details("https://sinemaizle.org/film/baslangic-izle")
+            .await
+            .expect("ayrıntı yok");
+        assert_eq!(
+            (info.title.as_str(), info.year.as_deref()),
+            ("Başlangıç", Some("2010"))
+        );
         for url in [
             "https://sinemaizle.org/film/baslangic-izle",
             "https://sinemaizle.org/dizi/breaking-bad/sezon-1/bolum-1",

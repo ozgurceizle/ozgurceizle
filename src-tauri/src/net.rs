@@ -24,12 +24,54 @@ pub(crate) trait ProviderRequest {
 
 impl ProviderRequest for reqwest::RequestBuilder {
     async fn send_site(self) -> reqwest::Result<reqwest::Response> {
-        let response = crate::sites::SendSite::send_site(self)
-            .await
-            .inspect_err(record_error)?;
-        record_status(response.status().as_u16());
-        Ok(response)
+        send_retry(self).await
     }
+}
+
+/// Tekrar denemeden önceki bekleme.
+const RETRY_DELAY: Duration = Duration::from_millis(250);
+
+/// Zaman aşımı tekrar denenmez (süreyi ikiye katlar). Bağlantı kurulamadıysa
+/// istek gitmemiştir: her yöntemde güvenli. Yarıda kopan bağlantı yalnız
+/// GET/HEAD için tekrar denenir.
+fn retryable_error(e: &reqwest::Error, idempotent: bool) -> bool {
+    !e.is_timeout() && (e.is_connect() || (idempotent && e.is_request()))
+}
+
+fn retryable_status(status: u16, idempotent: bool) -> bool {
+    idempotent && matches!(status, 502 | 504)
+}
+
+/// İsteği gönderir (alan adı eşlemesiyle); geçici bir hatada bir kez daha
+/// dener. Sağlık kaydına yalnız son sonuç yazılır. Aynı çağrıda daha önce
+/// geçici hata görüldüyse tekrar denenmez: ölü site istek yağmuruna tutulmaz.
+pub async fn send_retry(req: reqwest::RequestBuilder) -> reqwest::Result<reqwest::Response> {
+    let (client, req) = req.build_split();
+    let mut req = req?;
+    crate::sites::rewrite_request(&mut req);
+    let idempotent = matches!(*req.method(), reqwest::Method::GET | reqwest::Method::HEAD);
+    let spare = if crate::health::transient() {
+        None
+    } else {
+        req.try_clone()
+    };
+    let first = client.execute(req).await;
+    let again = match &first {
+        Err(e) => retryable_error(e, idempotent),
+        Ok(r) => retryable_status(r.status().as_u16(), idempotent),
+    };
+    let result = match spare {
+        Some(retry) if again => {
+            tokio::time::sleep(RETRY_DELAY).await;
+            client.execute(retry).await
+        }
+        _ => first,
+    };
+    match &result {
+        Err(e) => record_error(e),
+        Ok(r) => record_status(r.status().as_u16()),
+    }
+    result
 }
 
 // Only use for endpoints expecting JSON, not speculative parsing of HTML fragments.
@@ -209,6 +251,98 @@ pub async fn get_html(url: &str, referer: Option<&str>) -> Option<String> {
     get_with_headers(url, &[], referer).await
 }
 
+/// Yavaş cevap veren sunucular için GET: sayfa istemcisinin 7 sn sessizlik /
+/// 15 sn toplam sınırı yerine yalnız `limit` uygulanır (ilk baytı 6–13 sn'de
+/// gelen oynatıcılar). Cloudflare penceresine düşmez.
+pub async fn get_html_within(url: &str, referer: Option<&str>, limit: Duration) -> Option<String> {
+    let mut req = stream_client().get(Url::parse(url).ok()?).timeout(limit);
+    if let Some(hv) = referer
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .and_then(|r| HeaderValue::from_str(r).ok())
+    {
+        req = req.header(REFERER, hv);
+    }
+    let res = send_retry(req).await.ok()?;
+    inspect_reqwest_response(res).await.ok()
+}
+
+/// Sayfayı ve yönlendirmelerin vardığı adresi verir (oynatıcı başka alan
+/// adına yönlendiriyorsa sonraki istekler oraya gider). Yalnız `limit`
+/// uygulanır; Cloudflare penceresine düşmez.
+pub async fn get_page(
+    url: &str,
+    referer: Option<&str>,
+    limit: Duration,
+) -> Option<(String, String)> {
+    let mut req = client().get(Url::parse(url).ok()?).timeout(limit);
+    if let Some(hv) = referer
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .and_then(|r| HeaderValue::from_str(r).ok())
+    {
+        req = req.header(REFERER, hv);
+    }
+    let res = send_retry(req).await.ok()?;
+    let final_url = res.url().to_string();
+    let body = inspect_reqwest_response(res).await.ok()?;
+    Some((final_url, body))
+}
+
+/// Adresin gerçekten ortam dosyası verdiğini tek baytlık bir istekle sınar:
+/// 200/206 ve HTML/JSON olmayan içerik türü. Gövde indirilmez.
+pub async fn probe_media(url: &str, referer: &str, limit: Duration) -> bool {
+    let Ok(parsed) = Url::parse(url) else {
+        return false;
+    };
+    let mut req = client()
+        .get(parsed)
+        .timeout(limit)
+        .header(reqwest::header::RANGE, "bytes=0-0");
+    if let Ok(hv) = HeaderValue::from_str(referer.trim()) {
+        if !referer.trim().is_empty() {
+            req = req.header(REFERER, hv);
+        }
+    }
+    let Ok(res) = send_retry(req).await else {
+        return false;
+    };
+    let content_type = res
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    res.status().is_success() && is_media_content_type(content_type)
+}
+
+/// HTML, JSON ya da düz metin dönen adres ortam dosyası değildir (hata sayfası).
+pub fn is_media_content_type(content_type: &str) -> bool {
+    let ct = content_type.trim().to_ascii_lowercase();
+    !(ct.starts_with("text/html")
+        || ct.starts_with("application/json")
+        || ct.starts_with("text/plain")
+        || ct.starts_with("application/xml")
+        || ct.starts_with("text/xml"))
+}
+
+/// Uzantıya göre akış türü: `.m3u8` HLS, bilinen video dosyası uzantısı değil;
+/// uzantısız adres (`/list/<token>`, `/watch/…`) oynatıcı listesidir, HLS sayılır.
+/// Önce yola bakılır: sorgudaki `.mp4` (`?file=a.mp4`) yanıltmasın.
+pub fn guess_is_hls(url: &str) -> bool {
+    const FILES: [&str; 7] = [".mp4", ".webm", ".mkv", ".mov", ".m4v", ".avi", ".flv"];
+    let lower = url.to_ascii_lowercase();
+    let path = Url::parse(url)
+        .map(|u| u.path().to_ascii_lowercase())
+        .unwrap_or_default();
+    if path.contains(".m3u8") {
+        return true;
+    }
+    if FILES.iter().any(|e| path.ends_with(e)) {
+        return false;
+    }
+    lower.contains(".m3u8") || !FILES.iter().any(|e| lower.contains(e))
+}
+
 pub async fn get_with_headers(
     url: &str,
     headers: &[(&str, &str)],
@@ -362,9 +496,35 @@ async fn cf_text_fetch(
     Some(resp.body)
 }
 
+/// Sayfa diye istenen adres bundan büyükse okunmaz (video dosyası olabilir).
+const MAX_PAGE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Metin yerine video dosyası dönen yanıt: gövdesi indirilmez.
+fn is_media_body(content_type: &str, content_length: Option<u64>) -> bool {
+    let ct = content_type.to_ascii_lowercase();
+    let video_file = [
+        "video/mp4",
+        "video/webm",
+        "video/x-matroska",
+        "video/quicktime",
+    ]
+    .iter()
+    .any(|t| ct.starts_with(t));
+    video_file || content_length.is_some_and(|n| n > MAX_PAGE_BYTES)
+}
+
 async fn inspect_reqwest_response(res: reqwest::Response) -> Result<String, bool> {
     let status = res.status();
     if status.is_success() {
+        let content_type = res
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        if is_media_body(content_type, res.content_length()) {
+            crate::health::mark_error();
+            return Err(false);
+        }
         return res
             .text()
             .await
@@ -398,7 +558,7 @@ async fn reqwest_get_once(
             req = req.header(REFERER, hv);
         }
     }
-    let res = req.send_site().await.ok()?;
+    let res = send_retry(req).await.ok()?;
     Some(inspect_reqwest_response(res).await)
 }
 
@@ -432,7 +592,7 @@ async fn reqwest_post_form_once(
         }
     }
 
-    let res = req.send_site().await.ok()?;
+    let res = send_retry(req).await.ok()?;
     Some(inspect_reqwest_response(res).await)
 }
 
@@ -466,7 +626,7 @@ async fn reqwest_post_json_once(
         }
     }
 
-    let res = req.send_site().await.ok()?;
+    let res = send_retry(req).await.ok()?;
     Some(inspect_reqwest_response(res).await)
 }
 
@@ -504,13 +664,13 @@ pub fn absolute_url(raw: &str, base_url: &str) -> String {
 
 pub fn clean_title(raw: &str) -> String {
     static RE_AFI: Lazy<Regex> = Lazy::new(|| {
-        Regex::new(r"(?i)\s+(?:HD\s*)?(?:1080p\s*)?(?:Film\s*)?(?:Afişi|Afisi|izle).*$").unwrap()
+        Regex::new(r"(?i)\s+(?:HD\s*)?(?:1080p\s*)?(?:Film\s*)?(?:Afişi|Afisi|[iİ]zle).*$").unwrap()
     });
-    static RE_FILMI: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\s+filmi\s+izle.*$").unwrap());
+    static RE_FILMI: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\s+filmi\s+[iİ]zle.*$").unwrap());
     static RE_DUB: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\s+Türkçe\s+Dublaj.*$").unwrap());
     static RE_ALT: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\s+Türkçe\s+Altyazılı.*$").unwrap());
     static RE_PIPE: Lazy<Regex> =
-        Lazy::new(|| Regex::new(r"(?i)\s*[|–—]\s*(?:film|dizi)?\s*izle.*$").unwrap());
+        Lazy::new(|| Regex::new(r"(?i)\s*[|–—]\s*(?:film|dizi)?\s*[iİ]zle.*$").unwrap());
     static RE_WS: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s+").unwrap());
 
     if raw.trim().is_empty() {
@@ -522,6 +682,8 @@ pub fn clean_title(raw: &str) -> String {
     let s = RE_DUB.replace(&s, "");
     let s = RE_ALT.replace(&s, "");
     let s = RE_PIPE.replace(&s, "");
+    // "Dune | İzle": "İzle" önce silinince geriye kalan ayırıcı.
+    let s = s.trim().trim_end_matches(['|', '–', '—']);
     RE_WS.replace_all(s.trim(), " ").trim().to_string()
 }
 
@@ -1081,6 +1243,96 @@ pub async fn resolve_fireplayer(embed_url: &str, referer_base: &str) -> Option<S
     Some(res)
 }
 
+/// ok.ru kalite adının çözünürlüğü.
+fn okru_height(name: &str) -> u32 {
+    match name.to_ascii_lowercase().as_str() {
+        "ultra" => 2160,
+        "quad" => 1440,
+        "full" => 1080,
+        "hd" => 720,
+        "sd" => 480,
+        "low" => 360,
+        "lowest" => 240,
+        "mobile" => 144,
+        _ => 0,
+    }
+}
+
+/// ok.ru `metadata` nesnesinden kaynaklar: varsa `ondemandHls`, en yüksek üç
+/// MP4 kalitesi (gerçek çözünürlük etiketiyle) ve `hlsManifestUrl`.
+/// İlk kaynak eskisi gibi: `ondemandHls`, yoksa en iyi MP4.
+fn okru_from_metadata(meta: &Value, embed_url: &str) -> Option<StreamResult> {
+    let clean =
+        |raw: &str| absolute_url(&raw.replace("\\/", "/").replace("\\u0026", "&"), embed_url);
+    let mut mp4: Vec<(u32, String)> = meta
+        .get("videos")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| {
+            let url = clean(try_get_json_string(v, &["url"])?);
+            let name = try_get_json_string(v, &["name"]).unwrap_or("");
+            (!url.is_empty()).then(|| (okru_height(name), url))
+        })
+        .collect();
+    mp4.sort_by_key(|m| std::cmp::Reverse(m.0));
+    let best = mp4.first().map_or(0, |m| m.0);
+    let hls_quality = if best > 0 {
+        format!("{best}p HLS")
+    } else {
+        "HLS".to_string()
+    };
+    let hls_variant = |label: &str, stream_url: String| StreamVariant {
+        label: label.to_string(),
+        stream_url,
+        referer: embed_url.to_string(),
+        quality: hls_quality.clone(),
+        is_hls: true,
+        subtitles: Vec::new(),
+    };
+
+    let mut sources: Vec<StreamVariant> = Vec::new();
+    if let Some(u) = try_get_json_string(meta, &["ondemandHls"])
+        .map(clean)
+        .filter(|u| !u.is_empty())
+    {
+        sources.push(hls_variant("OkRu", u));
+    }
+    for (height, stream_url) in mp4.into_iter().take(3) {
+        let quality = if height > 0 {
+            format!("{height}p")
+        } else {
+            "MP4".to_string()
+        };
+        sources.push(StreamVariant {
+            label: format!("OkRu {quality}"),
+            stream_url,
+            referer: embed_url.to_string(),
+            quality,
+            is_hls: false,
+            subtitles: Vec::new(),
+        });
+    }
+    if let Some(u) = try_get_json_string(meta, &["hlsManifestUrl"])
+        .map(clean)
+        .filter(|u| !u.is_empty())
+    {
+        sources.push(hls_variant("OkRu HLS", u));
+    }
+
+    let mut seen = HashSet::new();
+    sources.retain(|v| seen.insert(v.stream_url.clone()));
+    let first = sources.first()?.clone();
+    Some(StreamResult {
+        stream_url: first.stream_url,
+        referer: first.referer,
+        quality: first.quality,
+        is_hls: first.is_hls,
+        subtitles: Vec::new(),
+        sources,
+    })
+}
+
 pub fn extract_okru(html: &str, embed_url: &str) -> Option<StreamResult> {
     static RE_DATA_OPT: Lazy<Regex> =
         Lazy::new(|| Regex::new(r#"(?i)data-options\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap());
@@ -1115,60 +1367,8 @@ pub fn extract_okru(html: &str, embed_url: &str) -> Option<StreamResult> {
                 };
 
                 if let Some(meta_obj) = parsed_meta_storage {
-                    if let Some(hls_raw) = try_get_json_string(&meta_obj, &["ondemandHls"]) {
-                        let cleaned = hls_raw.replace("\\/", "/").replace("\\u0026", "&");
-                        let hls_url = absolute_url(&cleaned, embed_url);
-                        if !hls_url.is_empty() {
-                            let mut res = StreamResult {
-                                stream_url: hls_url,
-                                referer: embed_url.to_string(),
-                                quality: "1080p OkRu".to_string(),
-                                is_hls: true,
-                                subtitles: Vec::new(),
-                                sources: Vec::new(),
-                            };
-                            res.ensure_primary_source("OkRu");
-                            return Some(res);
-                        }
-                    }
-
-                    if let Some(videos) = meta_obj.get("videos").and_then(|v| v.as_array()) {
-                        let mut candidates: Vec<(String, String)> = Vec::new();
-                        for v in videos {
-                            let Some(raw_u) = try_get_json_string(v, &["url"]) else {
-                                continue;
-                            };
-                            let cleaned = raw_u.replace("\\/", "/").replace("\\u0026", "&");
-                            let abs = absolute_url(&cleaned, embed_url);
-                            if abs.is_empty() {
-                                continue;
-                            }
-                            let name = try_get_json_string(v, &["name"]).unwrap_or("").to_string();
-                            candidates.push((name, abs));
-                        }
-
-                        if !candidates.is_empty() {
-                            let mut chosen = None;
-                            for q in ["ultra", "full", "hd", "sd", "low"] {
-                                if let Some((_, u)) =
-                                    candidates.iter().find(|(n, _)| n.eq_ignore_ascii_case(q))
-                                {
-                                    chosen = Some(u.clone());
-                                    break;
-                                }
-                            }
-                            let stream_url = chosen.unwrap_or_else(|| candidates[0].1.clone());
-                            let mut res = StreamResult {
-                                stream_url,
-                                referer: embed_url.to_string(),
-                                quality: "OkRu MP4".to_string(),
-                                is_hls: false,
-                                subtitles: Vec::new(),
-                                sources: Vec::new(),
-                            };
-                            res.ensure_primary_source("OkRu MP4");
-                            return Some(res);
-                        }
+                    if let Some(res) = okru_from_metadata(&meta_obj, embed_url) {
+                        return Some(res);
                     }
                 }
             }
@@ -1332,8 +1532,7 @@ pub fn extract_be_player_from_html(html: &str, embed_url: &str) -> Option<Stream
                                     tracks.extend(parse_tracks_json_array(&ct_json, embed_url));
                                 }
                             }
-                            let is_hls = stream_url.to_ascii_lowercase().contains(".m3u8")
-                                || !stream_url.to_ascii_lowercase().contains(".mp4");
+                            let is_hls = guess_is_hls(&stream_url);
                             let mut res = StreamResult {
                                 stream_url,
                                 referer: embed_url.to_string(),
@@ -1360,7 +1559,7 @@ pub fn extract_be_player_from_html(html: &str, embed_url: &str) -> Option<Stream
                     }
                     let stream_url = absolute_url(&decoded, embed_url);
                     if !stream_url.is_empty() {
-                        let is_hls = stream_url.to_ascii_lowercase().contains(".m3u8");
+                        let is_hls = guess_is_hls(&stream_url);
                         let mut res = StreamResult {
                             stream_url,
                             referer: embed_url.to_string(),
@@ -1482,12 +1681,66 @@ pub fn resolve_embed<'a>(
     })
 }
 
+/// Alan adı park sayfası (Sedo vb.): süresi dolmuş oynatıcı alan adları buraya düşer.
+pub fn is_parked_domain(html: &str) -> bool {
+    let head: String = html.chars().take(3000).collect();
+    head.contains("sedoparking.com")
+        || head.contains("data-adblockkey=")
+        || head.contains("parking-lander")
+}
+
+/// `odnoklassniki.ru`, `www.ok.ru`, `m.ok.ru` ve `http://` adreslerini
+/// `https://ok.ru/…` biçimine çevirir; ok.ru değilse ya da zaten öyleyse `None`.
+pub fn normalize_okru(embed_url: &str) -> Option<String> {
+    let u = Url::parse(embed_url).ok()?;
+    let host = u.host_str()?.to_ascii_lowercase();
+    let bare = host
+        .trim_start_matches("www.")
+        .trim_start_matches("m.")
+        .trim_start_matches("mobile.");
+    if !matches!(bare, "ok.ru" | "odnoklassniki.ru") {
+        return None;
+    }
+    if host == "ok.ru" && u.scheme() == "https" {
+        return None;
+    }
+    let query = u.query().map(|q| format!("?{q}")).unwrap_or_default();
+    Some(format!("https://ok.ru{}{query}", u.path()))
+}
+
+/// Yolu `.m3u8` / `.mp4` / `.webm` / `.mkv` ile biten adres doğrudan akıştır.
+pub fn direct_media(url: &str, referer: &str) -> Option<StreamResult> {
+    let parsed = Url::parse(url).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    let path = parsed.path().to_ascii_lowercase();
+    let is_hls = path.ends_with(".m3u8");
+    if !is_hls && ![".mp4", ".webm", ".mkv"].iter().any(|e| path.ends_with(e)) {
+        return None;
+    }
+    let mut res = StreamResult {
+        stream_url: url.to_string(),
+        referer: referer.to_string(),
+        quality: if is_hls { "HLS" } else { "MP4" }.to_string(),
+        is_hls,
+        subtitles: Vec::new(),
+        sources: Vec::new(),
+    };
+    res.ensure_primary_source("Doğrudan");
+    Some(res)
+}
+
 /// Embed hosts no resolver could open, with counts: `massprobe` lists them so
 /// the next resolver to write is the one that fails most.
 static UNRESOLVED: Lazy<std::sync::Mutex<std::collections::HashMap<String, u32>>> =
     Lazy::new(Default::default);
 
 fn note_unresolved(embed_url: &str) {
+    // Sürüm derlemesinde de görmek için: OZGUR_UNRESOLVED_LOG=1 (healthsweep).
+    if cfg!(debug_assertions) || std::env::var_os("OZGUR_UNRESOLVED_LOG").is_some() {
+        eprintln!("çözülemeyen gömme: {embed_url}");
+    }
     let Some(host) = Url::parse(embed_url).ok().and_then(|u| {
         u.host_str()
             .map(|h| h.trim_start_matches("www.").to_string())
@@ -1521,21 +1774,20 @@ async fn resolve_embed_internal(
     }
 
     // odnoklassniki.ru, ok.ru'nun eski alan adı (aynı video); çözücü ok.ru'yu tanıyor.
-    let normalized;
-    let embed_url = if let Some(rest) = embed_url
-        .strip_prefix("https://odnoklassniki.ru/")
-        .or_else(|| embed_url.strip_prefix("https://www.odnoklassniki.ru/"))
-        .or_else(|| embed_url.strip_prefix("http://odnoklassniki.ru/"))
-    {
-        normalized = format!("https://ok.ru/{rest}");
-        normalized.as_str()
-    } else {
-        embed_url
-    };
+    let normalized = normalize_okru(embed_url);
+    let embed_url = normalized.as_deref().unwrap_or(embed_url);
+
+    // Adres zaten akışın kendisiyse sayfa diye indirilmez.
+    if let Some(res) = direct_media(embed_url, referer_url) {
+        return Some(res);
+    }
 
     // Players with their own resolver, known from the address (embeds.rs).
-    if let Some(res) = crate::embeds::resolve_by_url(embed_url).await {
-        return Some(res);
+    // A recognised host answers for itself: when its own resolver finds
+    // nothing (deleted video, blocked embed) the generic patterns are not
+    // tried, they would only add waiting or pick an unrelated address.
+    if let Some(answer) = crate::embeds::resolve_known(embed_url, referer_url).await {
+        return answer;
     }
 
     // (a) VideoPark players (oplayer inline VIDEO_DATA, vip WORKER_URL API, go WORKER_BASE MP4)
@@ -1587,8 +1839,29 @@ async fn resolve_embed_internal(
             }
         }
 
-        return extract_be_player_from_html(&vp_html, embed_url)
-            .or_else(|| extract_vidmoxy_or_obfuscated_from_html(&vp_html, embed_url));
+        if let Some(res) = extract_be_player_from_html(&vp_html, embed_url)
+            .or_else(|| extract_vidmoxy_or_obfuscated_from_html(&vp_html, embed_url))
+        {
+            return Some(res);
+        }
+        // `/vk/`, `/mail/`, `/tr/` yalnızca başka bir oynatıcıyı çerçeveler.
+        if remaining_hops > 0 {
+            for candidate in collect_nested_embed_candidates(&vp_html, embed_url)
+                .into_iter()
+                .take(2)
+            {
+                if let Some(nested) = Box::pin(resolve_embed_internal(
+                    &candidate,
+                    embed_url,
+                    remaining_hops - 1,
+                ))
+                .await
+                {
+                    return Some(attach_fallback_subtitles(nested, &vp_html, embed_url));
+                }
+            }
+        }
+        return None;
     }
 
     // (b) FirePlayer clones (/video/{hex})
@@ -1602,6 +1875,10 @@ async fn resolve_embed_internal(
 
     // (c) Fetch embed HTML and extract via universal patterns
     let embed_html = get_html(embed_url, Some(referer_url)).await?;
+    // Satılığa çıkmış (park edilmiş) alan adı: oynatıcı artık yok.
+    if is_parked_domain(&embed_html) {
+        return None;
+    }
     if let Some(res) = crate::embeds::resolve_from_html(embed_url, referer_url, &embed_html).await {
         return Some(res);
     }
@@ -1765,7 +2042,7 @@ fn extract_xor_obfuscated_player(text: &str, embed_url: &str) -> Option<StreamRe
         }
     }
 
-    let is_hls = stream_url.to_ascii_lowercase().contains(".m3u8");
+    let is_hls = guess_is_hls(&stream_url);
     let mut res = StreamResult {
         stream_url,
         referer: embed_url.to_string(),
@@ -1929,6 +2206,13 @@ fn build_candidate_stream_result(
     embed_url: &str,
     base_quality: &str,
 ) -> Option<StreamResult> {
+    // `location.protocol!="file:"` gibi betik parçaları adres değildir.
+    if raw_url
+        .chars()
+        .any(|c| c.is_whitespace() || matches!(c, '<' | '>' | '{' | '}' | '"' | '\'' | '`'))
+    {
+        return None;
+    }
     let url = absolute_url(raw_url, embed_url);
     let lower = url.to_ascii_lowercase();
     if url.is_empty()
@@ -1938,8 +2222,7 @@ fn build_candidate_stream_result(
         return None;
     }
 
-    let is_mp4 = lower.contains(".mp4") || lower.contains(".webm");
-    let is_hls = lower.contains(".m3u8") || !is_mp4;
+    let is_hls = guess_is_hls(&url);
     let quality = if is_hls {
         if base_quality.to_ascii_lowercase().contains("hls") {
             base_quality.to_string()
@@ -2086,7 +2369,8 @@ fn extract_url_from_json_config(
         tracks.extend(parse_tracks_json_slice(arr, embed_url));
     }
 
-    let is_hls = stream_url.to_ascii_lowercase().contains(".m3u8");
+    // Uzantısız liste adresleri (`/list/<token>`) de HLS'tir.
+    let is_hls = guess_is_hls(&stream_url);
     let mut res = StreamResult {
         stream_url,
         referer: embed_url.to_string(),
@@ -2362,6 +2646,345 @@ mod tests {
             extract_videopark_worker_api_url(vid_only).as_deref(),
             Some("https://dplayer.example.workers.dev/api/video?id=965014")
         );
+    }
+
+    #[test]
+    fn okru_metadata_gives_labelled_variants() {
+        // Canlı sayfadaki biçim: `metadata` nesne, HLS `hlsManifestUrl` içinde.
+        let options = r#"{"flashvars":{"metadata":{"videos":[
+            {"name":"mobile","url":"https://vd.example/?type=4"},
+            {"name":"sd","url":"https://vd.example/?type=1"},
+            {"name":"hd","url":"https://vd.example/?type=3"},
+            {"name":"full","url":"https://vd.example/?type=5"}],
+            "hlsManifestUrl":"https://vd.example/video.m3u8?cmd=x"}}}"#;
+        let html = format!(
+            r#"<div data-module="OKVideo" data-options="{}"></div>"#,
+            options.replace('"', "&quot;")
+        );
+        let page = "https://ok.ru/videoembed/1";
+        let res = extract_okru(&html, page).unwrap();
+        assert_eq!(res.stream_url, "https://vd.example/?type=5");
+        assert!(!res.is_hls);
+        assert_eq!(res.quality, "1080p");
+        let labels: Vec<&str> = res.sources.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(labels, ["OkRu 1080p", "OkRu 720p", "OkRu 480p", "OkRu HLS"]);
+        assert!(res.sources[3].is_hls);
+        assert_eq!(res.sources[3].quality, "1080p HLS");
+        assert!(res.sources.iter().all(|s| s.referer == page));
+
+        // Eski biçim: `metadata` JSON metni, `ondemandHls` ilk kaynak.
+        let inner = r#"{"ondemandHls":"https://vd.example/od.m3u8","videos":[{"name":"hd","url":"https://vd.example/?type=3"}]}"#;
+        let options = serde_json::json!({"flashvars": {"metadata": inner}}).to_string();
+        let html = format!(
+            r#"<div data-options="{}"></div>"#,
+            options.replace('"', "&quot;")
+        );
+        let res = extract_okru(&html, page).unwrap();
+        assert_eq!(res.stream_url, "https://vd.example/od.m3u8");
+        assert!(res.is_hls);
+        assert_eq!(res.sources.len(), 2);
+        assert_eq!(res.sources[1].quality, "720p");
+        assert!(extract_okru(r#"<div data-options="{}"></div>"#, page).is_none());
+    }
+
+    #[test]
+    fn okru_primary_is_the_best_quality() {
+        // Liste karışık sırada; bilinmeyen ad en sona düşer.
+        let video = |name: &str, kind: u8| serde_json::json!({"name": name, "url": format!("https://vd.okcdn.example/?type={kind}&id=1")});
+        let meta = serde_json::json!({"videos": [
+            video("mobile", 4), video("weird", 9), video("full", 5),
+            video("lowest", 0), video("hd", 3), video("sd", 2), video("low", 1)
+        ]});
+        let res = okru_from_metadata(&meta, "https://ok.ru/videoembed/1").unwrap();
+        assert_eq!(res.quality, "1080p");
+        assert!(res.stream_url.contains("type=5"), "{}", res.stream_url);
+        assert!(!res.is_hls);
+        let q: Vec<&str> = res.sources.iter().map(|s| s.quality.as_str()).collect();
+        assert_eq!(q, ["1080p", "720p", "480p"]);
+        assert_eq!(res.sources[0].label, "OkRu 1080p");
+
+        // Yalnız düşük kaliteler: 240p (type=0), 144p'den (type=4) önce gelir.
+        let meta = serde_json::json!({"videos": [video("mobile", 4), video("lowest", 0)]});
+        let res = okru_from_metadata(&meta, "https://ok.ru/videoembed/1").unwrap();
+        assert_eq!(res.quality, "240p");
+        assert!(res.stream_url.contains("type=0"));
+        assert_eq!(res.sources[1].quality, "144p");
+
+        // HLS varsa ilk o gelir ve en iyi çözünürlüğü taşır; MP4'ler yine iyi → kötü.
+        let meta = serde_json::json!({
+            "hlsManifestUrl": "https://vd.okcdn.example/video.m3u8?b=2",
+            "ondemandHls": "https://vd.okcdn.example/video.m3u8?a=1",
+            "videos": [video("sd", 2), video("hd", 3)]
+        });
+        let res = okru_from_metadata(&meta, "https://ok.ru/videoembed/1").unwrap();
+        assert!(res.is_hls);
+        assert_eq!(res.quality, "720p HLS");
+        let q: Vec<&str> = res.sources.iter().map(|s| s.quality.as_str()).collect();
+        assert_eq!(q, ["720p HLS", "720p", "480p", "720p HLS"]);
+
+        assert!(okru_from_metadata(&serde_json::json!({"videos": []}), "https://ok.ru/").is_none());
+    }
+
+    #[test]
+    fn okru_addresses_are_normalised() {
+        for raw in [
+            "https://odnoklassniki.ru/videoembed/1?nochat=1",
+            "https://www.odnoklassniki.ru/videoembed/1?nochat=1",
+            "http://odnoklassniki.ru/videoembed/1?nochat=1",
+            "https://www.ok.ru/videoembed/1?nochat=1",
+            "https://m.ok.ru/videoembed/1?nochat=1",
+            "http://ok.ru/videoembed/1?nochat=1",
+        ] {
+            assert_eq!(
+                normalize_okru(raw).as_deref(),
+                Some("https://ok.ru/videoembed/1?nochat=1"),
+                "{raw}"
+            );
+        }
+        assert!(normalize_okru("https://ok.ru/videoembed/1").is_none());
+        assert!(normalize_okru("https://notok.ru/videoembed/1").is_none());
+        assert!(normalize_okru("https://ok.ru.evil.example/videoembed/1").is_none());
+    }
+
+    #[test]
+    fn clean_title_drops_dotted_capital_izle() {
+        assert_eq!(clean_title("Matrix İzle"), "Matrix");
+        assert_eq!(clean_title("Matrix İZLE"), "Matrix");
+        assert_eq!(clean_title("Matrix izle"), "Matrix");
+        assert_eq!(clean_title("Matrix IZLE"), "Matrix");
+        assert_eq!(clean_title("Matrix HD İzle - Site"), "Matrix");
+        // Büyük İ'li yazım küçük harflisiyle aynı sonucu verir.
+        assert_eq!(
+            clean_title("Yüzüklerin Efendisi Filmi İzle"),
+            clean_title("Yüzüklerin Efendisi Filmi izle")
+        );
+        assert_eq!(clean_title("Dune | İzle"), "Dune");
+        assert_eq!(clean_title("Dune – İzle"), "Dune");
+        // Kelimenin parçası olan "izle" dokunulmaz.
+        assert_eq!(clean_title("İzleyiciler"), "İzleyiciler");
+        assert_eq!(clean_title("Gizlenen"), "Gizlenen");
+    }
+
+    #[test]
+    fn hls_guess_handles_extensionless_playlists() {
+        assert!(guess_is_hls(
+            "https://vidmixi.com/list/OE9hc2JuSTBXQitpY3Ry"
+        ));
+        assert!(guess_is_hls("https://hotstream.club/list/N0VjWTBvb0ppbEo3"));
+        assert!(guess_is_hls("https://cdn.example/a/master.m3u8?x=1"));
+        assert!(guess_is_hls("https://cdn.example/a/master.m3u8/extra"));
+        assert!(!guess_is_hls("https://cdn.example/a/film.mp4"));
+        assert!(!guess_is_hls("https://cdn.example/a/film.MKV?t=1"));
+        assert!(!guess_is_hls("https://cdn.example/get?file=film.mp4"));
+        // Yol HLS ise sorgudaki ".mp4" yanıltmaz.
+        assert!(guess_is_hls("https://cdn.example/a.m3u8?src=film.mp4"));
+
+        let res = extract_url_from_json_config(
+            r#"{"video_location":"https://hotstream.club/list/N0VjWTBv"}"#,
+            "https://hotstream.club/embed/x",
+            "1080p (HotStream)",
+        )
+        .unwrap();
+        assert!(res.is_hls);
+        assert!(res.sources[0].is_hls);
+        let res = extract_url_from_json_config(
+            r#"{"file":"https://cdn.example/v/film.mp4"}"#,
+            "https://p.example/e/1",
+            "1080p (Player)",
+        )
+        .unwrap();
+        assert!(!res.is_hls);
+    }
+
+    #[test]
+    fn parked_domains_are_recognised() {
+        // hd.filmplayer.xyz'nin canlı yanıtının başı.
+        let parked = r#"<!DOCTYPE html><html lang="en"  data-adblockkey=MFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBANny_VGE3><head><meta charset="utf-8"><title>filmplayer.xyz&nbsp;-&nbsp;Bu web sitesi satılıktır!</title><link rel="icon" href="//img.sedoparking.com/templates/logos/sedo_logo.png"/></head>"#;
+        assert!(is_parked_domain(parked));
+        assert!(!is_parked_domain(
+            "<html><head><title>Player</title></head><body><video></video></body></html>"
+        ));
+    }
+
+    #[test]
+    fn videopark_frame_pages_name_the_real_player() {
+        let vk = include_str!("../tests/fixtures/embeds/videopark_vk.html");
+        assert_eq!(
+            collect_nested_embed_candidates(vk, "https://videopark.top/vk/?id=39999"),
+            ["https://vk.com/video_ext.php?oid=359109645&id=456239075&hash=8302faeed9cc93ac"]
+        );
+        let mail = include_str!("../tests/fixtures/embeds/videopark_mail.html");
+        assert_eq!(
+            collect_nested_embed_candidates(mail, "https://videopark.top/mail/embed-x.html"),
+            ["https://my.mail.ru/video/embed/2812081686177647509"]
+        );
+    }
+
+    #[test]
+    fn media_content_types() {
+        assert!(is_media_content_type("video/mp4"));
+        assert!(is_media_content_type("application/octet-stream"));
+        assert!(is_media_content_type("application/vnd.apple.mpegurl"));
+        assert!(!is_media_content_type("text/html; charset=utf-8"));
+        assert!(!is_media_content_type("Application/JSON"));
+    }
+
+    #[test]
+    fn script_fragments_are_not_stream_urls() {
+        // Vite'ın `location.protocol!="file:"` satırı `file:` kalıbına uyuyordu.
+        let html = r#"<script type="module">if(location.protocol!="file:"){window.__vite_is_modern_browser=true}</script>    <script type="module" src="/a.js"></script>"#;
+        assert!(extract_vidmoxy_or_obfuscated_from_html(html, "https://h.example/e/x").is_none());
+        assert!(build_candidate_stream_result("a b.m3u8", "https://h.example/", "1080p").is_none());
+        let ok =
+            build_candidate_stream_result("/v/master.m3u8?t=1", "https://h.example/e/x", "1080p")
+                .unwrap();
+        assert_eq!(ok.stream_url, "https://h.example/v/master.m3u8?t=1");
+    }
+
+    #[test]
+    fn direct_media_addresses() {
+        let hls = direct_media(
+            "https://c.example/v/master.m3u8?t=1",
+            "https://site.example/",
+        )
+        .unwrap();
+        assert!(hls.is_hls);
+        assert_eq!(hls.referer, "https://site.example/");
+        assert_eq!(hls.sources.len(), 1);
+        let mp4 = direct_media("https://c.example/v/film.MP4", "").unwrap();
+        assert!(!mp4.is_hls);
+        assert_eq!(mp4.quality, "MP4");
+        assert!(direct_media("https://c.example/embed/abc", "").is_none());
+        assert!(direct_media("https://c.example/play.php?file=a.mp4", "").is_none());
+        assert!(direct_media("ftp://c.example/a.mp4", "").is_none());
+    }
+
+    #[test]
+    fn media_bodies_are_not_read_as_pages() {
+        assert!(is_media_body("video/mp4", Some(10)));
+        assert!(is_media_body("Video/WebM; codecs=vp9", None));
+        assert!(is_media_body("text/html", Some(MAX_PAGE_BYTES + 1)));
+        assert!(!is_media_body("text/html; charset=utf-8", Some(40_000)));
+        assert!(!is_media_body("application/vnd.apple.mpegurl", None));
+        assert!(!is_media_body("audio/x-mpegurl", None));
+        assert!(!is_media_body("video/mp2t", None));
+        assert!(!is_media_body("", None));
+    }
+
+    #[test]
+    fn retry_only_where_it_is_safe() {
+        assert!(retryable_status(502, true));
+        assert!(retryable_status(504, true));
+        assert!(!retryable_status(502, false), "POST yanıtı tekrar denenmez");
+        assert!(
+            !retryable_status(503, true),
+            "503 çoğu zaman engel ya da sınırdır"
+        );
+        assert!(!retryable_status(500, true));
+        assert!(!retryable_status(404, true));
+        assert!(!retryable_status(200, true));
+    }
+
+    /// Tek seferlik yerel sunucu: her bağlantıya sıradaki yanıtı verir ve
+    /// kaç bağlantı geldiğini sayar. Boş yanıt = bağlantıyı hemen kapat.
+    async fn scripted_server(
+        answers: Vec<&'static str>,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = hits.clone();
+        tokio::spawn(async move {
+            for answer in answers {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if answer.is_empty() {
+                    drop(sock);
+                    continue;
+                }
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf).await;
+                let _ = sock.write_all(answer.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            }
+        });
+        (format!("http://{addr}/"), hits)
+    }
+
+    const OK_200: &str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+    const BAD_502: &str =
+        "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+    fn local_client() -> reqwest::Client {
+        reqwest::Client::builder().no_proxy().build().unwrap()
+    }
+
+    #[tokio::test]
+    async fn get_is_retried_once_after_a_bad_gateway() {
+        let (url, hits) = scripted_server(vec![BAD_502, OK_200]).await;
+        let res = send_retry(local_client().get(&url)).await.unwrap();
+        assert_eq!(res.status().as_u16(), 200);
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn get_is_retried_once_after_a_dropped_connection() {
+        let (url, hits) = scripted_server(vec!["", OK_200]).await;
+        let res = send_retry(local_client().get(&url)).await.unwrap();
+        assert_eq!(res.text().await.unwrap(), "ok");
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn no_retry_storm_and_no_repeated_post() {
+        // İkinci hata da gelirse üçüncü deneme yok.
+        let (url, hits) = scripted_server(vec![BAD_502, BAD_502, OK_200]).await;
+        let res = send_retry(local_client().get(&url)).await.unwrap();
+        assert_eq!(res.status().as_u16(), 502);
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+        let (url, hits) = scripted_server(vec![BAD_502, OK_200]).await;
+        let res = send_retry(local_client().post(&url).body("a=1"))
+            .await
+            .unwrap();
+        assert_eq!(res.status().as_u16(), 502);
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // Aynı sağlayıcı çağrısında daha önce geçici hata görüldüyse tekrar yok.
+        let (url, hits) = scripted_server(vec![BAD_502, OK_200]).await;
+        let status = crate::health::scope("t-net-retry", async {
+            crate::health::mark_transient();
+            send_retry(local_client().get(&url)).await.unwrap().status()
+        })
+        .await;
+        assert_eq!(status.as_u16(), 502);
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn slow_get_waits_up_to_its_own_limit() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let _ = sock.read(&mut buf).await;
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    let _ = sock.write_all(OK_200.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        let page =
+            get_html_within(&url, Some("https://site.example/"), Duration::from_secs(5)).await;
+        assert_eq!(page.as_deref(), Some("ok"));
+        let cut = get_html_within(&url, None, Duration::from_millis(100)).await;
+        assert!(cut.is_none());
     }
 
     #[test]

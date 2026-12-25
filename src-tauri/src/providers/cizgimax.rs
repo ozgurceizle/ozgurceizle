@@ -27,6 +27,7 @@ use crate::providers::common::{
     attr, build_result, doc, doc_first, enc, first, sel, text_of, variant_from,
 };
 use crate::providers::trait_def::MediaProvider;
+use scraper::ElementRef;
 
 pub struct CizgimaxProvider;
 
@@ -49,6 +50,22 @@ fn series_url(href: &str) -> Option<String> {
     Some(format!("{BASE}/diziler/{}-izle/", &caps[1]))
 }
 
+/// `Etiket: değer` satırlarından (`li`) istenen etiketin değeri.
+fn meta_value<'a>(rows: impl Iterator<Item = ElementRef<'a>>, key: &str) -> Option<String> {
+    rows.filter_map(|li| {
+        let text = text_of(&li);
+        let (label, value) = text.split_once(':')?;
+        (label.contains(key) && !value.trim().is_empty()).then(|| value.trim().to_string())
+    })
+    .next()
+}
+
+/// "8,3" / "8.10" → "8.3" / "8.1".
+fn score(raw: &str) -> Option<String> {
+    let n: f64 = raw.trim().replace(',', ".").parse().ok()?;
+    (n > 0.0 && n <= 10.0).then(|| format!("{n:.1}"))
+}
+
 fn parse_cards(html: &str) -> Vec<MediaItem> {
     let d = doc(html);
     let mut seen = HashSet::new();
@@ -66,11 +83,17 @@ fn parse_cards(html: &str) -> Vec<MediaItem> {
             let poster = first(&card, "img")
                 .map(|i| net::get_image_src(&i, BASE))
                 .unwrap_or_default();
+            let rows = sel(".phc-meta li");
             (!title.is_empty()).then(|| MediaItem {
                 title,
                 original_title: original,
                 url,
                 poster,
+                year: meta_value(card.select(&rows), "Yılı").and_then(|y| net::extract_year(&y)),
+                rating: meta_value(card.select(&rows), "Puan").and_then(|r| score(&r)),
+                description: first(&card, ".phc-desc")
+                    .map(|p| text_of(&p))
+                    .filter(|t| !t.is_empty()),
                 media_type: MediaType::Series,
                 provider_name: NAME.into(),
                 ..Default::default()
@@ -89,35 +112,58 @@ fn parse_details(html: &str, url: &str) -> MediaItem {
             .map(|m| attr(&m, "content"))
             .filter(|s| !s.is_empty())
     };
-    let mut seen = HashSet::new();
-    let mut episodes: Vec<EpisodeItem> = d
-        .select(&sel("a[href*='-sezon-'][href*='-bolum-izle']"))
-        .filter_map(|a| {
-            let href = net::absolute_url(&attr(&a, "href"), BASE);
-            let caps = EP_RE.captures(&href)?;
-            if !seen.insert(href.clone()) {
-                return None;
-            }
-            let season: u32 = caps[2].parse().ok()?;
-            let episode: u32 = caps[3].parse().ok()?;
-            Some(EpisodeItem {
-                title: format!("{season}. Sezon {episode}. Bölüm"),
+    // Aynı bölüme iki bağlantı olabilir ("İzlemeye Başla" düğmesi); adı olan kazanır.
+    let mut episodes: Vec<EpisodeItem> = Vec::new();
+    for a in d.select(&sel("a[href*='-sezon-'][href*='-bolum-izle']")) {
+        let href = net::absolute_url(&attr(&a, "href"), BASE);
+        let Some(caps) = EP_RE.captures(&href) else {
+            continue;
+        };
+        let (Ok(season), Ok(episode)) = (caps[2].parse::<u32>(), caps[3].parse::<u32>()) else {
+            continue;
+        };
+        let name = attr(&a, "title");
+        let title = if name.is_empty() {
+            format!("{season}. Sezon {episode}. Bölüm")
+        } else {
+            format!("{season}. Sezon {episode}. Bölüm · {name}")
+        };
+        match episodes.iter_mut().find(|e| e.url == href) {
+            Some(old) if !name.is_empty() => old.title = title,
+            Some(_) => {}
+            None => episodes.push(EpisodeItem {
+                title,
                 url: href,
                 season,
                 episode,
-            })
-        })
-        .collect();
+            }),
+        }
+    }
     episodes.sort_by_key(|e| (e.season, e.episode));
+    let text = |css: &str| {
+        doc_first(&d, css)
+            .map(|e| text_of(&e))
+            .filter(|t| !t.is_empty())
+    };
+    let original = text(".alt-title").filter(|t| !t.eq_ignore_ascii_case(&title));
     MediaItem {
         title: if title.is_empty() {
             "Çizgi film".into()
         } else {
             title
         },
+        original_title: original,
         url: url.to_string(),
-        poster: meta("meta[property='og:image']").unwrap_or_default(),
-        description: meta("meta[name=description]").map(|s| net::decode_entities(&s)),
+        // `og:image` site köküne göreli gelir.
+        poster: meta("meta[property='og:image']")
+            .map(|p| net::absolute_url(&p, BASE))
+            .unwrap_or_default(),
+        year: meta_value(d.select(&sel(".anime-meta-col li")), "Yılı")
+            .and_then(|y| net::extract_year(&y)),
+        rating: text(".anime-score-badge .ep-score-value").and_then(|r| score(&r)),
+        // Meta açıklaması "..." ile kesik; sayfadaki tam metin önce.
+        description: text("p.anime-desc")
+            .or_else(|| meta("meta[name=description]").map(|s| net::decode_entities(&s))),
         media_type: MediaType::Series,
         provider_name: NAME.into(),
         episodes,
@@ -464,6 +510,63 @@ mod fixture_tests {
         let item = parse_details(SERIES, SERIES_URL);
         assert_eq!(item.title, "Mucize Uğur Böceği ile Kara Kedi");
         assert_episodes(&item.episodes);
+        assert!(is_abs_url(&item.poster), "{}", item.poster);
+        assert_eq!(item.year.as_deref(), Some("2015"));
+        assert!(item.rating.is_some());
+        assert_eq!(
+            item.original_title.as_deref(),
+            Some("Miraculous Tales Of Ladybug Cat Noir")
+        );
+        let desc = item.description.unwrap_or_default();
+        assert!(desc.ends_with("habersizdir."), "{desc}");
+        assert_eq!(item.episodes[0].title, "1. Sezon 1. Bölüm · Stormy Weather");
+    }
+
+    #[test]
+    fn card_meta() {
+        let cards = parse_cards(HOME);
+        let card = cards.iter().find(|c| c.url == SERIES_URL).unwrap();
+        assert_eq!(card.year.as_deref(), Some("2015"));
+        assert!(card.rating.is_some());
+        assert!(card.description.is_some());
+    }
+
+    #[tokio::test]
+    #[ignore = "canlı site"]
+    async fn live_cizgimax() {
+        let p = CizgimaxProvider;
+        let popular = p.get_popular().await;
+        assert_cards(&popular, 20);
+        let found = p.search("ladybug").await;
+        assert_has_title(&found, "Uğur Böceği");
+        let item = p.get_details(&found[0].url).await.expect("ayrıntı yok");
+        assert_episodes(&item.episodes);
+        println!(
+            "{} ({:?}, {:?}) {} bölüm",
+            item.title,
+            item.year,
+            item.rating,
+            item.episodes.len()
+        );
+        // Eski bölümler sitenin akış vekiline (sık sık 502) ya da Byse'ye bağlı.
+        let res = p.extract_stream(&item.episodes[0].url).await;
+        println!("{:#?}", res.map(|r| r.sources));
+
+        // Yeni anime bölümleri: Tau Video MP4.
+        let recent = popular
+            .iter()
+            .find(|c| c.url.contains("firefly-wedding"))
+            .unwrap_or(&popular[0]);
+        let anime = p.get_details(&recent.url).await.expect("ayrıntı yok");
+        let res = p.extract_stream(&anime.episodes[0].url).await;
+        for s in res.iter().flat_map(|r| &r.sources) {
+            println!(
+                "{} | {} | altyazı {}",
+                s.label,
+                s.quality,
+                s.subtitles.len()
+            );
+        }
     }
 
     #[test]

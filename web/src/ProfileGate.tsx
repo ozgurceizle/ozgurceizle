@@ -29,6 +29,7 @@ import {
   deleteProfile,
   hashPin,
   selectProfile,
+  startupPinProfile,
   updateProfile,
   useActiveProfile,
   useProfiles,
@@ -348,13 +349,20 @@ function PinPrompt({profile, reason, onOk, onCancel}: {profile: Profile; reason:
 /**
  * Netflix'teki gibi "Kim izliyor?" ekranı. Profil seçilene kadar uygulama
  * yüklenmez; böylece geçmiş ve listeler doğrudan seçilen profilden okunur.
+ * Tek profil varsa ekran atlanır (bkz. profiles.ts); "Profil değiştir" yine açar.
  */
 export function ProfileGate({children}: {children: () => ReactNode}) {
   const active = useActiveProfile();
   const profiles = useProfiles();
   const [isManaging, setIsManaging] = useState(false);
   const [editing, setEditing] = useState<Profile | null | 'new'>(null);
-  const [asking, setAsking] = useState<{profile: Profile; reason: string; then: () => void} | null>(null);
+  // Tek profil PIN'liyse "Kim izliyor?" atlanır, doğrudan PIN sorulur; Vazgeç seçim ekranına döner.
+  const [asking, setAsking] = useState<{profile: Profile; reason: string; then: () => void} | null>(() => {
+    const profile = startupPinProfile();
+    return profile
+      ? {profile, reason: `${profile.name} profili PIN ile korunuyor.`, then: () => selectProfile(profile.id)}
+      : null;
+  });
   useFocusFirstTile([isManaging, editing, profiles.length, asking]);
   const isPhone = useMediaQuery(PHONE_QUERY, false);
   const tile = isPhone ? TILE_PHONE : TILE;

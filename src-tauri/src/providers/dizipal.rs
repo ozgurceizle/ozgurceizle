@@ -324,4 +324,49 @@ mod fixture_tests {
             "no player iframe"
         );
     }
+
+    #[tokio::test]
+    #[ignore = "canlı site"]
+    async fn live_popular_search_details_and_stream() {
+        let p = DizipalProvider;
+        let popular = p.get_popular().await;
+        assert_cards(&popular, 10);
+        println!("popular: {}", popular.len());
+
+        let found = p.search("dark").await;
+        assert!(!found.is_empty(), "arama boş");
+        println!("search: {} sonuç, ilk {}", found.len(), found[0].url);
+
+        let series = popular
+            .iter()
+            .find(|i| i.media_type == MediaType::Series)
+            .expect("dizi yok");
+        let details = p.get_details(&series.url).await.expect("ayrıntı yok");
+        assert_episodes(&details.episodes);
+        println!(
+            "details: {} ({} bölüm)",
+            details.title,
+            details.episodes.len()
+        );
+
+        let res = p
+            .extract_stream(&details.episodes[0].url)
+            .await
+            .expect("akış yok");
+        let resp = net::client()
+            .get(&res.stream_url)
+            .header("Referer", &res.referer)
+            .send()
+            .await
+            .expect("akış isteği başarısız");
+        let status = resp.status().as_u16();
+        let body = resp.text().await.unwrap_or_default();
+        println!(
+            "stream: HTTP {status} altyazı={} m3u8={}",
+            res.subtitles.len(),
+            body.contains("#EXTM3U")
+        );
+        assert_eq!(status, 200);
+        assert!(body.contains("#EXTM3U"));
+    }
 }

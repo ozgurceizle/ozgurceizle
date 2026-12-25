@@ -16,11 +16,12 @@ beforeEach(() => {
 });
 
 describe('yükleme', () => {
-  it('kayıt yoksa tek ana profil vardır ve "Kim izliyor?" sorulur', async () => {
+  it('kayıt yoksa tek ana profil vardır ve "Kim izliyor?" sorulmadan açılır', async () => {
     const p = await freshProfiles();
     expect(p.getProfiles()).toEqual([expect.objectContaining({id: p.MAIN_PROFILE_ID, name: 'Ben'})]);
-    expect(p.activeProfile()).toBeNull();
-    expect(p.alwaysAskProfile()).toBe(true);
+    expect(p.activeProfile()?.id).toBe(p.MAIN_PROFILE_ID);
+    expect(p.alwaysAskProfile()).toBe(false);
+    expect(p.startupPinProfile()).toBeNull();
   });
 
   it('bozuk JSON ya da ana profili olmayan kayıt varsayılana döner', async () => {
@@ -46,25 +47,64 @@ describe('yükleme', () => {
     expect((await freshProfiles()).activeProfile()).toBeNull();
   });
 
-  it('tek profil ve "her açılışta sor" kapalıysa doğrudan açılır, PIN varsa açılmaz', async () => {
+  it('tek profil doğrudan açılır; eski "kapalı" kaydı da aynı sonucu verir', async () => {
+    expect((await freshProfiles()).activeProfile()?.id).toBe('main');
     window.localStorage.setItem(PICKER_KEY, 'false');
     expect((await freshProfiles()).activeProfile()?.id).toBe('main');
+  });
+
+  it('tek profil PIN\'liyse açılmaz: seçim ekranı yerine doğrudan PIN sorulur', async () => {
     window.localStorage.setItem(PROFILES_KEY, JSON.stringify([{id: 'main', name: 'Ben', pin: 'abc'}]));
-    expect((await freshProfiles()).activeProfile()).toBeNull();
+    const p = await freshProfiles();
+    expect(p.activeProfile()).toBeNull();
+    expect(p.startupPinProfile()?.id).toBe('main');
+  });
+
+  it('iki profil varsa hiçbiri kendiliğinden açılmaz, PIN de doğrudan sorulmaz', async () => {
+    window.localStorage.setItem(PROFILES_KEY, JSON.stringify([{id: 'main', name: 'Ben', pin: 'abc'}, {id: 'p2', name: 'Çağrı'}]));
+    const p = await freshProfiles();
+    expect(p.activeProfile()).toBeNull();
+    expect(p.startupPinProfile()).toBeNull();
+  });
+
+  it('"her açılışta sor" açıksa tek profilde de seçim ekranı gelir', async () => {
+    window.localStorage.setItem(PICKER_KEY, 'true');
+    const p = await freshProfiles();
+    expect(p.activeProfile()).toBeNull();
+    expect(p.startupPinProfile()).toBeNull();
   });
 
   it('profil değiştirirken bir kez seçim ekranı açılır, işaret silinir', async () => {
-    window.localStorage.setItem(PICKER_KEY, 'false');
     window.sessionStorage.setItem(`${PICKER_KEY}.now`, 'true');
     expect((await freshProfiles()).activeProfile()).toBeNull();
     expect(window.sessionStorage.getItem(`${PICKER_KEY}.now`)).toBeNull();
     expect((await freshProfiles()).activeProfile()?.id).toBe('main');
   });
+
+  it('switchProfile seçimi bırakır, sayfayı yeniler ve tek profilde de seçim ekranını açar', async () => {
+    const reload = vi.fn();
+    vi.stubGlobal('location', {...window.location, reload});
+    try {
+      const p = await freshProfiles();
+      expect(p.activeProfile()?.id).toBe('main');
+      p.switchProfile();
+      expect(reload).toHaveBeenCalledOnce();
+      // Yeniden yüklenen sayfa: PIN'li tek profilde bile PIN değil, seçim ekranı gelir.
+      p.updateProfile('main', {pin: 'abc'});
+      const next = await freshProfiles();
+      expect(next.activeProfile()).toBeNull();
+      expect(next.startupPinProfile()).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('scopedKey', () => {
   it('ana profilde ve seçim öncesinde anahtar eksiz kalır', async () => {
+    window.localStorage.setItem(PICKER_KEY, 'true');
     const p = await freshProfiles();
+    expect(p.activeProfile()).toBeNull();
     expect(p.scopedKey('ozgurceizle.history.v1')).toBe('ozgurceizle.history.v1');
     p.selectProfile('main');
     expect(p.scopedKey('ozgurceizle.history.v1')).toBe('ozgurceizle.history.v1');
@@ -79,6 +119,7 @@ describe('scopedKey', () => {
   });
 
   it('olmayan profil seçilemez', async () => {
+    window.localStorage.setItem(PICKER_KEY, 'true');
     const p = await freshProfiles();
     p.selectProfile('yok');
     expect(p.activeProfile()).toBeNull();
@@ -122,13 +163,13 @@ describe('oluşturma ve düzenleme', () => {
     expect(window.localStorage.getItem('ozgurceizle.history.v1')).toBe('[1]');
   });
 
-  it('"her açılışta sor" ayarı açılınca kayıt silinir', async () => {
+  it('"her açılışta sor" ayarı kapatılınca kayıt silinir', async () => {
     const p = await freshProfiles();
-    p.setAlwaysAskProfile(false);
-    expect(p.alwaysAskProfile()).toBe(false);
     p.setAlwaysAskProfile(true);
-    expect(window.localStorage.getItem(PICKER_KEY)).toBeNull();
     expect(p.alwaysAskProfile()).toBe(true);
+    p.setAlwaysAskProfile(false);
+    expect(window.localStorage.getItem(PICKER_KEY)).toBeNull();
+    expect(p.alwaysAskProfile()).toBe(false);
   });
 });
 

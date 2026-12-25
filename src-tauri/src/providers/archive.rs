@@ -46,6 +46,9 @@ const MIN_LENGTH_SECS: f64 = 120.0;
 const MIN_SIZE_BYTES: u64 = 3_000_000;
 
 static HTML_TAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?s)<[^>]*>").unwrap());
+/// Kapanan parantezden hemen önceki yıl: "(1964)", "( 1915)", "(Charles Chaplin-1915)".
+static TITLE_YEAR_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"[(\s-]((?:18[89]\d|19\d{2}|20[0-2]\d))\s*\)").unwrap());
 static SXXEYY_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)\bs(\d{1,2})\s*[._-]?\s*e(\d{1,3})").unwrap());
 
@@ -80,9 +83,18 @@ fn search_url(query: &str, sort_by_downloads: bool, rows: u32) -> String {
 }
 
 /// Keeps letters, digits and spaces so user input cannot break the Lucene query.
+/// Lowercased: an upper-case `AND` / `OR` / `NOT` is an operator and a dangling
+/// one ("TO BE OR NOT") makes the API answer with a syntax error.
 fn sanitize_query(q: &str) -> String {
     q.chars()
-        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .flat_map(|c| {
+            if c.is_alphanumeric() {
+                // 'İ' lowercases to 'i' plus a combining dot; the dot is dropped.
+                c.to_lowercase().filter(|l| l.is_alphanumeric()).collect()
+            } else {
+                vec![' ']
+            }
+        })
         .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -133,6 +145,14 @@ fn year_of(doc: &Value) -> Option<String> {
         .filter(|y| y.len() == 4 && y.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// `year`/`date` alanı boşsa başlıktaki parantezli yıl.
+fn year_or_title(doc: &Value) -> Option<String> {
+    year_of(doc).or_else(|| {
+        let title = first_str(&doc["title"])?;
+        Some(TITLE_YEAR_RE.captures(&title)?[1].to_string())
+    })
+}
+
 fn is_tv(collections: &[String]) -> bool {
     collections.iter().any(|c| c.starts_with(TV_COLLECTION))
 }
@@ -142,9 +162,17 @@ fn item_from_doc(doc: &Value) -> Option<MediaItem> {
     let title = net::clean_title(&first_str(&doc["title"]).unwrap_or_else(|| id.clone()));
     // Adult / exploitation titles stay out of a family catalogue.
     let lower = title.to_lowercase();
-    if ["sex", "nude", "erotic", "xxx", "burlesque"]
-        .iter()
-        .any(|w| lower.contains(w))
+    if [
+        "sex",
+        "nude",
+        "nudis",
+        "molest",
+        "erotic",
+        "xxx",
+        "burlesque",
+    ]
+    .iter()
+    .any(|w| lower.contains(w))
     {
         return None;
     }
@@ -157,7 +185,7 @@ fn item_from_doc(doc: &Value) -> Option<MediaItem> {
         title: if title.is_empty() { id.clone() } else { title },
         url: format!("{BASE}/details/{id}"),
         poster: format!("{BASE}/services/img/{id}"),
-        year: year_of(doc),
+        year: year_or_title(doc),
         description: clean_description(&doc["description"]),
         media_type,
         provider_name: NAME.into(),
@@ -517,7 +545,7 @@ pub fn parse_details(id: &str, meta: &Value) -> Option<MediaItem> {
         },
         url: format!("{BASE}/details/{id}"),
         poster: format!("{BASE}/services/img/{id}"),
-        year: year_of(md),
+        year: year_or_title(md),
         description: clean_description(&md["description"]),
         media_type: if series {
             MediaType::Series
@@ -670,12 +698,43 @@ mod tests {
         assert_eq!(items[1].description.as_deref(), Some("Line one Line two"));
     }
 
+    /// Canlı popüler listeden: yılı yalnız başlıkta olanlar ve aile dışı adlar.
+    #[test]
+    fn title_year_and_family_filter() {
+        let j = json!({"response": {"docs": [
+            {"identifier": "HisNewJobCharlesChaplin-1915", "title": "CUKESIM's New Job! ( Charles Chaplin-1915)",
+             "collection": ["feature_films"]},
+            {"identifier": "THETRAMP1915", "title": "THE TRAMP ( 1915) Charlie Chaplin, Edna Purviance", "collection": ["feature_films"]},
+            {"identifier": "NightOfTheLivingDead720p1968", "title": "Night Of The Living Dead 720p 1968", "collection": ["feature_films"]},
+            {"identifier": "TheStranger_0", "title": "The Stranger (remastered)", "year": "1946", "collection": ["feature_films"]},
+            {"identifier": "DiaryofaNudist", "title": "Diary of a Nudist", "year": "1961", "collection": ["feature_films"]},
+            {"identifier": "CHILD", "title": "The Child Molester (1964)", "collection": ["feature_films"]},
+            {"identifier": "sex_madness", "title": "Sex Madness", "year": "1938", "collection": ["feature_films"]}
+        ]}});
+        let items = parse_search(&j);
+        let got: Vec<(&str, Option<&str>)> = items
+            .iter()
+            .map(|i| (i.url.rsplit('/').next().unwrap_or(""), i.year.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("HisNewJobCharlesChaplin-1915", Some("1915")),
+                ("THETRAMP1915", Some("1915")),
+                ("NightOfTheLivingDead720p1968", None),
+                ("TheStranger_0", Some("1946")),
+            ]
+        );
+    }
+
     #[test]
     fn sanitizes_query() {
         assert_eq!(
             sanitize_query("  Nosferatu: (1922) AND* "),
-            "Nosferatu 1922 AND"
+            "nosferatu 1922 and"
         );
+        assert_eq!(sanitize_query("TO BE OR NOT"), "to be or not");
+        assert_eq!(sanitize_query("İstanbul'da"), "istanbul da");
         assert_eq!(sanitize_query("!!"), "");
     }
 
@@ -810,6 +869,56 @@ mod tests {
         let meta = json!({"is_dark": true});
         assert!(parse_details("x", &meta).is_none());
         assert!(parse_stream("x", &meta, None).is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "canlı site"]
+    async fn live_archive() {
+        let p = ArchiveProvider;
+        let started = std::time::Instant::now();
+        let popular = p.get_popular().await;
+        println!("popüler: {} ({:?})", popular.len(), started.elapsed());
+        assert!(popular.len() >= 30, "popüler az: {}", popular.len());
+        assert!(popular.iter().any(|i| i.media_type == MediaType::Series));
+        let with_year = popular.iter().filter(|i| i.year.is_some()).count();
+        println!("yıllı: {with_year}/{}", popular.len());
+
+        assert!(!p.search("ROMEO AND").await.is_empty());
+        let found = p.search("Nosferatu").await;
+        println!("arama: {}", found.len());
+        let film = found.first().expect("arama boş");
+        assert!(film.title.to_lowercase().contains("nosferatu"));
+        let detail = p.get_details(&film.url).await.expect("detay yok");
+        assert_eq!(detail.media_type, MediaType::Movie);
+        let stream = p.extract_stream(&film.url).await.expect("film akışı yok");
+
+        let series = p
+            .get_details("https://archive.org/details/get-smart")
+            .await
+            .expect("dizi detayı yok");
+        println!("Get Smart: {} bölüm", series.episodes.len());
+        assert!(series.episodes.len() > 100);
+        let episode = p
+            .extract_stream(&series.episodes[0].url)
+            .await
+            .expect("bölüm akışı yok");
+
+        for s in [stream, episode] {
+            for v in &s.sources {
+                println!("  {} | {} | {}", v.label, v.quality, v.stream_url);
+            }
+            let res = net::client()
+                .get(&s.stream_url)
+                .header("Referer", &s.referer)
+                .header("Range", "bytes=0-31")
+                .timeout(Duration::from_secs(20))
+                .send_site()
+                .await
+                .expect("akış isteği");
+            assert_eq!(res.status().as_u16(), 206, "{}", s.stream_url);
+            let head = res.bytes().await.expect("akış gövdesi");
+            assert_eq!(head.get(4..8), Some(b"ftyp".as_slice()));
+        }
     }
 
     #[test]
