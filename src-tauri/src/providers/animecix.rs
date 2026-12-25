@@ -1,16 +1,18 @@
 //! AnimeciX: Türkçe altyazılı anime. Sitenin kendi açık JSON uçları kullanılır.
 //!
 //! - Arama: `/secure/search/<q>?limit=`.
-//! - Bölümler: önce `/secure/episode-videos?titleId&season&episode` ile bir
-//!   video kimliği alınır, sonra `/secure/related-videos` dizinin bütün
-//!   bölümlerini verir.
-//! - Oynatma: bölümün videoları; Tau Video gömmeleri `/api/video/<id>` ile
-//!   doğrudan MP4'e çözülür, ötekiler (Sibnet, Uqload…) genel çözücüye gider.
+//! - Bölümler: `/secure/related-videos?titleId&season&episode=1&videoId=0` bir
+//!   sezonun bölümlerini (ve komşu sezonların birer bölümünü) verir; sonraki
+//!   sezon göründükçe sıradaki sezonlar da istenir.
+//! - Oynatma: bölümün videoları (`/secure/episode-videos`); filmlerde
+//!   `/secure/videos?titleId` listesindeki `full` videolar. Tau Video gömmeleri
+//!   `/api/video/<id>` ile doğrudan MP4'e çözülür, ötekiler (Sibnet, Uqload…)
+//!   genel çözücüye gider.
 //!
 //! Adresler sitenin kendi sayfa adresleridir:
 //! `https://animecix.tv/titles/<id>/<ad>/season/<s>/episode/<e>`.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use futures::future::join_all;
 use once_cell::sync::Lazy;
@@ -25,6 +27,9 @@ use crate::net;
 const BASE: &str = "https://animecix.tv";
 const NAME: &str = "AnimeciX";
 const TAU: &str = "https://tau-video.xyz";
+/// Sezonlar bu kadarlık gruplar halinde, eşzamanlı istenir.
+const SEASON_BATCH: u32 = 4;
+const MAX_SEASONS: u32 = 40;
 
 static TITLE_URL: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"/titles/(\d+)(?:/[^/?#]*)?(?:/season/(\d+)/episode/(\d+))?").unwrap()
@@ -138,38 +143,47 @@ fn parse_latest(json: &str) -> Vec<MediaItem> {
         .collect()
 }
 
-/// `related-videos` listesinden sıralı, tekil bölümler.
+/// `related-videos` listesinden sıralı, tekil bölümler. Bölüm adı
+/// (`description`) varsa başlığa eklenir.
 fn parse_episodes(json: &str, base_url: &str) -> Vec<EpisodeItem> {
     let Ok(v) = crate::net::parse_json(json) else {
         return Vec::new();
     };
-    let mut seen = HashSet::new();
-    let mut eps: Vec<EpisodeItem> = v["videos"]
+    let eps = v["videos"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|x| {
             let s = x["season_num"].as_u64()? as u32;
             let e = x["episode_num"].as_u64()? as u32;
-            (s >= 1 && e >= 1 && seen.insert((s, e))).then(|| EpisodeItem {
-                title: format!("{s}. Sezon {e}. Bölüm"),
+            let name = x["description"].as_str().unwrap_or("").trim();
+            (s >= 1 && e >= 1).then(|| EpisodeItem {
+                title: if name.is_empty() {
+                    format!("{s}. Sezon {e}. Bölüm")
+                } else {
+                    format!("{s}. Sezon {e}. Bölüm · {name}")
+                },
                 url: format!("{base_url}/season/{s}/episode/{e}"),
                 season: s,
                 episode: e,
             })
-        })
-        .collect();
-    eps.sort_by_key(|e| (e.season, e.episode));
-    eps
+        });
+    merge_episodes(eps)
 }
 
-/// Bölümün videoları: `(gömme adresi, etiket, video kimliği)`; Tau önce.
-fn parse_videos(json: &str) -> Vec<(String, String, u64)> {
-    let Ok(Value::Array(list)) = crate::net::parse_json(json) else {
-        return Vec::new();
-    };
+/// `(sezon, bölüm)` başına tek kayıt, sıralı.
+fn merge_episodes(eps: impl IntoIterator<Item = EpisodeItem>) -> Vec<EpisodeItem> {
+    let mut map: BTreeMap<(u32, u32), EpisodeItem> = BTreeMap::new();
+    for ep in eps {
+        map.entry((ep.season, ep.episode)).or_insert(ep);
+    }
+    map.into_values().collect()
+}
+
+/// Video kayıtları → `(gömme adresi, etiket, video kimliği)`; Tau önce.
+fn videos_from<'a>(list: impl IntoIterator<Item = &'a Value>) -> Vec<(String, String, u64)> {
     let mut out: Vec<(String, String, u64)> = list
-        .iter()
+        .into_iter()
         .filter_map(|v| {
             let url = v["url"].as_str()?.trim();
             if url.is_empty() || net::is_youtube_url(url) {
@@ -188,6 +202,28 @@ fn parse_videos(json: &str) -> Vec<(String, String, u64)> {
         .collect();
     out.sort_by_key(|(u, _, _)| !TAU_ID.is_match(u));
     out
+}
+
+/// Bölümün videoları: `(gömme adresi, etiket, video kimliği)`; Tau önce.
+fn parse_videos(json: &str) -> Vec<(String, String, u64)> {
+    let Ok(Value::Array(list)) = crate::net::parse_json(json) else {
+        return Vec::new();
+    };
+    videos_from(&list)
+}
+
+/// Filmin videoları: `/secure/videos` listesindeki `full` kayıtlar (fragmanlar hariç).
+fn parse_movie_videos(json: &str) -> Vec<(String, String, u64)> {
+    let Ok(v) = crate::net::parse_json(json) else {
+        return Vec::new();
+    };
+    videos_from(
+        v["pagination"]["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|x| x["category"].as_str() == Some("full") && x["season_num"].is_null()),
+    )
 }
 
 /// Tau Video `api/video` cevabı → en yüksek iki kalite (MP4).
@@ -237,6 +273,34 @@ async fn episode_videos(id: u64, season: u32, episode: u32) -> Vec<(String, Stri
         .await
         .map(|j| parse_videos(&j))
         .unwrap_or_default()
+}
+
+async fn movie_videos(id: u64) -> Vec<(String, String, u64)> {
+    api(&format!("secure/videos?titleId={id}"))
+        .await
+        .map(|j| parse_movie_videos(&j))
+        .unwrap_or_default()
+}
+
+async fn season_episodes(id: u64, season: u32, base_url: &str) -> Vec<EpisodeItem> {
+    let path = format!("secure/related-videos?episode=1&season={season}&titleId={id}&videoId=0");
+    api(&path)
+        .await
+        .map(|j| parse_episodes(&j, base_url))
+        .unwrap_or_default()
+}
+
+/// Bütün sezonlar. Bir sezonun cevabı sonraki sezonun ilk bölümünü de
+/// taşır; o göründükçe sıradaki grup istenir.
+async fn all_episodes(id: u64, base_url: &str, first: Vec<EpisodeItem>) -> Vec<EpisodeItem> {
+    let mut eps = first;
+    let mut next = 2;
+    while next <= MAX_SEASONS && eps.iter().any(|e| e.season >= next) {
+        let batch = (next..next + SEASON_BATCH).map(|s| season_episodes(id, s, base_url));
+        eps.extend(join_all(batch).await.into_iter().flatten());
+        next += SEASON_BATCH;
+    }
+    merge_episodes(eps)
 }
 
 async fn resolve_video(embed: String, label: String) -> Vec<StreamVariant> {
@@ -294,29 +358,28 @@ impl MediaProvider for AnimecixProvider {
             ..Default::default()
         };
         // Ad, afiş ve açıklama: adresteki adla arayıp aynı kimliği seç.
-        if let Some(j) = api(&format!("secure/search/{}?limit=20", enc(&item.title))).await {
-            if let Some(found) = parse_search(&j).into_iter().find(|i| i.url == base_url) {
-                item = MediaItem {
-                    episodes: Vec::new(),
-                    ..found
-                };
-            }
+        // İlk sezonun bölümleri aynı anda istenir.
+        let search_path = format!("secure/search/{}?limit=20", enc(&item.title));
+        let (found, first) = tokio::join!(api(&search_path), season_episodes(id, 1, &base_url));
+        if let Some(found) = found
+            .map(|j| parse_search(&j))
+            .and_then(|list| list.into_iter().find(|i| i.url == base_url))
+        {
+            item = MediaItem {
+                episodes: Vec::new(),
+                ..found
+            };
         }
-        // Bir video kimliği bul (1x1, olmazsa film gibi 0x0), sonra bütün bölümler.
-        let mut first = episode_videos(id, 1, 1).await;
         if first.is_empty() {
-            first = episode_videos(id, 0, 0).await;
-            if !first.is_empty() {
-                item.media_type = MediaType::Movie;
-                return Some(item);
+            // Bölümü olmayan başlık: film mi?
+            if movie_videos(id).await.is_empty() {
+                return None;
             }
+            item.media_type = MediaType::Movie;
+            return Some(item);
         }
-        let video_id = first.iter().map(|v| v.2).find(|&v| v > 0)?;
-        let path =
-            format!("secure/related-videos?episode=1&season=1&titleId={id}&videoId={video_id}");
-        if let Some(j) = api(&path).await {
-            item.episodes = parse_episodes(&j, &base_url);
-        }
+        item.media_type = MediaType::Series;
+        item.episodes = all_episodes(id, &base_url, first).await;
         Some(item)
     }
 
@@ -325,7 +388,7 @@ impl MediaProvider for AnimecixProvider {
         let videos = match ep {
             Some((s, e)) => episode_videos(id, s, e).await,
             None => {
-                let movie = episode_videos(id, 0, 0).await;
+                let movie = movie_videos(id).await;
                 if movie.is_empty() {
                     episode_videos(id, 1, 1).await
                 } else {
@@ -397,6 +460,25 @@ mod tests {
             "https://animecix.tv/titles/1/a/season/1/episode/1"
         );
         assert_eq!((eps[2].season, eps[2].episode), (2, 1));
+        // Bölüm adı ve numarasız (özel) kayıt.
+        let named = r#"{"videos":[{"season_num":4,"episode_num":null},{"season_num":1,"episode_num":1,"description":" Yeniden doğmuş "}]}"#;
+        let eps = parse_episodes(named, "https://animecix.tv/titles/1/a");
+        assert_eq!(eps.len(), 1);
+        assert_eq!(eps[0].title, "1. Sezon 1. Bölüm · Yeniden doğmuş");
+    }
+
+    #[test]
+    fn movie_videos_skip_trailers() {
+        let json = r#"{"pagination":{"data":[
+            {"id":1,"name":"X - trailer","url":"https://youtube.com/embed/a","category":"trailer","season_num":null},
+            {"id":2,"name":"Sibnet","extra":"Ekip","url":"https://video.sibnet.ru/shell.php?videoid=1","category":"full","season_num":null},
+            {"id":3,"name":"Tau Video","extra":"","url":"https://tau-video.xyz/embed/abc","category":"full","season_num":null},
+            {"id":4,"name":"Tau Video","url":"https://tau-video.xyz/embed/ep","category":"full","season_num":1}]}}"#;
+        let v = parse_movie_videos(json);
+        assert_eq!(v.len(), 2);
+        assert_eq!((v[0].1.as_str(), v[0].2), ("Tau Video", 3));
+        assert_eq!(v[1].1, "Sibnet · Ekip");
+        assert!(parse_movie_videos("{}").is_empty());
     }
 
     #[test]
@@ -433,5 +515,37 @@ mod tests {
             .await
             .expect("akış yok");
         println!("{:#?}", res.sources);
+    }
+
+    #[tokio::test]
+    #[ignore = "canlı site"]
+    async fn live_seasons_and_movie() {
+        // Çok sezonlu dizi: her sezon ayrı istenir.
+        let started = std::time::Instant::now();
+        let item = AnimecixProvider
+            .get_details("https://animecix.tv/titles/8613/tokyo-revengers")
+            .await
+            .expect("ayrıntı yok");
+        let seasons: HashSet<u32> = item.episodes.iter().map(|e| e.season).collect();
+        println!(
+            "{}: {} bölüm, sezonlar {seasons:?}, {:?}",
+            item.title,
+            item.episodes.len(),
+            started.elapsed()
+        );
+        assert!(seasons.len() >= 4, "{seasons:?}");
+        assert!(item.episodes.len() >= 60, "{}", item.episodes.len());
+
+        let url = "https://animecix.tv/titles/10338/tokyo-godfathers";
+        let film = AnimecixProvider.get_details(url).await.expect("film yok");
+        assert_eq!(film.media_type, MediaType::Movie);
+        let res = AnimecixProvider
+            .extract_stream(url)
+            .await
+            .expect("film akışı yok");
+        println!(
+            "film: {:?}",
+            res.sources.iter().map(|s| &s.label).collect::<Vec<_>>()
+        );
     }
 }

@@ -21,6 +21,9 @@ static SKIP_PATH: Lazy<Regex> = Lazy::new(|| {
 static EP_IN_URL: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)sezon-\d+-bolum").unwrap());
 static EP_NUMS: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)-(\d+)-sezon-(\d+)-bolum").unwrap());
 static SEASON_SUFFIX: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\s+\d+\.\s*Sezon.*$").unwrap());
+static RATING: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b(\d{1,2}\.\d)\b").unwrap());
+static MADE_IN: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)Yapım Yılı\s*:\s*((?:19|20)\d{2})").unwrap());
 static PLAYER_URL: Lazy<Regex> =
     Lazy::new(|| Regex::new(r#"(?i)https?://[^\s"'<>]+/player/[^\s"'<>]+"#).unwrap());
 
@@ -38,6 +41,19 @@ fn series_item(url: String, title: String, poster: String) -> MediaItem {
         media_type: MediaType::Series,
         ..Default::default()
     }
+}
+
+/// "IMDb: 8.5" / "(8.7)" → "8.5"; puanı olmayanlar ("0.0") atlanır.
+fn rating_of(el: Option<scraper::ElementRef<'_>>) -> Option<String> {
+    let text = text_of(&el?);
+    let r = RATING.captures(&text)?[1].to_string();
+    (r != "0.0").then_some(r)
+}
+
+/// Dublaj oynatıcısı: `/player/<id>.html` → `/player/<id>_tr.html`.
+fn dub_player(main: &str) -> Option<String> {
+    let stem = main.split(['?', '#']).next()?.strip_suffix(".html")?;
+    (!stem.ends_with("_tr")).then(|| format!("{stem}_tr.html"))
 }
 
 fn parse_search(html: &str) -> Vec<MediaItem> {
@@ -63,7 +79,9 @@ fn parse_search(html: &str) -> Vec<MediaItem> {
         }
         let poster = image_of(first(&el, ".cat-img img"), BASE_URL);
         seen.insert(href.clone());
-        out.push(series_item(href, title, poster));
+        let mut item = series_item(href, title, poster);
+        item.rating = rating_of(first(&el, "[id='imdbp']"));
+        out.push(item);
     }
     out
 }
@@ -101,7 +119,9 @@ fn parse_popular(html: &str) -> Vec<MediaItem> {
             continue;
         }
         seen.insert(href.clone());
-        out.push(series_item(href, title, poster));
+        let mut item = series_item(href, title, poster);
+        item.rating = rating_of(first(&a, ".cat-imdb-main"));
+        out.push(item);
     }
     out
 }
@@ -114,8 +134,22 @@ fn parse_details(html: &str, url: &str) -> MediaItem {
         .unwrap_or_else(|| "Dizi".into());
     let title = net::clean_title(&SEASON_SUFFIX.replace(&raw, ""));
     let mut item = series_item(url.into(), title, String::new());
-    if let Some(og) = doc_first(&d, "meta[property='og:image']") {
-        item.poster = net::absolute_url(&attr(&og, "content"), url);
+    // Sayfada og:image yok; afiş, yıl, puan ve özet dizi başlığı bloğunda.
+    item.poster = image_of(doc_first(&d, ".category_image img"), url);
+    if item.poster.is_empty() {
+        if let Some(og) = doc_first(&d, "meta[property='og:image']") {
+            item.poster = net::absolute_url(&attr(&og, "content"), url);
+        }
+    }
+    item.rating = rating_of(doc_first(&d, ".imdb-logo"));
+    if let Some(info) = doc_first(&d, ".diziyou_desc") {
+        let text = text_of(&info);
+        item.year = MADE_IN.captures(&text).map(|c| c[1].to_string());
+        // Özet, künye satırlarından ("Yapım Yılı: …") önceki bölümdür.
+        let desc = text.split("Yapım Yılı").next().unwrap_or("").trim();
+        if !desc.is_empty() {
+            item.description = Some(desc.to_string());
+        }
     }
 
     let mut seen = HashSet::new();
@@ -140,16 +174,17 @@ fn parse_details(html: &str, url: &str) -> MediaItem {
     item
 }
 
-/// Returns `(player iframe src, first episode href)`.
-fn find_player(html: &str, page_url: &str) -> (Option<String>, Option<String>) {
+/// Returns `(player iframe src, first episode href, has a dub option)`.
+fn find_player(html: &str, page_url: &str) -> (Option<String>, Option<String>, bool) {
     let d = doc(html);
+    let has_dub = doc_first(&d, "[id='turkceDublaj']").is_some();
     let iframe = doc_first(&d, PLAYER_IFRAME)
         .map(|i| net::absolute_url(&iframe_src(&i), page_url))
         .filter(|s| !s.is_empty());
     let first_ep = doc_first(&d, "a[href*='sezon-'][href*='-bolum']")
         .map(|a| net::absolute_url(&attr(&a, "href"), page_url))
         .filter(|s| !s.is_empty());
-    (iframe, first_ep)
+    (iframe, first_ep, has_dub)
 }
 
 #[async_trait::async_trait]
@@ -189,11 +224,11 @@ impl MediaProvider for DiziyouProvider {
     async fn extract_stream(&self, url: &str) -> Option<StreamResult> {
         let mut html = net::get_html(url, Some(BASE_URL)).await?;
         let mut target_url = url.to_string();
-        let (mut iframe, first_ep) = find_player(&html, url);
+        let (mut iframe, first_ep, mut has_dub) = find_player(&html, url);
         if iframe.is_none() {
             if let Some(ep) = first_ep {
                 html = net::get_html(&ep, Some(url)).await?;
-                iframe = find_player(&html, &ep).0;
+                (iframe, _, has_dub) = find_player(&html, &ep);
                 target_url = ep;
             }
         }
@@ -208,6 +243,16 @@ impl MediaProvider for DiziyouProvider {
             &target_url,
             "Türkçe Altyazılı (DiziYou)",
         );
+        // Dublaj düğmesi sayfada bağlantı taşımaz; oynatıcı adresi kimlikten türetilir.
+        if let Some(dub) = has_dub.then(|| dub_player(&main_embed)).flatten() {
+            push_embed(
+                &mut candidates,
+                &mut seen,
+                &dub,
+                &target_url,
+                "Türkçe Dublaj (DiziYou)",
+            );
+        }
         for m in PLAYER_URL.find_iter(&html) {
             let raw = m.as_str();
             let lower = raw.to_ascii_lowercase();
@@ -265,17 +310,75 @@ mod fixture_tests {
     #[test]
     fn series_page() {
         let item = parse_details(SERIES, SERIES_URL);
-        // The page has no og:image any more, so the poster stays empty.
         assert_eq!(item.title, "The Law of Beasts");
+        assert!(is_abs_url(&item.poster), "no poster");
+        assert!(item.year.is_some(), "no year");
+        let desc = item.description.unwrap_or_default();
+        assert!(!desc.is_empty() && !desc.contains("Oyuncular"), "{desc}");
         assert_episodes(&item.episodes);
     }
 
     #[test]
     fn episode_player() {
-        let (player, _) = find_player(EPISODE, EPISODE_URL);
-        assert!(
-            player.as_deref().is_some_and(is_abs_url),
-            "no player iframe"
+        let (player, _, has_dub) = find_player(EPISODE, EPISODE_URL);
+        let player = player.expect("no player iframe");
+        assert!(is_abs_url(&player));
+        assert!(has_dub, "the saved episode offers a dub");
+        let dub = dub_player(&player).expect("no dub player");
+        assert!(dub.ends_with("_tr.html"), "{dub}");
+        assert!(dub_player(&dub).is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "canlı site"]
+    async fn live_diziyou() {
+        let p = DiziyouProvider;
+        let t = std::time::Instant::now();
+        let popular = p.get_popular().await;
+        println!("popüler: {} ({:?})", popular.len(), t.elapsed());
+        assert_cards(&popular, 5);
+
+        let t = std::time::Instant::now();
+        let found = p.search("harry potter").await;
+        println!("arama: {} ({:?})", found.len(), t.elapsed());
+        assert_cards(&found, 1);
+
+        let t = std::time::Instant::now();
+        let item = p.get_details(&found[0].url).await.expect("ayrıntı yok");
+        let seasons: HashSet<u32> = item.episodes.iter().map(|e| e.season).collect();
+        println!(
+            "{}: {} bölüm, {} sezon, yıl {:?}, afiş {} ({:?})",
+            item.title,
+            item.episodes.len(),
+            seasons.len(),
+            item.year,
+            item.poster,
+            t.elapsed()
         );
+        assert_episodes(&item.episodes);
+
+        let t = std::time::Instant::now();
+        let res = p
+            .extract_stream(&item.episodes[0].url)
+            .await
+            .expect("akış yok");
+        println!("akış: {} kaynak ({:?})", res.sources.len(), t.elapsed());
+        for v in &res.sources {
+            let status = net::client()
+                .get(&v.stream_url)
+                .header(reqwest::header::REFERER, &v.referer)
+                .send()
+                .await
+                .map(|r| r.status().as_u16())
+                .unwrap_or(0);
+            println!(
+                "  {} [{}] alt yazı {} → HTTP {status} {}",
+                v.label,
+                v.quality,
+                v.subtitles.len(),
+                v.stream_url
+            );
+            assert!(is_abs_url(&v.stream_url));
+        }
     }
 }

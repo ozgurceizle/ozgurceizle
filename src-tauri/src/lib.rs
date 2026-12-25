@@ -650,16 +650,30 @@ mod cf_window {
     use tokio::sync::oneshot;
     use url::Url;
 
-    use crate::cloudflare::{EmbedResolver, FetchRequest, FetchResponse, Fetcher};
+    use crate::cloudflare::{
+        BytesFetcher, BytesResponse, EmbedResolver, FetchRequest, FetchResponse, Fetcher,
+    };
     use crate::models::{StreamResult, SubtitleTrack};
 
-    const SHOW_AFTER: Duration = Duration::from_secs(5);
+    /// Doğrulama sayfası çoğu zaman kendiliğinden geçer (ölçülen: 2-3 sn); pencere ancak
+    /// bu kadar sürede geçmezse gösterilir.
+    const SHOW_AFTER: Duration = Duration::from_secs(8);
     const GIVE_UP: Duration = Duration::from_secs(120);
+    /// Doğrulama sorusu olmadan hiç yüklenmeyen sayfa için bekleme (yavaş ya da kopuk ağ).
+    const LOAD_GIVE_UP: Duration = Duration::from_secs(30);
     const PROBE_TIMEOUT: Duration = Duration::from_millis(2500);
     const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
     const EMBED_TIMEOUT: Duration = Duration::from_secs(12);
+    /// Pencereden okunan afiş ya da altyazı dosyası için üst sınır.
+    const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 
-    type PendingMap = HashMap<u64, (String, oneshot::Sender<BridgePayload>)>;
+    /// Pencerede çalışan bir isteğin cevabını bekleyen taraf.
+    struct Pending {
+        token: String,
+        window: String,
+        reply: oneshot::Sender<BridgePayload>,
+    }
+    type PendingMap = HashMap<u64, Pending>;
 
     static NEXT_ID: AtomicU64 = AtomicU64::new(1);
     /// Aynı anda en çok kaç site doğrulama aşamasında (yükleniyor ya da doğrulama bekliyor)
@@ -686,6 +700,9 @@ mod cf_window {
     struct SiteWindows {
         ready: HashMap<String, Instant>,
         queue_skip: HashMap<String, Instant>,
+        /// Sitenin penceresi kaçıncı kez hazırlandı. Oturumu düşen isteklerden yalnızca ilki
+        /// pencereyi yeniler; ötekiler yenilenmiş pencereyi kullanır.
+        generation: HashMap<String, u64>,
     }
 
     impl SiteWindows {
@@ -707,6 +724,11 @@ mod cf_window {
         fn mark_ready(&mut self, site: &str, now: Instant) {
             self.ready.insert(site.to_string(), now);
             self.queue_skip.remove(site);
+            *self.generation.entry(site.to_string()).or_default() += 1;
+        }
+
+        fn generation(&self, site: &str) -> u64 {
+            self.generation.get(site).copied().unwrap_or(0)
         }
 
         fn forget(&mut self, site: &str) {
@@ -765,7 +787,7 @@ mod cf_window {
                         continue;
                     }
                     if let Some(window) = app.get_webview_window(&window_label(&site)) {
-                        let _ = window.close();
+                        close_window(&window);
                     }
                 }
             }
@@ -784,6 +806,10 @@ mod cf_window {
         final_url: String,
         #[serde(default)]
         error: Option<String>,
+        #[serde(default)]
+        retry_after: Option<u64>,
+        #[serde(default)]
+        content_type: String,
     }
 
     #[tauri::command]
@@ -797,11 +823,11 @@ mod cf_window {
             };
             let matches = map
                 .get(&payload.id)
-                .is_some_and(|(tok, _)| tok == &payload.token);
+                .is_some_and(|p| p.token == payload.token && p.window == webview.label());
             if !matches {
                 return;
             }
-            map.remove(&payload.id).map(|(_, tx)| tx)
+            map.remove(&payload.id).map(|p| p.reply)
         };
         if let Some(tx) = sender {
             let _ = tx.send(payload);
@@ -821,6 +847,13 @@ mod cf_window {
         })
     }
 
+    pub fn bytes_fetcher(app: AppHandle) -> BytesFetcher {
+        Arc::new(move |url: String, referer: String| {
+            let app = app.clone();
+            Box::pin(async move { execute_fetch_bytes(app, url, referer).await })
+        })
+    }
+
     pub fn embed_resolver(app: AppHandle) -> EmbedResolver {
         Arc::new(move |embed_url: String, referer_url: String| {
             let app = app.clone();
@@ -832,7 +865,7 @@ mod cf_window {
         sites().clear();
         for (label, window) in app.webview_windows() {
             if label.starts_with("cf-") {
-                let _ = window.close();
+                close_window(&window);
             }
         }
     }
@@ -860,12 +893,19 @@ mod cf_window {
         hex::encode(bytes)
     }
 
-    fn register_pending() -> (u64, String, oneshot::Receiver<BridgePayload>) {
+    fn register_pending(window: &WebviewWindow) -> (u64, String, oneshot::Receiver<BridgePayload>) {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let token = random_token();
         let (tx, rx) = oneshot::channel();
         if let Ok(mut map) = PENDING.lock() {
-            map.insert(id, (token.clone(), tx));
+            map.insert(
+                id,
+                Pending {
+                    token: token.clone(),
+                    window: window.label().to_string(),
+                    reply: tx,
+                },
+            );
         }
         (id, token, rx)
     }
@@ -874,6 +914,15 @@ mod cf_window {
         if let Ok(mut map) = PENDING.lock() {
             map.remove(&id);
         }
+    }
+
+    /// Pencereyi kapatır. O pencerede süren isteklerin cevabı artık gelmez: beklemeden
+    /// sonuçlanırlar ve yeni pencerede yeniden denenirler.
+    fn close_window(window: &WebviewWindow) {
+        if let Ok(mut map) = PENDING.lock() {
+            map.retain(|_, p| p.window != window.label());
+        }
+        let _ = window.close();
     }
 
     #[derive(Debug, PartialEq, Eq)]
@@ -887,7 +936,7 @@ mod cf_window {
     }
 
     async fn probe_ready(window: &WebviewWindow) -> ProbeState {
-        let (id, token, rx) = register_pending();
+        let (id, token, rx) = register_pending(window);
         #[derive(Serialize)]
         struct ProbeCfg {
             id: u64,
@@ -992,36 +1041,65 @@ mod cf_window {
         assert_eq!(safari_version_from_plist("<dict></dict>"), None);
     }
 
+    /// Hazır pencere ve kaçıncı hazırlanışı olduğu.
+    struct ReadyWindow {
+        window: WebviewWindow,
+        generation: u64,
+    }
+
+    fn ready_window(app: &AppHandle, site: &str, stale: Option<u64>) -> Option<ReadyWindow> {
+        let mut state = sites();
+        let generation = state.generation(site);
+        if stale == Some(generation) || !state.checkout(site, Instant::now()) {
+            return None;
+        }
+        drop(state);
+        let window = app.get_webview_window(&window_label(site))?;
+        Some(ReadyWindow { window, generation })
+    }
+
+    /// Sitenin hazır penceresi; yoksa açılır. `stale`: çağıranın çalışmaz bulduğu hazırlanış.
+    ///
+    /// Açılış ayrı bir görevde sürer: arama 8 saniyede vazgeçse de pencere yüklenmeyi (ya da
+    /// kullanıcının doğrulamasını) tamamlar ve gizlenir. Çağıranla birlikte iptal edilseydi
+    /// doğrulama penceresi açık kalır, sonraki istek de onu kapatıp baştan açardı.
     async fn ensure_ready_window(
         app: &AppHandle,
         site: &str,
         origin_url: &Url,
-        force_recreate: bool,
-    ) -> Option<WebviewWindow> {
-        let label = window_label(site);
-
-        if !force_recreate && sites().checkout(site, Instant::now()) {
-            if let Some(win) = app.get_webview_window(&label) {
-                return Some(win);
-            }
+        stale: Option<u64>,
+    ) -> Option<ReadyWindow> {
+        if let Some(ready) = ready_window(app, site, stale) {
+            return Some(ready);
         }
+        let (app, site, origin_url) = (app.clone(), site.to_string(), origin_url.clone());
+        tauri::async_runtime::spawn(
+            async move { open_window(&app, &site, &origin_url, stale).await },
+        )
+        .await
+        .ok()?
+    }
 
+    async fn open_window(
+        app: &AppHandle,
+        site: &str,
+        origin_url: &Url,
+        stale: Option<u64>,
+    ) -> Option<ReadyWindow> {
+        let label = window_label(site);
         let lock = crate::cloudflare::lock_for(site);
         let _guard = lock.lock().await;
 
         if crate::cloudflare::is_in_cooldown(site) {
             return None;
         }
-
-        if !force_recreate && sites().checkout(site, Instant::now()) {
-            if let Some(win) = app.get_webview_window(&label) {
-                return Some(win);
-            }
+        if let Some(ready) = ready_window(app, site, stale) {
+            return Some(ready);
         }
 
         sites().forget(site);
         if let Some(old) = app.get_webview_window(&label) {
-            let _ = old.close();
+            close_window(&old);
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
 
@@ -1038,7 +1116,8 @@ mod cf_window {
             }
         };
 
-        let title = format!("{site} — site doğrulaması");
+        let title =
+            format!("{site} — robot olmadığınızı doğrulayın, pencere kendiliğinden kapanır");
         let (app2, label2, target) = (app.clone(), label.clone(), origin_url.clone());
         // Kimlik motorla tutarlı olmalı: WebKit'in "Windows Chrome" demesini Cloudflare bot
         // sayar ve her açılışta etkileşimli doğrulama ister. Linux'ta WebKitGTK'nin kendi kimliği kalır.
@@ -1066,6 +1145,7 @@ mod cf_window {
 
         let started = Instant::now();
         let mut shown = false;
+        let mut challenged = false;
 
         loop {
             tokio::time::sleep(Duration::from_millis(600)).await;
@@ -1079,29 +1159,42 @@ mod cf_window {
                     if shown {
                         let _ = window.hide();
                     }
-                    sites().mark_ready(site, Instant::now());
+                    let generation = {
+                        let mut state = sites();
+                        state.mark_ready(site, Instant::now());
+                        state.generation(site)
+                    };
                     start_idle_sweeper(app);
                     crate::cloudflare::clear_failed(site);
-                    return Some(window);
+                    return Some(ReadyWindow { window, generation });
                 }
                 ProbeState::Blocked => {
                     // Beklemek ya da pencereyi göstermek işe yaramaz: site bu bağlantıyı
                     // reddediyor. Hemen vazgeçilir, çağıran sıradaki kaynağa geçer.
-                    let _ = window.close();
+                    close_window(&window);
                     crate::cloudflare::mark_failed(site);
                     return None;
                 }
-                ProbeState::Challenge | ProbeState::Loading => {
-                    if !shown && started.elapsed() >= SHOW_AFTER {
-                        shown = true;
-                        let _ = window.show();
-                        let _ = window.set_focus();
-                    }
-                }
+                ProbeState::Challenge => challenged = true,
+                ProbeState::Loading => {}
             }
 
+            // Pencere yalnızca kullanıcının yapacağı bir şey varsa gösterilir; yavaş yüklenen
+            // boş sayfa öne getirilmez.
+            if challenged && !shown && started.elapsed() >= SHOW_AFTER {
+                shown = true;
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+
+            if !challenged && started.elapsed() > LOAD_GIVE_UP {
+                // Ağ sorunu: uzun dinlenme yerine kısa süre sonra yeniden denenir.
+                close_window(&window);
+                sites().skip_queue(site, Instant::now());
+                return None;
+            }
             if started.elapsed() > GIVE_UP {
-                let _ = window.close();
+                close_window(&window);
                 crate::cloudflare::mark_failed(site);
                 return None;
             }
@@ -1133,8 +1226,18 @@ mod cf_window {
         WindowLost,
     }
 
+    /// Cevap süresinde gelmedi: pencere hâlâ yanıt veriyorsa yavaş olan sitedir ve pencere
+    /// öteki istekler için korunur.
+    async fn after_timeout(window: &WebviewWindow) -> FetchAttempt {
+        if probe_ready(window).await == ProbeState::Ready {
+            FetchAttempt::JsError
+        } else {
+            FetchAttempt::WindowLost
+        }
+    }
+
     async fn run_fetch_in_window(window: &WebviewWindow, req: &FetchRequest) -> FetchAttempt {
-        let (id, token, rx) = register_pending();
+        let (id, token, rx) = register_pending(window);
 
         let headers: HashMap<String, String> = req
             .headers
@@ -1206,12 +1309,14 @@ mod cf_window {
 
                     const resp = await fetch(target, init);
                     const text = await resp.text();
+                    const wait = parseInt(resp.headers.get('retry-after') || '', 10);
                     send({{
                         id: cfg.id,
                         token: cfg.token,
                         status: resp.status,
                         body: text,
                         finalUrl: resp.url || target,
+                        retryAfter: wait >= 0 ? wait : null,
                         error: null
                     }});
                 }} catch (err) {{
@@ -1234,9 +1339,11 @@ mod cf_window {
 
         let payload = match tokio::time::timeout(FETCH_TIMEOUT, rx).await {
             Ok(Ok(p)) => p,
-            _ => {
+            // Pencere bu sırada kapatıldı (close_window).
+            Ok(Err(_)) => return FetchAttempt::WindowLost,
+            Err(_) => {
                 clear_pending(id);
-                return FetchAttempt::WindowLost;
+                return after_timeout(window).await;
             }
         };
 
@@ -1248,20 +1355,27 @@ mod cf_window {
             status: payload.status,
             body: payload.body,
             final_url: payload.final_url,
+            retry_after: payload.retry_after,
         })
     }
 
-    async fn execute_fetch(app: AppHandle, req: FetchRequest) -> Option<FetchResponse> {
-        let parsed = Url::parse(&req.url).ok()?;
-        let site = crate::cloudflare::site_of(&req.url)?;
-        let origin_str = parsed.origin().ascii_serialization();
-        if origin_str == "null" {
+    /// Adresin sitesi ve kök adresi.
+    fn site_and_origin(url: &str) -> Option<(String, Url)> {
+        let origin = Url::parse(url).ok()?.origin().ascii_serialization();
+        if origin == "null" {
             return None;
         }
-        let origin_url = Url::parse(&format!("{origin_str}/")).ok()?;
+        Some((
+            crate::cloudflare::site_of(url)?,
+            Url::parse(&format!("{origin}/")).ok()?,
+        ))
+    }
 
-        let window = ensure_ready_window(&app, &site, &origin_url, false).await?;
-        match run_fetch_in_window(&window, &req).await {
+    async fn execute_fetch(app: AppHandle, req: FetchRequest) -> Option<FetchResponse> {
+        let (site, origin_url) = site_and_origin(&req.url)?;
+
+        let ready = ensure_ready_window(&app, &site, &origin_url, None).await?;
+        match run_fetch_in_window(&ready.window, &req).await {
             FetchAttempt::Ok(resp)
                 if !crate::cloudflare::is_challenge(resp.status, false, &resp.body) =>
             {
@@ -1271,12 +1385,81 @@ mod cf_window {
             FetchAttempt::WindowLost | FetchAttempt::Ok(_) => {}
         }
 
-        // Session expired (CF challenge) or window lost — recreate once and retry.
-        let window = ensure_ready_window(&app, &site, &origin_url, true).await?;
-        match run_fetch_in_window(&window, &req).await {
+        // Session expired (CF challenge) or window lost — recreate once and retry. If another
+        // request already renewed the window, that one is used.
+        let ready = ensure_ready_window(&app, &site, &origin_url, Some(ready.generation)).await?;
+        match run_fetch_in_window(&ready.window, &req).await {
             FetchAttempt::Ok(resp) => Some(resp),
             FetchAttempt::JsError | FetchAttempt::WindowLost => None,
         }
+    }
+
+    /// Afiş ve altyazı gibi dosyalar: aynı pencerede okunur, base64 olarak döner.
+    async fn execute_fetch_bytes(
+        app: AppHandle,
+        url: String,
+        referer: String,
+    ) -> Option<BytesResponse> {
+        use base64::Engine;
+
+        let (site, origin_url) = site_and_origin(&url)?;
+        let ready = ensure_ready_window(&app, &site, &origin_url, None).await?;
+        let (id, token, rx) = register_pending(&ready.window);
+        let cfg_json = serde_json::json!({
+            "id": id, "token": token, "url": url, "referrer": referer, "max": MAX_FILE_BYTES,
+        });
+        let script = format!(
+            r#"(async function(cfg){{
+                const send = (status, body, contentType, error) => {{
+                    try {{
+                        window.__TAURI_INTERNALS__.invoke('plugin:cf-bridge|cf_result', {{
+                            payload: {{ id: cfg.id, token: cfg.token, status, body, contentType, error }}
+                        }});
+                    }} catch (_) {{}}
+                }};
+                try {{
+                    const bare = (h) => String(h || '').toLowerCase().replace(/^www\./, '');
+                    const local = (raw) => {{
+                        const u = new URL(raw);
+                        return bare(u.hostname) === bare(location.hostname)
+                            ? location.origin + u.pathname + u.search : null;
+                    }};
+                    const init = {{ credentials: 'include' }};
+                    try {{ const r = local(cfg.referrer); if (r) init.referrer = r; }} catch (_) {{}}
+                    const resp = await fetch(local(cfg.url) || cfg.url, init);
+                    const blob = await resp.blob();
+                    if (!resp.ok || blob.size > cfg.max) {{
+                        send(resp.ok ? 413 : resp.status, '', '', null);
+                        return;
+                    }}
+                    const reader = new FileReader();
+                    reader.onload = () => send(resp.status, String(reader.result).split(',')[1] || '',
+                        resp.headers.get('content-type') || '', null);
+                    reader.onerror = () => send(0, '', '', 'read');
+                    reader.readAsDataURL(blob);
+                }} catch (err) {{
+                    send(0, '', '', String(err));
+                }}
+            }})({cfg_json});"#
+        );
+        if ready.window.eval(&script).is_err() {
+            clear_pending(id);
+            return None;
+        }
+        let Ok(Ok(payload)) = tokio::time::timeout(FETCH_TIMEOUT, rx).await else {
+            clear_pending(id);
+            return None;
+        };
+        if payload.error.is_some() || payload.status == 0 {
+            return None;
+        }
+        Some(BytesResponse {
+            status: payload.status,
+            content_type: payload.content_type,
+            body: base64::engine::general_purpose::STANDARD
+                .decode(payload.body)
+                .ok()?,
+        })
     }
 
     #[derive(Deserialize)]
@@ -1285,6 +1468,8 @@ mod cf_window {
         file: String,
         #[serde(default)]
         label: String,
+        #[serde(default)]
+        language: String,
     }
 
     #[derive(Deserialize)]
@@ -1300,16 +1485,11 @@ mod cf_window {
         embed_url: String,
         _referer_url: String,
     ) -> Option<StreamResult> {
-        let parsed = Url::parse(&embed_url).ok()?;
-        let site = crate::cloudflare::site_of(&embed_url)?;
-        let origin_str = parsed.origin().ascii_serialization();
-        if origin_str == "null" {
-            return None;
-        }
-        let origin_url = Url::parse(&format!("{origin_str}/")).ok()?;
-
-        let window = ensure_ready_window(&app, &site, &origin_url, false).await?;
-        let (id, token, rx) = register_pending();
+        let (site, origin_url) = site_and_origin(&embed_url)?;
+        let window = ensure_ready_window(&app, &site, &origin_url, None)
+            .await?
+            .window;
+        let (id, token, rx) = register_pending(&window);
 
         #[derive(Serialize)]
         struct EmbedCfg<'a> {
@@ -1354,7 +1534,10 @@ mod cf_window {
 
                     const ifr = document.createElement('iframe');
                     ifr.setAttribute('style', 'position:fixed;width:320px;height:180px;opacity:0;pointer-events:none;border:0;left:-9999px;top:-9999px;');
-                    ifr.setAttribute('allow', 'autoplay; encrypted-media');
+                    // The site's player starts by itself; hidden, it must not be heard.
+                    ifr.setAttribute('allow', "autoplay 'none'; encrypted-media");
+                    let loaded = false;
+                    ifr.addEventListener('load', () => {{ loaded = true; }});
                     ifr.src = target;
                     (document.body || document.documentElement).appendChild(ifr);
 
@@ -1363,6 +1546,7 @@ mod cf_window {
                     let foundAt = 0;
                     const trackMap = new Map();
                     let done = false;
+                    let limited = false;
 
                     const isMediaUrl = (u) => {{
                         if (!u || typeof u !== 'string') return false;
@@ -1378,11 +1562,15 @@ mod cf_window {
                         return /^https?:\/\//i.test(s) && /\.(?:vtt|srt)(?:[?#]|$)/i.test(s);
                     }};
 
-                    const addTrack = (file, label) => {{
-                        if (!isSubUrl(file)) return;
-                        const key = file.trim().toLowerCase();
-                        if (!trackMap.has(key)) {{
-                            trackMap.set(key, {{ file: file.trim(), label: String(label || '') }});
+                    // Players list tracks by path ("/srt/x.vtt"): resolved against the embed page.
+                    const addTrack = (file, label, language) => {{
+                        let abs = '';
+                        try {{ abs = new URL(String(file).trim(), ifr.contentWindow.location.href).href; }} catch (_) {{ return; }}
+                        if (!isSubUrl(abs)) return;
+                        const key = abs.toLowerCase();
+                        const known = trackMap.get(key);
+                        if (!known || (!known.label && label)) {{
+                            trackMap.set(key, {{ file: abs, label: String(label || ''), language: String(language || '') }});
                         }}
                     }};
 
@@ -1397,7 +1585,7 @@ mod cf_window {
                                 subtitles: Array.from(trackMap.values())
                             }}), target, null);
                         }} else {{
-                            send(404, '', target, null);
+                            send(limited ? 429 : 404, '', target, null);
                         }}
                     }};
 
@@ -1406,6 +1594,14 @@ mod cf_window {
                         try {{
                             const cw = ifr.contentWindow;
                             const cd = ifr.contentDocument;
+                            // Nothing to wait for: a rate limit page, or a player on another
+                            // site (its document cannot be read from here).
+                            limited = !!(cd && cd.body && cd.getElementById('cf-error-details')
+                                && cd.body.textContent.includes('You are being rate limited'));
+                            if (limited || (loaded && !cd)) {{
+                                finish();
+                                return;
+                            }}
                             if (cw) {{
                                 // 1. jwplayer playlist (primary for RapidRame / CloseLoad)
                                 if (typeof cw.jwplayer === 'function') {{
@@ -1439,7 +1635,7 @@ mod cf_window {
                                                     }}
                                                     if (Array.isArray(item.tracks)) {{
                                                         for (const tr of item.tracks) {{
-                                                            if (tr && tr.file) addTrack(tr.file, tr.label || '');
+                                                            if (tr && tr.file) addTrack(tr.file, tr.label, tr.language);
                                                         }}
                                                     }}
                                                 }}
@@ -1459,7 +1655,7 @@ mod cf_window {
                                             }}
                                         }});
                                         cd.querySelectorAll('track[src]').forEach((el) => {{
-                                            addTrack(el.getAttribute('src'), el.getAttribute('label') || el.getAttribute('srclang') || '');
+                                            addTrack(el.getAttribute('src'), el.getAttribute('label'), el.getAttribute('srclang'));
                                         }});
                                     }} catch (_) {{}}
                                 }}
@@ -1475,7 +1671,7 @@ mod cf_window {
                                             foundStream = name;
                                             foundAt = Date.now();
                                         }} else if (isSubUrl(name)) {{
-                                            addTrack(name, '');
+                                            addTrack(name, '', '');
                                         }}
                                     }}
                                 }} catch (_) {{}}
@@ -1511,6 +1707,9 @@ mod cf_window {
             }
         };
 
+        if payload.status == 429 {
+            crate::cloudflare::note_rate_limited(&embed_url, None);
+        }
         if payload.error.is_some() || payload.status != 200 || payload.body.is_empty() {
             return None;
         }
@@ -1538,7 +1737,12 @@ mod cf_window {
                 } else {
                     t.label.trim().to_string()
                 };
-                let language = crate::net::guess_language_code(&label);
+                let hint = if t.language.trim().is_empty() {
+                    &label
+                } else {
+                    &t.language
+                };
+                let language = crate::net::guess_language_code(hint);
                 let default = language == "tr";
                 Some(SubtitleTrack {
                     file,
@@ -1592,6 +1796,20 @@ mod cf_window {
                 .is_empty());
             let taken = sites.take_idle(start + Duration::from_secs(541), idle);
             assert_eq!(taken, vec!["b.example".to_string()]);
+        }
+
+        #[test]
+        fn each_preparation_of_a_window_gets_its_own_generation() {
+            let start = Instant::now();
+            let mut sites = SiteWindows::default();
+            assert_eq!(sites.generation("a.example"), 0);
+            sites.mark_ready("a.example", start);
+            let seen = sites.generation("a.example");
+            // Renewed by another request: the caller that saw the old one keeps the new one.
+            sites.forget("a.example");
+            sites.mark_ready("a.example", start);
+            assert_ne!(sites.generation("a.example"), seen);
+            assert_eq!(sites.generation("b.example"), 0);
         }
 
         #[test]
@@ -2076,6 +2294,8 @@ pub fn run() {
             tray::setup(app.handle());
             #[cfg(desktop)]
             cloudflare::set_fetcher(cf_window::fetcher(app.handle().clone()));
+            #[cfg(desktop)]
+            cloudflare::set_bytes_fetcher(cf_window::bytes_fetcher(app.handle().clone()));
             #[cfg(desktop)]
             cloudflare::set_embed_resolver(cf_window::embed_resolver(app.handle().clone()));
             // Moved sites: the address map from the repository (sites.rs).

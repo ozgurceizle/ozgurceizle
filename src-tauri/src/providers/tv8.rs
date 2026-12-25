@@ -32,7 +32,7 @@ const BASE: &str = "https://www.tv8.com.tr";
 const REFERER: &str = "https://www.tv8.com.tr/";
 const NAME: &str = "TV8";
 const FETCH_CONCURRENCY: usize = 6;
-const MAX_EPISODE_PAGES: u32 = 6;
+const MAX_EPISODE_PAGES: u32 = 40;
 const MIN_FULL_EPISODE_SECS: u32 = 20 * 60;
 const SHORT_CLIP_MAX_SECS: u32 = 10 * 60;
 
@@ -843,30 +843,40 @@ impl MediaProvider for Tv8Provider {
         let mut tb_pages: Vec<Vec<RawEpisodeCard>> = Vec::new();
         if let Some(first_tb) = tb_html {
             let page1 = parse_episode_cards(&first_tb, Some(&slug));
-            let max_page = parse_max_page(&first_tb).min(MAX_EPISODE_PAGES);
+            let mut max_page = parse_max_page(&first_tb).min(MAX_EPISODE_PAGES);
             tb_pages.push(page1);
 
-            if max_page > 1 {
-                let extra_urls: Vec<(u32, String)> = (2..=max_page)
+            // Sayfalama yalnız bir pencere gösterebilir; son sayfalar daha
+            // büyük numara bildirirse devam edilir.
+            let mut next_page = 2;
+            while next_page <= max_page {
+                let extra_urls: Vec<(u32, String)> = (next_page..=max_page)
                     .map(|p| (p, format!("{tb_url}?page={p}")))
                     .collect();
-                let mut fetched: Vec<(u32, Vec<RawEpisodeCard>)> = stream::iter(extra_urls)
+                let mut fetched: Vec<(u32, Vec<RawEpisodeCard>, u32)> = stream::iter(extra_urls)
                     .map(|(p, page_url)| {
                         let slug_owned = slug.clone();
                         let ref_url = tb_url.clone();
                         async move {
-                            let cards = net::get_html(&page_url, Some(&ref_url))
-                                .await
-                                .map(|h| parse_episode_cards(&h, Some(&slug_owned)))
-                                .unwrap_or_default();
-                            (p, cards)
+                            match net::get_html(&page_url, Some(&ref_url)).await {
+                                Some(h) => (
+                                    p,
+                                    parse_episode_cards(&h, Some(&slug_owned)),
+                                    parse_max_page(&h),
+                                ),
+                                None => (p, Vec::new(), 1),
+                            }
                         }
                     })
                     .buffer_unordered(FETCH_CONCURRENCY)
                     .collect()
                     .await;
-                fetched.sort_by_key(|(p, _)| *p);
-                tb_pages.extend(fetched.into_iter().map(|(_, cards)| cards));
+                fetched.sort_by_key(|(p, _, _)| *p);
+                next_page = max_page + 1;
+                for (_, cards, seen_max) in fetched {
+                    max_page = max_page.max(seen_max.min(MAX_EPISODE_PAGES));
+                    tb_pages.push(cards);
+                }
             }
         }
 
@@ -1203,6 +1213,18 @@ mod tests {
             "HLS yanıtı #EXTM3U ile başlamıyor: {}",
             &playlist[..playlist.len().min(200)]
         );
+
+        // Uzun yapım: 6. sayfadan sonraki bölümler de gelmeli.
+        let long = Tv8Provider
+            .get_details("https://www.tv8.com.tr/masterchef-turkiye")
+            .await
+            .expect("MasterChef ayrıntısı alınamadı");
+        assert!(
+            long.episodes.len() > 150,
+            "sayfalama eksik: {} bölüm",
+            long.episodes.len()
+        );
+        println!("TV8: MasterChef Türkiye {} bölüm", long.episodes.len());
 
         println!(
             "TV8: {} popüler, arama='{}', '{}' ({} bölüm), akış={} ({} kaynak), HLS=200 #EXTM3U",

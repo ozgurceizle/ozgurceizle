@@ -8,7 +8,7 @@ import {onBackButtonPress, exit} from '@tauri-apps/api/app';
 import {installErrorLog} from '../errorLog';
 import {hideSplash} from '../splash';
 import {installPhoneRemoteKeys} from '../remoteControl';
-import {activeProfile, getProfiles, hashPin, selectProfile, type Profile} from '../profiles';
+import {activeProfile, getProfiles, hashPin, selectProfile, startupPinProfile, type Profile} from '../profiles';
 import {isAndroid} from '../tv';
 import {installRemote, pushScreen, popScreen, focused, setFocus} from './core/focus';
 import './tv.css';
@@ -37,7 +37,8 @@ function Picker() {
   const [avatars] = createResource(async () => {
     return Promise.all(profiles.map(avatarFor));
   });
-  const [locked, lock] = createSignal<Profile>();
+  // Tek profil PIN'liyse "Kim izliyor?" atlanır, doğrudan PIN tuşları açılır; Geri seçim ekranına döner.
+  const [locked, lock] = createSignal<Profile | undefined>(startupPinProfile() ?? undefined);
   const [pin, type] = createSignal('');
   const [error, report] = createSignal('');
   const keys = ['1','2','3','4','5','6','7','8','9','0','Sil','Devam'];

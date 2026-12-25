@@ -1,4 +1,5 @@
-home.html https://dizifilmizle.to/
-series.html https://dizifilmizle.to/dizi/dokuzdan-altiya
-movie.html https://dizifilmizle.to/film/predator-vahsi-topraklar-izle14
-episode.html https://dizifilmizle.to/dizi/dokuzdan-altiya/sezon-1/bolum-1
+home.html https://dizifilmizle.cc/
+search.html https://dizifilmizle.cc/arama?q=breaking
+series.html https://dizifilmizle.cc/dizi/breaking-bad-hd2
+movie.html https://dizifilmizle.cc/film/resident-evil-izle
+episode.html https://dizifilmizle.cc/dizi/breaking-bad-hd2/sezon-2/bolum-3

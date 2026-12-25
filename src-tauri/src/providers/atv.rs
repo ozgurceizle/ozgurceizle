@@ -810,6 +810,16 @@ mod tests {
             .await
             .expect("akış yok");
         assert!(!stream.stream_url.is_empty(), "akış adresi boş");
+
+        let resp = net::client()
+            .get(&stream.stream_url)
+            .header(reqwest::header::REFERER, &stream.referer)
+            .send()
+            .await
+            .expect("HLS isteği başarısız");
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+        let playlist = resp.text().await.expect("HLS gövdesi okunamadı");
+        assert!(playlist.trim_start().starts_with("#EXTM3U"));
         println!(
             "ATV: {} popüler, '{}' için {} bölüm; akışlar: {:#?}",
             popular.len(),

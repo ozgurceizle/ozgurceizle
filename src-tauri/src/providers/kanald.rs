@@ -789,6 +789,22 @@ mod tests {
         assert!(stream.is_hls);
         assert!(stream.stream_url.contains(".m3u8"));
         assert_eq!(stream.referer, "https://www.kanald.com.tr/");
+
+        // kanaldvod.duhnet.tv bağlantısı ara sıra zaman aşımına uğruyor; üç kez denenir.
+        let mut resp = None;
+        for _ in 0..3 {
+            let req = net::client()
+                .get(&stream.stream_url)
+                .header(reqwest::header::REFERER, &stream.referer);
+            if let Ok(r) = req.send().await {
+                resp = Some(r);
+                break;
+            }
+        }
+        let resp = resp.expect("HLS isteği başarısız");
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+        let playlist = resp.text().await.expect("HLS gövdesi okunamadı");
+        assert!(playlist.trim_start().starts_with("#EXTM3U"));
         println!(
             "popüler: {}, bulunan: {} ({} bölüm) -> {}",
             popular.len(),

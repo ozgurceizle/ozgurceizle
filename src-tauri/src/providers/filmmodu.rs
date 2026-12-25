@@ -74,6 +74,62 @@ static SEL_EP_LINK: Lazy<Selector> =
     Lazy::new(|| Selector::parse(r#"a[href*="/sezon-"]"#).unwrap());
 static SEL_DATA_K: Lazy<Selector> = Lazy::new(|| Selector::parse("[data-k]").unwrap());
 static SEL_PSEC: Lazy<Selector> = Lazy::new(|| Selector::parse("li.psec[data-k]").unwrap());
+static SEL_CARD_YEAR: Lazy<Selector> =
+    Lazy::new(|| Selector::parse("span.year, .yd-afis-ust > span").unwrap());
+static SEL_CARD_RATING: Lazy<Selector> = Lazy::new(|| Selector::parse(".imdb, .yd-puan").unwrap());
+static SEL_CARD_ORJ: Lazy<Selector> = Lazy::new(|| Selector::parse("span.orj").unwrap());
+static SEL_FL_IMDB: Lazy<Selector> = Lazy::new(|| Selector::parse(".fl-imdb span").unwrap());
+static RATING_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b(\d{1,2}(?:[.,]\d)?)\b").unwrap());
+
+/// "7.0", "IMDb 8,4" → "7.0", "8.4"; 0 ve 10 üstü puan sayılmaz.
+fn parse_rating(raw: &str) -> Option<String> {
+    let value: f64 = RATING_RE
+        .captures(raw)?
+        .get(1)?
+        .as_str()
+        .replace(',', ".")
+        .parse()
+        .ok()?;
+    (value > 0.0 && value <= 10.0).then(|| format!("{value:.1}"))
+}
+
+/// Liste kartındaki yıl, IMDb puanı ve özgün ad.
+fn card_meta(a: &scraper::ElementRef<'_>) -> (Option<String>, Option<String>, Option<String>) {
+    let text = |sel: &Selector| a.select(sel).next().map(|n| n.text().collect::<String>());
+    let year = text(&SEL_CARD_YEAR).and_then(|t| net::extract_year(&t));
+    let rating = text(&SEL_CARD_RATING).and_then(|t| parse_rating(&t));
+    let original = text(&SEL_CARD_ORJ)
+        .map(|t| net::clean_title(&t))
+        .filter(|t| !t.is_empty());
+    (year, rating, original)
+}
+
+static DIL_ROW_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?is)<dt>\s*Dil\s*</dt>\s*<dd>(.*?)</dd>").unwrap());
+
+/// Künyedeki "Dil" satırından kaynak adı: tek akışta hem dublaj hem altyazı olabilir.
+fn language_label(html: &str) -> Option<&'static str> {
+    let row = DIL_ROW_RE.captures(html)?[1].to_lowercase();
+    match (row.contains("dublaj"), row.contains("altyaz")) {
+        (true, true) => Some("Dublaj + Altyazı"),
+        (true, false) => Some("Türkçe Dublaj"),
+        (false, true) => Some("Türkçe Altyazılı"),
+        _ => None,
+    }
+}
+
+/// Bölüm bağlantısının `title` özniteliğindeki bölüm adı ("Pilot Bölüm").
+fn episode_title(season: u32, episode: u32, name: &str) -> String {
+    let name = net::decode_entities(name);
+    let name = name.trim();
+    let lower = name.to_lowercase();
+    // "… 1. Sezon 8. Bölüm izle" gibi adlar yalnızca numarayı yineler.
+    if name.is_empty() || lower.contains("sezon") || lower.ends_with("izle") {
+        format!("{season}. Sezon {episode}. Bölüm")
+    } else {
+        format!("{season}. Sezon {episode}. Bölüm · {name}")
+    }
+}
 
 fn read_csrf(html: &str) -> String {
     if let Some(c) = CSRF_RE_1
@@ -163,8 +219,10 @@ async fn get_session(force: bool) -> Option<CachedSession> {
         let Ok(html) = res.text().await else {
             continue;
         };
+        // filmmodu.cc `csrf-token` etiketini boş gönderiyor; arama ve /px onsuz
+        // çalışıyor. Etiket hiç yoksa sayfa Filmmodu değildir.
         let csrf = read_csrf(&html);
-        if csrf.is_empty() {
+        if csrf.is_empty() && !html.contains("csrf-token") {
             continue;
         }
 
@@ -437,8 +495,10 @@ impl MediaProvider for FilmmoduProvider {
                 .header(ACCEPT, "application/json")
                 .header("X-Requested-With", "XMLHttpRequest");
 
-            if let Ok(hv) = HeaderValue::from_str(&session.csrf) {
-                req = req.header("X-CSRF-TOKEN", hv);
+            if !session.csrf.is_empty() {
+                if let Ok(hv) = HeaderValue::from_str(&session.csrf) {
+                    req = req.header("X-CSRF-TOKEN", hv);
+                }
             }
             if let Ok(hv) = HeaderValue::from_str(&format!("{}/", session.base_url)) {
                 req = req.header(REFERER, hv);
@@ -516,8 +576,8 @@ impl MediaProvider for FilmmoduProvider {
                         _ => None,
                     });
                     let rating = el.get("rating").and_then(|v| match v {
-                        Value::Number(n) => Some(n.to_string()),
-                        Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
+                        Value::Number(n) => parse_rating(&n.to_string()),
+                        Value::String(s) => parse_rating(s),
                         _ => None,
                     });
 
@@ -631,13 +691,14 @@ impl MediaProvider for FilmmoduProvider {
                 }
 
                 let is_series = href_lower.contains("/dizi/");
+                let (year, rating, original_title) = card_meta(&a);
                 let item = MediaItem {
+                    original_title: original_title.filter(|o| !o.eq_ignore_ascii_case(&title)),
                     title,
-                    original_title: None,
                     url: href,
                     poster,
-                    year: None,
-                    rating: None,
+                    year,
+                    rating,
                     description: None,
                     media_type: if is_series {
                         MediaType::Series
@@ -820,13 +881,23 @@ impl MediaProvider for FilmmoduProvider {
                 let Some(caps) = EPISODE_URL_RE.captures(&href) else {
                     continue;
                 };
-                if !seen_ep.insert(href.to_ascii_lowercase()) {
-                    continue;
-                }
                 let s = caps[1].parse::<u32>().unwrap_or(1).max(1);
                 let e = caps[2].parse::<u32>().unwrap_or(1).max(1);
+                let title = episode_title(s, e, ep.value().attr("title").unwrap_or(""));
+                if !seen_ep.insert(href.to_ascii_lowercase()) {
+                    // "İzlemeye Başla" düğmesi aynı bölüme adsız bağlanır; adlı olan kalsın.
+                    if title.contains(" · ") {
+                        if let Some(first) = episodes
+                            .iter_mut()
+                            .find(|x: &&mut EpisodeItem| x.url.eq_ignore_ascii_case(&href))
+                        {
+                            first.title = title;
+                        }
+                    }
+                    continue;
+                }
                 episodes.push(EpisodeItem {
-                    title: format!("{s}. Sezon {e}. Bölüm"),
+                    title,
                     url: href,
                     season: s,
                     episode: e,
@@ -835,13 +906,18 @@ impl MediaProvider for FilmmoduProvider {
             episodes.sort_by_key(|ep| (ep.season, ep.episode));
         }
 
+        let rating = doc
+            .select(&SEL_FL_IMDB)
+            .next()
+            .and_then(|n| parse_rating(&n.text().collect::<String>()));
+
         Some(MediaItem {
             title,
             original_title,
             url: page.final_url,
             poster,
             year,
-            rating: None,
+            rating,
             description,
             media_type: if is_series {
                 MediaType::Series
@@ -899,27 +975,10 @@ impl MediaProvider for FilmmoduProvider {
             .filter(|s| s != "null")
             .unwrap_or_else(|| PRIMARY_BASE.to_string());
 
-        let session_opt = if page.csrf.is_empty() || page.cookie.is_empty() {
-            get_session(false).await
-        } else {
-            None
-        };
-        let csrf = if !page.csrf.is_empty() {
-            page.csrf.clone()
-        } else {
-            session_opt
-                .as_ref()
-                .map(|s| s.csrf.clone())
-                .unwrap_or_default()
-        };
-        let cookie = if !page.cookie.is_empty() {
-            page.cookie.clone()
-        } else {
-            session_opt
-                .as_ref()
-                .map(|s| s.cookie.clone())
-                .unwrap_or_default()
-        };
+        // Sayfa csrf/çerez vermiyorsa /px onsuz denenir; 419 dönerse
+        // `fetch_px_embed_url` taze oturumla yeniden dener.
+        let csrf = page.csrf.clone();
+        let cookie = page.cookie.clone();
 
         let (sources, label_map, movie_id) = {
             let doc = Html::parse_document(&page.html);
@@ -938,6 +997,7 @@ impl MediaProvider for FilmmoduProvider {
             let movie_id = MOVIE_ID_RE.captures(&page.html).map(|c| c[1].to_string());
             (parsed_sources, labels, movie_id)
         };
+        let first_label = language_label(&page.html).unwrap_or("Filmmodu");
 
         let mut embed_targets: Vec<(String, String)> = Vec::new();
         let mut seen_embeds: HashSet<String> = HashSet::new();
@@ -957,7 +1017,7 @@ impl MediaProvider for FilmmoduProvider {
                     .map(|(pos, (src_idx, id, sig))| {
                         let label = label_map.get(&src_idx).cloned().unwrap_or_else(|| {
                             if pos == 0 {
-                                "Filmmodu".to_string()
+                                first_label.to_string()
                             } else {
                                 format!("Alternatif {}", pos + 1)
                             }
@@ -1030,6 +1090,9 @@ impl MediaProvider for FilmmoduProvider {
                 if resolved.stream_url.is_empty() {
                     return None;
                 }
+                // vidmixi `/list/<kod>` adresi uzantısız bir HLS listesi.
+                let is_hls =
+                    resolved.is_hls || crate::providers::common::guess_is_hls(&resolved.stream_url);
                 Some(StreamVariant {
                     label,
                     stream_url: resolved.stream_url,
@@ -1043,7 +1106,7 @@ impl MediaProvider for FilmmoduProvider {
                     } else {
                         resolved.quality
                     },
-                    is_hls: resolved.is_hls,
+                    is_hls,
                     subtitles: resolved.subtitles,
                 })
             }
@@ -1147,6 +1210,71 @@ mod fixture_tests {
         assert!(eps.iter().all(|(s, e)| *s >= 1 && *e >= 1));
     }
 
+    #[test]
+    fn card_and_detail_metadata() {
+        let doc = Html::parse_document(HOME);
+        let metas: Vec<_> = doc
+            .select(&SEL_ARTICLE_CARDS)
+            .map(|a| card_meta(&a))
+            .collect();
+        assert!(metas.len() >= 5);
+        assert!(metas.iter().filter(|m| m.0.is_some()).count() * 4 >= metas.len() * 3);
+        assert!(metas.iter().any(|m| m.1.is_some()), "no card rating");
+        assert!(metas.iter().any(|m| m.2.is_some()), "no original title");
+
+        let doc = Html::parse_document(SERIES_LIST);
+        let (year, rating, _) = doc
+            .select(&SEL_SERIES_CARDS)
+            .map(|a| card_meta(&a))
+            .next()
+            .expect("no series card");
+        assert!(year.is_some() && rating.is_some(), "{year:?} {rating:?}");
+
+        let doc = Html::parse_document(MOVIE);
+        let imdb = doc
+            .select(&SEL_FL_IMDB)
+            .next()
+            .and_then(|n| parse_rating(&n.text().collect::<String>()));
+        assert!(imdb.is_some(), "no IMDb rating on the movie page");
+        assert!(language_label(MOVIE).is_some(), "no Dil row");
+
+        let doc = Html::parse_document(SERIES);
+        let named = doc
+            .select(&SEL_EP_LINK)
+            .filter_map(|a| a.value().attr("title"))
+            .map(|t| episode_title(1, 1, t))
+            .filter(|t| t.contains(" · "))
+            .count();
+        assert!(named >= 5, "episode names: {named}");
+    }
+
+    #[test]
+    fn rating_and_episode_title_formats() {
+        assert_eq!(parse_rating("7.0").as_deref(), Some("7.0"));
+        assert_eq!(parse_rating(" IMDb 8,4 ").as_deref(), Some("8.4"));
+        assert_eq!(parse_rating("9").as_deref(), Some("9.0"));
+        assert_eq!(parse_rating("0"), None);
+        assert_eq!(parse_rating("—"), None);
+        assert_eq!(
+            episode_title(1, 1, "Pilot Bölüm"),
+            "1. Sezon 1. Bölüm · Pilot Bölüm"
+        );
+        assert_eq!(
+            episode_title(1, 8, "We Are All Trying Here 1. Sezon 8. Bölüm izle"),
+            "1. Sezon 8. Bölüm"
+        );
+        assert_eq!(episode_title(2, 3, ""), "2. Sezon 3. Bölüm");
+        assert_eq!(
+            language_label("<dl><div><dt>Dil</dt><dd> <a>Türkçe Dublaj</a> / <a>Türkçe Altyazılı</a></dd></div></dl>"),
+            Some("Dublaj + Altyazı")
+        );
+        assert_eq!(
+            language_label("<dt>Dil</dt><dd>Türkçe Altyazılı</dd>"),
+            Some("Türkçe Altyazılı")
+        );
+        assert_eq!(language_label("<p>yok</p>"), None);
+    }
+
     /// `extract_stream` reads the sources from `data-k` and their labels
     /// from `li.psec`.
     #[test]
@@ -1163,5 +1291,142 @@ mod fixture_tests {
         assert!(!sources.is_empty(), "no data-k sources in {raw_k:?}");
         // The page has no `li.psec` labels any more; sources get generic names.
         let _ = read_psec_labels(&doc);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Akış adresinin durum kodu; gövde HLS listesi mi, onu da yazar.
+    async fn stream_status(s: &StreamResult) -> u16 {
+        let Ok(mut r) = net::client()
+            .get(&s.stream_url)
+            .header(reqwest::header::REFERER, &s.referer)
+            .header(reqwest::header::RANGE, "bytes=0-2047")
+            .send()
+            .await
+        else {
+            return 0;
+        };
+        let status = r.status().as_u16();
+        let kind = r
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        let head = r.chunk().await.ok().flatten();
+        let head = head.map(|b| b.starts_with(b"#EXTM3U"));
+        println!("  içerik: {kind} | m3u={head:?} | is_hls={}", s.is_hls);
+        status
+    }
+
+    #[tokio::test]
+    #[ignore = "canlı site"]
+    async fn live_popular_search_details_and_stream() {
+        let p = FilmmoduProvider;
+
+        let t = std::time::Instant::now();
+        let popular = p.get_popular().await;
+        println!(
+            "popular: {} ({} ms), yıl: {}, puan: {}, dizi: {}",
+            popular.len(),
+            t.elapsed().as_millis(),
+            popular.iter().filter(|i| i.year.is_some()).count(),
+            popular.iter().filter(|i| i.rating.is_some()).count(),
+            popular
+                .iter()
+                .filter(|i| i.media_type == MediaType::Series)
+                .count()
+        );
+
+        for q in ["batman", "breaking bad"] {
+            let t = std::time::Instant::now();
+            let found = p.search(q).await;
+            println!(
+                "search({q}): {} ({} ms) ilk: {:?}",
+                found.len(),
+                t.elapsed().as_millis(),
+                found
+                    .first()
+                    .map(|i| (&i.title, &i.url, &i.year, &i.rating))
+            );
+            assert!(!found.is_empty(), "search({q}) boş");
+        }
+        assert!(popular.len() >= 10, "popular: {}", popular.len());
+
+        let mut played = None;
+        for item in popular.iter().take(6) {
+            let t = std::time::Instant::now();
+            let Some(d) = p.get_details(&item.url).await else {
+                println!("details yok: {}", item.url);
+                continue;
+            };
+            println!(
+                "details: {} | orj {:?} | {:?} | puan {:?} | afiş {} | özet {} | bölüm {} ({} ms)",
+                d.title,
+                d.original_title,
+                d.year,
+                d.rating,
+                d.poster,
+                d.description.as_deref().map(str::len).unwrap_or(0),
+                d.episodes.len(),
+                t.elapsed().as_millis()
+            );
+            let target = d.episodes.first().map(|e| e.url.clone()).unwrap_or(d.url);
+            let t = std::time::Instant::now();
+            let Some(s) = p.extract_stream(&target).await else {
+                println!("akış yok: {target} ({} ms)", t.elapsed().as_millis());
+                continue;
+            };
+            println!("akış: {target} ({} ms)", t.elapsed().as_millis());
+            for v in &s.sources {
+                println!(
+                    "  {} | {} | hls={} | altyazı {} | {}",
+                    v.label,
+                    v.quality,
+                    v.is_hls,
+                    v.subtitles.len(),
+                    v.stream_url
+                );
+            }
+            let status = stream_status(&s).await;
+            println!("  durum: {status}");
+            if matches!(status, 200 | 206) {
+                played = Some(target);
+                break;
+            }
+        }
+
+        if let Some(series) = popular.iter().find(|i| i.media_type == MediaType::Series) {
+            let d = p.get_details(&series.url).await.expect("dizi detayı yok");
+            println!(
+                "dizi: {} | {:?} | puan {:?} | bölüm {} | ilk: {:?}",
+                d.title,
+                d.year,
+                d.rating,
+                d.episodes.len(),
+                d.episodes.first().map(|e| (&e.title, &e.url))
+            );
+            assert!(!d.episodes.is_empty(), "bölüm listesi boş: {}", d.url);
+            let t = std::time::Instant::now();
+            match p.extract_stream(&d.episodes[0].url).await {
+                Some(s) => {
+                    println!("bölüm akışı ({} ms)", t.elapsed().as_millis());
+                    for v in &s.sources {
+                        println!(
+                            "  {} | {} | altyazı {}",
+                            v.label,
+                            v.quality,
+                            v.subtitles.len()
+                        );
+                    }
+                    println!("  durum: {}", stream_status(&s).await);
+                }
+                None => println!("bölüm akışı yok ({} ms)", t.elapsed().as_millis()),
+            }
+        }
+        assert!(played.is_some(), "hiçbir akış 200/206 dönmedi");
     }
 }

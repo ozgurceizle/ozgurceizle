@@ -1113,6 +1113,11 @@ fn copy_range_headers(
     }
 }
 
+/// Files of a site that only answers a real browser are read through its hidden window.
+fn served_by_webview(url: &Url) -> bool {
+    crate::cloudflare::is_cf_webview_supported() && crate::cloudflare::is_cf_host(url.as_str())
+}
+
 async fn handle_subtitle_proxy(
     State(state): State<ProxyState>,
     Query(query): Query<ProxyQuery>,
@@ -1139,25 +1144,30 @@ async fn handle_subtitle_proxy(
         }
     }
 
-    let mut req = net::client()
-        .get(target_uri)
-        .header(ACCEPT, "text/vtt, text/plain, */*");
-    req = apply_referer_and_origin(req, &referer);
+    let raw_bytes = if served_by_webview(&target_uri) {
+        match crate::cloudflare::fetch_bytes(target_uri.as_str(), &referer).await {
+            Some(file) if (200..300).contains(&file.status) => file.body,
+            _ => return StatusCode::NOT_FOUND.into_response(),
+        }
+    } else {
+        let mut req = net::client()
+            .get(target_uri)
+            .header(ACCEPT, "text/vtt, text/plain, */*");
+        req = apply_referer_and_origin(req, &referer);
 
-    let Ok(upstream) = req.send_site().await else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    if !upstream.status().is_success() {
-        let status =
-            StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::NOT_FOUND);
-        return status.into_response();
-    }
-
-    let mut upstream = upstream;
-    let raw_bytes = match read_up_to(&mut upstream, MAX_SUBTITLE_BYTES).await {
-        Some(Ok(bytes)) => bytes,
-        Some(Err(_)) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
-        None => return StatusCode::NOT_FOUND.into_response(),
+        let Ok(mut upstream) = req.send_site().await else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        if !upstream.status().is_success() {
+            let status =
+                StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::NOT_FOUND);
+            return status.into_response();
+        }
+        match read_up_to(&mut upstream, MAX_SUBTITLE_BYTES).await {
+            Some(Ok(bytes)) => bytes,
+            Some(Err(_)) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+            None => return StatusCode::NOT_FOUND.into_response(),
+        }
     };
 
     let decoded = decode_subtitle_bytes(&raw_bytes);
@@ -1204,6 +1214,34 @@ async fn handle_image_proxy(
         let mut resp = Response::new(Body::from(hit.bytes));
         *resp.status_mut() = StatusCode::OK;
         if let Ok(hv) = HeaderValue::from_str(&hit.content_type) {
+            resp.headers_mut().insert(header::CONTENT_TYPE, hv);
+        }
+        resp.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=86400"),
+        );
+        return resp;
+    }
+
+    if served_by_webview(&target_uri) {
+        let Some(file) = crate::cloudflare::fetch_bytes(target_uri.as_str(), &referer)
+            .await
+            .filter(|f| (200..300).contains(&f.status) && f.content_type.starts_with("image/"))
+        else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        let bytes = axum::body::Bytes::from(file.body);
+        if bytes.len() <= IMG_CACHE_MAX_ITEM_BYTES {
+            state.img_cache.write().await.insert(
+                cache_key,
+                CachedImage {
+                    content_type: file.content_type.clone(),
+                    bytes: bytes.clone(),
+                },
+            );
+        }
+        let mut resp = Response::new(Body::from(bytes));
+        if let Ok(hv) = HeaderValue::from_str(&file.content_type) {
             resp.headers_mut().insert(header::CONTENT_TYPE, hv);
         }
         resp.headers_mut().insert(

@@ -3,6 +3,9 @@
 //! - Sitenin kendi araması Google'a gider; arama burada site haritasındaki
 //!   dizi adresleri (`/belgeseldizi/<ad>`) üzerinde yapılır, en iyi
 //!   eşleşmelerin sayfası okunup ad ve afiş alınır.
+//! - Popüler liste ana sayfa ile "Haftanın Trendleri" sayfasının birleşimidir.
+//! - Dizi sayfasında `meta description` 155 harfte kesilir; tam özet
+//!   `<!-- Açıklama Kısmı -->` yorumundan sonraki paragraftadır.
 //! - Bölüm sayfası her bölüm için `diziGetir('<id>','<k1>','<k2>','<k3>',…)`
 //!   çağırır; `k` değerleri `srcMap` ile `/video/data/<ad>.php?id=&sira=`
 //!   oynatıcılarına çevrilir. Bunlardan biri JW Player `sources` listesi
@@ -43,6 +46,9 @@ static JW_SOURCE: Lazy<Regex> = Lazy::new(|| {
     )
     .unwrap()
 });
+static FULL_DESC: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?s)<!--\s*Açıklama Kısmı\s*-->\s*<p[^>]*>(.*?)</p>").unwrap());
+static HTML_TAG: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?s)<[^>]*>").unwrap());
 static IFRAME: Lazy<Regex> =
     Lazy::new(|| Regex::new(r#"(?i)<iframe[^>]*\ssrc\s*=\s*["']([^"']+)["']"#).unwrap());
 
@@ -204,6 +210,12 @@ fn parse_details(html: &str, url: &str) -> MediaItem {
             item.description = Some(net::decode_entities(&t));
         }
     }
+    if let Some(full) = full_description(html) {
+        let short = item.description.as_deref().map_or(0, |s| s.chars().count());
+        if full.chars().count() > short {
+            item.description = Some(full);
+        }
+    }
     let mut seen = HashSet::new();
     for a in d.select(&sel("a.px-ep-card[href*='bolum=']")) {
         let href = net::absolute_url(&attr(&a, "href"), url);
@@ -229,6 +241,24 @@ fn parse_details(html: &str, url: &str) -> MediaItem {
     }
     item.episodes.sort_by_key(|e| (e.season, e.episode));
     item
+}
+
+/// Sayfadaki kesilmemiş özet.
+fn full_description(html: &str) -> Option<String> {
+    let raw = FULL_DESC.captures(html)?.get(1)?.as_str();
+    let text = net::decode_entities(&HTML_TAG.replace_all(raw, " "));
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!text.is_empty()).then_some(text)
+}
+
+/// Sırayı koruyarak birleştirir; aynı dizi bir kez.
+fn merge_cards(lists: Vec<Vec<MediaItem>>) -> Vec<MediaItem> {
+    let mut seen = HashSet::new();
+    lists
+        .into_iter()
+        .flatten()
+        .filter(|i| seen.insert(i.url.trim_end_matches('/').to_ascii_lowercase()))
+        .collect()
 }
 
 /// Bölüm sayfasından oynatıcı adresleri (sırayla 1, 2, 3).
@@ -345,10 +375,19 @@ impl MediaProvider for BelgeselxProvider {
     }
 
     async fn get_popular(&self) -> Vec<MediaItem> {
-        match net::get_html(&format!("{BASE}/"), None).await {
-            Some(h) => parse_popular(&h),
-            None => Vec::new(),
-        }
+        let home = format!("{BASE}/");
+        let trends = format!("{BASE}/haftanin-trendleri");
+        let (home, trends) = tokio::join!(
+            net::get_html(&home, None),
+            net::get_html(&trends, Some(BASE))
+        );
+        merge_cards(
+            [home, trends]
+                .into_iter()
+                .flatten()
+                .map(|h| parse_popular(&h))
+                .collect(),
+        )
     }
 
     async fn get_details(&self, url: &str) -> Option<MediaItem> {
@@ -432,6 +471,36 @@ mod tests {
         let cards = parse_popular(html);
         assert_eq!(cards.len(), 1);
         assert_eq!(cards[0].poster, "https://belgeselx.com/upload/b.jpg");
+        let merged = merge_cards(vec![cards.clone(), cards]);
+        assert_eq!(merged.len(), 1);
+    }
+
+    /// Canlı dizi sayfasının özet bölümü: meta kesik, paragraf tam.
+    #[test]
+    fn full_description_beats_truncated_meta() {
+        let html = r#"<html><head><meta name="description" content="Efsanevi bilim insanı Carl Sagan&#039;ın unutulmaz eserinin modern bir uyarlaması, ünlü astrofizikç" /></head><body>
+            <h1>COSMOS : BİR UZAY SERÜVENİ</h1>
+            <div class="px-imdb-genres" id="js-imdb-genres" style="display:none; margin-bottom: 8px;"></div>
+            <!-- Açıklama Kısmı -->
+            <p style="margin-top: 15px; line-height: 1.7;">Efsanevi bilim insanı Carl Sagan'ın unutulmaz eserinin modern bir uyarlaması, ünlü astrofizikçi Neil deGrasse Tyson'ın sunumuyla
+               ekranlara<br>geliyor. Türkçe dublaj &amp; 1080p.</p>
+            </body></html>"#;
+        let it = parse_details(
+            html,
+            "https://belgeselx.com/belgeseldizi/cosmos-bir-uzay-seruveni",
+        );
+        assert_eq!(
+            it.description.as_deref(),
+            Some("Efsanevi bilim insanı Carl Sagan'ın unutulmaz eserinin modern bir uyarlaması, ünlü astrofizikçi Neil deGrasse Tyson'ın sunumuyla ekranlara geliyor. Türkçe dublaj & 1080p.")
+        );
+        // Paragraf yoksa meta kalır.
+        let only_meta = r#"<html><head><meta name="description" content="Kısa özet"></head><body><h1>X</h1></body></html>"#;
+        assert_eq!(
+            parse_details(only_meta, "https://belgeselx.com/belgeseldizi/x")
+                .description
+                .as_deref(),
+            Some("Kısa özet")
+        );
     }
 
     #[test]
@@ -460,8 +529,25 @@ mod tests {
     #[tokio::test]
     #[ignore = "canlı site"]
     async fn live_cosmos() {
+        let started = std::time::Instant::now();
+        let popular = BelgeselxProvider.get_popular().await;
+        println!("popüler: {} ({:?})", popular.len(), started.elapsed());
+        assert!(popular.len() >= 25, "popüler az: {}", popular.len());
+        assert!(popular.iter().all(|i| i.poster.starts_with("https://")));
         let found = BelgeselxProvider.search("cosmos").await;
         assert!(!found.is_empty());
+        let detail = BelgeselxProvider
+            .get_details("https://belgeselx.com/belgeseldizi/cosmos-bir-uzay-seruveni")
+            .await
+            .expect("detay yok");
+        let summary = detail.description.unwrap_or_default();
+        println!(
+            "bölüm: {}, özet: {} harf",
+            detail.episodes.len(),
+            summary.chars().count()
+        );
+        assert!(detail.episodes.len() >= 13);
+        assert!(summary.chars().count() > 300);
         let res = BelgeselxProvider
             .extract_stream("https://belgeselx.com/belgesel/cosmos-bir-uzay-seruveni?bolum=998")
             .await

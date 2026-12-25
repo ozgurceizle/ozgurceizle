@@ -611,15 +611,44 @@ pub fn parse_okru_html(html: &str, embed_url: &str, label_prefix: &str) -> Vec<S
 
         let subtitles = parse_okru_subtitles(&meta_obj, embed_url);
 
+        let mut mp4s: Vec<(u8, String, String)> = meta_obj
+            .get("videos")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter(|v| {
+                !v.get("disallowed")
+                    .and_then(|d| d.as_bool())
+                    .unwrap_or(false)
+            })
+            .filter_map(|v| {
+                let raw_u = v.get("url").and_then(|u| u.as_str())?;
+                let stream_url = clean_json_url(raw_u, embed_url);
+                if stream_url.is_empty() {
+                    return None;
+                }
+                let name = v.get("name").and_then(|n| n.as_str()).unwrap_or("");
+                let (rank, quality) = okru_quality_rank(name);
+                Some((rank, quality.to_string(), stream_url))
+            })
+            .collect();
+        mp4s.sort_by_key(|(rank, _, _)| *rank);
+        let best = mp4s.into_iter().next();
+
         for hls_key in ["hlsManifestUrl", "ondemandHls"] {
             if let Some(raw_hls) = meta_obj.get(hls_key).and_then(|v| v.as_str()) {
                 let hls_url = clean_json_url(raw_hls, embed_url);
                 if !hls_url.is_empty() {
+                    // HLS'in en üst basamağı, listedeki en iyi MP4 ile aynı çözünürlükte.
+                    let quality = match &best {
+                        Some((rank, q, _)) if *rank < 7 => format!("{q} HLS"),
+                        _ => "HLS".to_string(),
+                    };
                     variants.push(StreamVariant {
                         label: format!("{label_prefix} HLS"),
                         stream_url: hls_url,
                         referer: embed_url.to_string(),
-                        quality: "HLS".to_string(),
+                        quality,
                         is_hls: true,
                         subtitles: subtitles.clone(),
                     });
@@ -628,37 +657,15 @@ pub fn parse_okru_html(html: &str, embed_url: &str, label_prefix: &str) -> Vec<S
             }
         }
 
-        if let Some(videos) = meta_obj.get("videos").and_then(|v| v.as_array()) {
-            let mut mp4s: Vec<(u8, String, String)> = videos
-                .iter()
-                .filter(|v| {
-                    !v.get("disallowed")
-                        .and_then(|d| d.as_bool())
-                        .unwrap_or(false)
-                })
-                .filter_map(|v| {
-                    let raw_u = v.get("url").and_then(|u| u.as_str())?;
-                    let stream_url = clean_json_url(raw_u, embed_url);
-                    if stream_url.is_empty() {
-                        return None;
-                    }
-                    let name = v.get("name").and_then(|n| n.as_str()).unwrap_or("");
-                    let (rank, quality) = okru_quality_rank(name);
-                    Some((rank, quality.to_string(), stream_url))
-                })
-                .collect();
-
-            mp4s.sort_by_key(|(rank, _, _)| *rank);
-            if let Some((_, quality, stream_url)) = mp4s.into_iter().next() {
-                variants.push(StreamVariant {
-                    label: format!("{label_prefix} MP4 ({quality})"),
-                    stream_url,
-                    referer: embed_url.to_string(),
-                    quality,
-                    is_hls: false,
-                    subtitles: subtitles.clone(),
-                });
-            }
+        if let Some((_, quality, stream_url)) = best {
+            variants.push(StreamVariant {
+                label: format!("{label_prefix} MP4 ({quality})"),
+                stream_url,
+                referer: embed_url.to_string(),
+                quality,
+                is_hls: false,
+                subtitles: subtitles.clone(),
+            });
         }
 
         if !variants.is_empty() {
@@ -801,6 +808,20 @@ async fn resolve_candidate(candidate: EmbedCandidate, page_url: &str) -> Vec<Str
     }
 }
 
+/// Liste sayfalarının kartlarını sırayla, yinelenenleri atarak birleştirir.
+fn merge_pages(pages: [Option<String>; 2]) -> Vec<MediaItem> {
+    let mut items = Vec::new();
+    let mut seen = HashSet::new();
+    for html in pages.into_iter().flatten() {
+        for item in parse_cards(&html) {
+            if seen.insert(item.url.to_ascii_lowercase()) {
+                items.push(item);
+            }
+        }
+    }
+    items
+}
+
 #[async_trait::async_trait]
 impl MediaProvider for RarefilmmProvider {
     fn id(&self) -> &'static str {
@@ -824,11 +845,14 @@ impl MediaProvider for RarefilmmProvider {
         if q.is_empty() {
             return Vec::new();
         }
-        let url = format!("{BASE_URL}/?s={}", enc(q));
-        let Some(html) = net::get_html(&url, Some(BASE_URL)).await else {
-            return Vec::new();
-        };
-        parse_cards(&html)
+        // Sayfa başına 8 sonuç var; ilk iki sayfa birlikte istenir.
+        let url1 = format!("{BASE_URL}/?s={}", enc(q));
+        let url2 = format!("{BASE_URL}/page/2/?s={}", enc(q));
+        let (h1, h2) = tokio::join!(
+            net::get_html(&url1, Some(BASE_URL)),
+            net::get_html(&url2, Some(&url1)),
+        );
+        merge_pages([h1, h2])
     }
 
     async fn get_popular(&self) -> Vec<MediaItem> {
@@ -839,16 +863,7 @@ impl MediaProvider for RarefilmmProvider {
             net::get_html(&url2, Some(BASE_URL)),
         );
 
-        let mut items = Vec::new();
-        let mut seen = HashSet::new();
-        for html in [h1, h2].into_iter().flatten() {
-            for item in parse_cards(&html) {
-                if seen.insert(item.url.to_ascii_lowercase()) {
-                    items.push(item);
-                }
-            }
-        }
-        items
+        merge_pages([h1, h2])
     }
 
     async fn get_details(&self, url: &str) -> Option<MediaItem> {
@@ -1033,6 +1048,7 @@ mod tests {
         let variants = parse_okru_html(html, "https://ok.ru/videoembed/12345", "OkRu");
         assert_eq!(variants.len(), 2);
         assert!(variants[0].is_hls);
+        assert_eq!(variants[0].quality, "720p HLS");
         assert_eq!(
             variants[0].stream_url,
             "https://ok6.vkuser.net/video.m3u8?id=1&ct=8"
@@ -1076,7 +1092,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
+    #[ignore = "canlı site"]
     async fn live_popular_search_and_stream_plays() {
         let provider = RarefilmmProvider;
 
@@ -1089,6 +1105,8 @@ mod tests {
             popular[0].url
         );
 
+        let search = provider.search("night").await;
+        assert!(search.len() > 8, "ikinci sayfa gelmedi: {}", search.len());
         let search = provider.search("noir").await;
         assert!(!search.is_empty(), "search('noir') returned no results");
         println!(

@@ -1,7 +1,7 @@
 //! Show TV: yasal, ücretsiz yerli diziler.
 //!
 //! - Popüler / katalog: `/diziler` (güncel diziler) + `/diziler/arsivdeki-diziler`
-//!   (arşiv dizileri); kartlar `a[href*="/dizi/tanitim/"]` ve JSON-LD `ItemList` içinden okunur.
+//!   (arşiv dizileri; devamı `/daha-fazla?page=2..N` JSON `html` + `hasMore`); kartlar `a[href*="/dizi/tanitim/"]` ve JSON-LD `ItemList` içinden okunur.
 //! - Arama: `/arama?ara={sorgu}` HTML (`#search-pane-series ul#search-grid-series`) ve
 //!   boş kalırsa `/arama/oneriler?q={sorgu}` JSON yedeği.
 //! - Dizi ayrıntısı ve bölümler: `/dizi/tanitim/{slug}/{id}` sayfasındaki sezon
@@ -28,6 +28,9 @@ use crate::net::ProviderRequest;
 const BASE: &str = "https://www.showtv.com.tr";
 const NAME: &str = "Show TV";
 const REFERER: &str = "https://www.showtv.com.tr/";
+const ARCHIVE_URL: &str = "https://www.showtv.com.tr/diziler/arsivdeki-diziler";
+const ARCHIVE_BATCH: u32 = 8;
+const ARCHIVE_MAX_PAGE: u32 = 24;
 
 static RE_SE_URL: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)-sezon-(\d+)-bolum-(\d+)(?:-|/|$)").unwrap());
@@ -189,6 +192,46 @@ fn parse_popular_html(html: &str) -> Vec<MediaItem> {
         }
     }
     items
+}
+
+/// "Daha Fazla Göster" yanıtı: kart HTML'i ve devam bayrağı.
+fn parse_archive_more(json: &str) -> (Vec<MediaItem>, bool) {
+    let Ok(val) = crate::net::parse_json(json) else {
+        return (Vec::new(), false);
+    };
+    let items = val
+        .get("html")
+        .and_then(Value::as_str)
+        .map(parse_popular_html)
+        .unwrap_or_default();
+    let has_more = val.get("hasMore").and_then(Value::as_bool).unwrap_or(false);
+    (items, has_more)
+}
+
+/// Arşivin 2. sayfadan sonrasını gruplar halinde aynı anda çeker.
+async fn fetch_archive_rest() -> Vec<MediaItem> {
+    let mut out = Vec::new();
+    let mut page = 2;
+    while page <= ARCHIVE_MAX_PAGE {
+        let batch = futures::future::join_all((page..page + ARCHIVE_BATCH).map(|p| async move {
+            let url = format!("{ARCHIVE_URL}/daha-fazla?page={p}");
+            net::get_html(&url, Some(ARCHIVE_URL))
+                .await
+                .map(|json| parse_archive_more(&json))
+        }))
+        .await;
+        let mut more = true;
+        for res in batch {
+            let (items, has_more) = res.unwrap_or_default();
+            more &= has_more;
+            out.extend(items);
+        }
+        if !more {
+            break;
+        }
+        page += ARCHIVE_BATCH;
+    }
+    out
 }
 
 fn parse_search_html(html: &str) -> Vec<MediaItem> {
@@ -657,18 +700,20 @@ impl MediaProvider for ShowtvProvider {
 
     async fn get_popular(&self) -> Vec<MediaItem> {
         let main_url = format!("{BASE}/diziler");
-        let archive_url = format!("{BASE}/diziler/arsivdeki-diziler");
-        let (main_html, archive_html) = tokio::join!(
+        let (main_html, archive_html, archive_rest) = tokio::join!(
             net::get_html(&main_url, Some(BASE)),
-            net::get_html(&archive_url, Some(BASE))
+            net::get_html(ARCHIVE_URL, Some(BASE)),
+            fetch_archive_rest()
         );
         let mut out = Vec::new();
         let mut seen = HashSet::new();
-        for html in [main_html, archive_html].into_iter().flatten() {
-            for item in parse_popular_html(&html) {
-                if seen.insert(item.url.to_ascii_lowercase()) {
-                    out.push(item);
-                }
+        let pages = [main_html, archive_html].into_iter().flatten();
+        for item in pages
+            .flat_map(|html| parse_popular_html(&html))
+            .chain(archive_rest)
+        {
+            if seen.insert(item.url.to_ascii_lowercase()) {
+                out.push(item);
             }
         }
         out
@@ -796,6 +841,19 @@ mod tests {
             Some("Kadrosunda Barış Kılıç...")
         );
 
+        let more = r#"{"html":"<div data-box=\"type1\"><a href=\"\/dizi\/tanitim\/alev-alev\/2754\" title=\"Alev Alev\"><img src=\"https:\/\/mo.ciner.com.tr\/showtv\/iu\/300x300\/alev-alev.jpg\" alt=\"Alev Alev\"><\/a><a href=\"\/dizi\/tanitim\/alev-alev\/2754\" title=\"Detaylar\">Detaylar<\/a><\/div>","hasMore":true,"page":3}"#;
+        let (archive, has_more) = parse_archive_more(more);
+        assert!(has_more);
+        assert_eq!(archive.len(), 1);
+        assert_eq!(archive[0].title, "Alev Alev");
+        assert_eq!(
+            archive[0].url,
+            "https://www.showtv.com.tr/dizi/tanitim/alev-alev/2754"
+        );
+        assert!(archive[0].poster.ends_with("/alev-alev.jpg"));
+        let (empty, has_more) = parse_archive_more(r#"{"html":"","hasMore":false,"page":30}"#);
+        assert!(empty.is_empty() && !has_more);
+
         let json = r#"{"items":[
           {"title":"\u00c7ukur Final B\u00f6l\u00fcm\u00fc","url":"\/dizi\/tanitim\/cukur\/2076","type":""},
           {"title":"\u00c7ukur T\u00fcm B\u00f6l\u00fcmleri","url":"\/dizi\/tum_bolumler\/cukur-sezon-4-bolum-131-izle\/96610","type":""}
@@ -914,8 +972,21 @@ mod tests {
             .await
             .expect("akış çıkarılamadı");
         assert!(!stream.stream_url.is_empty());
+        let resp = net::client()
+            .get(&stream.stream_url)
+            .header(reqwest::header::REFERER, &stream.referer)
+            .send()
+            .await
+            .expect("akış isteği başarısız");
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+        assert!(
+            popular.len() > 60,
+            "arşiv sayfaları eksik: {}",
+            popular.len()
+        );
         println!(
-            "dizi={}, {} bölüm, akış={} ({} kaynak)",
+            "popüler={}, dizi={}, {} bölüm, akış={} ({} kaynak, HTTP 200)",
+            popular.len(),
             details.title,
             details.episodes.len(),
             stream.stream_url,

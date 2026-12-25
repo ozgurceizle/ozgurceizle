@@ -1,13 +1,13 @@
 use std::collections::HashSet;
-use std::time::Duration;
 
-use futures::future::join_all;
 use once_cell::sync::Lazy;
 use regex::Regex;
 use scraper::{ElementRef, Html, Selector};
 use serde_json::Value;
 
-use crate::models::{EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant};
+use crate::models::{
+    EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant, SubtitleTrack,
+};
 use crate::net;
 use crate::providers::common;
 use crate::providers::trait_def::MediaProvider;
@@ -16,6 +16,11 @@ pub struct HdfilmcehennemiProvider;
 
 pub const BASE_URL: &str = "https://www.hdfilmcehennemi.is";
 pub const CF_HOST: &str = "hdfilmcehennemi.is";
+
+/// Players opened at most for one title.
+const MAX_PLAYERS: usize = 4;
+/// Between language and player in a source's name: "Dual (TR+EN) · Rapidrame".
+const LABEL_SEPARATOR: &str = " · ";
 
 static EPISODE_URL_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)(?:/|-)(\d+)[.-]?sezon[-/](\d+)[.-]?bolum|/sezon-(\d+)/bolum-(\d+)").unwrap()
@@ -72,10 +77,17 @@ static SEL_DETAIL_DESC: Lazy<Selector> = Lazy::new(|| {
 });
 static SEL_OG_IMG: Lazy<Selector> =
     Lazy::new(|| Selector::parse(r#"meta[property="og:image"]"#).unwrap());
+static SEL_H1_ORIGINAL: Lazy<Selector> =
+    Lazy::new(|| Selector::parse("h1.section-title small, h1 small").unwrap());
+static SEL_DETAIL_IMDB: Lazy<Selector> =
+    Lazy::new(|| Selector::parse(".post-info-imdb-rating span").unwrap());
+static RATING_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b(?:10|\d)(?:[.,]\d)?\b").unwrap());
+static TRAILING_YEAR_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\s*\((?:19|20)\d{2}\)\s*$").unwrap());
 static SEL_META_DESC: Lazy<Selector> =
     Lazy::new(|| Selector::parse(r#"meta[name="description"]"#).unwrap());
 static SEL_DETAIL_YEAR: Lazy<Selector> =
-    Lazy::new(|| Selector::parse(r#".post-info-year, a[href*="/yil/"]"#).unwrap());
+    Lazy::new(|| Selector::parse(r#".post-info-year-country a, .post-info-year"#).unwrap());
 static SEL_EP_LINK: Lazy<Selector> = Lazy::new(|| {
     Selector::parse(
         r#".seasons-list a[href], .episodes-list a[href], a[href*="sezon"][href*="bolum"], a[href*="/sezon-"]"#,
@@ -84,6 +96,55 @@ static SEL_EP_LINK: Lazy<Selector> = Lazy::new(|| {
 });
 static SEL_DATA_VIDEO: Lazy<Selector> = Lazy::new(|| Selector::parse("[data-video]").unwrap());
 static SEL_IFRAME: Lazy<Selector> = Lazy::new(|| Selector::parse("iframe").unwrap());
+
+/// Entries the page hides from its visitors (`aria-hidden` / `inert`): the site mixes made-up
+/// films, episodes and players into its lists this way. They are not real content.
+fn is_hidden_entry(el: &ElementRef<'_>) -> bool {
+    el.value()
+        .attr("aria-hidden")
+        .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+        || el.value().attr("inert").is_some()
+}
+
+/// "8.8 (2901174 oy)" → "8.8"; an unrated title ("0.0") has no rating.
+fn rating_of(text: &str) -> Option<String> {
+    RATING_RE
+        .find(text)
+        .map(|m| m.as_str().replace(',', "."))
+        .filter(|r| !r.trim_matches(['0', '.']).is_empty())
+}
+
+/// Names the subtitle files of the site's player: `x_English.vtt`, `x_Turkish.vtt`,
+/// `x_Turkish2.vtt`. Labels the player gave are kept.
+fn name_subtitles(tracks: &mut Vec<SubtitleTrack>) {
+    for t in tracks.iter_mut() {
+        let file = t.file.to_ascii_lowercase();
+        let (label, language) = if file.contains("_turkish") {
+            ("Türkçe Altyazı", "tr")
+        } else if file.contains("_english") {
+            ("İngilizce Altyazı", "en")
+        } else if file.contains("_forced") {
+            ("Türkçe (Zorunlu)", "tr")
+        } else {
+            continue;
+        };
+        t.language = language.to_string();
+        if t.label.trim().is_empty() || t.label == "Altyazı" {
+            t.label = label.to_string();
+        }
+    }
+    *tracks = net::normalize_subtitles(std::mem::take(tracks));
+}
+
+/// Rapidrame plays inside the site itself; the other players live on other sites and are
+/// asked only when it gives nothing, because the site limits how often players are opened.
+fn player_order(sources: &mut EmbedList) {
+    sources.sort_by_key(|(_, label)| !label.to_ascii_lowercase().contains("rapidrame"));
+}
+
+fn language_of(label: &str) -> &str {
+    label.split(LABEL_SEPARATOR).next().unwrap_or(label)
+}
 
 fn parse_season_episode(href: &str, text: &str) -> Option<(u32, u32)> {
     if let Some(c) = EPISODE_URL_RE.captures(href) {
@@ -148,6 +209,9 @@ impl HdfilmcehennemiProvider {
         let mut seen = HashSet::new();
 
         for a in doc.select(&SEL_POSTER_CARD) {
+            if is_hidden_entry(&a) {
+                continue;
+            }
             let href = net::absolute_url(a.value().attr("href").unwrap_or(""), BASE_URL);
             if href.is_empty()
                 || href.trim_end_matches('/') == BASE_URL
@@ -197,8 +261,7 @@ impl HdfilmcehennemiProvider {
             let rating = a
                 .select(&SEL_IMDB)
                 .next()
-                .map(|e| common::text_of(&e))
-                .filter(|s| s.chars().any(|c| c.is_ascii_digit()));
+                .and_then(|e| rating_of(&common::text_of(&e)));
 
             let media_type = if is_series_hint(&href, &card_text, "") {
                 MediaType::Series
@@ -423,24 +486,40 @@ impl HdfilmcehennemiProvider {
             });
 
         let year = doc
-            .select(&SEL_DETAIL_YEAR)
+            .select(&SEL_H1_ORIGINAL)
             .next()
-            .and_then(|e| net::extract_year(&common::text_of(&e)))
+            .map(|e| common::text_of(&e))
+            .and_then(|t| net::extract_year(TRAILING_YEAR_RE.find(&t)?.as_str()))
+            .or_else(|| {
+                doc.select(&SEL_DETAIL_YEAR)
+                    .find_map(|e| net::extract_year(&common::text_of(&e)))
+            })
             .or_else(|| net::extract_year(&raw_h1))
             .or_else(|| net::extract_year(url));
 
         let rating = doc
-            .select(&SEL_IMDB)
+            .select(&SEL_DETAIL_IMDB)
             .next()
-            .map(|e| common::text_of(&e))
-            .filter(|s| s.chars().any(|c| c.is_ascii_digit()));
+            .and_then(|e| rating_of(&common::text_of(&e)));
+
+        // "Başlangıç izle <small>Inception (2010)</small>"
+        let original_title = doc
+            .select(&SEL_H1_ORIGINAL)
+            .next()
+            .map(|e| {
+                TRAILING_YEAR_RE
+                    .replace(&common::text_of(&e), "")
+                    .trim()
+                    .to_string()
+            })
+            .filter(|t| !t.is_empty() && *t != title);
 
         let episodes = Self::parse_episodes_from_doc(&doc, url);
         let is_series = !episodes.is_empty() || is_series_hint(url, "", "");
 
         MediaItem {
             title,
-            original_title: None,
+            original_title,
             url: url.to_string(),
             poster,
             year,
@@ -464,6 +543,9 @@ impl HdfilmcehennemiProvider {
         let mut seen = HashSet::new();
 
         for a in doc.select(&SEL_EP_LINK) {
+            if is_hidden_entry(&a) {
+                continue;
+            }
             let href = net::absolute_url(a.value().attr("href").unwrap_or(""), page_url);
             if href.is_empty() {
                 continue;
@@ -497,21 +579,28 @@ impl HdfilmcehennemiProvider {
         let mut seen_embeds: HashSet<String> = HashSet::new();
 
         for el in doc.select(&SEL_DATA_VIDEO) {
-            // Skip honeypot decoy buttons (aria-hidden="true" or inert)
-            if el
-                .value()
-                .attr("aria-hidden")
-                .is_some_and(|v| v.eq_ignore_ascii_case("true"))
-                || el.value().attr("inert").is_some()
-            {
+            if is_hidden_entry(&el) {
                 continue;
             }
             let vid = common::attr(&el, "data-video");
             if vid.is_empty() || !seen_ids.insert(vid.clone()) {
                 continue;
             }
-            let hint = Self::element_label_hint(&el);
-            let label = label_from_hint(&hint, video_ids.len());
+            // The language is on the tab that holds the buttons, the player's name on the button.
+            let language = el
+                .ancestors()
+                .take(3)
+                .filter_map(ElementRef::wrap)
+                .map(|e| common::attr(&e, "data-lang"))
+                .find(|l| !l.is_empty());
+            let label = match language {
+                Some(lang) => format!(
+                    "{}{LABEL_SEPARATOR}{}",
+                    label_from_hint(&lang, 0),
+                    common::text_of(&el)
+                ),
+                None => label_from_hint(&Self::element_label_hint(&el), video_ids.len()),
+            };
             video_ids.push((vid, label));
         }
 
@@ -661,75 +750,92 @@ impl MediaProvider for HdfilmcehennemiProvider {
             }
         }
 
-        let mut candidates: Vec<(String, String)> = Vec::new();
-        let mut seen_embeds: HashSet<String> = HashSet::new();
+        player_order(&mut video_ids);
+        player_order(&mut direct_embeds);
 
-        // Resolve `[data-video]` tabs via `/video/<id>/` AJAX
-        if !video_ids.is_empty() {
-            let ajax_headers = [
-                ("Content-Type", "application/json"),
-                ("X-Requested-With", "fetch"),
-            ];
-            let ajax_tasks = video_ids.into_iter().take(6).map(|(vid, label)| {
-                let ref_url = active_url.clone();
-                async move {
-                    let api_url = format!("{BASE_URL}/video/{}/", common::enc(&vid));
-                    let body =
-                        net::get_with_headers(&api_url, &ajax_headers, Some(&ref_url)).await?;
-                    let embed = Self::parse_video_ajax_embed(&body, &ref_url)?;
-                    Some((embed, label))
-                }
-            });
-            for (embed, label) in join_all(ajax_tasks).await.into_iter().flatten() {
-                if seen_embeds.insert(embed.to_ascii_lowercase()) {
-                    candidates.push((embed, label));
-                }
+        // Players are opened one at a time and one working player per language is enough: the
+        // site answers "too many requests" to a visitor who opens many in a short time.
+        let mut variants: Vec<StreamVariant> = Vec::new();
+        let mut opened = 0;
+        for (video_id, label) in video_ids {
+            if opened == MAX_PLAYERS {
+                break;
             }
+            let language = language_of(&label);
+            if variants.iter().any(|v| language_of(&v.label) == language) {
+                continue;
+            }
+            let Some(embed) = Self::video_embed(&video_id, &active_url).await else {
+                continue;
+            };
+            opened += 1;
+            variants.extend(Self::open_player(&embed, &active_url, label).await);
         }
-
         for (embed, label) in direct_embeds {
-            if seen_embeds.insert(embed.to_ascii_lowercase()) {
-                candidates.push((embed, label));
+            if opened == MAX_PLAYERS || !variants.is_empty() {
+                break;
             }
+            opened += 1;
+            variants.extend(Self::open_player(&embed, &active_url, label).await);
         }
+        common::build_result(variants)
+    }
+}
 
-        if candidates.is_empty() {
+impl HdfilmcehennemiProvider {
+    /// The player address behind a `[data-video]` button (`/video/<id>/`).
+    async fn video_embed(video_id: &str, page_url: &str) -> Option<String> {
+        let headers = [
+            ("Content-Type", "application/json"),
+            ("X-Requested-With", "fetch"),
+        ];
+        let api_url = format!("{BASE_URL}/video/{}/", common::enc(video_id));
+        let body = net::get_with_headers(&api_url, &headers, Some(page_url)).await?;
+        Self::parse_video_ajax_embed(&body, page_url)
+    }
+
+    async fn open_player(embed: &str, page_url: &str, label: String) -> Option<StreamVariant> {
+        // The site's own player builds its address in the page, so it is opened in the hidden
+        // window right away; reading its HTML first would only spend a second request.
+        let own_site = crate::cloudflare::is_cf_host(embed);
+        if own_site && crate::cloudflare::is_rate_paused(embed) {
+            crate::health::mark_error();
             return None;
         }
-
-        let tasks = candidates.into_iter().take(6).map(|(embed_url, label)| {
-            let ref_url = active_url.clone();
-            async move {
-                let resolved = tokio::time::timeout(
-                    Duration::from_secs(12),
-                    net::resolve_embed(&embed_url, &ref_url),
-                )
-                .await
-                .ok()??;
-                if resolved.stream_url.is_empty() {
-                    return None;
-                }
-                Some(StreamVariant {
-                    label,
-                    stream_url: resolved.stream_url,
-                    referer: if resolved.referer.trim().is_empty() {
-                        embed_url
-                    } else {
-                        resolved.referer
-                    },
-                    quality: if resolved.quality.trim().is_empty() {
-                        "1080p HLS".to_string()
-                    } else {
-                        resolved.quality
-                    },
-                    is_hls: resolved.is_hls,
-                    subtitles: resolved.subtitles,
-                })
+        let work = async {
+            if own_site {
+                crate::cloudflare::resolve_embed_in_webview(embed, page_url).await
+            } else {
+                net::resolve_embed(embed, page_url).await
             }
-        });
-
-        let variants: Vec<StreamVariant> = join_all(tasks).await.into_iter().flatten().collect();
-        common::build_result(variants)
+        };
+        let resolved = tokio::time::timeout(common::EMBED_LIMIT, work).await.ok()?;
+        let Some(mut resolved) = resolved.filter(|r| !r.stream_url.is_empty()) else {
+            if own_site && crate::cloudflare::is_rate_paused(embed) {
+                crate::health::mark_error();
+            }
+            return None;
+        };
+        name_subtitles(&mut resolved.subtitles);
+        Some(StreamVariant {
+            label,
+            stream_url: resolved.stream_url,
+            // What a browser sends from the player: the site's address without the path.
+            referer: if own_site {
+                format!("{BASE_URL}/")
+            } else if resolved.referer.trim().is_empty() {
+                embed.to_string()
+            } else {
+                resolved.referer
+            },
+            quality: if resolved.quality.trim().is_empty() {
+                "HLS".to_string()
+            } else {
+                resolved.quality
+            },
+            is_hls: resolved.is_hls,
+            subtitles: resolved.subtitles,
+        })
     }
 }
 
@@ -860,5 +966,111 @@ mod tests {
             parsed.as_deref(),
             Some("https://www.hdfilmcehennemi.is/rplayer/xyz999")
         );
+    }
+
+    // The three fixtures are cut from pages the hidden window received on 2026-12-26.
+    #[test]
+    fn real_listing_skips_the_hidden_decoy() {
+        let html = include_str!("hdfilmcehennemi_home_fixture.html");
+        let items = HdfilmcehennemiProvider.parse_cards(html);
+        let titles: Vec<&str> = items.iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Kötü Ruh : Cehennem Ateşi - Evil Dead Burn",
+                "Street Fighter"
+            ]
+        );
+        assert_eq!(items[0].year.as_deref(), Some("2026"));
+        assert_eq!(items[0].rating.as_deref(), Some("6.2"));
+        assert_eq!(
+            items[0].poster,
+            "https://www.hdfilmcehennemi.is/images/list/poster/evil-dead-burn.webp"
+        );
+    }
+
+    #[test]
+    fn real_movie_page_gives_its_own_year_rating_and_players() {
+        let html = include_str!("hdfilmcehennemi_movie_fixture.html");
+        let url = "https://www.hdfilmcehennemi.is/baslangic-hd-film-izle-10/";
+        let item = HdfilmcehennemiProvider.parse_details(html, url);
+        assert_eq!(item.title, "Başlangıç");
+        assert_eq!(item.original_title.as_deref(), Some("Inception"));
+        // Not the 6.8 of the related film further down the page.
+        assert_eq!(item.rating.as_deref(), Some("8.8"));
+        assert_eq!(item.year.as_deref(), Some("2010"));
+        assert_eq!(item.media_type, MediaType::Movie);
+        assert_eq!(
+            item.poster,
+            "https://www.hdfilmcehennemi.is/images/list/poster/baslangic-hd-film-izle.webp"
+        );
+
+        let (mut ids, embeds) = HdfilmcehennemiProvider::collect_video_sources(html, url);
+        assert!(embeds.is_empty(), "{embeds:?}");
+        player_order(&mut ids);
+        assert_eq!(
+            ids,
+            [
+                ("122909".to_string(), "Dual (TR+EN) · Rapidrame".to_string()),
+                ("155144".to_string(), "Dual (TR+EN) · Close".to_string()),
+            ]
+        );
+        assert_eq!(language_of(&ids[0].1), language_of(&ids[1].1));
+    }
+
+    #[test]
+    fn real_series_page_lists_only_visible_episodes() {
+        let html = include_str!("hdfilmcehennemi_series_fixture.html");
+        let item = HdfilmcehennemiProvider.parse_details(
+            html,
+            "https://www.hdfilmcehennemi.is/dizi/breaking-bad-izle-13/",
+        );
+        assert_eq!(item.title, "Breaking Bad");
+        assert_eq!(item.original_title, None);
+        assert_eq!(item.year.as_deref(), Some("2008"));
+        assert_eq!(item.rating.as_deref(), Some("9.5"));
+        assert_eq!(item.media_type, MediaType::Series);
+        let episodes: Vec<(u32, u32)> = item
+            .episodes
+            .iter()
+            .map(|e| (e.season, e.episode))
+            .collect();
+        assert_eq!(episodes, [(1, 1), (1, 2), (5, 16)]);
+    }
+
+    #[test]
+    fn subtitles_are_named_after_their_files() {
+        let track = |file: &str, label: &str| SubtitleTrack {
+            file: format!("https://www.hdfilmcehennemi.is/srt/00015/{file}"),
+            label: label.to_string(),
+            language: "tr".to_string(),
+            default: true,
+        };
+        let mut tracks = vec![
+            track("x_English.vtt", "Altyazı"),
+            track("x_Turkish.vtt", "Türkçe Altyazı"),
+            track("x_Forced.vtt", ""),
+        ];
+        name_subtitles(&mut tracks);
+        let got: Vec<(&str, &str, bool)> = tracks
+            .iter()
+            .map(|t| (t.label.as_str(), t.language.as_str(), t.default))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("Türkçe Altyazı", "tr", true),
+                ("Türkçe (Zorunlu)", "tr", false),
+                ("İngilizce Altyazı", "en", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn unrated_titles_have_no_rating() {
+        assert_eq!(rating_of("8.8 (2901174 oy)").as_deref(), Some("8.8"));
+        assert_eq!(rating_of(" 10 ").as_deref(), Some("10"));
+        assert_eq!(rating_of("0.0"), None);
+        assert_eq!(rating_of("-"), None);
     }
 }

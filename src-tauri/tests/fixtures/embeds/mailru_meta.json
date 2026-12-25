@@ -1,0 +1,20 @@
+{
+ "version": 3,
+ "provider": "ugc",
+ "meta": {
+  "title": "39996",
+  "duration": 8297
+ },
+ "videos": [
+  {
+   "key": "1080p",
+   "url": "//cdn59.my.mail.ru/hv/70951676.mp4?slave[]=s%3Ahttp%3A%2F%2F10.146.243.4%3A9091%2Fvideo4%2F70951676-hv&p=f&video_key=423f83157628a37e64e54d796306b7cf9c946d6b&expire_at=1798254000&touch=1602539145&reg=76&sign=1f732107980984c77515126319952f41f6abe740",
+   "seekSchema": 3
+  },
+  {
+   "key": "360p",
+   "url": "//cdn59.my.mail.ru/v/70951676.mp4?slave[]=s%3Ahttp%3A%2F%2F10.146.243.4%3A9091%2Fvideo4%2F70951676-v&p=f&video_key=423f83157628a37e64e54d796306b7cf9c946d6b&expire_at=1798254000&touch=1602539145&reg=76&sign=7a4d470922281c4c81c4613929cc938f24c9ba9b",
+   "seekSchema": 3
+  }
+ ]
+}

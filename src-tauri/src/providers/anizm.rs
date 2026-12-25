@@ -6,7 +6,8 @@
 //! - Oynatma: bölüm sayfasındaki `[data-v3-translator]` düğmeleri
 //!   `/bolum/<id>/cevirmen/<çevirmen>` JSON uçlarını verir; dönen her video kimliği
 //!   `/player/<vid>` üzerinden hedef oynatıcıya 302 yönlendirir:
-//!   - `pl.puffytr.tr` (Beta Player): sayfadaki `nativeMasterUrl` (doğrudan MPEG-TS HLS).
+//!   - `pl.puffytr.tr` (Beta Player): sayfadaki `masterUrl` (`master.txt`, HLS; parçalar
+//!     `.xml`/`.json` uzantılı MPEG-TS). `nativeMasterUrl` alt listeleri 403 döner.
 //!   - `anizmplayer.com` (Aincrad): FirePlayer `getVideo` yanıtındaki `videoSource` HLS.
 //!   - Diğer sunucular (Sibnet, Vidmoly, Ok.ru, Voe, UQload…): `net::resolve_embed`.
 
@@ -28,9 +29,9 @@ use crate::net::ProviderRequest;
 
 const BASE: &str = "https://anizm.com.tr";
 const NAME: &str = "Anizm";
-const MAX_TRANSLATORS: usize = 4;
+const MAX_TRANSLATORS: usize = 6;
 const MAX_CANDIDATES: usize = 6;
-const MAX_PER_HOST: usize = 2;
+const MAX_PER_HOST: usize = 3;
 
 static YEAR_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b((?:19|20)\d{2})\b").unwrap());
 static RATING_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(\d+(?:\.\d+)?)").unwrap());
@@ -40,6 +41,7 @@ static PUFFY_NATIVE_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r#"nativeMasterUrl\s*=\s*["']([^"']+)["']"#).unwrap());
 static PUFFY_MASTER_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r#"masterUrl\s*=\s*["']([^"']+)["']"#).unwrap());
+static EP_TITLE_NUM_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\d+)\s*\.\s*B").unwrap());
 static META_REFRESH_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?i)http-equiv\s*=\s*["']?refresh["']?[^>]*url\s*=\s*['"]?([^'"\s>]+)"#).unwrap()
 });
@@ -283,6 +285,14 @@ fn parse_details(html: &str, url: &str) -> Option<MediaItem> {
             first(&a, ".v3-anime-episode-number").and_then(|e| text_of(&e).parse::<u32>().ok())
         };
 
+        // `data-episode-number` bazı dizilerde kayar (One Piece: 957 ↔ "956. Bölüm");
+        // başlıktaki numara adresle de uyuşuyorsa o geçerlidir.
+        let title_num = EP_TITLE_NUM_RE
+            .captures(&attr(&a, "data-episode-title"))
+            .and_then(|c| c[1].parse::<u32>().ok())
+            .filter(|n| *n >= 1 && ep_url.contains(&format!("-{n}-bolum")));
+        let parsed_num = title_num.or(parsed_num);
+
         let episode = match parsed_num {
             Some(n) if n >= 1 => {
                 next_fallback = next_fallback.max(n + 1);
@@ -408,9 +418,9 @@ fn host_priority(name: &str) -> u8 {
 }
 
 fn parse_puffy_master(html: &str, base_url: &str) -> Option<String> {
-    let raw = PUFFY_NATIVE_RE
+    let raw = PUFFY_MASTER_RE
         .captures(html)
-        .or_else(|| PUFFY_MASTER_RE.captures(html))
+        .or_else(|| PUFFY_NATIVE_RE.captures(html))
         .map(|c| c[1].to_string())?;
     let abs = net::absolute_url(&raw, base_url);
     (!abs.is_empty()).then_some(abs)
@@ -443,19 +453,28 @@ fn format_source_label(host: &str, translator: &str) -> String {
     }
 }
 
+/// Sunucu önceliğine göre aday seçer; aynı sunucuda önce her çevirmenin ilk
+/// videosu gelir ki tek çevirmenin kopyaları öteki fansubların yerini almasın.
 fn pick_candidates(videos: Vec<(u64, String, String)>) -> Vec<(u64, String, String)> {
     let mut seen_ids = HashSet::new();
-    let mut indexed: Vec<(usize, u64, String, String)> = videos
+    let mut nth: HashMap<(String, String), usize> = HashMap::new();
+    let mut indexed: Vec<(usize, usize, u64, String, String)> = videos
         .into_iter()
         .filter(|(id, _, _)| seen_ids.insert(*id))
         .enumerate()
-        .map(|(i, (id, host, tr))| (i, id, host, tr))
+        .map(|(i, (id, host, tr))| {
+            let n = nth
+                .entry((host.to_ascii_lowercase(), tr.clone()))
+                .or_insert(0);
+            *n += 1;
+            (*n, i, id, host, tr)
+        })
         .collect();
-    indexed.sort_by_key(|(i, _, host, _)| (host_priority(host), *i));
+    indexed.sort_by_key(|(n, i, _, host, _)| (host_priority(host), *n, *i));
 
     let mut per_host: HashMap<String, usize> = HashMap::new();
     let mut chosen = Vec::new();
-    for (_, id, host, tr) in indexed {
+    for (_, _, id, host, tr) in indexed {
         let key = host.to_ascii_lowercase();
         let count = per_host.entry(key).or_insert(0);
         if *count >= MAX_PER_HOST {
@@ -879,6 +898,34 @@ mod tests {
         assert_eq!(chosen[2].0, 5); // Sibnet
         assert_eq!(chosen[3].0, 2); // Voe
         assert_eq!(chosen[4].0, 1); // GDrive last
+
+        // Aynı sunucuda çevirmenler sırayla; sunucu başına en çok üç aday.
+        let multi: Vec<(u64, String, String)> = [
+            (1, "Aincrad", "Holy"),
+            (2, "Aincrad", "Holy"),
+            (3, "Sibnet", "Holy"),
+            (4, "Aincrad", "Neko"),
+            (5, "Beta Player", "Hümat"),
+            (6, "Aincrad", "Hümat"),
+        ]
+        .into_iter()
+        .map(|(id, h, t)| (id, h.to_string(), t.to_string()))
+        .collect();
+        let ids: Vec<u64> = pick_candidates(multi).into_iter().map(|c| c.0).collect();
+        assert_eq!(ids, [5, 1, 4, 6, 3]);
+    }
+
+    #[test]
+    fn episode_number_follows_title_when_attribute_drifts() {
+        let html = r#"<h1>One Piece</h1><div class="v3-anime-episode-grid">
+            <a href="https://anizm.com.tr/one-piece-955-bolum-izle" data-episode-number="955" data-episode-title="955. Bölüm"></a>
+            <a href="https://anizm.com.tr/one-piece-956-bolum-izle" data-episode-number="957" data-episode-title="956. Bölüm"></a>
+            <a href="https://anizm.com.tr/one-piece-215-216-bolum-izle" data-episode-number="215" data-episode-title="215-216. Bölüm"></a>
+            <a href="https://anizm.com.tr/one-piece-ozel-izle" data-episode-number="3" data-episode-title="Özel"></a>
+        </div>"#;
+        let d = parse_details(html, "https://anizm.com.tr/one-piece").unwrap();
+        let nums: Vec<u32> = d.episodes.iter().map(|e| e.episode).collect();
+        assert_eq!(nums, [3, 215, 955, 956]);
     }
 
     #[test]
@@ -889,13 +936,13 @@ mod tests {
         "#;
         assert_eq!(
             parse_puffy_master(puffy_html, "https://pl.puffytr.tr/watch/abc123").as_deref(),
-            Some("https://pl.puffytr.tr/stream/abc123/native.m3u8")
+            Some("https://pl.puffytr.tr/stream/abc123/master.txt")
         );
 
-        let puffy_fallback = r#"const masterUrl = "/stream/abc123/master.txt";"#;
+        let puffy_fallback = r#"const nativeMasterUrl = "/stream/abc123/native.m3u8";"#;
         assert_eq!(
             parse_puffy_master(puffy_fallback, "https://pl.puffytr.tr/watch/abc123").as_deref(),
-            Some("https://pl.puffytr.tr/stream/abc123/master.txt")
+            Some("https://pl.puffytr.tr/stream/abc123/native.m3u8")
         );
 
         let fp_json = r#"{

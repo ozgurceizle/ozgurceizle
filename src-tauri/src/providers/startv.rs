@@ -684,6 +684,15 @@ fn parse_video_info(json: &str) -> Option<StreamResult> {
     }])
 }
 
+async fn fetch_episodes_api(series_id: &str, detail_url: &str, slug: &str) -> Vec<EpisodeItem> {
+    let api_url = format!("{BASE}/api/tv-series/{series_id}/episodes");
+    net::get_html(&api_url, Some(detail_url))
+        .await
+        .as_deref()
+        .map(|j| parse_episodes_api(j, slug))
+        .unwrap_or_default()
+}
+
 #[async_trait::async_trait]
 impl MediaProvider for StartvProvider {
     fn id(&self) -> &'static str {
@@ -720,8 +729,17 @@ impl MediaProvider for StartvProvider {
         let slug = series_slug(url)?;
         let detail_url = format!("{BASE}/dizi/{slug}");
 
-        let detail_html = net::get_html(&detail_url, Some(REFERER)).await?;
         let cached = cached_catalog_only().and_then(|cat| find_in_catalog(&cat, &detail_url));
+        let cached_id = cached.as_ref().and_then(|c| c.series_id.clone());
+        // Kimlik katalogdan biliniyorsa bölümler ayrıntı sayfasıyla aynı anda istenir.
+        let (detail_html, early_episodes) =
+            tokio::join!(net::get_html(&detail_url, Some(REFERER)), async {
+                match &cached_id {
+                    Some(sid) => fetch_episodes_api(sid, &detail_url, &slug).await,
+                    None => Vec::new(),
+                }
+            });
+        let detail_html = detail_html?;
         let (mut item, mut series_id) =
             parse_detail_meta(&detail_html, &detail_url, &slug, cached.as_ref());
 
@@ -737,16 +755,12 @@ impl MediaProvider for StartvProvider {
             }
         }
 
-        let mut episodes = if let Some(sid) = series_id {
-            let api_url = format!("{BASE}/api/tv-series/{sid}/episodes");
-            net::get_html(&api_url, Some(&detail_url))
-                .await
-                .as_deref()
-                .map(|j| parse_episodes_api(j, &slug))
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let mut episodes = early_episodes;
+        if episodes.is_empty() {
+            if let Some(sid) = series_id.filter(|sid| cached_id.as_ref() != Some(sid)) {
+                episodes = fetch_episodes_api(&sid, &detail_url, &slug).await;
+            }
+        }
 
         if episodes.is_empty() {
             let bolumler_url = format!("{detail_url}/bolumler");

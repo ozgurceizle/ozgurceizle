@@ -5,8 +5,10 @@
 //! calls. The helpers here keep that pattern short.
 
 use std::collections::HashSet;
+use std::future::Future;
+use std::time::Duration;
 
-use futures::future::join_all;
+use futures::stream::{FuturesUnordered, StreamExt};
 use once_cell::sync::Lazy;
 use regex::Regex;
 use scraper::{ElementRef, Html, Selector};
@@ -80,8 +82,7 @@ pub fn variant_from(res: StreamResult, label: &str) -> StreamVariant {
 }
 
 pub fn guess_is_hls(url: &str) -> bool {
-    let l = url.to_ascii_lowercase();
-    l.contains(".m3u8") || !(l.contains(".mp4") || l.contains(".webm") || l.contains(".mkv"))
+    net::guess_is_hls(url)
 }
 
 /// Dedupes variants by stream URL and builds a `StreamResult` from the first one.
@@ -108,22 +109,73 @@ pub fn build_result(variants: Vec<StreamVariant>) -> Option<StreamResult> {
     })
 }
 
+/// Bir oynatıcı adresinin çözülmesi için en uzun bekleme.
+pub const EMBED_LIMIT: Duration = Duration::from_secs(12);
+/// İlk kaynak bulununca ötekilere tanınan ek süre.
+pub const EMBED_GRACE: Duration = Duration::from_secs(5);
+
+/// Görevleri birlikte çalıştırır, sonuçları giriş sırasıyla döndürür.
+/// `limit` içinde bitmeyen ya da ilk başarılı sonuçtan `grace` sonra hâlâ
+/// süren görev bırakılır (`None`): yavaş bir sunucu hazır kaynağı bekletmez.
+pub async fn join_some_within<T, F>(
+    tasks: Vec<F>,
+    limit: Duration,
+    grace: Duration,
+) -> Vec<Option<T>>
+where
+    F: Future<Output = Option<T>>,
+{
+    let mut out: Vec<Option<T>> = tasks.iter().map(|_| None).collect();
+    let mut pending: FuturesUnordered<_> = tasks
+        .into_iter()
+        .enumerate()
+        .map(|(i, f)| async move { (i, f.await) })
+        .collect();
+    let mut deadline = tokio::time::Instant::now() + limit;
+    while let Ok(Some((i, res))) = tokio::time::timeout_at(deadline, pending.next()).await {
+        if res.is_some() {
+            deadline = deadline.min(tokio::time::Instant::now() + grace);
+        }
+        out[i] = res;
+    }
+    out
+}
+
+/// A height in a label or file name ("1080p", "Full HD 720", "4K") as "1080p".
+pub fn quality_from_label(text: &str) -> Option<String> {
+    static HEIGHT: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"(?i)(?:^|[^0-9])(2160|1440|1080|720|576|480|360|240|144)p?(?:[^0-9]|$)")
+            .unwrap()
+    });
+    if let Some(c) = HEIGHT.captures(text) {
+        return Some(format!("{}p", &c[1]));
+    }
+    let l = text.to_ascii_lowercase();
+    (l.contains("4k") || l.contains("uhd")).then(|| "2160p".to_string())
+}
+
 /// Resolves `(embed_url, label)` candidates in parallel with the universal
-/// embed resolver and merges the successes.
+/// embed resolver and merges the successes. A host that does not answer
+/// within [`EMBED_LIMIT`] is left out.
 pub async fn resolve_candidates(
     candidates: Vec<(String, String)>,
     referer: &str,
     max: usize,
 ) -> Option<StreamResult> {
-    let tasks = candidates
+    let tasks: Vec<_> = candidates
         .into_iter()
         .take(max)
         .map(|(u, label)| async move {
             net::resolve_embed(&u, referer)
                 .await
                 .map(|r| variant_from(r, &label))
-        });
-    let variants: Vec<StreamVariant> = join_all(tasks).await.into_iter().flatten().collect();
+        })
+        .collect();
+    let variants: Vec<StreamVariant> = join_some_within(tasks, EMBED_LIMIT, EMBED_GRACE)
+        .await
+        .into_iter()
+        .flatten()
+        .collect();
     build_result(variants)
 }
 
@@ -189,10 +241,23 @@ pub async fn resolve_tau_video(embed_url: &str, label: &str) -> Vec<StreamVarian
         return Vec::new();
     };
     let api_url = format!("{TAU_BASE}/api/video/{id}");
-    match net::get_html(&api_url, Some(embed_url)).await {
-        Some(json) => parse_tau_video(&json, label),
-        None => Vec::new(),
+    // Aynı anda gelen altı-sekiz istekten biri 429 alıyor (bir bölümün bütün
+    // çevirmen grupları birlikte sorulur): en çok iki istek, 429/boş yanıtta
+    // kısa aradan sonra bir deneme daha.
+    static GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let _slot = GATE.acquire().await.ok();
+    for attempt in 0..2 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+        }
+        if let Some(json) = net::get_html(&api_url, Some(embed_url)).await {
+            let variants = parse_tau_video(&json, label);
+            if !variants.is_empty() {
+                return variants;
+            }
+        }
     }
+    Vec::new()
 }
 
 #[cfg(test)]
@@ -218,6 +283,57 @@ mod tests {
 
         assert!(parse_tau_video("not json", "Tau").is_empty());
         assert!(parse_tau_video(r#"{"urls":[]}"#, "Tau").is_empty());
+    }
+
+    #[test]
+    fn reads_quality_from_labels() {
+        assert_eq!(quality_from_label("1080p").as_deref(), Some("1080p"));
+        assert_eq!(quality_from_label("Full HD 720").as_deref(), Some("720p"));
+        assert_eq!(quality_from_label("film_480p.mp4").as_deref(), Some("480p"));
+        assert_eq!(quality_from_label("4K Dublaj").as_deref(), Some("2160p"));
+        assert_eq!(quality_from_label("Türkçe Dublaj"), None);
+        // Bir kimliğin içindeki rakamlar kalite değildir.
+        assert_eq!(quality_from_label("id=17206774467238"), None);
+    }
+
+    #[tokio::test]
+    async fn slow_task_does_not_hold_a_ready_one() {
+        let task = |ms: u64, value: Option<u32>| async move {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            value
+        };
+        let started = std::time::Instant::now();
+        let out = join_some_within(
+            vec![
+                task(5_000, Some(1)),
+                task(10, Some(2)),
+                task(20, None),
+                task(60, Some(4)),
+            ],
+            Duration::from_secs(3),
+            Duration::from_millis(300),
+        )
+        .await;
+        // Sıra korunur; yavaş görev düşer, ek süre içinde biten kalır.
+        assert_eq!(out, vec![None, Some(2), None, Some(4)]);
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[tokio::test]
+    async fn limit_applies_when_nothing_succeeds() {
+        let task = |ms: u64| async move {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            None::<u32>
+        };
+        let started = std::time::Instant::now();
+        let out = join_some_within(
+            vec![task(5_000), task(10)],
+            Duration::from_millis(200),
+            Duration::from_millis(50),
+        )
+        .await;
+        assert_eq!(out, vec![None, None]);
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }
 

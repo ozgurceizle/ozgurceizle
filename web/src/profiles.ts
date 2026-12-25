@@ -12,7 +12,7 @@
 import {useSyncExternalStore} from 'react';
 
 const PROFILES_KEY = 'ozgurceizle.profiles.v1';
-/** Seçili profil yalnızca bu oturumda hatırlanır: her açılışta "Kim izliyor?" sorulur. */
+/** Seçili profil yalnızca bu oturumda hatırlanır: birden çok profil varsa her açılışta "Kim izliyor?" sorulur. */
 const ACTIVE_KEY = 'ozgurceizle.activeProfile';
 export const MAIN_PROFILE_ID = 'main';
 export const MAX_PROFILES = 6;
@@ -102,24 +102,41 @@ let profiles: Profile[] = (() => {
 })();
 const PICKER_KEY = 'ozgurceizle.profilePicker';
 
-/** "Kim izliyor?" her açılışta sorulur; ayardan kapatılırsa tek profil varken atlanır. */
+/**
+ * Tek profil varken "Kim izliyor?" sorulmaz, doğrudan o profil açılır.
+ * Ayardan açılırsa tek profilde de her açılışta sorulur.
+ */
 export function alwaysAskProfile(): boolean {
-  return read<boolean>(local, PICKER_KEY) !== false;
+  return read<boolean>(local, PICKER_KEY) === true;
 }
 
 export function setAlwaysAskProfile(on: boolean) {
-  write(local, PICKER_KEY, on ? null : false);
+  write(local, PICKER_KEY, on ? true : null);
 }
+
+/** Açılışta seçim ekranı atlanıp doğrudan PIN'i sorulacak profil (tek ve PIN'li profil). */
+let startupPin: Profile | null = null;
 
 let activeId: string | null = (() => {
   const id = read<string>(session, ACTIVE_KEY);
   if (id && profiles.some(p => p.id === id)) return id;
+  // "Profil değiştir" seçim ekranını bir kez açar; böylece tek profilde de ikinci profil eklenebilir.
   const switching = read<boolean>(session, `${PICKER_KEY}.now`) === true;
   write(session, `${PICKER_KEY}.now`, null);
-  // PIN'li profil kendiliğinden açılmaz: önce "Kim izliyor?" ekranında PIN sorulur.
-  if (profiles.length === 1 && !switching && !alwaysAskProfile() && !profiles[0]!.pin) return profiles[0]!.id;
-  return null;
+  if (profiles.length !== 1 || switching || alwaysAskProfile()) return null;
+  const only = profiles[0]!;
+  // PIN'li profil kendiliğinden açılmaz: seçim ekranı atlanır ama PIN yine sorulur.
+  if (only.pin) {
+    startupPin = only;
+    return null;
+  }
+  return only.id;
 })();
+
+/** Tek profil PIN'liyse açılışta doğrudan PIN'i sorulacak profil; yoksa null. */
+export function startupPinProfile(): Profile | null {
+  return startupPin;
+}
 
 const listeners = new Set<() => void>();
 function emit() {

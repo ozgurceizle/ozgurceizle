@@ -19,15 +19,20 @@ static ACTIVE_MIRROR: AtomicUsize = AtomicUsize::new(0);
 static YEAR: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b((?:19|20)\d{2})\b").unwrap());
 static SITE_SUFFIX: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\s*\|\s*Dizifon.*$").unwrap());
 static SEASON: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?i)(\d+)\s*\.?\s*(?:sezon|season)").unwrap());
-static URL_EP: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?i)-(\d+)(?:-(\d+))?-bolum/?(?:#.*)?$").unwrap());
+    Lazy::new(|| Regex::new(r"(?i)(\d+)\s*[.\-]?\s*(?:sezon|season)").unwrap());
+// `-bolum` sonrası ek (`-final`, `-izle-d1`) ve parça yolu (`/2/`) olabilir.
+static URL_EP: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)-(\d+)(?:-(\d+))?-bolum(?:-[^/#]*)?/?(?:\d+/?)?(?:#.*)?$").unwrap()
+});
+static NUM_CELL: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\d+)(?:\s*-\s*(\d+))?$").unwrap());
 static TEXT_EP: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)(\d+)\s*(?:-\s*(\d+))?\s*\.?\s*(?:bölüm|bolum|episode)").unwrap()
 });
 static PLAIN_EP_LABEL: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^\d+\s*\.?\s*Bölüm$").unwrap());
 
 const EP_LINKS: &str = "a[href*='-bolum'], a[href*='/bolum/']";
+/// Tek sayfada birleştirilmiş en fazla bölüm sayısı (`1-3. Bölüm` gibi).
+const MAX_RANGE: u32 = 12;
 
 pub struct DizifonProvider;
 
@@ -165,25 +170,45 @@ fn parse_details(html: &str, url: &str) -> MediaItem {
         .captures(&format!("{title} {url}"))
         .map(|c| c[1].to_string());
 
+    let page_season = SEASON
+        .captures(&format!("{title} {url}"))
+        .and_then(|c| c[1].parse::<u32>().ok())
+        .filter(|v| *v > 0);
+    // Bölüm listesi satırları numarayı `.num` hücresinde verir ("07", "01-03").
+    let mut rows: Vec<(String, String)> = d
+        .select(&sel("li.szn"))
+        .filter_map(|li| {
+            let a = first(&li, EP_LINKS)?;
+            let num = first(&li, ".num").map(|n| text_of(&n)).unwrap_or_default();
+            Some((attr(&a, "href"), num))
+        })
+        .collect();
+    if rows.is_empty() {
+        rows = d
+            .select(&sel(EP_LINKS))
+            .map(|a| (attr(&a, "href"), net::decode_entities(&text_of(&a))))
+            .collect();
+    }
+
     let mut episodes = Vec::new();
     let mut seen = HashSet::new();
-    for a in d.select(&sel(EP_LINKS)) {
-        let href = net::absolute_url(&attr(&a, "href"), url);
+    for (raw_href, text) in rows {
+        let href = net::absolute_url(&raw_href, url);
         if href.is_empty() || !is_dizifon_host(&href) || !seen.insert(href.to_lowercase()) {
             continue;
         }
-        let text = net::decode_entities(&text_of(&a));
-        let (s, e, r) = parse_season_episode(text.trim(), &href);
-        episodes.push(EpisodeItem {
-            title: if r > e {
-                format!("{s}. Sezon {e}-{r}. Bölüm")
-            } else {
-                format!("{s}. Sezon {e}. Bölüm")
-            },
-            url: href,
-            season: s,
-            episode: e,
-        });
+        let (mut s, mut e, mut r) = parse_season_episode(text.trim(), &href);
+        if let Some(c) = NUM_CELL.captures(text.trim()) {
+            let num = |i: usize| c.get(i).and_then(|m| m.as_str().parse::<u32>().ok());
+            if let Some(first_no) = num(1).filter(|n| *n > 0) {
+                e = first_no;
+                r = num(2).filter(|last| *last > e).unwrap_or(0);
+            }
+        }
+        if let Some(ps) = page_season {
+            s = ps;
+        }
+        episodes.extend(expand_range(&href, s, e, r));
     }
     episodes.sort_by_key(|e| (e.season, e.episode));
 
@@ -198,6 +223,28 @@ fn parse_details(html: &str, url: &str) -> MediaItem {
         episodes,
         ..Default::default()
     }
+}
+
+/// Birleşik sayfayı ("1-3. Bölüm") bölümlerine açar: ilk bölüm sayfanın
+/// kendisidir, sonrakiler `/2/`, `/3/` parçalarıdır.
+fn expand_range(href: &str, season: u32, first_ep: u32, last_ep: u32) -> Vec<EpisodeItem> {
+    let last_ep = if last_ep > first_ep && last_ep - first_ep < MAX_RANGE {
+        last_ep
+    } else {
+        first_ep
+    };
+    (first_ep..=last_ep)
+        .map(|n| EpisodeItem {
+            title: format!("{season}. Sezon {n}. Bölüm"),
+            url: if n == first_ep {
+                href.to_string()
+            } else {
+                format!("{}/{}/", href.trim_end_matches('/'), n - first_ep + 1)
+            },
+            season,
+            episode: n,
+        })
+        .collect()
 }
 
 fn first_episode_link(html: &str, page_url: &str) -> Option<String> {
@@ -404,6 +451,74 @@ mod fixture_tests {
         );
         assert!(is_abs_url(&item.poster));
         assert_episodes(&item.episodes);
+        // "01-03" satırı üç bölüme açılır; numaralar tekrarsız ve sıralıdır.
+        let nums: Vec<u32> = item.episodes.iter().map(|e| e.episode).collect();
+        assert_eq!(nums, (1..=nums.len() as u32).collect::<Vec<_>>());
+        assert_eq!(item.episodes[0].url, EPISODE_URL);
+        assert_eq!(item.episodes[1].url, format!("{EPISODE_URL}2/"));
+        assert_eq!(item.episodes[2].url, format!("{EPISODE_URL}3/"));
+    }
+
+    #[test]
+    fn episode_numbers_from_urls() {
+        let base = "https://www.dizifon.cc/bolum";
+        for (slug, want) in [
+            (
+                "the-melody-of-love-2026-cin-39-40-bolum-final/",
+                (1, 39, 40),
+            ),
+            ("the-melody-of-love-2026-cin-1-3-bolum/3/", (1, 1, 3)),
+            ("duty-after-school-6-bolum-izle-d1/", (1, 6, 0)),
+            ("family-matters-2-sezon-2026-kore-5-bolum/", (2, 5, 0)),
+        ] {
+            assert_eq!(
+                parse_season_episode("", &format!("{base}/{slug}")),
+                want,
+                "{slug}"
+            );
+        }
+    }
+
+    #[test]
+    fn range_rows_and_season_from_title() {
+        let html = r#"<h1>Family Matters 2.Sezon 2026 Kore</h1>
+        <ul class="scroll-liste">
+          <li class="szn"><div class="num">01-02</div>
+            <div class="resim"><a href="/bolum/family-matters-2-sezon-2026-kore-1-2-bolum/"><img alt="x"/></a></div>
+            <div class="baslik"><a href="/bolum/family-matters-2-sezon-2026-kore-1-2-bolum/">Family Matters 01-02. Bölüm</a></div></li>
+          <li class="szn"><div class="num">03</div>
+            <div class="baslik"><a href="/bolum/family-matters-2-sezon-2026-kore-3-bolum-final/">Family Matters 03. Bölüm</a></div></li>
+        </ul>"#;
+        let item = parse_details(
+            html,
+            "https://www.dizifon.cc/dizi/family-matters-2-sezon-2026-kore/",
+        );
+        let got: Vec<(u32, u32, &str)> = item
+            .episodes
+            .iter()
+            .map(|e| (e.season, e.episode, e.url.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (
+                    2,
+                    1,
+                    "https://www.dizifon.cc/bolum/family-matters-2-sezon-2026-kore-1-2-bolum/"
+                ),
+                (
+                    2,
+                    2,
+                    "https://www.dizifon.cc/bolum/family-matters-2-sezon-2026-kore-1-2-bolum/2/"
+                ),
+                (
+                    2,
+                    3,
+                    "https://www.dizifon.cc/bolum/family-matters-2-sezon-2026-kore-3-bolum-final/"
+                ),
+            ]
+        );
+        assert_eq!(item.episodes[1].title, "2. Sezon 2. Bölüm");
     }
 
     #[test]
@@ -413,5 +528,61 @@ mod fixture_tests {
         collect_page_embeds(EPISODE, EPISODE_URL, &mut embeds, &mut seen, None);
         assert!(!embeds.is_empty(), "no player iframe");
         assert!(embeds.iter().all(|(u, _)| is_abs_url(u)));
+    }
+
+    #[tokio::test]
+    #[ignore = "canlı site"]
+    async fn live_popular_search_details_and_stream() {
+        let p = DizifonProvider;
+        let popular = p.get_popular().await;
+        assert_cards(&popular, 10);
+        println!("popular: {}", popular.len());
+
+        let found = p.search("melody of love").await;
+        assert_has_title(&found, "The Melody of Love");
+        let hit = found
+            .iter()
+            .find(|i| i.title.contains("The Melody of Love"))
+            .expect("dizi bulunamadı");
+        println!(
+            "search: {} sonuç, {} -> {}",
+            found.len(),
+            hit.title,
+            hit.url
+        );
+
+        let details = p.get_details(&hit.url).await.expect("ayrıntı yok");
+        assert_episodes(&details.episodes);
+        let nums: Vec<u32> = details.episodes.iter().map(|e| e.episode).collect();
+        println!("details: {} ({} bölüm)", details.title, nums.len());
+        assert_eq!(nums, (1..=nums.len() as u32).collect::<Vec<_>>());
+
+        // Birleşik sayfanın ikinci parçası kendi videosunu vermeli.
+        let mut streams = Vec::new();
+        for ep in details.episodes.iter().take(2) {
+            let res = p.extract_stream(&ep.url).await.expect("akış yok");
+            let mut req = net::client()
+                .get(&res.stream_url)
+                .header("Range", "bytes=0-1023");
+            if !res.referer.is_empty() {
+                req = req.header("Referer", &res.referer);
+            }
+            let status = req
+                .send()
+                .await
+                .expect("akış isteği başarısız")
+                .status()
+                .as_u16();
+            println!(
+                "stream {}: HTTP {status} hls={} kaynak={} {}",
+                ep.url,
+                res.is_hls,
+                res.sources.len(),
+                res.quality
+            );
+            assert!(status == 200 || status == 206, "akış HTTP {status}");
+            streams.push(res.referer);
+        }
+        assert_ne!(streams[0], streams[1], "iki bölüm aynı videoya çıktı");
     }
 }
