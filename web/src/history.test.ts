@@ -110,6 +110,20 @@ describe('dizi ilerlemesi', () => {
     expect(history.continueEpisode(history.historyEntryFor(series))?.progress?.position).toBe(75);
   });
 
+  it('kapatılan kaynağa ait kayıt okunur ve kartta o kaynağı göstermez', async () => {
+    const history = await freshHistory();
+    const {providerSummary} = await import('./api');
+    const old = {...show, providerId: 'dizipal', providerName: 'DiziPal'};
+    history.recordProgress(old, first, 75, 2800);
+    const restored = await freshHistory(true);
+    const [entry] = restored.historyEntries();
+    expect(restored.continueEpisode(entry)?.episode).toEqual(first);
+    expect(providerSummary(entry.item)).toBe('Kaynak kapandı');
+    const live = {providerId: 'dizilla', providerName: 'DiziGOM', url: 'https://ornek.test/b', title: old.title, mediaType: old.mediaType};
+    const gone = {...live, providerId: 'filmizle', providerName: 'Filmizle', url: 'https://ornek.test/c'};
+    expect(providerSummary({...entry.item, alternateMatches: [gone, live]})).toBe('Polaris');
+  });
+
   it('bozuk geçmiş satırı sağlam kayıtları etkilemez', async () => {
     const history = await freshHistory();
     history.recordProgress(show, first, 75, 2800);

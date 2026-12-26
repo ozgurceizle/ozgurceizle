@@ -3,7 +3,7 @@ import {preferAudio} from './audioPref';
 import {sortByHealth} from './health';
 import {isWebApiEnabled, webApiCall} from './webApi';
 import {getSettings} from './settings';
-import {sourceAlias} from './sourceNames';
+import {isRetiredSource, sourceAlias} from './sourceNames';
 
 export type MediaType = 'movie' | 'series';
 
@@ -198,10 +198,18 @@ export function playableSources(stream: StreamResult | null): StreamVariant[] {
   ];
 }
 
+/** İçeriğin bulunduğu siteler (önce kendi sitesi), kapatılan kaynaklar olmadan. */
+export function activeSources(item: MediaItem): Pick<AlternateMatch, 'providerId' | 'providerName' | 'url'>[] {
+  return [item, ...item.alternateMatches].filter(s => !isRetiredSource(s.providerId));
+}
+
 /** Kartta kaynağı platform adıyla: "Vega +2"; site adları açıksa gerçek ad. YouTube her zaman adıyla. */
 export function providerSummary(item: MediaItem): string {
-  const extra = item.alternateMatches.length;
-  const name = getSettings().showSiteNames || item.providerId === 'youtube' ? item.providerName : sourceAlias(item.providerId);
+  const [first, ...rest] = activeSources(item);
+  // Kayıtlı içerik yalnızca kapatılan bir kaynaktaysa.
+  if (!first) return 'Kaynak kapandı';
+  const extra = rest.length;
+  const name = getSettings().showSiteNames || first.providerId === 'youtube' ? first.providerName : sourceAlias(first.providerId);
   return extra > 0 ? `${name} +${extra}` : name;
 }
 

@@ -18,7 +18,7 @@ import {useToast} from '@astryxdesign/core/Toast';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
 import {CheckCircle, PlayCircle, Play, Star, Television} from '@phosphor-icons/react';
 
-import {api, episodeTitle, errorText, providerSummary} from './api';
+import {activeSources, api, episodeTitle, errorText, providerSummary} from './api';
 import {useSettings} from './settings';
 import type {EpisodeItem, MediaItem} from './api';
 import {continueEpisode, episodeKey, remainingLabel, useHistoryEntry} from './history';
@@ -45,6 +45,7 @@ export function SeriesDialog({
 }: SeriesDialogProps) {
   const showToast = useToast();
   const showSites = useSettings().showSiteNames;
+  const sources = activeSources(item);
   const [isLoading, setIsLoading] = useState(item.episodes.length === 0);
   const [season, setSeason] = useState<string>('');
   const [pendingUrl, setPendingUrl] = useState<string | null>(null);
@@ -163,10 +164,10 @@ export function SeriesDialog({
                   <Token label="Dizi" size="sm" color="purple" />
                   {item.year && <Token label={item.year} size="sm" />}
                   {item.rating && <Token label={item.rating} size="sm" color="yellow" icon={<Icon icon={Star} />} />}
-                  {showSites ? (
+                  {showSites && sources.length > 0 ? (
                     <>
-                      <Token label={item.providerName} size="sm" color="blue" />
-                      {item.alternateMatches.map(m => (
+                      <Token label={sources[0].providerName} size="sm" color="blue" />
+                      {sources.slice(1).map(m => (
                         <Token key={m.url} label={`+ ${m.providerName}`} size="sm" />
                       ))}
                     </>

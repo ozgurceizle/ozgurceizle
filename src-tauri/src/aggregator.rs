@@ -32,19 +32,14 @@ use crate::providers::{
     dizifilmizle::DizifilmizleProvider,
     dizifon::DizifonProvider,
     dizilla::DizillaProvider,
-    dizipal::DizipalProvider,
     dizipub::DizipubProvider,
     dizirella::DizirellaProvider,
     diziyou::DiziyouProvider,
     dramakolik::DramaKolikProvider,
     drfilm::DrfilmProvider,
-    filmekseni::FilmekseniProvider,
-    filmizle::FilmizleProvider,
     filmkovasi::FilmkovasiProvider,
     filmmodu::FilmmoduProvider,
-    fullhdfilm::FullhdfilmProvider,
     hdfilmcehennemi::{self, HdfilmcehennemiProvider},
-    hdfilmcenneti::HdfilmcennetiProvider,
     hdfilmvip::HdfilmVipProvider,
     izlemovie::IzleMovieProvider,
     jetfilm::JetfilmProvider,
@@ -111,22 +106,24 @@ impl Default for Aggregator {
 
 impl Aggregator {
     pub fn new() -> Self {
-        // HDFilmizle (video hosts dead/ISP-blocked) and Çizgimax (mostly
-        // Dzen-only / 502 RubyVidHub) are not queried; their code stays in
-        // providers/ in case the sites recover.
+        // Not queried; their code stays in providers/ in case the sites recover:
+        // - cizgimax: mostly Dzen-only / 502 RubyVidHub
+        // - dizipal: site down, no successor domain
+        // - filmekseni: stream host answers 403 to everyone
+        // - filmizle: domain redirects to another site
+        // - fullhdfilm: site challenges the app's client
+        // - hdfilmcenneti: connection reset
+        // - hdfilmizle: stream hosts do not resolve
+        // Keep `RETIRED` in the registry tests and web/src/sourceNames.ts in step.
         let mut providers: Vec<Provider> = vec![
             Arc::new(KultfilmlerProvider),
             Arc::new(JetfilmProvider),
             Arc::new(FilmmoduProvider),
-            Arc::new(FullhdfilmProvider),
             Arc::new(HdfilmVipProvider),
             Arc::new(DrfilmProvider),
             Arc::new(FilmkovasiProvider),
             Arc::new(DiziyouProvider),
-            Arc::new(FilmizleProvider),
-            Arc::new(FilmekseniProvider),
             Arc::new(SinemaizleProvider),
-            Arc::new(HdfilmcennetiProvider),
             Arc::new(crate::providers::infilmizle::InfilmizleProvider),
             Arc::new(crate::providers::filmcix::FilmcixProvider),
             Arc::new(crate::providers::filmanya::FilmanyaProvider),
@@ -142,7 +139,6 @@ impl Aggregator {
             Arc::new(DizifonProvider),
             Arc::new(DizipubProvider),
             Arc::new(DizillaProvider),
-            Arc::new(DizipalProvider),
             Arc::new(DizifilmizleProvider),
             Arc::new(IzleMovieProvider),
             Arc::new(DizirellaProvider),
@@ -384,7 +380,8 @@ impl Aggregator {
         let items = self.popular_all(false).await;
         let resting: Vec<String> = health::snapshot()
             .into_iter()
-            .filter(|h| h.resting_secs > 0)
+            // Eski kayıt dosyasında artık kayıtlı olmayan siteler kalmış olabilir.
+            .filter(|h| h.resting_secs > 0 && self.find(&h.id).is_some())
             .map(|h| {
                 if h.blocked {
                     format!("{} (Cloudflare)", h.id)
@@ -1885,6 +1882,17 @@ mod filler_tests {
 mod registry_tests {
     use super::*;
 
+    /// Modules kept in the tree but left out of `Aggregator::new()` on purpose.
+    const RETIRED: [&str; 7] = [
+        "cizgimax",
+        "dizipal",
+        "filmekseni",
+        "filmizle",
+        "fullhdfilm",
+        "hdfilmcenneti",
+        "hdfilmizle",
+    ];
+
     #[test]
     fn unavailable_providers_are_not_advertised() {
         let provider_ids: Vec<_> = Aggregator::new()
@@ -1892,9 +1900,9 @@ mod registry_tests {
             .into_iter()
             .map(|provider| provider.id)
             .collect();
-        assert!(!provider_ids.iter().any(|id| id == "cizgimax"));
-        assert!(!provider_ids.iter().any(|id| id == "hdfilmizle"));
-        assert!(provider_ids.iter().any(|id| id == "fullhdfilm"));
+        for retired in RETIRED {
+            assert!(!provider_ids.iter().any(|id| id == retired), "{retired}");
+        }
         assert_eq!(
             provider_ids.iter().any(|id| id == "hdfilmcehennemi"),
             crate::cloudflare::is_cf_webview_supported()
@@ -1903,7 +1911,7 @@ mod registry_tests {
     }
 
     /// Every module in `providers/mod.rs` is registered exactly once; the only
-    /// ones left out are the two retired sites (and HDFilmCehennemi where the
+    /// ones left out are the `RETIRED` sites (and HDFilmCehennemi where the
     /// hidden browser window does not exist).
     #[test]
     fn every_provider_module_is_registered_once() {
@@ -1919,11 +1927,10 @@ mod registry_tests {
             );
         }
         let helpers = ["common", "trait_def"];
-        let retired = ["cizgimax", "hdfilmizle"];
         let modules: Vec<&str> = include_str!("providers/mod.rs")
             .lines()
             .filter_map(|l| l.trim().strip_prefix("pub mod ")?.strip_suffix(';'))
-            .filter(|m| !helpers.contains(m) && !retired.contains(m))
+            .filter(|m| !helpers.contains(m) && !RETIRED.contains(m))
             .collect();
         let mut expected = modules.len();
         assert!(modules.contains(&"hdfilmcehennemi"));
@@ -2438,6 +2445,61 @@ mod playback_tests {
         show.alternate_matches = vec![alternate("Dark Matter")];
         agg.episode_stream(&show, &ask(1, 2), true).await;
         assert_eq!(played.lock().unwrap().len(), 1);
+    }
+
+    /// Saved films and series can still point at a site that was switched off.
+    #[tokio::test]
+    async fn saved_items_of_a_retired_site_use_the_others() {
+        use MediaType::{Movie, Series};
+        let played: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let mut page = title("Dark", None, Series, "https://live.example/dark");
+        page.episodes = vec![episode(1, 1, "https://live.example/dark/1-1")];
+        let agg = single(Site {
+            id: "t-retired-live",
+            found: vec![title(
+                "Joker",
+                Some("2019"),
+                Movie,
+                "https://live.example/joker",
+            )],
+            page: Some(page),
+            played: Arc::clone(&played),
+        });
+        let saved = |name: &str, year, kind| MediaItem {
+            provider_id: "dizipal".into(),
+            provider_name: "DiziPal".into(),
+            ..title(name, year, kind, "https://gone.example/x")
+        };
+
+        // A film is searched on the remaining sites.
+        agg.movie_stream(&saved("Joker", Some("2019"), Movie), true)
+            .await;
+        assert_eq!(
+            played.lock().unwrap().pop().unwrap(),
+            "https://live.example/joker"
+        );
+        played.lock().unwrap().clear();
+
+        // A series without another site ends empty, not with an error or a wait.
+        let mut show = saved("Dark", None, Series);
+        let old = episode(1, 1, "https://gone.example/x/1-1");
+        assert!(agg.details(&show).await.is_none());
+        assert!(agg.episode_stream(&show, &old, true).await.is_none());
+        assert!(played.lock().unwrap().is_empty());
+
+        // With one, its episodes and its video are used.
+        show.alternate_matches = vec![AlternateMatch {
+            provider_id: "t-retired-live".into(),
+            url: "https://live.example/dark".into(),
+            title: "Dark".into(),
+            media_type: Series,
+            ..Default::default()
+        }];
+        let details = agg.details(&show).await.unwrap();
+        assert_eq!(details.provider_id, "t-retired-live");
+        assert_eq!(details.episodes.len(), 1);
+        agg.episode_stream(&show, &old, true).await;
+        assert_eq!(played.lock().unwrap()[0], "https://live.example/dark/1-1");
     }
 
     /// Mr. Robot S1E8 as it is on the card TMDB's year leads to: DiziGOM and

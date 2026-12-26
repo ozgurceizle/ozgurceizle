@@ -92,6 +92,20 @@ describe('liste işlemleri', () => {
 });
 
 describe('öğeler', () => {
+  it('kapatılan kaynağa ait favori listede kalır ve çıkarılabilir', async () => {
+    const old = sampleItem('Eski Film', {providerId: 'filmekseni', providerName: 'FilmEkseni'});
+    const saved = JSON.stringify([
+      {id: 'favorites', name: 'Favoriler', entries: [{key: 'movie|eski film', item: old, addedAt: 1}]},
+    ]);
+    const {listItems, removeFromList, read} = await freshLists(saved);
+    const {providerSummary} = await import('./api');
+    const items = listItems(JSON.parse(saved)[0], []);
+    expect(items).toEqual([old]);
+    expect(providerSummary(items[0]!)).toBe('Kaynak kapandı');
+    removeFromList('favorites', old);
+    expect(read().find(l => l.id === 'favorites')!.entries).toEqual([]);
+  });
+
   it('aynı içerik iki kez eklenmez; Türkçe harf farkı aynı içerik sayılır', async () => {
     const {addToList, read} = await freshLists();
     addToList('later', sampleItem('Çağan'));

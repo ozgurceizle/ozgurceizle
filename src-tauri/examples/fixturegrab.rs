@@ -2,7 +2,7 @@
 //! offline test fixtures under `tests/fixtures/<provider>/`.
 //!
 //!   cargo run --example fixturegrab               (every provider)
-//!   cargo run --example fixturegrab -- dizipal    (only the named ones)
+//!   cargo run --example fixturegrab -- dizilla    (only the named ones)
 //!
 //! For each provider it saves the listing page(s) its popular parser reads and
 //! one detail page (a series where the provider has series, otherwise a
@@ -27,10 +27,10 @@ use ozgurceizle_lib::net;
 use ozgurceizle_lib::providers::trait_def::MediaProvider;
 use ozgurceizle_lib::providers::{
     cizgimax::CizgimaxProvider, dizifilmizle::DizifilmizleProvider, dizifon::DizifonProvider,
-    dizilla::DizillaProvider, dizipal::DizipalProvider, dizipub::DizipubProvider,
-    dizirella::DizirellaProvider, diziyou::DiziyouProvider, drfilm::DrfilmProvider,
-    filmizle::FilmizleProvider, filmmodu::FilmmoduProvider, hdfilmvip::HdfilmVipProvider,
-    izlemovie::IzleMovieProvider, jetfilm::JetfilmProvider, kultfilmler::KultfilmlerProvider,
+    dizilla::DizillaProvider, dizipub::DizipubProvider, dizirella::DizirellaProvider,
+    diziyou::DiziyouProvider, drfilm::DrfilmProvider, filmmodu::FilmmoduProvider,
+    hdfilmvip::HdfilmVipProvider, izlemovie::IzleMovieProvider, jetfilm::JetfilmProvider,
+    kultfilmler::KultfilmlerProvider,
 };
 
 static SCRIPT_RE: Lazy<Regex> =
@@ -494,6 +494,7 @@ async fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("fixtures");
+    // Kapanan siteler (dizipal, filmizle) yok: eski örnek sayfaların üstüne yazılmasın.
     let providers: Vec<Box<dyn MediaProvider>> = vec![
         Box::new(KultfilmlerProvider),
         Box::new(JetfilmProvider),
@@ -501,11 +502,9 @@ async fn main() {
         Box::new(HdfilmVipProvider),
         Box::new(DrfilmProvider),
         Box::new(DiziyouProvider),
-        Box::new(FilmizleProvider),
         Box::new(DizifonProvider),
         Box::new(DizipubProvider),
         Box::new(DizillaProvider),
-        Box::new(DizipalProvider),
         Box::new(DizifilmizleProvider),
         Box::new(IzleMovieProvider),
         Box::new(DizirellaProvider),

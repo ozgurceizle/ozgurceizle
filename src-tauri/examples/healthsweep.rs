@@ -35,15 +35,11 @@ fn providers() -> Vec<Arc<dyn MediaProvider>> {
         Arc::new(kultfilmler::KultfilmlerProvider),
         Arc::new(jetfilm::JetfilmProvider),
         Arc::new(filmmodu::FilmmoduProvider),
-        Arc::new(fullhdfilm::FullhdfilmProvider),
         Arc::new(hdfilmvip::HdfilmVipProvider),
         Arc::new(drfilm::DrfilmProvider),
         Arc::new(filmkovasi::FilmkovasiProvider),
         Arc::new(diziyou::DiziyouProvider),
-        Arc::new(filmizle::FilmizleProvider),
-        Arc::new(filmekseni::FilmekseniProvider),
         Arc::new(sinemaizle::SinemaizleProvider),
-        Arc::new(hdfilmcenneti::HdfilmcennetiProvider),
         Arc::new(infilmizle::InfilmizleProvider),
         Arc::new(filmcix::FilmcixProvider),
         Arc::new(filmanya::FilmanyaProvider),
@@ -59,7 +55,6 @@ fn providers() -> Vec<Arc<dyn MediaProvider>> {
         Arc::new(dizifon::DizifonProvider),
         Arc::new(dizipub::DizipubProvider),
         Arc::new(dizilla::DizillaProvider),
-        Arc::new(dizipal::DizipalProvider),
         Arc::new(dizifilmizle::DizifilmizleProvider),
         Arc::new(izlemovie::IzleMovieProvider),
         Arc::new(dizirella::DizirellaProvider),
@@ -87,8 +82,9 @@ fn providers() -> Vec<Arc<dyn MediaProvider>> {
 /// A search text the site is expected to know.
 fn default_query(id: &str) -> &'static str {
     match id {
-        "diziyou" | "dizifon" | "dizipub" | "dizilla" | "dizipal" | "dizifilmizle"
-        | "dizirella" => "breaking bad",
+        "diziyou" | "dizifon" | "dizipub" | "dizilla" | "dizifilmizle" | "dizirella" => {
+            "breaking bad"
+        }
         "ddizi" | "kanald" => "yargı",
         "atv" => "kuruluş",
         "showtv" => "kızılcık",
