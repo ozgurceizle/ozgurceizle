@@ -941,6 +941,7 @@ impl MediaProvider for FilmmoduProvider {
             let doc = Html::parse_document(&page.html);
             if doc.select(&SEL_DATA_K).next().is_none()
                 && page.final_url.to_ascii_lowercase().contains("/dizi/")
+                && !crate::matching::is_episode_url(url)
             {
                 doc.select(&SEL_EP_LINK)
                     .filter_map(|a| {

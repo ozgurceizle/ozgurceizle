@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {Suspense, lazy, useEffect, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
 import {Center} from '@astryxdesign/core/Center';
 import {HStack, VStack} from '@astryxdesign/core/Stack';
@@ -9,18 +9,20 @@ import {AspectRatio} from '@astryxdesign/core/AspectRatio';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Grid} from '@astryxdesign/core/Grid';
-import {ArrowsClockwise, Lock, PencilSimple, Plus, Trash} from '@phosphor-icons/react';
+import {Lock, PencilSimple, Plus, Trash} from '@phosphor-icons/react';
 import {Selector} from '@astryxdesign/core/Selector';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
 
 import {avatarChoices, useAvatarUri} from './avatars';
 import {hideSplash} from './splash';
 import {isTvForced} from './tv';
+import {useT} from './i18n';
+import styles from './avatarPicker.module.css';
 
-/** Profil resmi; üretilene kadar boş kutu görünür. */
-function AvatarImage({style, seed, alt}: {style: AvatarStyle; seed: string; alt: string}) {
-  const uri = useAvatarUri(style, seed);
-  return uri ? <img src={uri} alt={alt} /> : null;
+/** Profil resmi; hazır olana kadar boş kutu görünür. `size`: ekrandaki genişliği. */
+function AvatarImage({style, seed, alt, size}: {style: AvatarStyle; seed: string; alt: string; size: number}) {
+  const uri = useAvatarUri(style, seed, size);
+  return uri ? <img className={styles.face} src={uri} alt={alt} decoding="async" /> : null;
 }
 import {
   MAIN_PROFILE_ID,
@@ -28,6 +30,7 @@ import {
   createProfile,
   deleteProfile,
   hashPin,
+  recentAvatarsFor,
   selectProfile,
   startupPinProfile,
   updateProfile,
@@ -36,7 +39,13 @@ import {
 } from './profiles';
 import type {AvatarStyle, Profile} from './profiles';
 
+// Seçici TMDB modüllerini de getirir: "Kim izliyor?" açılışına yük olmasın.
+const loadPicker = () => import('./AvatarPicker');
+const AvatarPicker = lazy(() => loadPicker().then(m => ({default: m.AvatarPicker})));
+
 const TILE = 168;
+/** Profil düzenleme ekranındaki seçili resim. */
+const PREVIEW = 144;
 /** Telefonda iki profil yan yana sığsın. */
 const TILE_PHONE = 128;
 const PHONE_QUERY = '(max-width: 45rem)';
@@ -105,12 +114,15 @@ function ProfileTile({
 
 function ProfileEditor({profile, onDone}: {profile: Profile | null; onDone: () => void}) {
   const [name, setName] = useState(profile?.name ?? '');
-  const [round, setRound] = useState(0);
+  const t = useT();
   const [pick, setPick] = useState<{style: AvatarStyle; seed: string}>(() =>
     profile ? {style: profile.avatarStyle, seed: profile.avatarSeed} : avatarChoices(Date.now() % 997, 1)[0]!,
   );
+  const [isPicking, setIsPicking] = useState(false);
+  // Resim hangi yaş sınırıyla seçildi: sınır sıkılaşırsa film / dizi resmi klasiğe döner.
+  const pickedAge = useRef(profile?.maxAge ?? 0);
+  const [isAgeReset, setIsAgeReset] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const choices = useMemo(() => avatarChoices(round), [round]);
   // Ebeveyn denetimi ve PIN.
   const [maxAge, setMaxAge] = useState(String(profile?.maxAge ?? 0));
   const [dailyMinutes, setDailyMinutes] = useState(String(profile?.dailyMinutes ?? 0));
@@ -119,6 +131,15 @@ function ProfileEditor({profile, onDone}: {profile: Profile | null; onDone: () =
   const [removePin, setRemovePin] = useState(false);
   const pinError = pin.length > 0 && !/^\d{4,8}$/.test(pin) ? 'PIN 4–8 rakam olmalı' : null;
   const isPhone = useMediaQuery(PHONE_QUERY, false);
+  // Seçici önceden iner, düğmeye basınca beklemeden açılır.
+  useEffect(() => void loadPicker().catch(() => undefined), []);
+  const changeMaxAge = (value: string) => {
+    setMaxAge(value);
+    const limit = Number(value);
+    if (pick.style !== 'title' || !limit || (pickedAge.current && limit >= pickedAge.current)) return;
+    setPick(avatarChoices(Date.now() % 997, 1)[0]!);
+    setIsAgeReset(true);
+  };
   // PIN özeti beklenirken ikinci bir tık / Enter aynı profili iki kez oluşturmasın.
   const isSaving = useRef(false);
 
@@ -149,12 +170,12 @@ function ProfileEditor({profile, onDone}: {profile: Profile | null; onDone: () =
           {profile ? 'Profili düzenle' : 'Profil ekle'}
         </Heading>
         <HStack gap={6} vAlign="center" wrap="wrap">
-          <VStack width={128}>
+          <ClickableCard label={t('avatar.change')} padding={0} width={PREVIEW} variant="transparent" onClick={() => setIsPicking(true)}>
             <AspectRatio ratio={1} fit="cover">
-              <AvatarImage style={pick.style} seed={pick.seed} alt="Seçili profil resmi" />
+              <AvatarImage style={pick.style} seed={pick.seed} size={PREVIEW} alt={t('avatar.current')} />
             </AspectRatio>
-          </VStack>
-          <VStack gap={2} width={360} maxWidth="100%">
+          </ClickableCard>
+          <VStack gap={3} width={360} maxWidth="100%">
             <TextInput
               label="Ad"
               size="lg"
@@ -163,39 +184,21 @@ function ProfileEditor({profile, onDone}: {profile: Profile | null; onDone: () =
               onChange={value => setName(value.slice(0, 24))}
               onEnter={() => void save()}
             />
+            <HStack>
+              <Button
+                label={t('avatar.change')}
+                variant="secondary"
+                icon={<Icon icon={PencilSimple} />}
+                onClick={() => setIsPicking(true)}
+              />
+            </HStack>
           </VStack>
         </HStack>
-        <VStack gap={3}>
-          <HStack gap={3} vAlign="center" justify="between">
-            <Text type="large" weight="semibold">
-              Profil resmi seç
-            </Text>
-            <Button
-              label="Başka resimler"
-              variant="ghost"
-              icon={<Icon icon={ArrowsClockwise} />}
-              onClick={() => setRound(r => r + 1)}
-            />
-          </HStack>
-          <Grid columns={{minWidth: 72, max: 6}} gap={3}>
-            {choices.map(choice => {
-              const isSelected = choice.style === pick.style && choice.seed === pick.seed;
-              return (
-                <ClickableCard
-                  key={`${choice.style}-${choice.seed}`}
-                  label={isSelected ? 'Seçili profil resmi' : 'Bu profil resmini seç'}
-                  padding={0}
-                  variant={isSelected ? 'blue' : 'transparent'}
-                  elevation={isSelected ? 'med' : 'none'}
-                  onClick={() => setPick(choice)}>
-                  <AspectRatio ratio={1} fit="cover">
-                    <AvatarImage style={choice.style} seed={choice.seed} alt="" />
-                  </AspectRatio>
-                </ClickableCard>
-              );
-            })}
-          </Grid>
-        </VStack>
+        {isAgeReset && (
+          <Text color="secondary" role="status">
+            {t('avatar.ageReset')}
+          </Text>
+        )}
         <VStack gap={3}>
           <Text type="large" weight="semibold">
             Çocuk profili ve PIN
@@ -211,7 +214,7 @@ function ProfileEditor({profile, onDone}: {profile: Profile | null; onDone: () =
                 {value: '16', label: '16 yaş ve altı'},
               ]}
               value={maxAge}
-              onChange={v => setMaxAge(v ?? '0')}
+              onChange={v => changeMaxAge(v ?? '0')}
             />
             <Selector
               label="Günlük süre"
@@ -284,6 +287,22 @@ function ProfileEditor({profile, onDone}: {profile: Profile | null; onDone: () =
           <Text color="secondary">
             Bu profilin izleme geçmişi, listeleri ve favorileri silinir. Geri alınamaz.
           </Text>
+        )}
+        {isPicking && (
+          <Suspense fallback={null}>
+            <AvatarPicker
+              current={pick}
+              name={name.trim()}
+              recent={recentAvatarsFor(profile, Number(maxAge) || 0)}
+              maxAge={Number(maxAge) || 0}
+              onPick={next => {
+                setPick(next);
+                pickedAge.current = Number(maxAge) || 0;
+                setIsAgeReset(false);
+              }}
+              onClose={() => setIsPicking(false)}
+            />
+          </Suspense>
         )}
       </VStack>
     </Center>
@@ -421,7 +440,7 @@ export function ProfileGate({children}: {children: () => ReactNode}) {
               size={tile}
               label={isManaging ? `${profile.name} profilini düzenle` : `${profile.name} olarak izle`}
               name={profile.name}
-              image={<AvatarImage style={profile.avatarStyle} seed={profile.avatarSeed} alt="" />}
+              image={<AvatarImage style={profile.avatarStyle} seed={profile.avatarSeed} size={tile} alt="" />}
               badge={
                 isManaging ? (
                   <Icon icon={PencilSimple} color="secondary" />

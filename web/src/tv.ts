@@ -309,6 +309,8 @@ export function installTvNavigation(): () => void {
     const ok = e.key === 'Enter' || e.key === 'Select' || e.key === 'NumpadEnter';
     if (!dir && !ok) return;
     const active = document.activeElement;
+    // Avatar seçici kendi satır ve sütunlarını bilir.
+    if (dir && active?.closest('[data-own-arrows]')) return;
     const video = playbackVideo();
     const tvLayout = isTv || document.documentElement.hasAttribute('data-tv');
     const onControl = active instanceof HTMLElement && active !== document.body && active.matches(FOCUSABLE);

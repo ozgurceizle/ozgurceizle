@@ -28,6 +28,10 @@
   pointer-events: none;
 }
 
+.rail[data-arrows="hover"]:not(:hover, :focus-within) .nav {
+  opacity: 0;
+}
+
 @media (hover: none) {
   .nav {
     display: none;

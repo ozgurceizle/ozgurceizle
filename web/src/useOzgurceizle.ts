@@ -435,7 +435,12 @@ export function useOzgurceizle(isTvLayout = false) {
           return;
         }
         const target = continueEpisode(historyEntryFor(show));
-        const episode = (target && episodes.find(e => episodeKey(e) === episodeKey(target.episode))) ?? episodes[0];
+        const episode = target ? episodes.find(e => episodeKey(e) === episodeKey(target.episode)) : episodes[0];
+        // Kalınan bölüm bu listede yoksa başka bölüm başlatılmaz; seçim kullanıcının.
+        if (!episode) {
+          setSeries(show);
+          return;
+        }
         const label = `${show.title} • ${episodeTitle(episode)}`;
         setStatus(`${label} açılıyor…`);
         setLoadingEpisodeUrl(episode.url);

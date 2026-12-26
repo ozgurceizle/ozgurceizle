@@ -85,7 +85,8 @@ export interface DetailPageProps {
   canGoBack: boolean;
   onBack: () => void;
   onClose: () => void;
-  onResolved: (item: MediaItem) => void;
+  /** `url`: sorulan öğenin adresi; bölümler başka siteden geldiyse `item.url` ondan farklıdır. */
+  onResolved: (item: MediaItem, url: string) => void;
   onPlayMovie: (item: MediaItem) => Promise<void>;
   onPlayEpisode: (series: MediaItem, episode: EpisodeItem) => Promise<boolean>;
   /** Ayardan bağımsız olarak film/dizi için kaynak seçici penceresini açar. */
@@ -218,6 +219,7 @@ function DetailBody({
                 alternateMatches: resolved.alternateMatches.length ? resolved.alternateMatches : item.alternateMatches,
               }
             : {...item, episodes: []},
+          item.url,
         );
       })
       .catch(err => !cancelled && showToast({body: `Bölümler alınamadı: ${errorText(err)}`, type: 'error'}))

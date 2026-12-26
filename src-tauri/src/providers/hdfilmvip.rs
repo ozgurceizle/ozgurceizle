@@ -751,7 +751,10 @@ impl MediaProvider for HdfilmVipProvider {
         let mut vp_json = extract_embedded_json(&html, "videoPlayerData(JSON.parse('");
 
         // If series root page was passed, navigate to first episode
-        if vp_json.is_none() && url.to_ascii_lowercase().contains("/dizi/") {
+        if vp_json.is_none()
+            && url.to_ascii_lowercase().contains("/dizi/")
+            && !crate::matching::is_episode_url(url)
+        {
             let first_ep = {
                 let doc = Html::parse_document(&html);
                 let base_slash = format!("{base_used}/");

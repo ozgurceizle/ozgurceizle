@@ -225,7 +225,8 @@ impl MediaProvider for DiziyouProvider {
         let mut html = net::get_html(url, Some(BASE_URL)).await?;
         let mut target_url = url.to_string();
         let (mut iframe, first_ep, mut has_dub) = find_player(&html, url);
-        if iframe.is_none() {
+        // On an episode page the first link is the next episode, not this one.
+        if iframe.is_none() && !crate::matching::is_episode_url(url) {
             if let Some(ep) = first_ep {
                 html = net::get_html(&ep, Some(url)).await?;
                 (iframe, _, has_dub) = find_player(&html, &ep);

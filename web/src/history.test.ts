@@ -24,6 +24,7 @@ describe('anahtarlar', () => {
   it('film ile aynı adlı dizi ayrı kayıttır', async () => {
     const {historyKey} = await freshHistory();
     expect(historyKey(sampleItem('Fargo'))).not.toBe(historyKey(sampleItem('Fargo', {mediaType: 'series'})));
+    expect(historyKey(sampleItem('進撃の巨人'))).not.toBe(historyKey(sampleItem('鬼滅の刃')));
   });
 
   it('bölüm anahtarı sezon/bölüm numarasıdır; numara yoksa adres', async () => {

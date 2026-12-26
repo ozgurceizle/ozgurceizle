@@ -1,7 +1,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 import type {EpisodeItem, MediaItem, StreamResult} from './api';
-import {PREFETCH_MAX_ENTRIES, PREFETCH_TTL_MS, createStreamPrefetch} from './streamPrefetch';
+import {PREFETCH_MAX_ENTRIES, PREFETCH_TTL_MS, createStreamPrefetch, episodePrefetchKey, moviePrefetchKey} from './streamPrefetch';
 
 function movie(id: string): MediaItem {
   return {
@@ -70,6 +70,21 @@ afterEach(() => {
 });
 
 describe('streamPrefetch', () => {
+  it('kayıt yalnız aynı site, ad, yıl ve bölüm için kullanılır', () => {
+    const film = {...movie('1'), year: '2021'};
+    const key = moviePrefetchKey(film);
+    expect(moviePrefetchKey({...film})).toBe(key);
+    for (const other of [{title: 'Başka'}, {year: '1984'}, {providerId: 'öteki'}, {url: 'https://ornek.test/x'}]) {
+      expect(moviePrefetchKey({...film, ...other})).not.toBe(key);
+    }
+    const show = series('1');
+    const ep = episode('a', 1, 1);
+    const epKey = episodePrefetchKey(show, ep);
+    expect(episodePrefetchKey(show, {...ep, episode: 2})).not.toBe(epKey);
+    expect(episodePrefetchKey(show, {...ep, season: 2})).not.toBe(epKey);
+    expect(episodePrefetchKey(series('2'), ep)).not.toBe(epKey);
+  });
+
   it('aynı film için uçuşta olan ve tamamlanan istekleri tekilleştirir', async () => {
     const req = deferred<StreamResult | null>();
     const movieStream = vi.fn(() => req.promise);

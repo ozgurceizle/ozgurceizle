@@ -43,7 +43,7 @@ button[data-focused=true] { color: var(--surface); background: white }
   line-height:10rem; font-size:4rem; border-radius:1.25rem;
   transition: transform 160ms cubic-bezier(.2,.8,.2,1);
 }
-.person img {width:100%;display:block}
+.person img {width:100%;height:100%;display:block;object-fit:cover;object-position:center 20%;border-radius:inherit}
 .person[data-focused=true] {color:white}
 .person[data-focused=true] figure {transform:scale(1.08);outline:.25rem solid white;outline-offset:.375rem}
 .confirm { z-index: 120; background:rgba(11,13,18,.96) }

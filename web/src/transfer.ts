@@ -1,12 +1,14 @@
 /**
  * Cihazlar arası taşıma: listeler, izleme geçmişi, takip edilen diziler ve
- * favori kanallar tek bir pakette gider. Alan cihazda mevcut verilerin
+ * favori kanallar tek bir pakette gider; seçili profilin resmi de eklenir. Alan cihazda mevcut verilerin
  * üstüne yazılmaz, birleştirilir: geçmişte daha yeni olan kalır, listelerde
  * aynı adlı liste birleşir, favoriler toplanır. Ardından sayfa yenilenir.
  */
 import {invoke} from '@tauri-apps/api/core';
 
-import {scopedKey} from './profiles';
+import {activeProfile, isDefaultAvatar, scopedKey, updateProfile} from './profiles';
+import type {AvatarStyle} from './profiles';
+import {decodeTitleAvatar} from './titleAvatar';
 
 const KEYS = {
   history: 'ozgurceizle.history.v1',
@@ -22,6 +24,19 @@ interface Packet {
   version: 1;
   createdAt: number;
   data: Partial<Record<keyof typeof KEYS, unknown>>;
+  /** Gönderen profilin resmi (eski sürümlerin paketinde yok). */
+  avatar?: {style: AvatarStyle; seed: string};
+}
+
+const DRAWN_STYLES: readonly unknown[] = ['adventurer', 'bottts', 'funEmoji', 'lorelei', 'thumbs', 'bigSmile'];
+
+/** Resim yalnızca burada henüz resim seçilmemişse alınır; çocuk profiline film / dizi resmi taşınmaz. */
+function applyAvatar(avatar: unknown) {
+  const mine = activeProfile();
+  const {style, seed} = (avatar && typeof avatar === 'object' ? avatar : {}) as {style?: unknown; seed?: unknown};
+  if (!mine || !isDefaultAvatar(mine) || typeof seed !== 'string' || seed.length > 500) return;
+  const isPicture = style === 'title' && !mine.maxAge && decodeTitleAvatar(seed) !== null;
+  if (isPicture || DRAWN_STYLES.includes(style)) updateProfile(mine.id, {avatarStyle: style as AvatarStyle, avatarSeed: seed});
 }
 
 function read(key: string): unknown {
@@ -40,6 +55,8 @@ export function buildPacket(): string {
     if (value !== null) data[name] = value;
   }
   const packet: Packet = {format: FORMAT, version: 1, createdAt: Date.now(), data};
+  const mine = activeProfile();
+  if (mine?.avatarStyle && mine.avatarSeed) packet.avatar = {style: mine.avatarStyle, seed: mine.avatarSeed};
   return JSON.stringify(packet);
 }
 
@@ -98,6 +115,7 @@ export function applyPacket(raw: string): {titles: number; lists: number} {
   window.localStorage.setItem(scopedKey(KEYS.lists), JSON.stringify(lists));
   window.localStorage.setItem(scopedKey(KEYS.follow), JSON.stringify(follow));
   window.localStorage.setItem(scopedKey(KEYS.favorites), JSON.stringify(favorites));
+  applyAvatar(packet.avatar);
   return {
     titles: Object.keys((data.history as object | undefined) ?? {}).length,
     lists: Array.isArray(data.lists) ? data.lists.length : 0,

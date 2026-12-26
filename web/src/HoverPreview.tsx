@@ -156,7 +156,7 @@ function PreviewCard({item, rect, onClose, onPlay, onOpen}: PreviewActions & {it
       if (item.episodes.length === 0) return;
       const episodes = [...item.episodes].sort((a, b) => a.season - b.season || a.episode - b.episode);
       const target = continueEpisode(historyEntryFor(item));
-      const episode = (target && episodes.find(e => episodeKey(e) === episodeKey(target.episode))) ?? episodes[0];
+      const episode = target ? episodes.find(e => episodeKey(e) === episodeKey(target.episode)) : episodes[0];
       if (episode) prefetchEpisode(item, episode);
     }, HOVER_PREFETCH_DELAY_MS);
     return () => window.clearTimeout(timer);

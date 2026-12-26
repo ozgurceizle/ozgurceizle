@@ -6,6 +6,7 @@ import {recordProgress, resumePosition} from '../history';
 import {hasNativePlayer, playNatively} from '../nativePlayer';
 import {isAgeBlocked, limitMessage, watchLimit} from '../parental';
 import {cueAt, formatTime, parseWebVTT, type SubtitleCue} from '../player/playerUtils';
+import {SUBTITLE_HEX} from '../player/subtitleStyle';
 import {addWatchTime} from '../stats';
 import {popScreen, pushScreen} from './core/focus';
 import {preferences} from './data/settings';
@@ -234,7 +235,11 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
       <Show when={paused() && !status()}><strong class="paused">Ⅱ</strong></Show>
     </Show>
     <output style={{position:'absolute', left:'5%', top:'5%'}}>{status()}</output>
-    <p style={{position:'absolute', bottom:visible() ? '18%' : '6%', width:'100%', 'text-align':'center',
-      'font-size':settings.size * .03 + 'vh', 'text-shadow':'0 .08em .08em black'}}>{caption()}</p>
+    <p style={{position:'absolute', bottom:Math.max(visible() ? 18 : 0,settings.style.position) + '%', width:'100%', 'text-align':'center',
+      'white-space':'pre-line', 'font-size':settings.style.size * .03 + 'vh', 'font-weight':settings.style.bold ? 800 : 500,
+      color:SUBTITLE_HEX[settings.style.color], 'text-shadow':'0 .08em .08em black'}}>
+      <Show when={caption()}><span style={{padding:'.1em .4em', 'box-decoration-break':'clone', '-webkit-box-decoration-break':'clone',
+        background:`rgba(0,0,0,${settings.style.background / 100})`}}>{caption()}</span></Show>
+    </p>
   </section>;
 }

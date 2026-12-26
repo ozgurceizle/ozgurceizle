@@ -517,7 +517,7 @@ impl MediaProvider for KoreanturkProvider {
         let mut html = net::get_html(&target_url, Some(&format!("{BASE_URL}/"))).await?;
         let mut sources = extract_player_sources(&html, &target_url);
 
-        if sources.is_empty() {
+        if sources.is_empty() && !crate::matching::is_episode_url(url) {
             if let Some(ep_url) = first_episode_link(&html, &target_url) {
                 if let Some(ep_html) = net::get_html(&ep_url, Some(&target_url)).await {
                     if !ep_html.is_empty() {

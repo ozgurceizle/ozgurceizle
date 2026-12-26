@@ -13,6 +13,7 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -38,6 +39,8 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.MotionEvent
+import android.view.PixelCopy
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
@@ -49,6 +52,7 @@ import android.widget.ImageView
 import android.widget.ImageButton
 import android.widget.ListView
 import android.widget.ProgressBar
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import java.util.Locale
@@ -67,6 +71,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.VideoSize
+import androidx.media3.common.text.Cue
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.datasource.HttpDataSource
@@ -76,6 +82,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.ForwardingRenderer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
@@ -84,6 +92,7 @@ import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import org.json.JSONArray
 import org.json.JSONObject
@@ -132,6 +141,11 @@ class PlayerActivity : Activity() {
 
   /** Device class, chosen once in [createPlayer]. */
   private var tier = Tier.PHONE
+  /** Settings shared with the desktop player; changes go back through [saveSetting]. */
+  private var prefs = PlayerPrefs()
+  private val audioEffects = AudioEffectsProcessor()
+  /** Height limit of the device alone (tier and hardware decoders), without the user's setting. */
+  private var deviceCapHeight = 0
   /** Height limit from the tier, the hardware decoders and the user's setting (0 = none). */
   private var baseCapHeight = 0
   /** Extra height limit set by the dropped-frame guard (0 = none). */
@@ -264,6 +278,15 @@ class PlayerActivity : Activity() {
     class Header(val text: String) : Row()
     /** [keepOpen]: the list stays up after the pick and is rebuilt (steppers such as subtitle timing). */
     class Item(val text: String, val isChecked: Boolean, val keepOpen: Boolean = false, val onPick: () -> Unit) : Row()
+    /** A value in steps: dragged on phones, left / right on the remote. The list stays up and [onChange] applies live. */
+    class Slider(
+      val label: String,
+      val value: Int,
+      val range: IntRange,
+      val step: Int,
+      val format: (Int) -> String,
+      val onChange: (Int) -> Unit,
+    ) : Row()
   }
 
   // Dropped-frame guard: decoder counters sampled every GUARD_TICK_MS while playing.
@@ -387,7 +410,9 @@ class PlayerActivity : Activity() {
     }
     title = payload.optString("title")
     maxHeight = payload.optInt("maxHeight", 0).coerceAtLeast(0)
-    nightMode = payload.optBoolean("night", false)
+    prefs = PlayerPrefs.from(payload)
+    adoptOldFitChoice()
+    applyAudioEffects()
     sources = parseSources(payload.optJSONArray("sources"))
     index = payload.optInt("startIndex", 0).coerceIn(0, (sources.size - 1).coerceAtLeast(0))
     startIndexForRefresh = index
@@ -425,6 +450,8 @@ class PlayerActivity : Activity() {
     setContentView(playerView)
     bindCustomControls()
     bindOverlay()
+    playerView.findViewById<View>(androidx.media3.ui.R.id.exo_content_frame)
+      ?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applySubtitleLayout() }
     if (!tvControls) setUpGestures()
     if (tvControls) {
       // Back hides the controls first; on Android 16+ that goes through a back callback, not a key event.
@@ -476,7 +503,7 @@ class PlayerActivity : Activity() {
       if (sources.size > 1) {
         visibility = View.VISIBLE
         text = sourceLabel()
-        setOnClickListener { showSourceMenu() }
+        setOnClickListener { showSourceList() }
       } else {
         visibility = View.GONE
       }
@@ -492,14 +519,15 @@ class PlayerActivity : Activity() {
       }
     }
 
-    // Görüntü: sığdır ↔ doldur. Geniş ekranlı (20:9, 21:9) cihazlarda siyah bantlı
-    // filmler "doldur" ile tam ekran olur. Seçim hatırlanır.
-    applyFit(fitPrefs().getBoolean(PREF_FILL, false), announce = false)
+    // Görüntü yerleşimi: masaüstündeki akıllı / sığdır / doldur ayarı. TV'de akıllı ile sığdır aynıdır.
+    applyFit()
     playerView.findViewById<ImageButton>(R.id.player_fit_btn)?.setOnClickListener {
-      val fill = !fitPrefs().getBoolean(PREF_FILL, false)
-      fitPrefs().edit().putBoolean(PREF_FILL, fill).apply()
-      applyFit(fill, announce = true)
+      val modes = fitModes()
+      pickFit(modes[(modes.indexOf(shownFit()) + 1) % modes.size])
     }
+
+    // Tracks, look and timing in one chooser, instead of Media3's bare track list.
+    playerView.findViewById<View>(androidx.media3.ui.R.id.exo_subtitle)?.setOnClickListener { showTrackChooser() }
 
     pipButton = playerView.findViewById<ImageButton>(R.id.player_pip_btn)?.apply {
       if (supportsPip) {
@@ -510,7 +538,7 @@ class PlayerActivity : Activity() {
       }
     }
 
-    // Menu (sleep timer, subtitle timing, sources, statistics): the only way in on remotes without MENU.
+    // Menu (subtitle look, speed, quality, sound, sleep timer, sources…): the only way in on remotes without MENU.
     playerView.findViewById<ImageButton>(R.id.player_menu_btn)?.setOnClickListener { showSourceMenu() }
 
     // Phone layout only (the TV layout has neither).
@@ -539,15 +567,368 @@ class PlayerActivity : Activity() {
     }
   }
 
-  private fun fitPrefs() = getSharedPreferences("player", MODE_PRIVATE)
+  // ---------------------------------------------------------------- settings shared with the desktop player
 
-  private fun applyFit(fill: Boolean, announce: Boolean) {
+  /** Menu text in the app's language. */
+  private fun tx(turkish: String, english: String) = if (prefs.english) english else turkish
+
+  /** Turkish writes the percent sign first. */
+  private fun percent(value: Int) = if (prefs.english) "$value%" else "%$value"
+
+  /** Changed settings on their way to the page, collected for [SETTINGS_SAVE_MS] while a slider moves. */
+  private var unsavedSettings: JSONObject? = null
+  private val saveSettings = Runnable {
+    unsavedSettings?.let { MainActivity.reportSettings(it) }
+    unsavedSettings = null
+  }
+
+  /** Sends one changed field to the page, which writes it to the desktop player's record. */
+  private fun saveSetting(group: String?, key: String, value: Any) {
+    val patch = unsavedSettings ?: JSONObject().also { unsavedSettings = it }
+    val target = if (group == null) patch else patch.optJSONObject(group) ?: JSONObject().also { patch.put(group, it) }
+    target.put(key, value)
+    handler.removeCallbacks(saveSettings)
+    handler.postDelayed(saveSettings, SETTINGS_SAVE_MS)
+  }
+
+  /** Before anything that makes the page build a new payload, or when leaving. */
+  private fun saveSettingsNow() {
+    handler.removeCallbacks(saveSettings)
+    saveSettings.run()
+  }
+
+  /** Fit / fill used to be remembered here only; a saved "fill" moves to the shared setting once. */
+  private fun adoptOldFitChoice() {
+    val old = getSharedPreferences("player", MODE_PRIVATE)
+    if (!old.contains(PREF_FILL)) return
+    if (old.getBoolean(PREF_FILL, false) && prefs.videoFit == PlayerPrefs.FIT_SMART) {
+      prefs = prefs.copy(videoFit = PlayerPrefs.FIT_FILL)
+      saveSetting(null, "videoFit", PlayerPrefs.FIT_FILL)
+    }
+    old.edit().remove(PREF_FILL).apply()
+  }
+
+  /** Smart only matters on screens wider than 16:9, so a TV offers the two modes that differ. */
+  private fun fitModes(): List<String> =
+    if (tvControls) listOf(PlayerPrefs.FIT_FIT, PlayerPrefs.FIT_FILL)
+    else listOf(PlayerPrefs.FIT_SMART, PlayerPrefs.FIT_FIT, PlayerPrefs.FIT_FILL)
+
+  private fun shownFit(): String = prefs.videoFit.takeIf { it in fitModes() } ?: PlayerPrefs.FIT_FIT
+
+  private fun fitLabel(mode: String): String = when (mode) {
+    PlayerPrefs.FIT_SMART -> tx("Akıllı (siyah bantları keser)", "Smart (crops black bars)")
+    PlayerPrefs.FIT_FILL -> tx("Doldur (kenarlar kesilir)", "Fill (edges are cropped)")
+    else -> tx("Sığdır (görüntünün tamamı)", "Fit (whole picture)")
+  }
+
+  private fun pickFit(mode: String) {
+    prefs = prefs.copy(videoFit = mode)
+    saveSetting(null, "videoFit", mode)
+    applyFit()
+    Toast.makeText(this, tx("Görüntü: ", "Picture: ") + fitLabel(mode), Toast.LENGTH_SHORT).show()
+  }
+
+  /** Zoom found by "smart" (1 = none) and the last measured picture shape, applied when seen twice. */
+  private var fitScale = 1f
+  private var lastAspect = 0f
+  private var fitSample: Bitmap? = null
+  private val fitTick = object : Runnable {
+    override fun run() {
+      measureSmartFit()
+      handler.postDelayed(this, FIT_SAMPLE_MS)
+    }
+  }
+
+  private fun isUpright() = portrait && resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+
+  private fun applyFit() {
+    val isSmart = shownFit() == PlayerPrefs.FIT_SMART
+    if (!isSmart) resetSmartFit()
+    val fill = shownFit() == PlayerPrefs.FIT_FILL && !isUpright() && !inPip
     playerView.resizeMode =
       if (fill) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
-    if (announce) {
-      val text = if (fill) "Görüntü: Doldur (ekranı kaplar, kenarlar kesilir)" else "Görüntü: Sığdır (görüntünün tamamı)"
-      Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+    // Smart: a frame taller than the screen, so only the bars baked into the picture fall outside.
+    val zoomed = isSmart && fitScale > 1f && !isUpright() && !inPip && playerView.height > 0
+    playerView.findViewById<View>(androidx.media3.ui.R.id.exo_content_frame)?.let { frame ->
+      val height =
+        if (zoomed) kotlin.math.round(playerView.height * fitScale).toInt() else ViewGroup.LayoutParams.MATCH_PARENT
+      if (frame.layoutParams.height != height) frame.layoutParams = frame.layoutParams.apply { this.height = height }
     }
+  }
+
+  private fun resetSmartFit() {
+    fitScale = 1f
+    lastAspect = 0f
+  }
+
+  /** Phones, every few seconds: looks for black bars in a thumbnail of the picture (web `aspectFit.ts`). */
+  private fun measureSmartFit() {
+    val exo = player ?: return
+    val surface = playerView.videoSurfaceView as? SurfaceView ?: return
+    val size = exo.videoSize
+    if (tvControls || inPip || isUpright() || shownFit() != PlayerPrefs.FIT_SMART || !exo.isPlaying ||
+      size.width <= 0 || size.height <= 0 || !surface.holder.surface.isValid
+    ) return
+    val videoAspect = size.width * size.pixelWidthHeightRatio / size.height
+    val sample = fitSample ?: Bitmap.createBitmap(FIT_SAMPLE_W, FIT_SAMPLE_H, Bitmap.Config.ARGB_8888).also { fitSample = it }
+    runCatching {
+      PixelCopy.request(surface, sample, { result ->
+        if (result == PixelCopy.SUCCESS && !isDestroyed && shownFit() == PlayerPrefs.FIT_SMART) {
+          val pixels = IntArray(FIT_SAMPLE_W * FIT_SAMPLE_H)
+          sample.getPixels(pixels, 0, FIT_SAMPLE_W, 0, 0, FIT_SAMPLE_W, FIT_SAMPLE_H)
+          contentAspect(pixels, FIT_SAMPLE_W, FIT_SAMPLE_H, videoAspect)?.let { aspect ->
+            if (kotlin.math.abs(aspect - lastAspect) < 0.06f) {
+              fitScale = smartScale(playerView.width, playerView.height, videoAspect, aspect)
+              applyFit()
+            }
+            lastAspect = aspect
+          }
+        }
+      }, handler)
+    }
+  }
+
+  // ---------------------------------------------------------------- subtitle look
+
+  /** The look panel is open: a sample line shows when nothing is being said. */
+  private var previewingSubtitles = false
+  /** Width of the look panel, kept clear so it never covers the subtitle being adjusted. */
+  private var subtitleInset = 0
+
+  /** Colours, weight and outline; position and size depend on the picture, see [applySubtitleLayout]. */
+  private fun applySubtitleLook() {
+    val view = playerView.subtitleView ?: return
+    val look = prefs.subtitle
+    view.setStyle(
+      CaptionStyleCompat(
+        look.textColor,
+        look.backgroundColor,
+        Color.TRANSPARENT,
+        // Not a drop shadow: Android draws one behind the background box too, which turns a
+        // see-through box black. An outline is also lighter for a weak stick.
+        CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+        Color.BLACK,
+        if (look.bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT,
+      ),
+    )
+    applySubtitleLayout()
+  }
+
+  private fun applySubtitleLayout() {
+    val view = playerView.subtitleView ?: return
+    val frame = playerView.findViewById<View>(androidx.media3.ui.R.id.exo_content_frame) ?: return
+    val look = prefs.subtitle
+    val visible = minOf(frame.bottom, playerView.height) - maxOf(frame.top, 0)
+    if (visible <= 0) return
+    // Upright on a phone the picture is small: keep the text readable (but not in the PiP window).
+    val smallest = if (inPip) 0 else dp(SUBTITLE_MIN_DP)
+    val size = maxOf(visible * SUBTITLE_TEXT_FRACTION, smallest.toFloat()) * look.size / 100f
+    view.setFixedTextSize(TypedValue.COMPLEX_UNIT_PX, size)
+    view.setBottomPaddingFraction(subtitleBottomFraction(frame.top, frame.bottom, playerView.height, look.position))
+    // The frame may reach past the right edge of the screen; only the covered part counts.
+    val inset = (subtitleInset - (playerView.width - frame.right)).coerceAtLeast(0)
+    if (view.paddingRight != inset) view.setPadding(0, 0, inset, 0)
+  }
+
+  /**
+   * Draws text cues as one block at the chosen height, like the web player. WebVTT cues
+   * otherwise carry a line number of their own, which ignores the position setting. Picture subtitles stay as they are.
+   */
+  private fun showCues(cues: List<Cue>) {
+    val view = playerView.subtitleView ?: return
+    var text = cues.mapNotNull { it.text?.toString()?.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+    val pictures = cues.filter { it.bitmap != null }
+    if (previewingSubtitles && text.isEmpty() && pictures.isEmpty()) text = tx("Örnek altyazı", "Sample subtitle")
+    view.setCues(if (text.isEmpty()) pictures else pictures + Cue.Builder().setText(text).build())
+  }
+
+  private fun changeLook(key: String, value: Any, change: (SubtitleLook) -> SubtitleLook) {
+    prefs = prefs.copy(subtitle = change(prefs.subtitle).clamped())
+    saveSetting("subtitle", key, value)
+    applySubtitleLook()
+  }
+
+  private fun backgroundLabel(value: Int) = if (value == 0) tx("Saydam", "Transparent") else percent(value)
+
+  private fun colorLabel(key: String) = when (key) {
+    "yellow" -> tx("Sarı", "Yellow")
+    "cyan" -> tx("Mavi", "Blue")
+    else -> tx("Beyaz", "White")
+  }
+
+  /** Background opacity, size, height, weight and colour, applied while the panel is open. */
+  private fun showSubtitleLookMenu() {
+    showChoices({ tx("Altyazı görünümü", "Subtitle appearance") }, preview = true) {
+      val look = prefs.subtitle
+      val rows = mutableListOf<Row>(
+        Row.Header(tx("Saydamlık", "Transparency")),
+        Row.Slider(tx("Arka plan koyuluğu", "Background opacity"), look.background, SubtitleLook.BACKGROUND, 5, ::backgroundLabel) { v ->
+          changeLook("background", v) { it.copy(background = v) }
+        },
+        Row.Header(tx("Yazı", "Text")),
+        Row.Slider(tx("Boyut", "Size"), look.size, SubtitleLook.SIZE, 5, ::percent) { v ->
+          changeLook("size", v) { it.copy(size = v) }
+        },
+        Row.Slider(tx("Yükseklik", "Height"), look.position, SubtitleLook.POSITION, 2, ::percent) { v ->
+          changeLook("position", v) { it.copy(position = v) }
+        },
+        Row.Item(tx("Kalın yazı", "Bold text"), look.bold, keepOpen = true) {
+          changeLook("bold", !look.bold) { it.copy(bold = !look.bold) }
+        },
+        Row.Header(tx("Renk", "Colour")),
+      )
+      for (color in SubtitleLook.COLORS.keys) {
+        rows += Row.Item(colorLabel(color), look.color == color, keepOpen = true) {
+          changeLook("color", color) { it.copy(color = color) }
+        }
+      }
+      rows += Row.Header(tx("Diğer", "Other"))
+      rows += Row.Item(tx("Varsayılana dön", "Reset to default"), false, keepOpen = true) {
+        val d = SubtitleLook()
+        changeLook("background", d.background) { d }
+        saveSetting("subtitle", "size", d.size)
+        saveSetting("subtitle", "position", d.position)
+        saveSetting("subtitle", "color", d.color)
+        saveSetting("subtitle", "bold", d.bold)
+      }
+      rows
+    }
+  }
+
+  // ---------------------------------------------------------------- speed, quality, sound, scene loop
+
+  private fun rateLabel(rate: Float): String {
+    if (rate == 1f) return "Normal"
+    val number = rate.toString().removeSuffix(".0")
+    return (if (prefs.english) number else number.replace('.', ',')) + "×"
+  }
+
+  private fun showSpeedMenu() {
+    showChoices(tx("Oynatma hızı", "Playback speed"), PlayerPrefs.RATES.map { rate ->
+      Row.Item(rateLabel(rate), prefs.rate == rate) {
+        prefs = prefs.copy(rate = rate)
+        saveSetting(null, "rate", rate.toDouble())
+        saveSetting(null, "rateScope", prefs.rateScope)
+        if (speedBeforeHold != null) speedBeforeHold = rate else player?.setPlaybackSpeed(rate)
+      }
+    })
+  }
+
+  private fun qualityLabel(height: Int) =
+    if (height > 0) tx("En fazla ${height}p", "Up to ${height}p") else tx("Otomatik", "Automatic")
+
+  private fun showQualityMenu() {
+    showChoices(tx("Video kalitesi", "Video quality"), QUALITY_HEIGHTS.map { height ->
+      Row.Item(qualityLabel(height), maxHeight == height) {
+        maxHeight = height
+        saveSetting(null, "maxHeight", height)
+        guardCapHeight = 0
+        updateBaseCap()
+        applyVideoCap()
+      }
+    })
+  }
+
+  private fun updateBaseCap() {
+    baseCapHeight = listOf(maxHeight, deviceCapHeight).filter { it > 0 }.minOrNull() ?: 0
+  }
+
+  private fun showFitMenu() {
+    showChoices(tx("Görüntü yerleşimi", "Picture fit"), fitModes().map { mode ->
+      Row.Item(fitLabel(mode), mode == shownFit()) { pickFit(mode) }
+    })
+  }
+
+  private fun applyAudioEffects() {
+    audioEffects.mono = prefs.mono
+    audioEffects.balance = prefs.balance
+    audioEffects.delayMs = prefs.delayMs
+    audioEffects.boost = sessionBoost
+  }
+
+  private fun changeAudio(key: String, value: Any, next: PlayerPrefs) {
+    prefs = next
+    saveSetting("audio", key, value)
+    applyAudioEffects()
+  }
+
+  private fun balanceLabel(value: Int) = when {
+    value <= -100 -> tx("Yalnız sol", "Left only")
+    value < 0 -> tx("Sola yakın", "Towards left")
+    value == 0 -> tx("Orta", "Centre")
+    value < 100 -> tx("Sağa yakın", "Towards right")
+    else -> tx("Yalnız sağ", "Right only")
+  }
+
+  private fun showAudioMenu() {
+    showChoices({ tx("Ses ayarları", "Sound settings") }) {
+      val rows = mutableListOf<Row>(
+        Row.Slider(tx("Ses yükseltme", "Volume boost"), sessionBoost, 100..300, 50, ::percent) { v ->
+          // Like the web player: kept until the app closes, not stored.
+          sessionBoost = v
+          applyAudioEffects()
+        },
+        Row.Slider(tx("Ses gecikmesi", "Audio delay"), prefs.delayMs, 0..PlayerPrefs.MAX_DELAY_MS, 50, { "$it ms" }) { v ->
+          changeAudio("delayMs", v, prefs.copy(delayMs = v))
+        },
+        Row.Slider(tx("Sol / sağ denge", "Left / right balance"), prefs.balance, -100..100, 50, ::balanceLabel) { v ->
+          changeAudio("balance", v / 100.0, prefs.copy(balance = v))
+        },
+        Row.Item(tx("Mono ses", "Mono sound"), prefs.mono, keepOpen = true) {
+          changeAudio("mono", !prefs.mono, prefs.copy(mono = !prefs.mono))
+        },
+      )
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        rows += Row.Item(tx("Gece modu", "Night mode"), prefs.night, keepOpen = true) {
+          changeAudio("night", !prefs.night, prefs.copy(night = !prefs.night))
+          updateDynamics()
+        }
+        rows += Row.Item(tx("Ses dengeleme", "Volume levelling"), prefs.normalize, keepOpen = true) {
+          changeAudio("normalize", !prefs.normalize, prefs.copy(normalize = !prefs.normalize))
+          updateDynamics()
+        }
+      }
+      rows
+    }
+  }
+
+  // Scene loop (A-B): between the two points until cleared; not stored, like the web player.
+  private var loopStartMs = C.TIME_UNSET
+  private var loopEndMs = C.TIME_UNSET
+
+  private fun clock(ms: Long): String = android.text.format.DateUtils.formatElapsedTime(ms / 1000L)
+
+  private fun loopLabel(): String = when {
+    loopStartMs == C.TIME_UNSET -> tx("kapalı", "off")
+    loopEndMs == C.TIME_UNSET -> "A ${clock(loopStartMs)}"
+    else -> "${clock(loopStartMs)} – ${clock(loopEndMs)}"
+  }
+
+  private fun showLoopMenu() {
+    val now = player?.currentPosition ?: return
+    val rows = mutableListOf<Row>()
+    for (seconds in intArrayOf(10, 30)) {
+      rows += Row.Item(tx("Son $seconds saniyeyi tekrarla", "Repeat the last $seconds seconds"), false) {
+        loopStartMs = (now - seconds * 1_000L).coerceAtLeast(0L)
+        loopEndMs = now
+      }
+    }
+    rows += Row.Item(tx("A noktası: şimdi (${clock(now)})", "Point A: now (${clock(now)})"), false) {
+      loopStartMs = now
+      loopEndMs = C.TIME_UNSET
+    }
+    if (loopStartMs != C.TIME_UNSET) {
+      if (now > loopStartMs + MIN_LOOP_MS) {
+        rows += Row.Item(tx("B noktası: şimdi (${clock(now)})", "Point B: now (${clock(now)})"), false) { loopEndMs = now }
+      }
+      rows += Row.Item(tx("Tekrarı kapat", "Stop repeating"), false) { clearLoop() }
+    }
+    showChoices("${tx("Sahne tekrarı", "Scene loop")} · ${loopLabel()}", rows)
+  }
+
+  private fun clearLoop() {
+    loopStartMs = C.TIME_UNSET
+    loopEndMs = C.TIME_UNSET
   }
 
   private fun enterPipNow() {
@@ -600,6 +981,7 @@ class PlayerActivity : Activity() {
       return
     }
     leftPip = !isInPictureInPictureMode
+    applyFit()
     // The small window shows the video only; its own buttons come from the system.
     playerView.useController = !isInPictureInPictureMode && !locked
     if (isInPictureInPictureMode) {
@@ -625,70 +1007,90 @@ class PlayerActivity : Activity() {
 
   private fun sourceLabel(): String = "Kaynak: ${sources.getOrNull(index)?.label ?: ""}  ▾"
 
-  /**
-   * Source switcher (playback continues from the same second) plus the statistics
-   * overlay toggle. Opened by the source button, MENU, and Down for films.
-   */
+  /** Every setting of the player. Opened by the menu button, MENU, and Down for films. */
   private fun showSourceMenu() {
     val rows = mutableListOf<Row>()
+    rows += Row.Header(tx("Altyazı", "Subtitles"))
+    rows += Row.Item(
+      "${tx("Görünüm ve saydamlık", "Appearance and transparency")} · ${backgroundLabel(prefs.subtitle.background)}", false,
+    ) { showSubtitleLookMenu() }
+    rows += Row.Item("${tx("Altyazı zamanlaması", "Subtitle timing")} · ${subtitleDelayLabel()}", false) { showSubtitleDelayMenu() }
+    rows += Row.Item(tx("Ses ve altyazı seç", "Choose audio and subtitles"), false) { showTrackChooser() }
+    rows += Row.Header(tx("Oynatma", "Playback"))
     if (sources.size > 1) {
-      rows += Row.Header("Kaynak")
-      sources.forEachIndexed { i, s ->
-        rows += Row.Item(s.label.ifBlank { "Kaynak ${i + 1}" }, i == index) {
-          val exo = player
-          if (i != index && exo != null) {
-            startIndexForRefresh = i
-            play(i, exo.currentPosition)
-          }
+      val label = sources.getOrNull(index)?.label.orEmpty()
+      rows += Row.Item("${tx("Kaynak", "Source")} · $label", false) { showSourceList() }
+    }
+    if (player?.isCurrentMediaItemLive != true) {
+      rows += Row.Item("${tx("Oynatma hızı", "Playback speed")} · ${rateLabel(prefs.rate)}", false) { showSpeedMenu() }
+    }
+    rows += Row.Item("${tx("Video kalitesi", "Video quality")} · ${qualityLabel(maxHeight)}", false) { showQualityMenu() }
+    rows += Row.Item("${tx("Görüntü", "Picture")} · ${fitLabel(shownFit()).substringBefore(" (")}", false) { showFitMenu() }
+    rows += Row.Item(tx("Ses ayarları", "Sound settings"), false) { showAudioMenu() }
+    rows += Row.Item("${tx("Uyku zamanlayıcısı", "Sleep timer")} · ${sleepStateLabel()}", false) { showSleepMenu() }
+    if (player?.isCurrentMediaItemLive != true && player?.isCurrentMediaItemSeekable == true) {
+      rows += Row.Item("${tx("Sahne tekrarı", "Scene loop")} · ${loopLabel()}", false) { showLoopMenu() }
+    }
+    rows += Row.Header(tx("Diğer", "Other"))
+    rows += Row.Item(tx("Yayın istatistikleri", "Playback statistics"), statsView != null) { toggleStats() }
+    showChoices(tx("Menü", "Menu"), rows, startAtTop = true)
+  }
+
+  /** Source switcher: playback continues from the same second. */
+  private fun showSourceList() {
+    showChoices(tx("Kaynak", "Source"), sources.mapIndexed { i, s ->
+      Row.Item(s.label.ifBlank { tx("Kaynak ${i + 1}", "Source ${i + 1}") }, i == index) {
+        val exo = player
+        if (i != index && exo != null) {
+          startIndexForRefresh = i
+          play(i, exo.currentPosition)
         }
       }
-    }
-    rows += Row.Header("Oynatma")
-    rows += Row.Item("Uyku zamanlayıcısı · ${sleepStateLabel()}", false) { showSleepMenu() }
-    rows += Row.Item("Altyazı zamanlaması · ${subtitleDelayLabel()}", false) { showSubtitleDelayMenu() }
-    rows += Row.Header("Diğer")
-    rows += Row.Item("Yayın istatistikleri", statsView != null) { toggleStats() }
-    showChoices("Menü", rows)
+    })
   }
 
   // ---------------------------------------------------------------- sleep timer
 
   private fun sleepStateLabel(): String = when {
-    sleepAtEnd -> if (episodes.isNotEmpty() || nextTitle != null) "bölüm bitince" else "film bitince"
+    sleepAtEnd -> if (episodes.isNotEmpty() || nextTitle != null) tx("bölüm bitince", "after this episode") else tx("film bitince", "after this film")
     sleepDeadline > 0L -> {
       val left = ((sleepDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L) + 59_999L) / 60_000L
-      "$left dk kaldı"
+      tx("$left dk kaldı", "$left min left")
     }
-    else -> "kapalı"
+    else -> tx("kapalı", "off")
   }
 
   /** Same choices as the web player's sleep menu (web `sleep.ts`). */
   private fun showSleepMenu() {
     val rows = mutableListOf<Row>()
     val timed = sleepDeadline > 0L
-    rows += Row.Item("Kapalı", !timed && !sleepAtEnd) {
+    rows += Row.Item(tx("Kapalı", "Off"), !timed && !sleepAtEnd) {
       if (timed || sleepAtEnd) {
         cancelSleep()
         MainActivity.reportSleep("off", 0.0)
-        Toast.makeText(this, "Uyku zamanlayıcısı kapatıldı", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, tx("Uyku zamanlayıcısı kapatıldı", "Sleep timer off"), Toast.LENGTH_SHORT).show()
       }
     }
     for (minutes in SLEEP_MINUTES) {
-      rows += Row.Item("$minutes dakika sonra durdur", timed && sleepMinutesChosen == minutes) {
+      rows += Row.Item(tx("$minutes dakika sonra durdur", "Stop after $minutes minutes"), timed && sleepMinutesChosen == minutes) {
         cancelSleep()
         armSleep(minutes * 60_000L, minutes)
         MainActivity.reportSleep("time", minutes.toDouble())
-        Toast.makeText(this, "Uyku zamanlayıcısı: $minutes dakika", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, tx("Uyku zamanlayıcısı: $minutes dakika", "Sleep timer: $minutes minutes"), Toast.LENGTH_SHORT).show()
       }
     }
-    val endLabel = if (episodes.isNotEmpty() || nextTitle != null) "Bu bölüm bitince durdur" else "Film bitince durdur"
+    val endLabel = if (episodes.isNotEmpty() || nextTitle != null) {
+      tx("Bu bölüm bitince durdur", "Stop after this episode")
+    } else {
+      tx("Film bitince durdur", "Stop after this film")
+    }
     rows += Row.Item(endLabel, sleepAtEnd) {
       cancelSleep()
       sleepAtEnd = true
       MainActivity.reportSleep("end", 0.0)
-      Toast.makeText(this, "Uyku zamanlayıcısı: bitince durur", Toast.LENGTH_SHORT).show()
+      Toast.makeText(this, tx("Uyku zamanlayıcısı: bitince durur", "Sleep timer: stops at the end"), Toast.LENGTH_SHORT).show()
     }
-    showChoices("Uyku zamanlayıcısı · ${sleepStateLabel()}", rows)
+    showChoices("${tx("Uyku zamanlayıcısı", "Sleep timer")} · ${sleepStateLabel()}", rows)
   }
 
   private fun armSleep(delayMs: Long, minutes: Int) {
@@ -742,7 +1144,7 @@ class PlayerActivity : Activity() {
     cancelAutoNext()
     reportProgress()
     MainActivity.reportSleep("off", 0.0)
-    if (!isFinishing) Toast.makeText(this, "Uyku zamanlayıcısı: oynatma durduruldu", Toast.LENGTH_LONG).show()
+    if (!isFinishing) Toast.makeText(this, tx("Uyku zamanlayıcısı: oynatma durduruldu", "Sleep timer: playback stopped"), Toast.LENGTH_LONG).show()
     if (!inPip) playerView.showController()
   }
 
@@ -750,18 +1152,18 @@ class PlayerActivity : Activity() {
 
   private fun subtitleDelayLabel(): String {
     val us = subtitleDelay.us
-    if (us == 0L) return "0 sn"
-    return String.format(TURKISH, "%+.2f sn", us / 1_000_000.0)
+    if (us == 0L) return tx("0 sn", "0 s")
+    return String.format(if (prefs.english) Locale.ENGLISH else TURKISH, tx("%+.2f sn", "%+.2f s"), us / 1_000_000.0)
   }
 
   /** −/+ 0.25 s steps, applied live by [DelayedTextRenderer]; the panel stays open between steps. */
   private fun showSubtitleDelayMenu() {
-    showChoices({ "Altyazı zamanlaması: ${subtitleDelayLabel()}" }) {
+    showChoices({ "${tx("Altyazı zamanlaması", "Subtitle timing")}: ${subtitleDelayLabel()}" }) {
       listOf(
-        Row.Header("Altyazı sesten önce geliyorsa geciktir"),
-        Row.Item("Geciktir  (+0,25 sn)", false, keepOpen = true) { stepSubtitleDelay(SUBTITLE_STEP_US) },
-        Row.Item("Öne al  (−0,25 sn)", false, keepOpen = true) { stepSubtitleDelay(-SUBTITLE_STEP_US) },
-        Row.Item("Sıfırla", subtitleDelay.us == 0L, keepOpen = true) { subtitleDelay.us = 0L },
+        Row.Header(tx("Altyazı sesten önce geliyorsa geciktir", "Delay when subtitles come before the sound")),
+        Row.Item(tx("Geciktir  (+0,25 sn)", "Later  (+0.25 s)"), false, keepOpen = true) { stepSubtitleDelay(SUBTITLE_STEP_US) },
+        Row.Item(tx("Öne al  (−0,25 sn)", "Earlier  (−0.25 s)"), false, keepOpen = true) { stepSubtitleDelay(-SUBTITLE_STEP_US) },
+        Row.Item(tx("Sıfırla", "Reset"), subtitleDelay.us == 0L, keepOpen = true) { subtitleDelay.us = 0L },
       )
     }
   }
@@ -777,6 +1179,10 @@ class PlayerActivity : Activity() {
     val exo = player ?: return
     val position = exo.currentPosition
     val duration = exo.duration
+    if (loopEndMs != C.TIME_UNSET && position >= loopEndMs) {
+      exo.seekTo(loopStartMs)
+      return
+    }
     // Skip intro: shown while inside the marked intro (not in its last second).
     val inIntro = introStartMs != C.TIME_UNSET && !inPip && !counting && !locked &&
       position >= introStartMs && position < introEndMs - 1_000L
@@ -831,12 +1237,12 @@ class PlayerActivity : Activity() {
     var lastSeason = Int.MIN_VALUE
     episodes.forEachIndexed { i, ep ->
       if (seasons > 1 && ep.season != lastSeason) {
-        rows += Row.Header("${ep.season}. Sezon")
+        rows += Row.Header(tx("${ep.season}. Sezon", "Season ${ep.season}"))
         lastSeason = ep.season
       }
       rows += Row.Item(ep.title, i == episodeIndex) { if (i != episodeIndex) openEpisode(i) }
     }
-    showChoices("Bölümler", rows)
+    showChoices(tx("Bölümler", "Episodes"), rows)
   }
 
   /** Hands the picked episode over to the page, which opens it in a new player (like [goNext]). */
@@ -865,14 +1271,14 @@ class PlayerActivity : Activity() {
         val selected = group.isTrackSelected(t)
         val override = TrackSelectionOverride(group.mediaTrackGroup, t)
         if (type == C.TRACK_TYPE_AUDIO) {
-          audio += Row.Item(trackLabel(format, "Ses ${audio.size + 1}", audio = true), selected) {
+          audio += Row.Item(trackLabel(format, tx("Ses", "Audio") + " ${audio.size + 1}", audio = true), selected) {
             player?.let { p ->
               p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setOverrideForType(override).build()
             }
           }
         } else {
           if (selected) textSelected = true
-          text += Row.Item(trackLabel(format, "Altyazı ${text.size + 1}", audio = false), selected) {
+          text += Row.Item(trackLabel(format, tx("Altyazı", "Subtitle") + " ${text.size + 1}", audio = false), selected) {
             player?.let { p ->
               p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -884,11 +1290,11 @@ class PlayerActivity : Activity() {
       }
     }
     if (audio.isNotEmpty()) {
-      rows += Row.Header("Ses")
+      rows += Row.Header(tx("Ses", "Audio"))
       rows += audio
     }
-    rows += Row.Header("Altyazı")
-    rows += Row.Item("Kapalı", !textSelected) {
+    rows += Row.Header(tx("Altyazı", "Subtitles"))
+    rows += Row.Item(tx("Kapalı", "Off"), !textSelected) {
       player?.let { p ->
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
           .clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -897,15 +1303,20 @@ class PlayerActivity : Activity() {
       }
     }
     rows += text
-    rows += Row.Item("Altyazı zamanlaması · ${subtitleDelayLabel()}", false) { showSubtitleDelayMenu() }
-    showChoices("Ses ve altyazı", rows)
+    rows += Row.Header(tx("Altyazı ayarları", "Subtitle settings"))
+    rows += Row.Item(
+      "${tx("Görünüm ve saydamlık", "Appearance and transparency")} · ${backgroundLabel(prefs.subtitle.background)}", false,
+    ) { showSubtitleLookMenu() }
+    rows += Row.Item("${tx("Altyazı zamanlaması", "Subtitle timing")} · ${subtitleDelayLabel()}", false) { showSubtitleDelayMenu() }
+    showChoices(tx("Ses ve altyazı", "Audio and subtitles"), rows)
   }
 
   /** "Türkçe · 5.1" style name of an audio or subtitle track. */
   private fun trackLabel(format: Format, fallback: String, audio: Boolean): String {
+    val shownIn = if (prefs.english) Locale.ENGLISH else TURKISH
     val language = format.language?.takeIf { it.isNotBlank() && it != C.LANGUAGE_UNDETERMINED }?.let { tag ->
-      Locale.forLanguageTag(tag).getDisplayLanguage(TURKISH).takeIf { it.isNotBlank() && it != tag }
-        ?.replaceFirstChar { it.titlecase(TURKISH) }
+      Locale.forLanguageTag(tag).getDisplayLanguage(shownIn).takeIf { it.isNotBlank() && it != tag }
+        ?.replaceFirstChar { it.titlecase(shownIn) }
     }
     val name = format.label?.takeIf { it.isNotBlank() } ?: language ?: fallback
     val extra = mutableListOf<String>()
@@ -918,7 +1329,7 @@ class PlayerActivity : Activity() {
         8 -> extra += "7.1"
       }
     } else if (format.selectionFlags and C.SELECTION_FLAG_FORCED != 0) {
-      extra += "zorunlu"
+      extra += tx("zorunlu", "forced")
     }
     return if (extra.isEmpty()) name else "$name · ${extra.joinToString(" · ")}"
   }
@@ -927,10 +1338,21 @@ class PlayerActivity : Activity() {
    * A big-row list over the video, built for the remote: a side panel on TVs, a
    * centred box on phones. Picking a row runs it and closes the list.
    */
-  private fun showChoices(title: String, rows: List<Row>) = showChoices({ title }) { rows }
+  private fun showChoices(title: String, rows: List<Row>, startAtTop: Boolean = false) =
+    showChoices({ title }, startAtTop = startAtTop) { rows }
 
-  /** Like the above; [titleOf] and [rowsOf] are read again after a [Row.Item.keepOpen] pick. */
-  private fun showChoices(titleOf: () -> String, rowsOf: () -> List<Row>) {
+  /**
+   * Like the above; [titleOf] and [rowsOf] are read again after a [Row.Item.keepOpen] pick or a
+   * slider move. With [preview] the panel stays at the side (at the bottom on an upright phone),
+   * the picture is not dimmed and the subtitle moves out from under the panel. [startAtTop]
+   * starts on the first row instead of the checked one.
+   */
+  private fun showChoices(
+    titleOf: () -> String,
+    preview: Boolean = false,
+    startAtTop: Boolean = false,
+    rowsOf: () -> List<Row>,
+  ) {
     if (isFinishing || inPip || locked) return
     dismissActiveDialog()
     var rows = rowsOf()
@@ -945,12 +1367,25 @@ class PlayerActivity : Activity() {
       override fun getCount() = rows.size
       override fun getItem(position: Int) = rows[position]
       override fun getItemId(position: Int) = position.toLong()
-      override fun getViewTypeCount() = 2
-      override fun getItemViewType(position: Int) = if (rows[position] is Row.Header) 0 else 1
+      override fun getViewTypeCount() = 3
+      override fun getItemViewType(position: Int) = when (rows[position]) {
+        is Row.Header -> 0
+        is Row.Item -> 1
+        is Row.Slider -> 2
+      }
       override fun areAllItemsEnabled() = false
-      override fun isEnabled(position: Int) = rows[position] is Row.Item
+      override fun isEnabled(position: Int) = rows[position] !is Row.Header
       override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
         val row = rows[position]
+        if (row is Row.Slider) {
+          val view = convertView ?: inflater.inflate(R.layout.player_choice_slider, parent, false)
+          // While a finger drags, only the label changes; the next rebuild picks up the new value.
+          bindSlider(view, row) { value ->
+            row.onChange(value)
+            rows = rowsOf()
+          }
+          return view
+        }
         val layout = if (row is Row.Header) R.layout.player_choice_header else R.layout.player_choice_row
         val view = (convertView ?: inflater.inflate(layout, parent, false)) as TextView
         when (row) {
@@ -959,11 +1394,27 @@ class PlayerActivity : Activity() {
             view.text = if (row.isChecked) "✓  ${row.text}" else "    ${row.text}"
             view.setTypeface(null, if (row.isChecked) Typeface.BOLD else Typeface.NORMAL)
           }
+          is Row.Slider -> Unit
         }
         return view
       }
     }
     list.adapter = adapter
+    // Remote: left / right move the slider under the focus, faster while held.
+    list.setOnKeyListener { _, keyCode, event ->
+      val forward = keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+      if (!forward && keyCode != KeyEvent.KEYCODE_DPAD_LEFT) return@setOnKeyListener false
+      val row = rows.getOrNull(list.selectedItemPosition) as? Row.Slider ?: return@setOnKeyListener false
+      if (event.action == KeyEvent.ACTION_DOWN) {
+        val next = stepValue(row.value, forward, row.step, row.range)
+        if (next != row.value) {
+          row.onChange(next)
+          rows = rowsOf()
+          adapter.notifyDataSetChanged()
+        }
+      }
+      true
+    }
     list.setOnItemClickListener { _, _, position, _ ->
       val row = rows.getOrNull(position) as? Row.Item ?: return@setOnItemClickListener
       if (row.keepOpen) {
@@ -971,7 +1422,7 @@ class PlayerActivity : Activity() {
         rows = rowsOf()
         titleView.text = titleOf()
         adapter.notifyDataSetChanged()
-        if (position < rows.size) list.setSelection(position)
+        if (!list.isInTouchMode && position < rows.size) list.setSelection(position)
         return@setOnItemClickListener
       }
       dialog.dismiss()
@@ -979,28 +1430,76 @@ class PlayerActivity : Activity() {
     }
     dialog.setOnDismissListener {
       if (activeDialog === dialog) activeDialog = null
+      if (preview) setSubtitlePreview(false, 0)
       hideSystemBars()
     }
     dialog.window?.apply {
       setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
       val metrics = resources.displayMetrics
-      val margin = dp(24f)
-      if (tvControls) {
-        setLayout((metrics.widthPixels * 0.38f).toInt().coerceAtLeast(dp(320f)), metrics.heightPixels - 2 * margin)
-        setGravity(Gravity.END or Gravity.CENTER_VERTICAL)
+      val margin = dp(if (preview && !tvControls) 12f else 24f)
+      if (tvControls || (preview && metrics.widthPixels > metrics.heightPixels)) {
+        val width = (metrics.widthPixels * 0.38f).toInt().coerceAtLeast(dp(320f))
+        setLayout(width, metrics.heightPixels - 2 * margin)
+        setGravity(Gravity.RIGHT or Gravity.CENTER_VERTICAL)
         attributes = attributes.apply { x = margin }
+        if (preview) setSubtitlePreview(true, width + 2 * margin)
+      } else if (preview) {
+        // Upright phone: the picture is at the top, the panel below it.
+        setLayout(metrics.widthPixels - 2 * margin, (metrics.heightPixels * 0.55f).toInt())
+        setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        attributes = attributes.apply { y = margin }
+        setSubtitlePreview(true, 0)
       } else {
         setLayout(minOf(metrics.widthPixels - 2 * margin, dp(480f)), (metrics.heightPixels * 0.8f).toInt())
         setGravity(Gravity.CENTER)
       }
-      setDimAmount(0.35f)
+      setDimAmount(if (preview) 0f else 0.35f)
     }
     activeDialog = dialog
     dialog.show()
     val checked = rows.indexOfFirst { it is Row.Item && it.isChecked }
-      .takeIf { it >= 0 } ?: rows.indexOfFirst { it is Row.Item }
-    if (checked >= 0) list.setSelection(checked)
-    list.requestFocus()
+      .takeIf { it >= 0 && !startAtTop && !preview } ?: rows.indexOfFirst { it !is Row.Header }
+    // Keep a section title above the row in sight.
+    val titled = checked > 0 && rows[checked - 1] is Row.Header
+    val selectFirst = {
+      if (checked >= 0) list.setSelectionFromTop(checked, if (titled) dp(40f) else 0)
+      list.requestFocus()
+    }
+    selectFirst()
+    // Boxes built on phone Android report touch mode until the window is attached, which would
+    // leave the list without a selection and swallow the first key.
+    list.post { if (!list.isInTouchMode && list.selectedItemPosition < 0) selectFirst() }
+  }
+
+  private fun bindSlider(view: View, row: Row.Slider, onDrag: (Int) -> Unit) {
+    val valueView = view.findViewById<TextView>(R.id.slider_value)
+    view.findViewById<TextView>(R.id.slider_label).text = row.label
+    valueView.text = row.format(row.value)
+    view.findViewById<SeekBar>(R.id.slider_bar).apply {
+      setOnSeekBarChangeListener(null)
+      contentDescription = row.label
+      max = (row.range.last - row.range.first) / row.step
+      progress = kotlin.math.round((row.value - row.range.first).toFloat() / row.step).toInt()
+      setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+        override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+          if (!fromUser) return
+          val value = row.range.first + progress * row.step
+          valueView.text = row.format(value)
+          onDrag(value)
+        }
+        override fun onStartTrackingTouch(bar: SeekBar) = Unit
+        override fun onStopTrackingTouch(bar: SeekBar) = Unit
+      })
+    }
+  }
+
+  private fun setSubtitlePreview(shown: Boolean, inset: Int) {
+    previewingSubtitles = shown
+    subtitleInset = inset
+    // The controls would cover the subtitle being adjusted.
+    if (shown) playerView.hideController()
+    applySubtitleLayout()
+    showCues(player?.currentCues?.cues.orEmpty())
   }
 
   private fun dismissActiveDialog() {
@@ -1123,27 +1622,34 @@ class PlayerActivity : Activity() {
     }
   }
 
-  private var nightMode = false
-  private var nightFx: DynamicsProcessing? = null
+  private var dynamics: DynamicsProcessing? = null
+  /** Our own audio session (Android 9+), so effects can be switched while playing. */
+  private var audioSession = 0
 
   /**
-   * Gece modu: tek bantlı sıkıştırıcı yüksek sesleri kısar, kazanç konuşmaları
-   * öne çıkarır, sınırlayıcı patlamaları keser (web oynatıcısındaki gibi).
-   * Android 9 öncesinde yok; bir cihaz desteklemezse sessizce atlanır.
+   * Gece modu ve ses dengeleme: tek bantlı sıkıştırıcı yüksek sesleri kısar, kazanç konuşmaları
+   * öne çıkarır, sınırlayıcı patlamaları keser (web oynatıcısındaki gibi). İkisi de açıksa daha
+   * güçlü olan gece modu geçerlidir. Android 9 öncesinde yok; bir cihaz desteklemezse sessizce atlanır.
    */
-  private fun attachNightMode(sessionId: Int) {
-    if (!nightMode || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
-    nightFx = runCatching {
+  private fun updateDynamics() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+    dynamics?.release()
+    dynamics = null
+    if (audioSession <= 0 || (!prefs.night && !prefs.normalize)) return
+    dynamics = runCatching {
       val config = DynamicsProcessing.Config.Builder(
         DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
         2, false, 0, true, 1, false, 0, true,
       ).build()
       // inUse, cutoff Hz, attack ms, release ms, ratio, threshold dB, knee dB,
       // noise gate dB, expander ratio, pre gain dB, post gain dB
-      config.setMbcBandAllChannelsTo(0, DynamicsProcessing.MbcBand(true, 20_000f, 5f, 250f, 4f, -30f, 6f, -90f, 1f, 0f, 9f))
+      val band =
+        if (prefs.night) DynamicsProcessing.MbcBand(true, 20_000f, 5f, 250f, 4f, -30f, 6f, -90f, 1f, 0f, 9f)
+        else DynamicsProcessing.MbcBand(true, 20_000f, 5f, 250f, 6f, -28f, 24f, -90f, 1f, 0f, 4f)
+      config.setMbcBandAllChannelsTo(0, band)
       // inUse, enabled, link group, attack ms, release ms, ratio, threshold dB, post gain dB
       config.setLimiterAllChannelsTo(DynamicsProcessing.Limiter(true, true, 0, 1f, 60f, 10f, -3f, 0f))
-      DynamicsProcessing(0, sessionId, config).apply { enabled = true }
+      DynamicsProcessing(0, audioSession, config).apply { enabled = true }
     }.getOrNull()
   }
 
@@ -1204,11 +1710,11 @@ class PlayerActivity : Activity() {
       .build()
     val codecs = hardwareCodecs()
     // Resolution limit: the tier (a stick stays at 1080p), the hardware decoders and the user's setting.
-    baseCapHeight = listOf(
-      maxHeight,
+    deviceCapHeight = listOf(
       if (tier == Tier.MISTICK) 1080 else 0,
       codecs.maxHeight,
     ).filter { it > 0 }.minOrNull() ?: 0
+    updateBaseCap()
     Log.i(
       LOG_TAG,
       "tier=${tier.label} memoryClass=${activityManager?.memoryClass} lowRam=${activityManager?.isLowRamDevice} " +
@@ -1230,6 +1736,17 @@ class PlayerActivity : Activity() {
         super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
         for (i in first until out.size) out[i] = DelayedTextRenderer(out[i], delay)
       }
+
+      // Mono, balance, audio delay and boost work on the decoded sound.
+      override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioTrackPlaybackParams: Boolean,
+      ): AudioSink = DefaultAudioSink.Builder(context)
+        .setEnableFloatOutput(enableFloatOutput)
+        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+        .setAudioProcessors(arrayOf(audioEffects))
+        .build()
     }.setEnableDecoderFallback(true)
     val http = OkHttpDataSource.Factory(playbackClient)
     val retries = object : DefaultLoadErrorHandlingPolicy() {
@@ -1262,14 +1779,16 @@ class PlayerActivity : Activity() {
       params.setPreferredVideoMimeTypes(*preferred.toTypedArray())
     }
     exo.trackSelectionParameters = params.build()
-    if (nightMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-      // Our own session id, so the effect is attached before the first sound.
-      val session = (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.generateAudioSessionId()
-      if (session != null && session > 0) {
-        exo.setAudioSessionId(session)
-        attachNightMode(session)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      // Our own session id, so the effects are attached before the first sound.
+      val session = (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.generateAudioSessionId() ?: 0
+      if (session > 0) {
+        audioSession = session
+        exo.audioSessionId = session
+        updateDynamics()
       }
     }
+    exo.setPlaybackSpeed(prefs.rate)
     exo.addListener(object : Player.Listener {
       override fun onPlayerError(error: PlaybackException) = recover(error)
       override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = updatePip()
@@ -1331,6 +1850,11 @@ class PlayerActivity : Activity() {
     exo.playWhenReady = true
     playerView.player = exo
     player = exo
+    applySubtitleLook()
+    // After PlayerView's own listener, so our version of the cues is the one drawn.
+    exo.addListener(object : Player.Listener {
+      override fun onCues(cueGroup: CueGroup) = showCues(cueGroup.cues)
+    })
   }
 
   /** Applies the tier / codec / user limit together with the dropped-frame guard's. */
@@ -1587,6 +2111,8 @@ class PlayerActivity : Activity() {
     retryScheduled = false
     handler.removeCallbacks(retrySame)
     resetFrameWindow()
+    resetSmartFit()
+    applyFit()
     sourceButton?.text = sourceLabel()
     subtitleView?.text = sources.getOrNull(i)?.label.orEmpty()
     ttffStartedAt = SystemClock.elapsedRealtime()
@@ -1755,6 +2281,7 @@ class PlayerActivity : Activity() {
     resetFrameWindow()
     handler.postDelayed(guardTick, GUARD_TICK_MS)
     handler.postDelayed(positionTick, POSITION_TICK_MS)
+    if (!tvControls) handler.postDelayed(fitTick, FIT_SAMPLE_MS)
     if (statsView != null) handler.postDelayed(statsTick, STATS_TICK_MS)
   }
 
@@ -1771,6 +2298,7 @@ class PlayerActivity : Activity() {
     handler.removeCallbacks(guardTick)
     handler.removeCallbacks(statsTick)
     handler.removeCallbacks(positionTick)
+    handler.removeCallbacks(fitTick)
     endTouchGesture()
     reportProgress()
     // The PiP window was closed with its X: nothing is on screen any more, so the player goes too.
@@ -1782,6 +2310,8 @@ class PlayerActivity : Activity() {
 
   /** Live streams and not-yet-loaded media have no duration and are not recorded. */
   private fun reportProgress() {
+    // The page may be about to reopen the player: it needs the latest settings first.
+    saveSettingsNow()
     val exo = player ?: return
     val duration = exo.duration
     if (duration == C.TIME_UNSET || duration <= 0) return
@@ -1798,6 +2328,7 @@ class PlayerActivity : Activity() {
     handler.removeCallbacks(autoNext)
     handler.removeCallbacks(reporter)
     handler.removeCallbacks(positionTick)
+    handler.removeCallbacks(fitTick)
     handler.removeCallbacks(sleepExpire)
     handler.removeCallbacks(sleepFade)
     handler.removeCallbacks(hideSeekRipple)
@@ -1814,8 +2345,8 @@ class PlayerActivity : Activity() {
     }
     player?.release()
     player = null
-    nightFx?.release()
-    nightFx = null
+    dynamics?.release()
+    dynamics = null
   }
 
   // ---------------------------------------------------------------- phone gestures
@@ -2075,7 +2606,7 @@ class PlayerActivity : Activity() {
   }
 
   private fun applyOrientationLayout() {
-    val atTop = portrait && resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+    val atTop = isUpright()
     playerView.findViewById<View>(androidx.media3.ui.R.id.exo_content_frame)?.let { frame ->
       (frame.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
         params.gravity = if (atTop) Gravity.TOP or Gravity.CENTER_HORIZONTAL else Gravity.CENTER
@@ -2083,9 +2614,9 @@ class PlayerActivity : Activity() {
         frame.layoutParams = params
       }
     }
-    // Upright, the whole picture fits the width; back in landscape the saved fit / fill returns.
-    if (atTop) playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-    else applyFit(fitPrefs().getBoolean(PREF_FILL, false), announce = false)
+    // Upright, the whole picture fits the width; back in landscape the saved mode returns.
+    applyFit()
+    applySubtitleLayout()
   }
 
   /** Camera cutout at the top of the screen, kept clear of the picture in portrait. */
@@ -2173,7 +2704,20 @@ class PlayerActivity : Activity() {
     }
 
     const val EXTRA_PAYLOAD = "payload"
+    /** Old, device-only fit / fill choice; see [adoptOldFitChoice]. */
     private const val PREF_FILL = "fill"
+    /** Volume boost in percent, kept until the app closes. */
+    private var sessionBoost = 100
+    private const val SETTINGS_SAVE_MS = 250L
+    /** Same limits as the app's quality setting (web `quality.ts`); 0 = automatic. */
+    private val QUALITY_HEIGHTS = listOf(0, 1080, 720, 480)
+    private const val FIT_SAMPLE_MS = 2_500L
+    private const val FIT_SAMPLE_W = 96
+    private const val FIT_SAMPLE_H = 54
+    /** Media3's own default text height, as a share of the picture. */
+    private const val SUBTITLE_TEXT_FRACTION = 0.0533f
+    private const val SUBTITLE_MIN_DP = 14f
+    private const val MIN_LOOP_MS = 1_000L
     /** Heap limit (MB) at or under which the player keeps a small buffer. */
     private const val SMALL_HEAP_MB = 192
     /** 2 GB of RAM or less (a "2 GB" device reports a little under) marks a stick. */

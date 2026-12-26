@@ -352,7 +352,7 @@ impl MediaProvider for DizifonProvider {
         let mut target_url = url.to_string();
         let mut html = net::get_html(&target_url, Some(&format!("{}/", active_base()))).await?;
 
-        if target_url.to_lowercase().contains("/dizi/") {
+        if target_url.to_lowercase().contains("/dizi/") && !crate::matching::is_episode_url(url) {
             if let Some(cand) = first_episode_link(&html, &target_url) {
                 if let Some(ep_html) = net::get_html(&cand, Some(&target_url)).await {
                     if !ep_html.is_empty() {

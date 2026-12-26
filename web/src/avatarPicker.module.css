@@ -1,0 +1,98 @@
+/* Profil resimleri: dikey resimler kareye üst yarıdan kırpılır, yüz (çene dahil) kadrajda kalır. */
+.face,
+.face img {
+  object-position: center 20%;
+}
+
+/* Boy resminden yüz: ölçü ve konum satır içinde verilir. */
+.face.cropped {
+  position: absolute;
+  object-fit: fill;
+}
+
+/* Ok tuşlarıyla gezerken satırın başlığı da görünür kalsın. */
+.scroll {
+  overscroll-behavior: contain;
+  scroll-padding-block: calc(var(--spacing-10) * 1.5);
+}
+
+/* Başlık, satırlar ve onay ekranı aynı zemindedir. */
+.header,
+.surface,
+.scroll.scroll {
+  background: var(--color-background-body);
+}
+
+/* Döşemelerin çevresinde büyüme ve odak çizgisine yer var (şerit taşanı keser); ilk resim başlıkla hizalı kalsın. */
+.strip {
+  margin-inline: calc(-1 * var(--spacing-1-5));
+}
+
+/* Logo da yazı da aynı yeri kaplar: logo gelince satırlar oynamaz. */
+.rowTitle {
+  height: var(--spacing-10);
+}
+
+.logo {
+  display: block;
+  width: auto;
+  height: var(--spacing-10);
+  max-width: calc(var(--spacing-10) * 5);
+  object-fit: contain;
+  object-position: left bottom;
+}
+
+.logo:not([data-tone]) {
+  opacity: 0;
+}
+
+.logo[data-tone='paint-light'] {
+  filter: brightness(0) invert(1);
+}
+
+.logo[data-tone='paint-dark'] {
+  filter: brightness(0);
+}
+
+.tile {
+  border-radius: var(--radius-inner);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.tile:hover,
+.tile:focus-within {
+  outline: var(--spacing-0-5) solid var(--color-text-primary);
+  outline-offset: 0;
+  transform: scale(1.05);
+}
+
+.tile[data-selected] {
+  outline: var(--spacing-0-5) solid var(--color-accent);
+  outline-offset: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tile {
+    transition: none;
+  }
+
+  .tile:hover,
+  .tile:focus-within {
+    transform: none;
+  }
+}
+
+.check {
+  position: absolute;
+  inset-block-start: var(--spacing-2);
+  inset-inline-end: var(--spacing-2);
+}
+
+.clip {
+  overflow: hidden;
+}
+
+.rounded {
+  overflow: hidden;
+  border-radius: var(--radius-inner);
+}

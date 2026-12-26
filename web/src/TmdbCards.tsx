@@ -53,21 +53,26 @@ function itemNames(item: MediaItem): {title: string; original: string | null} {
 
 /**
  * TMDB yapımını uygulamanın kataloğunda bulur: tür aynı, adlardan biri
- * birebir ve yıl ±1 (yıl bilinmiyorsa yalnızca ad).
+ * birebir ve yıl ±1. Yılı bilinmeyen kayıt ancak yılı tutan yoksa ve aynı
+ * adla başka yılda bir yapım da yoksa kabul edilir ("Dune" 1984 mü 2021 mi?).
  */
 export function matchCatalog(catalog: MediaItem[], title: TmdbTitle): MediaItem | null {
-  const names = new Set([title.title, title.originalTitle].filter(Boolean).map(normalize));
+  // Latin harfi olmayan adlar boş metne iner; iki boş ad eşit sayılmaz.
+  const names = new Set([title.title, title.originalTitle].filter(Boolean).map(normalize).filter(Boolean));
   const year = parseInt(title.year ?? '', 10) || 0;
   const type = title.type === 'tv' ? 'series' : 'movie';
-  return (
-    catalog.find(item => {
-      if (item.mediaType !== type) return false;
-      const own = itemNames(item);
-      if (!names.has(own.title) && !(own.original && names.has(own.original))) return false;
-      const itemYear = parseInt(item.year ?? '', 10) || 0;
-      return !year || !itemYear || Math.abs(itemYear - year) <= 1;
-    }) ?? null
-  );
+  const named = catalog.filter(item => {
+    if (item.mediaType !== type) return false;
+    const own = itemNames(item);
+    return names.has(own.title) || Boolean(own.original && names.has(own.original));
+  });
+  if (!year) return named[0] ?? null;
+  const yearOf = (item: MediaItem) => parseInt(item.year ?? '', 10) || 0;
+  const sameYear =
+    named.find(item => yearOf(item) === year) ??
+    named.find(item => yearOf(item) && Math.abs(yearOf(item) - year) <= 1);
+  if (sameYear) return sameYear;
+  return named.some(yearOf) ? null : (named[0] ?? null);
 }
 
 /** TMDB kartı: afiş ve adı; kataloğda varsa "Uygulamada" etiketi. */
