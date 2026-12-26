@@ -4,7 +4,8 @@ name: Sürüm notları (Her push)
 # biriken değişiklikleri doğal Türkçe sürüm notlarına dönüştürür.
 # Yalnızca gerçek bir arayüz (UI) özelliği/değişikliği varsa uygulamanın
 # ilgili ekranında özelliğin yerini işaretleyen ekran görüntüleri yakalar ve
-# GitHub'daki taslak sürümü (draft release) günceller.
+# kendi önizleme taslağını (draft release) günceller. Önizleme taslağı gövdesinin
+# ilk satırındaki gizli işaretten tanınır; başka hiçbir sürüme dokunulmaz.
 
 on:
   push:
@@ -13,7 +14,10 @@ on:
 
 permissions:
   contents: write
+  # Taslağa dokunmadan önce Release derlemesi sürüyor mu diye bakılır.
+  actions: read
 
+# Aynı anda tek çalışma: iki push taslak üzerinde yarışmaz, yenisi eskisini iptal eder.
 concurrency:
   group: push-release-notes
   cancel-in-progress: true
@@ -69,7 +73,7 @@ jobs:
             --manifest ui-shots/manifest.json \
             --tag "$TARGET_TAG"
 
-      - name: Doğal sürüm notlarını üret ve taslağı güncelle
+      - name: Doğal sürüm notlarını üret
         if: steps.analyze.outputs.has_changes == 'true'
         env:
           TARGET_TAG: ${{ steps.analyze.outputs.target_tag }}
@@ -89,21 +93,73 @@ jobs:
             cat notes.md
           } >> "$GITHUB_STEP_SUMMARY"
 
-          # Varsa mevcut taslak sürümü güncelle, yoksa yeni taslak aç.
-          draft_id=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=20" \
-            --jq '.[] | select(.draft == true) | .id' | head -n1 || true)
-          if [ -n "$draft_id" ]; then
-            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${draft_id}" \
-              -f tag_name="$TARGET_TAG" \
-              -f target_commitish="main" \
-              -f name="Özgürce İzle ${TARGET_TAG}" \
-              -F body=@notes.md \
-              -F draft=true >/dev/null
-          else
-            gh api -X POST "repos/${GITHUB_REPOSITORY}/releases" \
-              -f tag_name="$TARGET_TAG" \
-              -f target_commitish="main" \
-              -f name="Özgürce İzle ${TARGET_TAG}" \
-              -F body=@notes.md \
-              -F draft=true >/dev/null
+      - name: Önizleme taslağını güncelle
+        if: steps.analyze.outputs.has_changes == 'true'
+        env:
+          TARGET_TAG: ${{ steps.analyze.outputs.target_tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Bu satır değişirse eski önizleme taslakları tanınmaz ve yerinde kalır.
+          MARKER: '<!-- ozgurceizle:push-preview-draft -->'
+        run: |
+          repo="repos/${GITHUB_REPOSITORY}"
+          skip() {
+            {
+              echo ""
+              echo "**Taslak güncellenmedi ($TARGET_TAG):** $1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "Taslak güncellenmedi ($TARGET_TAG): $1"
+            exit 0
+          }
+
+          # Bütün sorgular yazmadan önce yapılır; biri başarısızsa adım hiçbir şeye dokunmadan durur.
+          # "own": bu iş akışının açtığı, dosya yüklenmemiş önizleme taslağı. Gerisi "foreign".
+          releases=$(gh api --paginate "$repo/releases?per_page=100" \
+            --jq '.[] | "\(if .draft and (.assets | length) == 0 and ((.body // "") | startswith(env.MARKER)) then "own" else "foreign" end) \(.id) \(.tag_name)"')
+          git_tags=$(gh api --paginate "$repo/git/matching-refs/tags/v" --jq '.[].ref | ltrimstr("refs/tags/")')
+          # Etiketten başlamamış bir derlemenin (ör. main) hangi sürümü ürettiği buradan bilinemez: "?".
+          building=$(gh api "$repo/actions/workflows/release.yml/runs?per_page=100" \
+            --jq '.workflow_runs[] | select(.status != "completed") | .head_branch // "" | if test("^v[0-9]") then . else "?" end')
+
+          has_line() { grep -Fxq -- "$2" <<< "$1"; }
+          is_building() { has_line "$building" "$1" || has_line "$building" "?"; }
+
+          if has_line "$git_tags" "$TARGET_TAG"; then
+            skip "bu etiket zaten var; gerçek bir sürüme ait."
           fi
+          if is_building "$TARGET_TAG"; then
+            skip "Release derlemesi sırada ya da sürüyor."
+          fi
+
+          id=""
+          stale=""
+          while read -r kind release_id release_tag; do
+            if [ "$release_tag" = "$TARGET_TAG" ]; then
+              if [ "$kind" != "own" ]; then
+                skip "aynı etiketli sürüm ($release_id) bu iş akışının önizleme taslağı değil ya da dosya içeriyor."
+              fi
+              if [ -z "$id" ]; then id="$release_id"; else stale="$stale $release_id"; fi
+            elif [ "$kind" = "own" ] && ! has_line "$git_tags" "$release_tag" && ! is_building "$release_tag"; then
+              stale="$stale $release_id"
+            fi
+          done <<< "$releases"
+
+          { echo "$MARKER"; cat notes.md; } > draft-body.md
+          if [ -n "$id" ]; then
+            method=PATCH
+            path="$repo/releases/$id"
+          else
+            method=POST
+            path="$repo/releases"
+          fi
+          gh api -X "$method" "$path" \
+            -f tag_name="$TARGET_TAG" \
+            -f target_commitish="main" \
+            -f name="Özgürce İzle ${TARGET_TAG}" \
+            -F body=@draft-body.md \
+            -F draft=true >/dev/null
+
+          # Sürüm numarası değiştiyse bu iş akışının önceki önizleme taslakları kaldırılır.
+          for old in $stale; do
+            gh api -X DELETE "$repo/releases/$old"
+            echo "Eski önizleme taslağı silindi: $old"
+          done
