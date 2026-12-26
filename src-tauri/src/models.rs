@@ -112,6 +112,13 @@ pub struct AlternateMatch {
     pub title: String,
     #[serde(default)]
     pub media_type: MediaType,
+    /// Kept so the match can be checked again before playback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tmdb_id: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

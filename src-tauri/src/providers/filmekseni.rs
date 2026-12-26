@@ -307,7 +307,10 @@ impl MediaProvider for FilmekseniProvider {
         let mut page = url.to_string();
         let mut html = net::get_html(&page, Some(BASE)).await?;
         let mut candidates = player_candidates(&html, &page);
-        if candidates.is_empty() && kind_of(url) == MediaType::Series {
+        if candidates.is_empty()
+            && kind_of(url) == MediaType::Series
+            && !crate::matching::is_episode_url(url)
+        {
             // Dizi sayfası verildiyse ilk bölüme geç.
             let first_ep = parse_details(&html, url).episodes.into_iter().next()?;
             page = first_ep.url;

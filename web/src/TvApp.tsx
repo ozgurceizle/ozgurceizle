@@ -622,9 +622,9 @@ export function TvApp() {
               hasPlayFocus
               onBack={() => setPages(stack => stack.slice(0, -1))}
               onClose={() => setPages([])}
-              onResolved={resolved =>
+              onResolved={(resolved, url) =>
                 setPages(stack =>
-                  stack.map(p => (p.kind === 'item' && p.item.url === resolved.url ? {kind: 'item', item: resolved} : p)),
+                  stack.map(p => (p.kind === 'item' && p.item.url === url ? {kind: 'item', item: resolved} : p)),
                 )
               }
               // TV'de kaynak seçici atlanır: ilk kaynak başlar, açılmazsa oynatıcı sıradakine geçer.

@@ -14,6 +14,7 @@ use tokio::sync::Mutex;
 use url::Url;
 
 use crate::health;
+use crate::matching::{self, Identity};
 use crate::models::{
     AlternateMatch, EpisodeItem, MediaItem, MediaType, ProviderInfo, StreamResult, StreamVariant,
 };
@@ -219,13 +220,13 @@ impl Aggregator {
 
     async fn list(&self, query: Option<String>, force: bool) -> Vec<MediaItem> {
         let mut state = self.listings.lock().await;
+        // The words as typed: `normalize_title` drops years, "1" and "the", so
+        // "Dune 1984" and "Dune 2021" would share one answer.
         let key = query.as_ref().map(|q| {
-            let norm = net::normalize_title(q);
-            if norm.is_empty() {
-                q.to_lowercase()
-            } else {
-                norm
-            }
+            q.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase()
         });
         if !force {
             let (hit, ttl) = match &key {
@@ -408,9 +409,12 @@ impl Aggregator {
 
     pub async fn details(&self, item: &MediaItem) -> Option<MediaItem> {
         let primary = self.provider_for(&item.provider_id, &item.provider_name);
+        let alternates = matching::trusted_alternates(item);
+        let wanted = wanted_names(item, &alternates);
         let mut result = match &primary {
             Some(p) => provider_details(p, &item.url, EXTRACT_TIMEOUT)
                 .await
+                .and_then(|d| own_page(&wanted, d, p.id()))
                 .map(|d| tag_one(d, p)),
             None => None,
         };
@@ -422,14 +426,16 @@ impl Aggregator {
                 .map(|r| r.episodes.is_empty())
                 .unwrap_or(true);
         if needs_episodes {
-            for alt in &item.alternate_matches {
+            for alt in &alternates {
                 let Some(p) = self.provider_for(&alt.provider_id, &alt.provider_name) else {
                     continue;
                 };
                 if !p.supports_series() {
                     continue;
                 }
-                let alt_details = provider_details(&p, &alt.url, EXTRACT_TIMEOUT).await;
+                let alt_details = provider_details(&p, &alt.url, EXTRACT_TIMEOUT)
+                    .await
+                    .and_then(|d| own_page(&wanted, d, p.id()));
                 if let Some(d) = alt_details.filter(|d| !d.episodes.is_empty()) {
                     let mut d = tag_one(d, &p);
                     if let Some(orig) = &result {
@@ -438,8 +444,7 @@ impl Aggregator {
                         }
                     }
                     // Keep the original card as an alternate so the UI still lists it.
-                    let mut alts: Vec<AlternateMatch> = item
-                        .alternate_matches
+                    let mut alts: Vec<AlternateMatch> = alternates
                         .iter()
                         .filter(|a| !a.url.eq_ignore_ascii_case(&alt.url))
                         .cloned()
@@ -454,10 +459,10 @@ impl Aggregator {
 
         let mut out = result?;
         if out.alternate_matches.is_empty() {
-            out.alternate_matches = item.alternate_matches.clone();
+            out.alternate_matches = alternates;
         }
         if out.media_type == MediaType::Series && !out.episodes.is_empty() {
-            self.fill_missing_episodes(&mut out).await;
+            self.fill_missing_episodes(&mut out, &wanted).await;
         }
         if out.poster.is_empty() {
             out.poster = item.poster.clone();
@@ -482,7 +487,7 @@ impl Aggregator {
     /// site lacks is added with the other site's URL when at least two of them
     /// have it (one alternate is enough when there is only one), so a single
     /// site with odd numbering cannot invent episodes.
-    async fn fill_missing_episodes(&self, out: &mut MediaItem) {
+    async fn fill_missing_episodes(&self, out: &mut MediaItem, wanted: &[Identity]) {
         let alts: Vec<(Provider, String)> = out
             .alternate_matches
             .iter()
@@ -499,6 +504,7 @@ impl Aggregator {
         let lookups = alts.iter().map(|(p, url)| async move {
             provider_details(p, url, FILL_TIMEOUT)
                 .await
+                .and_then(|d| own_page(wanted, d, p.id()))
                 .map(|d| d.episodes)
                 .unwrap_or_default()
         });
@@ -515,12 +521,16 @@ impl Aggregator {
 
     // ---------------------------------------------------------------- streams
 
-    /// Movie (or episode-less series) playback: the item's own provider plus
-    /// its alternate matches are resolved in parallel and merged.
+    /// Movie playback: the item's own provider plus its alternate matches are
+    /// resolved in parallel and merged. A series is never played this way: its
+    /// page has no video, and sites answer with some episode of their choice.
     /// `fresh`: skip the cache. Used when a stream dies mid-playback because the
     /// host's signed link expired (typically after about an hour).
     pub async fn movie_stream(&self, item: &MediaItem, fresh: bool) -> Option<StreamResult> {
-        let key = format!("movie|{}", item.url);
+        if item.media_type == MediaType::Series {
+            return None;
+        }
+        let key = matching::stream_key(item, None);
         let lock = self.stream_lock(&key).await;
         let _guard = lock.lock().await;
         if !fresh {
@@ -539,7 +549,7 @@ impl Aggregator {
         episode: &EpisodeItem,
         fresh: bool,
     ) -> Option<StreamResult> {
-        let key = format!("episode|{}", episode.url);
+        let key = matching::stream_key(series, Some(episode));
         let lock = self.stream_lock(&key).await;
         let _guard = lock.lock().await;
         if !fresh {
@@ -577,7 +587,8 @@ impl Aggregator {
         if let Some(p) = self.provider_for(&item.provider_id, &item.provider_name) {
             targets.push((p, item.url.clone()));
         }
-        for alt in &item.alternate_matches {
+        let alternates = matching::trusted_alternates(item);
+        for alt in &alternates {
             if let Some(p) = self.provider_for(&alt.provider_id, &alt.provider_name) {
                 if !targets.iter().any(|(t, _)| t.id() == p.id()) {
                     targets.push((p, alt.url.clone()));
@@ -585,7 +596,8 @@ impl Aggregator {
             }
         }
 
-        if let Some(res) = self.resolve_targets(targets, None).await {
+        let wanted = wanted_names(item, &alternates);
+        if let Some(res) = self.resolve_targets(targets, item, None, &wanted).await {
             return Some(res);
         }
 
@@ -596,33 +608,27 @@ impl Aggregator {
         ]
         .into_iter()
         .chain(
-            item.alternate_matches
+            alternates
                 .iter()
                 .flat_map(|a| [a.provider_id.to_lowercase(), a.provider_name.to_lowercase()]),
         )
         .filter(|s| !s.is_empty())
         .collect();
-        let wanted_variants = title_variants(item);
-        if wanted_variants.is_empty() {
-            return None;
-        }
+        let own = Identity::of(item);
         let mut candidates = self
             .providers
             .iter()
             .filter(|p| {
                 !tried.contains(&p.id().to_lowercase()) && !tried.contains(&p.name().to_lowercase())
             })
-            .filter(|p| item.media_type != MediaType::Series || p.supports_series())
             .filter(|p| health::allow(p.id()))
             .cloned()
             .collect::<Vec<_>>();
         // Best-known sites first: the first hits are the ones kept.
         candidates.sort_by_cached_key(|p| std::cmp::Reverse(health::score(p.id()).to_bits()));
         let title = strip_trailing_year(&item.title);
-        let (title, wanted_variants) = (&title, &wanted_variants);
+        let (title, own) = (&title, &own);
         let searches = candidates.into_iter().map(|p| {
-            let item_ref = item;
-            let media_type = item.media_type;
             async move {
                 let permit = health::admit(p.id())?;
                 let list = health::scope(p.id(), async {
@@ -638,19 +644,15 @@ impl Aggregator {
                     answer.unwrap_or_default()
                 })
                 .await;
-                // Strict match: same media type, compatible release year, and matching title variant.
-                // Never fall back across movie <-> series or incompatible years (prevents e.g.
-                // "The Odyssey (2026)" playing "The Odyssey (1997)" series).
+                // Only the same work: never the site's first hit, another year
+                // ("The Odyssey" 2026/1997) or a series for a film.
                 let hit = list
                     .iter()
-                    .find(|x| {
-                        x.media_type == media_type
-                            && years_compatible(item_ref, x)
-                            && title_variants(x)
-                                .iter()
-                                .any(|v| wanted_variants.contains(v))
+                    .filter_map(|x| {
+                        matching::same_work(own, &Identity::of(x)).map(|m| (m, x.url.clone()))
                     })
-                    .map(|x| x.url.clone());
+                    .max_by_key(|(m, _)| *m)
+                    .map(|(_, u)| u);
                 hit.map(|u| (p, u))
             }
         });
@@ -666,7 +668,7 @@ impl Aggregator {
             }
         }
         drop(pending);
-        self.resolve_targets(found, None).await
+        self.resolve_targets(found, item, None, &wanted).await
     }
 
     /// Alternate series URLs need a season/episode lookup. Include it in
@@ -682,118 +684,106 @@ impl Aggregator {
                 targets.push((p, episode.url.clone()));
             }
         }
-        for alt in &series.alternate_matches {
+        let alternates = matching::trusted_alternates(series);
+        for alt in &alternates {
             if let Some(p) = self.provider_for(&alt.provider_id, &alt.provider_name) {
                 if p.supports_series() && !targets.iter().any(|(q, _)| q.id() == p.id()) {
                     targets.push((p, alt.url.clone()));
                 }
             }
         }
-        self.resolve_targets(targets, Some(episode)).await
+        let wanted = wanted_names(series, &alternates);
+        self.resolve_targets(targets, series, Some(episode), &wanted)
+            .await
     }
 
     async fn resolve_targets(
         &self,
         mut targets: Vec<(Provider, String)>,
+        item: &MediaItem,
         episode: Option<&EpisodeItem>,
+        wanted: &[Identity],
     ) -> Option<StreamResult> {
         targets.retain(|(p, _)| health::allow(p.id()));
         // Snapshot scores once: concurrent health updates must not change
         // the ordering during a sort. Stable ties favor the original card.
         targets.sort_by_cached_key(|(p, _)| std::cmp::Reverse(health::score(p.id()).to_bits()));
+        let tried: HashSet<&'static str> = targets.iter().map(|(p, _)| p.id()).collect();
         let mut attempts = targets
             .into_iter()
             .take(MAX_MERGED_PROVIDERS)
             .enumerate()
-            .map(|(idx, (p, url))| async move {
-                let permit = health::admit(p.id())?;
-                let id = p.id();
-                for attempt in 1..=2 {
-                    let (answer, transient, failed) = health::scope(id, async {
-                        let work = async {
-                            let target = match episode {
-                                Some(ep) if ep.url != url => {
-                                    let d = p.get_details(&url).await?;
-                                    d.episodes
-                                        .into_iter()
-                                        .find(|e| e.season == ep.season && e.episode == ep.episode)?
-                                        .url
-                                }
-                                _ => url.clone(),
-                            };
-                            let mut res = p.extract_stream(&target).await?;
-                            res.ensure_primary_source(p.name());
-                            Some(res)
-                        };
-                        let result = tokio::time::timeout(EXTRACT_TIMEOUT, guarded(id, work))
-                            .await
-                            .map(Option::flatten);
-                        (result, health::transient(), health::failed())
-                    })
-                    .await;
-                    let reason = match answer {
-                        Ok(Some(res)) if !res.sources.is_empty() => {
-                            let checked = checked_sources(res).await;
-                            if !checked.is_empty() {
-                                permit.finish_playback(true);
-                                return Some((idx, id, p.name(), checked));
-                            }
-                            "verification"
-                        }
-                        Err(_) => "timeout",
-                        _ if transient => "network",
-                        _ if failed => "http_or_parse",
-                        _ => "no_source",
-                    };
-                    eprintln!("provider={id} operation=extract attempt={attempt} reason={reason}");
-                    if attempt == 1 && matches!(reason, "network" | "timeout") {
-                        continue;
-                    }
-                    if reason == "no_source" {
-                        permit.finish_empty_playback();
-                    } else {
-                        permit.finish_playback(false);
-                    }
-                    return None;
-                }
-                None
-            });
+            .map(|(idx, (p, url))| attempt(idx, p, url, episode, wanted));
         let mut pending = FuturesUnordered::new();
-        let mut collected = Vec::new();
-        // Start another source on failure or after a head start. Dropping
-        // pending cancels losing requests and releases half-open permits.
+        let mut collected: Vec<Answer> = Vec::new();
+        // Sites file wrong videos under right titles (DiziGOM has "Scream" as
+        // Mr. Robot S1E8), so the first answer waits a moment for another
+        // site's copy; see `agreed_length`. Two sources are asked at once for
+        // that. Later ones start on failure, on disagreement or after a head
+        // start. Dropping pending cancels losing requests and releases
+        // half-open permits.
+        let kind = if episode.is_some() {
+            MediaType::Series
+        } else {
+            MediaType::Movie
+        };
+        pending.extend(attempts.next());
+        let mut give_up: Option<tokio::time::Instant> = None;
+        let mut start_next = true;
         loop {
-            if let Some(next) = attempts.next() {
-                pending.push(next);
+            if start_next || pending.is_empty() {
+                pending.extend(attempts.next());
             }
-            let done = if attempts.len() == 0 {
-                pending.next().await
-            } else {
-                match tokio::time::timeout(HEDGE_DELAY, pending.next()).await {
+            start_next = true;
+            let mut wait_until = give_up;
+            if attempts.len() > 0 {
+                let hedge = tokio::time::Instant::now() + HEDGE_DELAY;
+                wait_until = Some(wait_until.map_or(hedge, |t| t.min(hedge)));
+            }
+            let done = match wait_until {
+                None => pending.next().await,
+                Some(at) => match tokio::time::timeout_at(at, pending.next()).await {
                     Ok(done) => done,
+                    Err(_) if give_up.is_some_and(|t| tokio::time::Instant::now() >= t) => break,
                     Err(_) => continue,
-                }
+                },
             };
             match done {
-                None => break,
-                Some(None) => continue,
+                None if attempts.len() == 0 => break,
+                None | Some(None) => continue,
                 Some(Some(result)) => {
-                    let verified = result.3.iter().any(|(v, _)| *v == Verdict::Ok);
                     collected.push(result);
-                    if verified {
-                        break;
+                    match opinion(&collected, kind) {
+                        Opinion::None => {}
+                        Opinion::Settled => break,
+                        Opinion::Single => {
+                            start_next = false;
+                            give_up.get_or_insert(tokio::time::Instant::now() + CONFIRM_WAIT);
+                        }
+                        Opinion::Conflict => {
+                            give_up = Some(tokio::time::Instant::now() + CONFLICT_WAIT);
+                        }
                     }
                 }
             }
         }
         drop(pending);
+        self.ask_witnesses(&mut collected, &tried, item, episode)
+            .await;
         health::save_if_due();
-        collected.sort_by_key(|r| r.0);
+        collected.sort_by_key(|r| r.index);
+        drop_contradicted(&mut collected, kind);
+        collected.retain(|a| a.index < WITNESS);
         let prefix = collected.len() > 1;
         let mut ranked: Vec<(Verdict, StreamVariant)> = Vec::new();
         let mut seen = HashSet::new();
-        for (_, _, name, sources) in collected {
-            for (verdict, mut v) in sources {
+        for Answer { name, sources, .. } in collected {
+            for Checked {
+                verdict,
+                variant: mut v,
+                ..
+            } in sources
+            {
                 if prefix {
                     v.label = format!(
                         "[{name}] {}",
@@ -824,6 +814,146 @@ impl Aggregator {
             sources: reachable,
         })
     }
+
+    /// When the title's own sources disagree or only one answered, sites that
+    /// carry the same title without telling its year are asked too. Their
+    /// answer is only compared, never played.
+    async fn ask_witnesses(
+        &self,
+        collected: &mut Vec<Answer>,
+        tried: &HashSet<&'static str>,
+        item: &MediaItem,
+        episode: Option<&EpisodeItem>,
+    ) {
+        let kind = item.media_type;
+        let has_length = collected
+            .iter()
+            .any(|a| a.sources.iter().any(|c| c.seconds.is_some()));
+        let wait = match opinion(collected, kind) {
+            Opinion::Conflict => CONFLICT_WAIT,
+            Opinion::Single if has_length => CONFIRM_WAIT,
+            _ => return,
+        };
+        let deadline = tokio::time::Instant::now() + wait;
+        let mut found = self.witnesses(item, tried).await;
+        if found.is_empty() && wait == CONFLICT_WAIT {
+            self.search_all(&strip_trailing_year(&item.title)).await;
+            found = self.witnesses(item, tried).await;
+        }
+        let names = [Identity::of(item)];
+        let mut pending: FuturesUnordered<_> = found
+            .into_iter()
+            .take(MAX_MERGED_PROVIDERS)
+            .enumerate()
+            .map(|(i, (p, url))| attempt(WITNESS + i, p, url, episode, &names))
+            .collect();
+        while let Ok(Some(answer)) = tokio::time::timeout_at(deadline, pending.next()).await {
+            collected.extend(answer);
+            if opinion(collected, kind) == Opinion::Settled {
+                break;
+            }
+        }
+    }
+
+    /// Entries with the same name and type on sites not tried yet, from the
+    /// lists already loaded. An unknown year is accepted here, another is not.
+    async fn witnesses(
+        &self,
+        item: &MediaItem,
+        tried: &HashSet<&'static str>,
+    ) -> Vec<(Provider, String)> {
+        let own = Identity::of(item);
+        let state = self.listings.lock().await;
+        let cards = state
+            .search
+            .values()
+            .chain(&state.popular)
+            .flat_map(|(_, cards)| cards);
+        let mut out: Vec<(Provider, String)> = Vec::new();
+        for card in cards {
+            for a in std::iter::once(alternate_of(card)).chain(card.alternate_matches.clone()) {
+                if !matching::may_be_same(&own, &Identity::of_alternate(&a)) {
+                    continue;
+                }
+                let Some(p) = self.provider_for(&a.provider_id, &a.provider_name) else {
+                    continue;
+                };
+                if !tried.contains(p.id())
+                    && health::allow(p.id())
+                    && !out.iter().any(|(q, _)| q.id() == p.id())
+                {
+                    out.push((p, a.url));
+                }
+            }
+        }
+        out.sort_by_cached_key(|(p, _)| std::cmp::Reverse(health::score(p.id()).to_bits()));
+        out
+    }
+}
+
+/// One site's checked sources for a film or, with `episode`, for that episode.
+async fn attempt(
+    idx: usize,
+    p: Provider,
+    url: String,
+    episode: Option<&EpisodeItem>,
+    wanted: &[Identity],
+) -> Option<Answer> {
+    let permit = health::admit(p.id())?;
+    let id = p.id();
+    for attempt in 1..=2 {
+        let (answer, transient, failed) = health::scope(id, async {
+            let work = async {
+                let target = match episode {
+                    Some(ep) if ep.url != url => {
+                        let d = own_page(wanted, p.get_details(&url).await?, id)?;
+                        // The same season and episode or nothing.
+                        matching::pick_episode(&d.episodes, ep.season, ep.episode)?
+                            .url
+                            .clone()
+                    }
+                    _ => url.clone(),
+                };
+                let mut res = p.extract_stream(&target).await?;
+                res.ensure_primary_source(p.name());
+                Some(res)
+            };
+            let result = tokio::time::timeout(EXTRACT_TIMEOUT, guarded(id, work))
+                .await
+                .map(Option::flatten);
+            (result, health::transient(), health::failed())
+        })
+        .await;
+        let reason = match answer {
+            Ok(Some(res)) if !res.sources.is_empty() => {
+                let checked = checked_sources(res).await;
+                if !checked.is_empty() {
+                    permit.finish_playback(true);
+                    return Some(Answer {
+                        index: idx,
+                        name: p.name(),
+                        sources: checked,
+                    });
+                }
+                "verification"
+            }
+            Err(_) => "timeout",
+            _ if transient => "network",
+            _ if failed => "http_or_parse",
+            _ => "no_source",
+        };
+        eprintln!("provider={id} operation=extract attempt={attempt} reason={reason}");
+        if attempt == 1 && matches!(reason, "network" | "timeout") {
+            continue;
+        }
+        if reason == "no_source" {
+            permit.finish_empty_playback();
+        } else {
+            permit.finish_playback(false);
+        }
+        return None;
+    }
+    None
 }
 
 /// Beklenmedik site verisinde çöken (panic) sağlayıcı yalnız kendi cevabını
@@ -858,7 +988,7 @@ async fn provider_details(p: &Provider, url: &str, limit: Duration) -> Option<Me
 /// One provider's sources with defaults filled in, unreachable and broken
 /// ones dropped. A playlist can load while its segments are dead (an error
 /// page in place of video), so HLS is followed down to its first segment.
-async fn checked_sources(res: StreamResult) -> Vec<(Verdict, StreamVariant)> {
+async fn checked_sources(res: StreamResult) -> Vec<Checked> {
     let variants: Vec<StreamVariant> = res
         .sources
         .into_iter()
@@ -883,17 +1013,170 @@ async fn checked_sources(res: StreamResult) -> Vec<(Verdict, StreamVariant)> {
             StreamKind::Progressive => v.is_hls = false,
             StreamKind::Unknown => {}
         }
-        let verdict = if v.is_hls {
+        let (verdict, seconds) = if v.is_hls {
             verify_hls(&v.stream_url, &v.referer).await
         } else {
-            Verdict::Ok
+            (Verdict::Ok, None)
         };
-        (verdict != Verdict::Broken).then_some((verdict, v))
+        (verdict != Verdict::Broken).then_some(Checked {
+            verdict,
+            variant: v,
+            seconds,
+        })
     });
     join_all(checks).await.into_iter().flatten().collect()
 }
 
+// ------------------------------------------------------------ running length
+
+/// How long the first good answer waits for a second site to confirm it.
+const CONFIRM_WAIT: Duration = Duration::from_secs(4);
+/// How long further sites are asked once two of them disagree.
+const CONFLICT_WAIT: Duration = Duration::from_secs(10);
+
+/// Answers with this index or a later one are witnesses.
+const WITNESS: usize = 1000;
+
+#[derive(Debug)]
+struct Checked {
+    verdict: Verdict,
+    variant: StreamVariant,
+    /// Running length from the playlist; unknown for MP4 files.
+    seconds: Option<f64>,
+}
+
+#[derive(Debug)]
+struct Answer {
+    index: usize,
+    name: &'static str,
+    sources: Vec<Checked>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Opinion {
+    /// Nothing verified yet.
+    None,
+    /// One answer, or copies of one file: nobody else has confirmed it.
+    Single,
+    /// Answers of clearly different length: one of them is another video.
+    Conflict,
+    Settled,
+}
+
+/// The same film or episode on two sites: cuts, credits, intros and PAL speed
+/// differ by minutes, another film or series by more.
+fn same_length(a: f64, b: f64, kind: MediaType) -> bool {
+    let (share, least) = match kind {
+        MediaType::Series => (0.12, 180.0),
+        MediaType::Movie => (0.18, 600.0),
+    };
+    (a - b).abs() <= (a.max(b) * share).max(least)
+}
+
+/// Several sites embed one player. The same file twice is one opinion.
+fn same_file(a: &Checked, b: &Checked) -> bool {
+    let same_time = matches!((a.seconds, b.seconds), (Some(x), Some(y)) if (x - y).abs() < 0.05);
+    a.variant.stream_url == b.variant.stream_url
+        || (same_time && same_host(&a.variant.stream_url, &b.variant.stream_url))
+}
+
+/// The running length two sites have independently of each other; with several
+/// such pairs, the one most sites share.
+fn agreed_length(answers: &[Answer], kind: MediaType) -> Option<f64> {
+    let mut best: Option<(usize, f64)> = None;
+    for (i, a) in answers.iter().enumerate() {
+        for x in &a.sources {
+            let Some(length) = x.seconds else { continue };
+            let votes = answers
+                .iter()
+                .enumerate()
+                .filter(|(j, b)| {
+                    *j != i
+                        && b.sources.iter().any(|y| {
+                            y.seconds.is_some_and(|s| same_length(length, s, kind))
+                                && !same_file(x, y)
+                        })
+                })
+                .count();
+            if votes > best.map_or(0, |(n, _)| n) {
+                best = Some((votes, length));
+            }
+        }
+    }
+    best.map(|(_, length)| length)
+}
+
+fn opinion(answers: &[Answer], kind: MediaType) -> Opinion {
+    let verified: Vec<&Checked> = answers
+        .iter()
+        .flat_map(|a| &a.sources)
+        .filter(|c| c.verdict == Verdict::Ok)
+        .collect();
+    if verified.is_empty() {
+        return Opinion::None;
+    }
+    if agreed_length(answers, kind).is_some() {
+        return Opinion::Settled;
+    }
+    let lengths: Vec<f64> = verified.iter().filter_map(|c| c.seconds).collect();
+    if lengths
+        .iter()
+        .any(|a| lengths.iter().any(|b| !same_length(*a, *b, kind)))
+    {
+        return Opinion::Conflict;
+    }
+    Opinion::Single
+}
+
+/// Removes sources whose length contradicts what the other sites agree on.
+fn drop_contradicted(answers: &mut Vec<Answer>, kind: MediaType) {
+    let Some(length) = agreed_length(answers, kind) else {
+        return;
+    };
+    for a in answers.iter_mut() {
+        let name = a.name;
+        a.sources.retain(|c| {
+            let fits = c.seconds.is_none_or(|s| same_length(length, s, kind));
+            if !fits {
+                eprintln!(
+                    "provider={name} operation=extract reason=wrong_video length={:.0}s expected={length:.0}s",
+                    c.seconds.unwrap_or_default()
+                );
+            }
+            fits
+        });
+    }
+    answers.retain(|a| !a.sources.is_empty());
+}
+
 // -------------------------------------------------------------------- helpers
+
+/// The names a title is known by: the card's own and its alternates'.
+fn wanted_names(item: &MediaItem, alternates: &[AlternateMatch]) -> Vec<Identity> {
+    std::iter::once(Identity::of(item))
+        .chain(alternates.iter().map(Identity::of_alternate))
+        .collect()
+}
+
+/// A fetched page, if it is the wanted title's; only this title's episodes stay.
+fn own_page(wanted: &[Identity], mut page: MediaItem, provider: &str) -> Option<MediaItem> {
+    if matching::check_page(wanted, &page) == matching::Page::Other {
+        eprintln!(
+            "provider={provider} operation=details reason=other_title title={:?}",
+            page.title
+        );
+        return None;
+    }
+    let before = page.episodes.len();
+    matching::keep_own_episodes(&mut page, wanted.first());
+    if page.episodes.len() < before {
+        eprintln!(
+            "provider={provider} operation=details reason=foreign_episodes dropped={}",
+            before - page.episodes.len()
+        );
+    }
+    Some(page)
+}
 
 fn tag_one(mut item: MediaItem, p: &Provider) -> MediaItem {
     item.provider_id = p.id().into();
@@ -912,6 +1195,9 @@ fn alternate_of(item: &MediaItem) -> AlternateMatch {
         url: item.url.clone(),
         title: item.title.clone(),
         media_type: item.media_type,
+        year: Identity::of(item).year().map(|y| y.to_string()),
+        original_title: item.original_title.clone(),
+        tmdb_id: item.tmdb_id,
     }
 }
 
@@ -966,50 +1252,13 @@ fn title_variants(item: &MediaItem) -> Vec<String> {
     out
 }
 
-fn extract_plausible_year(text: &str) -> Option<i32> {
-    let bytes = text.as_bytes();
-    for i in 0..bytes.len().saturating_sub(3) {
-        if bytes[i..i + 4].iter().all(|b| b.is_ascii_digit()) {
-            let before_ok = i == 0 || !bytes[i - 1].is_ascii_digit();
-            let after_ok = i + 4 == bytes.len() || !bytes[i + 4].is_ascii_digit();
-            if before_ok && after_ok {
-                if let Ok(y) = text[i..i + 4].parse::<i32>() {
-                    if (1920..=2030).contains(&y) {
-                        return Some(y);
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
-fn year_of(item: &MediaItem) -> Option<i32> {
-    item.year
-        .as_deref()
-        .and_then(|y| y.trim().get(..4))
-        .and_then(|y| y.parse::<i32>().ok())
-        .filter(|y| (1920..=2030).contains(y))
-        .or_else(|| extract_plausible_year(&item.title))
-        .or_else(|| extract_plausible_year(&item.url))
-}
-
-/// Different releases share titles (remakes, "Dune" 1984/2021). An unknown
-/// year must not attach to a known release: it could belong to either.
-fn years_compatible(a: &MediaItem, b: &MediaItem) -> bool {
-    match (year_of(a), year_of(b)) {
-        (Some(x), Some(y)) => (x - y).abs() <= 1,
-        (None, None) => true,
-        _ => false,
-    }
-}
-
 fn merge_keys(item: &MediaItem) -> Vec<String> {
     let kind = match item.media_type {
         MediaType::Movie => "m",
         MediaType::Series => "s",
     };
-    let mut keys: Vec<String> = title_variants(item)
+    let mut keys: Vec<String> = Identity::of(item)
+        .lookup_keys()
         .into_iter()
         .map(|n| format!("{kind}:{n}"))
         .collect();
@@ -1126,12 +1375,34 @@ fn is_embed_only(provider_id: &str) -> bool {
     provider_id == "youtube"
 }
 
+/// Names one site lists under two neighbouring years ("Baba" 1971 and 1972):
+/// different films, so for them a year off by one is not the same year.
+fn neighbouring_namesakes(lists: &[Vec<MediaItem>]) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for list in lists {
+        let mut years: HashMap<String, i32> = HashMap::new();
+        for item in list {
+            let Some(year) = Identity::of(item).year() else {
+                continue;
+            };
+            for key in merge_keys(item) {
+                let known = *years.entry(key.clone()).or_insert(year);
+                if (known - year).abs() == 1 {
+                    out.insert(key);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Interleaves provider lists round-robin and folds duplicate titles into the
 /// first card's `alternate_matches`.
 fn merge_lists(lists: Vec<Vec<MediaItem>>) -> Vec<MediaItem> {
     let mut out: Vec<MediaItem> = Vec::new();
     let mut index: HashMap<String, Vec<usize>> = HashMap::new();
     let mut seen_urls: HashSet<String> = HashSet::new();
+    let namesakes = neighbouring_namesakes(&lists);
     let mut iters: Vec<std::vec::IntoIter<MediaItem>> =
         lists.into_iter().map(|l| l.into_iter()).collect();
 
@@ -1147,6 +1418,7 @@ fn merge_lists(lists: Vec<Vec<MediaItem>>) -> Vec<MediaItem> {
                 continue;
             }
             let keys = merge_keys(&item);
+            let own = Identity::of(&item);
             if keys.is_empty() {
                 continue;
             }
@@ -1181,7 +1453,20 @@ fn merge_lists(lists: Vec<Vec<MediaItem>>) -> Vec<MediaItem> {
                 }
                 match (existing.tmdb_id, item.tmdb_id) {
                     (Some(a), Some(b)) => a == b && existing.media_type == item.media_type,
-                    _ => years_compatible(existing, &item),
+                    // The card or one of its alternates is the same work, and
+                    // the item does not contradict the card's own year.
+                    _ => {
+                        let card = Identity::of(existing);
+                        let most = i32::from(!keys.iter().any(|k| namesakes.contains(k)));
+                        let fits = !matches!(
+                            (card.year(), own.year()),
+                            (Some(a), Some(b)) if (a - b).abs() > most
+                        );
+                        fits && (matching::same_work(&card, &own).is_some()
+                            || existing.alternate_matches.iter().any(|a| {
+                                matching::same_work(&Identity::of_alternate(a), &own).is_some()
+                            }))
+                    }
                 }
             });
             if merge_into.is_none() {
@@ -1192,10 +1477,10 @@ fn merge_lists(lists: Vec<Vec<MediaItem>>) -> Vec<MediaItem> {
                         _ => true,
                     };
                     existing.provider_id == item.provider_id
+                        && Identity::of(existing).year() == own.year()
                         && tmdb_ok
-                        && net::normalize_title(&strip_trailing_year(&existing.title))
-                            == net::normalize_title(&strip_trailing_year(&item.title))
-                        && years_compatible(existing, &item)
+                        && matching::same_work(&Identity::of(existing), &own)
+                            == Some(matching::Strength::Exact)
                 });
                 if is_exact_dup {
                     continue;
@@ -1320,7 +1605,32 @@ fn first_media_uri(playlist: &str) -> Option<&str> {
 }
 
 /// Walks master → media playlist → first segment and checks for real video.
-async fn verify_hls(stream_url: &str, referer: &str) -> Verdict {
+/// Also returns the running length of the playlist, when it is a complete one.
+async fn verify_hls(stream_url: &str, referer: &str) -> (Verdict, Option<f64>) {
+    // Kept outside the timeout: a slow segment must not lose the length.
+    let seconds = std::sync::Mutex::new(None);
+    let verdict = check_hls(stream_url, referer, &seconds).await;
+    (verdict, seconds.into_inner().unwrap_or_default())
+}
+
+/// Seconds of a finished playlist; a live or cut one has no length.
+fn playlist_seconds(text: &str) -> Option<f64> {
+    if !text.contains("#EXT-X-ENDLIST") {
+        return None;
+    }
+    let total: f64 = text
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("#EXTINF:"))
+        .filter_map(|l| l.split(',').next()?.trim().parse::<f64>().ok())
+        .sum();
+    (total > 60.0).then_some(total)
+}
+
+async fn check_hls(
+    stream_url: &str,
+    referer: &str,
+    seconds: &std::sync::Mutex<Option<f64>>,
+) -> Verdict {
     let fut = async {
         let Ok(mut url) = Url::parse(stream_url) else {
             return Verdict::Broken;
@@ -1349,6 +1659,9 @@ async fn verify_hls(stream_url: &str, referer: &str) -> Verdict {
             if text.contains("#EXT-X-STREAM-INF") {
                 url = next; // master playlist: descend into the first rendition
                 continue;
+            }
+            if let Ok(mut s) = seconds.lock() {
+                *s = playlist_seconds(&text);
             }
             if text
                 .lines()
@@ -1736,7 +2049,8 @@ fn same_host(a: &str, b: &str) -> bool {
     };
     match (host(a), host(b)) {
         (Some(x), Some(y)) => x == y,
-        _ => true,
+        (None, None) => true,
+        _ => false,
     }
 }
 
@@ -1856,6 +2170,21 @@ mod merge_tests {
     }
 
     #[test]
+    fn the_very_same_year_wins_over_a_neighbouring_one() {
+        let mut remake = item("Baba", Some("1972"), "a");
+        remake.url.push_str("-1972");
+        let lists = vec![
+            vec![item("Baba", Some("1971"), "a"), remake],
+            vec![item("Baba", Some("1972"), "b")],
+        ];
+        let merged = merge_lists(lists);
+        assert_eq!(merged.len(), 2);
+        assert!(merged[0].alternate_matches.is_empty());
+        assert_eq!(merged[1].year.as_deref(), Some("1972"));
+        assert_eq!(merged[1].alternate_matches.len(), 1);
+    }
+
+    #[test]
     fn same_tmdb_id_merges_even_when_titles_differ() {
         let mut a = item("Baba", Some("1972"), "a");
         a.tmdb_id = Some(238);
@@ -1876,5 +2205,306 @@ mod merge_tests {
         b.tmdb_id = Some(275);
         let merged = merge_lists(vec![vec![a], vec![b]]);
         assert_eq!(merged.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod playback_tests {
+    use super::*;
+
+    fn checked(host: &str, minutes: Option<f64>) -> Checked {
+        Checked {
+            verdict: Verdict::Ok,
+            variant: StreamVariant {
+                stream_url: format!("https://{host}.example/list.m3u8"),
+                is_hls: true,
+                ..Default::default()
+            },
+            seconds: minutes.map(|m| m * 60.0),
+        }
+    }
+
+    fn answer(index: usize, name: &'static str, minutes: Option<f64>) -> Answer {
+        Answer {
+            index,
+            name,
+            sources: vec![checked(name, minutes)],
+        }
+    }
+
+    fn left(mut answers: Vec<Answer>, kind: MediaType) -> Vec<&'static str> {
+        drop_contradicted(&mut answers, kind);
+        answers.into_iter().map(|a| a.name).collect()
+    }
+
+    /// The report: DiziGOM's "Mr. Robot 1. Sezon 8. Bölüm" is the film Scream
+    /// (115 min) and its S4E3 an episode of a Turkish series (28 min). Real
+    /// lengths, measured on 2026-12-26.
+    #[test]
+    fn another_video_under_the_right_title_is_dropped() {
+        for (wrong, real) in [(115.3, 45.0), (27.8, 47.0), (25.5, 49.0)] {
+            let mut list = vec![answer(0, "dizilla", Some(wrong))];
+            assert_eq!(opinion(&list, MediaType::Series), Opinion::Single);
+            list.push(answer(1, "diziyou", Some(real)));
+            assert_eq!(opinion(&list, MediaType::Series), Opinion::Conflict);
+            list.push(answer(2, "dizipub", Some(real + 0.4)));
+            assert_eq!(opinion(&list, MediaType::Series), Opinion::Settled);
+            assert_eq!(left(list, MediaType::Series), ["diziyou", "dizipub"]);
+        }
+    }
+
+    #[test]
+    fn small_differences_and_unknown_lengths_stay() {
+        let list = vec![
+            answer(0, "a", Some(45.0)),
+            answer(1, "b", Some(47.5)),
+            answer(2, "c", None),
+        ];
+        assert_eq!(opinion(&list, MediaType::Series), Opinion::Settled);
+        assert_eq!(left(list, MediaType::Series), ["a", "b", "c"]);
+        // Theatrical and extended cut.
+        let cuts = vec![answer(0, "a", Some(155.0)), answer(1, "b", Some(171.0))];
+        assert_eq!(left(cuts, MediaType::Movie), ["a", "b"]);
+    }
+
+    /// DiziGOM's files are also embedded by another site: the same wrong file
+    /// twice must not outvote the right one.
+    #[test]
+    fn one_file_on_two_sites_is_one_opinion() {
+        let mut copy = answer(1, "dizirella", Some(115.3));
+        copy.sources[0].variant.stream_url = "https://dizilla.example/list.m3u8?t=2".into();
+        let list = vec![answer(0, "dizilla", Some(115.3)), copy];
+        assert_eq!(opinion(&list, MediaType::Series), Opinion::Single);
+        assert!(agreed_length(&list, MediaType::Series).is_none());
+    }
+
+    #[test]
+    fn only_finished_playlists_have_a_length() {
+        let vod = "#EXTM3U\n#EXTINF:60.5,\na.ts\n#EXTINF:59.5,x\nb.ts\n#EXT-X-ENDLIST";
+        assert_eq!(playlist_seconds(vod), Some(120.0));
+        assert_eq!(playlist_seconds("#EXTM3U\n#EXTINF:60.5,\na.ts"), None);
+    }
+
+    /// A site whose search answers with the given titles, whose series page
+    /// lists the given episodes and which records what it is asked to play.
+    struct Site {
+        id: &'static str,
+        found: Vec<MediaItem>,
+        page: Option<MediaItem>,
+        played: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl MediaProvider for Site {
+        fn id(&self) -> &'static str {
+            self.id
+        }
+        fn name(&self) -> &'static str {
+            self.id
+        }
+        fn priority(&self) -> u8 {
+            1
+        }
+        fn supports_series(&self) -> bool {
+            true
+        }
+        async fn search(&self, _: &str) -> Vec<MediaItem> {
+            self.found.clone()
+        }
+        async fn get_popular(&self) -> Vec<MediaItem> {
+            Vec::new()
+        }
+        async fn get_details(&self, _: &str) -> Option<MediaItem> {
+            self.page.clone()
+        }
+        async fn extract_stream(&self, url: &str) -> Option<StreamResult> {
+            self.played.lock().unwrap().push(url.to_string());
+            None
+        }
+    }
+
+    fn title(name: &str, year: Option<&str>, kind: MediaType, url: &str) -> MediaItem {
+        MediaItem {
+            title: name.into(),
+            year: year.map(str::to_string),
+            media_type: kind,
+            url: url.into(),
+            ..Default::default()
+        }
+    }
+
+    fn episode(season: u32, episode: u32, url: &str) -> EpisodeItem {
+        EpisodeItem {
+            season,
+            episode,
+            url: url.into(),
+            ..Default::default()
+        }
+    }
+
+    fn single(site: Site) -> Aggregator {
+        Aggregator {
+            providers: vec![Arc::new(site)],
+            ..Aggregator::new()
+        }
+    }
+
+    #[tokio::test]
+    async fn search_fallback_plays_only_the_same_film() {
+        use MediaType::{Movie, Series};
+        let found = vec![
+            title(
+                "Joker: Folie à Deux",
+                Some("2024"),
+                Movie,
+                "https://s/folie",
+            ),
+            title("Joker", Some("2019"), Series, "https://s/series"),
+            title("Joker", None, Movie, "https://s/unknown"),
+        ];
+        let played = Arc::default();
+        let site = |id, found: &[MediaItem]| Site {
+            id,
+            found: found.to_vec(),
+            page: None,
+            played: Arc::clone(&played),
+        };
+        let wanted = title("Joker", Some("2019"), Movie, "https://gone/joker");
+        let agg = single(site("t-play-none", &found));
+        assert!(agg.movie_stream(&wanted, true).await.is_none());
+        assert!(played.lock().unwrap().is_empty());
+
+        let mut found = found;
+        found.push(title("Joker izle", Some("2019"), Movie, "https://s/joker"));
+        let agg = single(site("t-play-one", &found));
+        agg.movie_stream(&wanted, true).await;
+        assert_eq!(*played.lock().unwrap(), ["https://s/joker"]);
+    }
+
+    #[tokio::test]
+    async fn a_series_page_is_never_played() {
+        let played = Arc::default();
+        let agg = single(Site {
+            id: "t-play-root",
+            found: Vec::new(),
+            page: None,
+            played: Arc::clone(&played),
+        });
+        let mut show = title("Dark", None, MediaType::Series, "https://s/dizi/dark");
+        show.provider_id = "t-play-root".into();
+        assert!(agg.movie_stream(&show, true).await.is_none());
+        assert!(played.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn alternates_play_the_same_episode_of_the_same_show_or_nothing() {
+        let played: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let mut page = title(
+            "Dark",
+            None,
+            MediaType::Series,
+            "https://alt.example/dizi/dark",
+        );
+        page.episodes = vec![
+            episode(1, 1, "https://alt.example/dizi/lost/sezon-1/bolum-1"),
+            episode(1, 2, "https://alt.example/dizi/dark/sezon-1/bolum-2"),
+        ];
+        let agg = single(Site {
+            id: "t-play-alt",
+            found: Vec::new(),
+            page: Some(page),
+            played: Arc::clone(&played),
+        });
+        let mut show = title("Dark", None, MediaType::Series, "https://own.example/dark");
+        let alternate = |name: &str| AlternateMatch {
+            provider_id: "t-play-alt".into(),
+            url: "https://alt.example/dizi/dark".into(),
+            title: name.into(),
+            media_type: MediaType::Series,
+            ..Default::default()
+        };
+        show.alternate_matches = vec![alternate("Dark")];
+        let ask = |s, e| episode(s, e, "https://own.example/x");
+        for (s, e) in [(1, 1), (1, 3), (2, 2)] {
+            assert!(agg.episode_stream(&show, &ask(s, e), true).await.is_none());
+        }
+        assert!(played.lock().unwrap().is_empty(), "{played:?}");
+        agg.episode_stream(&show, &ask(1, 2), true).await;
+        assert_eq!(
+            *played.lock().unwrap(),
+            ["https://alt.example/dizi/dark/sezon-1/bolum-2"]
+        );
+        // A card saved with a wrong alternate.
+        show.alternate_matches = vec![alternate("Dark Matter")];
+        agg.episode_stream(&show, &ask(1, 2), true).await;
+        assert_eq!(played.lock().unwrap().len(), 1);
+    }
+
+    /// Mr. Robot S1E8 as it is on the card TMDB's year leads to: DiziGOM and
+    /// Dizirella disagree, a site that gives no year settles it.
+    #[test]
+    fn a_witness_decides_between_two_sources() {
+        let list = vec![
+            answer(0, "dizilla", Some(115.3)),
+            answer(1, "dizirella", Some(45.0)),
+            answer(WITNESS, "diziyou", Some(45.0)),
+        ];
+        assert_eq!(opinion(&list, MediaType::Series), Opinion::Settled);
+        assert_eq!(left(list, MediaType::Series), ["dizirella", "diziyou"]);
+    }
+
+    #[tokio::test]
+    async fn witnesses_have_the_same_name_and_type_and_no_other_year() {
+        use MediaType::{Movie, Series};
+        let site = |id| -> Provider {
+            Arc::new(Site {
+                id,
+                found: Vec::new(),
+                page: None,
+                played: Arc::default(),
+            })
+        };
+        let card = |id: &str, name: &str, year, kind| MediaItem {
+            provider_id: id.into(),
+            ..title(name, year, kind, &format!("https://{id}.example/x"))
+        };
+        let ids = ["t-wit-a", "t-wit-b", "t-wit-c", "t-wit-d", "t-wit-e"];
+        let agg = Aggregator {
+            providers: ids.into_iter().map(site).collect(),
+            ..Aggregator::new()
+        };
+        agg.listings.lock().await.popular = Some((
+            Instant::now(),
+            vec![
+                card(ids[0], "Mr. Robot", None, Series),
+                card(ids[1], "Mr. Robot", None, Series),
+                card(ids[2], "Mr. Robot", Some("1999"), Series),
+                card(ids[3], "Mr. Robot", None, Movie),
+                card(ids[4], "Robot", None, Series),
+            ],
+        ));
+        let item = title("Mr. Robot", Some("2015"), Series, "https://x.example/x");
+        let found = agg.witnesses(&item, &HashSet::from([ids[0]])).await;
+        let found: Vec<&str> = found.iter().map(|(p, _)| p.id()).collect();
+        assert_eq!(found, [ids[1]]);
+    }
+
+    #[tokio::test]
+    async fn searches_that_differ_only_by_year_do_not_share_an_answer() {
+        let agg = single(Site {
+            id: "t-play-cache",
+            found: vec![title(
+                "Dune",
+                Some("2021"),
+                MediaType::Movie,
+                "https://s/dune",
+            )],
+            page: None,
+            played: Arc::default(),
+        });
+        agg.search_all("Dune 2021").await;
+        agg.search_all("Dune 1984").await;
+        agg.search_all("  dune   2021 ").await;
+        assert_eq!(agg.listings.lock().await.search.len(), 2);
     }
 }

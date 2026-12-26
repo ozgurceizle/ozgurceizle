@@ -10,6 +10,7 @@ pub mod health;
 pub mod hlsdl;
 pub mod iptv;
 pub mod live;
+pub mod matching;
 pub mod meta;
 pub mod models;
 pub mod net;

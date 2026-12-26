@@ -42,7 +42,8 @@ const SCOPED_KEYS = new Set([
   'ozgurceizle.liveReminders.v1',
 ]);
 
-export type AvatarStyle = 'adventurer' | 'bottts' | 'funEmoji' | 'lorelei' | 'thumbs' | 'bigSmile';
+/** `title`: film / dizi resmi; `avatarSeed` görselin kaynağını anlatır (bkz. titleAvatar.ts). Diğerleri üretilen çizimler. */
+export type AvatarStyle = 'adventurer' | 'bottts' | 'funEmoji' | 'lorelei' | 'thumbs' | 'bigSmile' | 'title';
 
 export interface Profile {
   id: string;
@@ -58,6 +59,15 @@ export interface Profile {
   dailyMinutes?: number;
   /** Yatma saati ("21:30"): bu saatten sabaha kadar izlenemez. */
   bedtime?: string;
+  /** Daha önce kullanılan resimler, en yenisi başta. */
+  recentAvatars?: RecentAvatar[];
+}
+
+export interface RecentAvatar {
+  style: AvatarStyle;
+  seed: string;
+  /** Seçildiği sıradaki yaş sınırı; sınırsızsa yok. */
+  maxAge?: number;
 }
 
 export type ProfileExtras = Pick<Profile, 'pin' | 'maxAge' | 'dailyMinutes' | 'bedtime'>;
@@ -90,8 +100,15 @@ function write(storage: Storage | undefined, key: string, value: unknown) {
 const local = typeof window !== 'undefined' ? window.localStorage : undefined;
 const session = typeof window !== 'undefined' ? window.sessionStorage : undefined;
 
+const DEFAULT_SEED = 'ozgurce-1';
+
 function defaults(): Profile[] {
-  return [{id: MAIN_PROFILE_ID, name: 'Ben', avatarStyle: 'adventurer', avatarSeed: 'ozgurce-1', createdAt: 0}];
+  return [{id: MAIN_PROFILE_ID, name: 'Ben', avatarStyle: 'adventurer', avatarSeed: DEFAULT_SEED, createdAt: 0}];
+}
+
+/** Resmi hiç seçilmemiş ilk profil mi? */
+export function isDefaultAvatar(profile: Profile): boolean {
+  return !profile.avatarSeed || (profile.avatarStyle === 'adventurer' && profile.avatarSeed === DEFAULT_SEED);
 }
 
 let profiles: Profile[] = (() => {
@@ -218,10 +235,33 @@ export function createProfile(name: string, avatarStyle: AvatarStyle, avatarSeed
   return profile;
 }
 
+const MAX_RECENT_AVATARS = 12;
+
+/** Resim değişiyorsa eskisi "Son kullanılanlar"a girer; hiç seçilmemiş ilk resim girmez. */
+function recentAvatarsAfter(p: Profile, patch: Partial<Profile>): RecentAvatar[] | undefined {
+  const style = patch.avatarStyle ?? p.avatarStyle;
+  const seed = patch.avatarSeed ?? p.avatarSeed;
+  if (style === p.avatarStyle && seed === p.avatarSeed) return p.recentAvatars;
+  const old: RecentAvatar[] = isDefaultAvatar(p)
+    ? []
+    : [{style: p.avatarStyle, seed: p.avatarSeed, ...(p.maxAge ? {maxAge: p.maxAge} : {})}];
+  const rest = (p.recentAvatars ?? []).filter(
+    r => !(r.style === style && r.seed === seed) && !(r.style === p.avatarStyle && r.seed === p.avatarSeed),
+  );
+  const next = [...old, ...rest].slice(0, MAX_RECENT_AVATARS);
+  return next.length ? next : undefined;
+}
+
+/** Profilin bu yaş sınırıyla yeniden seçebileceği eski resimler (daha gevşek sınırda seçilmiş film / dizi resmi çıkmaz). */
+export function recentAvatarsFor(profile: Profile | null, maxAge: number): RecentAvatar[] {
+  const all = Array.isArray(profile?.recentAvatars) ? profile.recentAvatars : [];
+  return all.filter(r => r.style !== 'title' || !maxAge || (!!r.maxAge && r.maxAge <= maxAge));
+}
+
 export function updateProfile(id: string, patch: Partial<Pick<Profile, 'name' | 'avatarStyle' | 'avatarSeed'> & ProfileExtras>) {
   commit(
     profiles.map(p =>
-      p.id === id ? {...p, ...patch, name: (patch.name ?? p.name).trim().slice(0, 24) || p.name} : p,
+      p.id === id ? {...p, ...patch, recentAvatars: recentAvatarsAfter(p, patch), name: (patch.name ?? p.name).trim().slice(0, 24) || p.name} : p,
     ),
   );
 }

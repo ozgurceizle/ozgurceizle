@@ -4,10 +4,12 @@ import {recordProgress, resumePosition} from './history';
 import {maxVideoHeight} from './quality';
 import {addWatchTime} from './stats';
 import {setBackgroundPaused} from './background';
+import {nativePlayerSettings} from './nativePlayerSettings';
 import {getSettings} from './settings';
 import {sourceDisplayName} from './sourceLabel';
 import {getSleepTimer, setSleepTimer} from './sleep';
 import {introFor} from './intro';
+import {episodePrefetchKey} from './streamPrefetch';
 
 /** Yerel oynatıcı açıkken izleme geçmişi en çok bu aralıkla yazılır. */
 const HISTORY_EVERY_MS = 30_000;
@@ -59,7 +61,7 @@ const MAX_REFRESHES = 3;
 /**
  * Next-episode prefetch: the native player asks for it at 90 % watched
  * (`__ozNativePrefetchNext`), so "next episode" opens without waiting for the
- * stream lookup. Keyed by episode url; a resolved stream is reused for 10 minutes
+ * stream lookup. Keyed by show and episode; a resolved stream is reused for 10 minutes
  * (signed links live about an hour), a failed lookup is dropped at once.
  */
 const PREFETCH_TTL_MS = 10 * 60_000;
@@ -67,31 +69,33 @@ const prefetched = new Map<string, {at: number; stream: Promise<StreamResult | n
 
 function prefetchEpisode(show: MediaItem, episode: EpisodeItem): Promise<StreamResult | null> {
   const now = Date.now();
-  for (const [url, entry] of prefetched) if (now - entry.at > PREFETCH_TTL_MS) prefetched.delete(url);
-  const cached = prefetched.get(episode.url);
+  for (const [key, entry] of prefetched) if (now - entry.at > PREFETCH_TTL_MS) prefetched.delete(key);
+  const key = episodePrefetchKey(show, episode);
+  const cached = prefetched.get(key);
   if (cached) return cached.stream;
   const stream = api.episodeStream(show, episode).then(
     result => {
       if (!result || playableSources(result).length === 0) {
-        prefetched.delete(episode.url);
+        prefetched.delete(key);
         return null;
       }
       return result;
     },
     () => {
-      prefetched.delete(episode.url);
+      prefetched.delete(key);
       return null;
     },
   );
-  prefetched.set(episode.url, {at: now, stream});
+  prefetched.set(key, {at: now, stream});
   return stream;
 }
 
 /** A prefetched stream for `episode`, used once; a fresh lookup when there is none. */
 async function streamForEpisode(show: MediaItem, episode: EpisodeItem): Promise<StreamResult | null> {
-  const cached = prefetched.get(episode.url);
+  const key = episodePrefetchKey(show, episode);
+  const cached = prefetched.get(key);
   if (cached && Date.now() - cached.at <= PREFETCH_TTL_MS) {
-    prefetched.delete(episode.url);
+    prefetched.delete(key);
     const stream = await cached.stream;
     if (stream) return stream;
   }
@@ -291,6 +295,8 @@ export function playNatively(
       maxHeight: maxVideoHeight(),
       // Gece modu: yüksek sesler kısılır, konuşmalar duyulur (Android'de DynamicsProcessing).
       night: getSettings().nightMode,
+      // Masaüstü oynatıcısıyla ortak ayarlar: altyazı görünümü, hız, görüntü yerleşimi, ses.
+      settings: nativePlayerSettings(history?.episode ? 'series' : history?.item ? 'movie' : 'other'),
       canRefresh,
       next: next ? episodeTitle(next) : null,
       // Optional (older native builds ignore it): the remote's episode list.

@@ -51,9 +51,10 @@ function normalize(raw: string): string {
 /**
  * Yıl anahtara girmez: dizinin ayrıntı sayfası yılı kataloğdakinden farklı
  * (ya da boş) verebiliyor, o zaman kart ile kayıt eşleşmezdi.
+ * Latin harfi olmayan ad boşa iner; o adlar aynı kaydı paylaşmasın diye olduğu gibi yazılır.
  */
 export function historyKey(item: MediaItem): string {
-  return `${item.mediaType}|${normalize(item.title)}`;
+  return `${item.mediaType}|${normalize(item.title) || item.title.trim().toLowerCase()}`;
 }
 
 /** Sezon/bölüm numarası varsa onu kullanır; böylece başka siteden açılan aynı bölüm de eşleşir. */

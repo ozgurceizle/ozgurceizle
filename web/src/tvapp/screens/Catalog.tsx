@@ -145,7 +145,10 @@ export function Catalog(props: Props) {
         const full = await api.details(item) ?? item;
         if (ticket!==generation) return;
         const resume = continueEpisode(historyEntryFor(full))?.episode;
-        const episode = full.episodes.find(e=>e.season===resume?.season && e.episode===resume.episode) ?? full.episodes[0];
+        // Kalınan bölüm listede yoksa başka bölüm başlatılmaz; dizinin sayfası açılır.
+        const episode = resume
+          ? full.episodes.find(e=>e.season===resume.season && e.episode===resume.episode)
+          : full.episodes[0];
         if (episode) play({item:full,episode});
         else open(item);
       } catch {

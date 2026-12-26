@@ -79,6 +79,7 @@
 .rail article:nth-child(3n+1) .tv-card {background:linear-gradient(155deg,#513943,var(--panel) 75%)}
 .rail article:nth-child(3n+2) .tv-card {background:linear-gradient(155deg,#2b5051,var(--panel) 75%)}
 .nav-user {overflow:hidden}
+.nav-user img {object-fit:cover;object-position:center 20%}
 .catalog:not(.compact)>.tv-viewport {height:26.5rem}
 .tv-card:not(.resuming)>strong {
   position:absolute;z-index:1;inset:auto 0 0;padding:4rem .9rem 1rem;

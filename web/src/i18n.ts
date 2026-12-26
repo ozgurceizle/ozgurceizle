@@ -138,6 +138,33 @@ const TR = {
   // Aktarım / QR
   'transfer.scanQr': 'Telefonla QR kodu tara veya diğer cihazda bu kodu yaz',
   'transfer.qrLabel': 'Yerel ağ aktarım QR kodu',
+
+  // Profil resmi seçici
+  'avatar.current': 'Seçili profil resmi',
+  'avatar.change': 'Profil resmini değiştir',
+  'avatar.title': 'Profil resmi seç',
+  'avatar.edit': 'Profili düzenle',
+  'avatar.search': 'Film, dizi veya anime ara',
+  'avatar.searchHint': 'Film, dizi veya anime ara',
+  'avatar.classic': 'Klasik',
+  'avatar.recent': 'Son kullanılanlar',
+  'avatar.classicPick': '{name} çizimi {n}',
+  'avatar.selected': 'seçili',
+  'avatar.loading': 'Resimler getiriliyor',
+  'avatar.noResults': '“{query}” için resim bulunamadı',
+  'avatar.noResultsDesc': 'Başka bir ad dene ya da öne çıkanlara dön.',
+  'avatar.noKidsResultsDesc': 'Yaş sınırını aşan yapımlar bu profilde gösterilmez.',
+  'avatar.empty': 'Gösterilecek yapım yok',
+  'avatar.error': 'Film ve dizi resimleri alınamadı',
+  'avatar.errorDesc': 'İnternet bağlantını kontrol edip yeniden dene. Klasik resimler çevrimdışı da kullanılabilir.',
+  'avatar.retry': 'Yeniden dene',
+  'avatar.confirm': 'Profil resmi değişsin mi?',
+  'avatar.confirmYes': 'Evet, değiştir',
+  'avatar.confirmNo': 'Şimdi değil',
+  'avatar.before': 'Şimdiki',
+  'avatar.after': 'Yeni',
+  'avatar.credits': 'Karakter görselleri:',
+  'avatar.ageReset': 'Yaş sınırı değişti, profil resmi klasik resme döndü. Bu sınıra uygun yeni bir resim seçebilirsin.',
 } as const;
 
 export type TranslationKey = keyof typeof TR;
@@ -273,6 +300,33 @@ const EN: Record<TranslationKey, string> = {
   // Transfer / QR
   'transfer.scanQr': 'Scan the QR code with your phone or enter this code on the other device',
   'transfer.qrLabel': 'Local network transfer QR code',
+
+  // Profil resmi seçici
+  'avatar.current': 'Current profile picture',
+  'avatar.change': 'Change profile picture',
+  'avatar.title': 'Choose a profile picture',
+  'avatar.edit': 'Edit profile',
+  'avatar.search': 'Search movies, series or anime',
+  'avatar.searchHint': 'Search movies, series or anime',
+  'avatar.classic': 'Classic',
+  'avatar.recent': 'Recently used',
+  'avatar.classicPick': '{name} drawing {n}',
+  'avatar.selected': 'selected',
+  'avatar.loading': 'Loading pictures',
+  'avatar.noResults': 'No pictures found for “{query}”',
+  'avatar.noResultsDesc': 'Try another name or go back to the featured titles.',
+  'avatar.noKidsResultsDesc': 'Titles above the age limit are not shown for this profile.',
+  'avatar.empty': 'No titles to show',
+  'avatar.error': 'Could not load movie and series pictures',
+  'avatar.errorDesc': 'Check your connection and try again. Classic pictures also work offline.',
+  'avatar.retry': 'Try again',
+  'avatar.confirm': 'Change profile picture?',
+  'avatar.confirmYes': 'Yes, change it',
+  'avatar.confirmNo': 'Not now',
+  'avatar.before': 'Current',
+  'avatar.after': 'New',
+  'avatar.credits': 'Character images:',
+  'avatar.ageReset': 'The age limit changed, so the profile picture went back to a classic one. You can pick a new one that fits this limit.',
 };
 
 const TABLES: Record<Language, Record<TranslationKey, string>> = {

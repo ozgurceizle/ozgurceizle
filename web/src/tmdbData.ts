@@ -270,7 +270,7 @@ function toRecommendation(r: Raw, fallbackType: TmdbType): Recommendation {
   };
 }
 
-function certificationOf(raw: Raw, type: TmdbType): string | null {
+export function certificationOf(raw: Raw, type: TmdbType): string | null {
   if (type === 'tv') {
     const list: Raw[] = raw.content_ratings?.results ?? [];
     return (list.find(r => r.iso_3166_1 === 'TR') ?? list.find(r => r.iso_3166_1 === 'US'))?.rating || null;
@@ -302,7 +302,7 @@ function videosOf(raw: Raw): Video[] {
 // Uzun oturumda bellek şişmesin: en eski sonuçlar atılır (en son kullanılan sona taşınır).
 const MEMO_LIMIT = 300;
 const memo = new Map<string, Promise<unknown>>();
-function once<T>(key: string, load: () => Promise<T>): Promise<T> {
+export function once<T>(key: string, load: () => Promise<T>): Promise<T> {
   let pending = memo.get(key) as Promise<T> | undefined;
   if (pending) {
     memo.delete(key);

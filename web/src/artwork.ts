@@ -290,7 +290,8 @@ async function entryFor(item: MediaItem, hit: SearchResult): Promise<CacheEntry>
 const inflight = new Map<string, Promise<CacheEntry | null>>();
 const queue: Array<() => void> = [];
 let running = 0;
-function schedule<T>(task: () => Promise<T>): Promise<T> {
+/** TMDB isteğini sıraya koyar; bu dosyanın aramalarıyla ortak sınırı paylaşır. */
+export function schedule<T>(task: () => Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const run = () => {
       running++;

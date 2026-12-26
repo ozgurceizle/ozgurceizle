@@ -4,11 +4,12 @@ import {Button} from '@astryxdesign/core/Button';
 import {useAvatarUri} from './avatars';
 import {NavItem} from './Navigation';
 import {switchProfile, useActiveProfile} from './profiles';
+import styles from './avatarPicker.module.css';
 
 /** Seçili profilin resmi ve adı; basınca "Kim izliyor?" ekranına döner. */
 export function ProfileSwitcher({size = 'md'}: {size?: 'md' | 'lg'}) {
   const profile = useActiveProfile();
-  const avatar = useAvatarUri(profile?.avatarStyle ?? 'adventurer', profile?.avatarSeed ?? '');
+  const avatar = useAvatarUri(profile?.avatarStyle ?? 'adventurer', profile?.avatarSeed ?? '', 32);
   if (!profile) return null;
   return (
     <Button
@@ -33,12 +34,12 @@ export function ProfileSwitcher({size = 'md'}: {size?: 'md' | 'lg'}) {
 /** Üst menüdeki profil düğmesi. */
 export function ProfileNavItem() {
   const profile = useActiveProfile();
-  const avatar = useAvatarUri(profile?.avatarStyle ?? 'adventurer', profile?.avatarSeed ?? '');
+  const avatar = useAvatarUri(profile?.avatarStyle ?? 'adventurer', profile?.avatarSeed ?? '', 32);
   if (!profile) return null;
   return (
     <NavItem iconOnly
       label={`Profil değiştir · ${profile.name}`}
-      media={<Avatar src={avatar || undefined} name={profile.name} size={32} shape="rounded" tooltip={false} />}
+      media={<Avatar className={styles.face} src={avatar || undefined} name={profile.name} size={32} shape="rounded" tooltip={false} />}
       onClick={switchProfile}
     />
   );

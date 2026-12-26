@@ -4,6 +4,7 @@ import {invoke} from '@tauri-apps/api/core';
 import {api} from '../../api';
 import {qualityLabel, QUALITY_OPTIONS} from '../../quality';
 import {switchProfile} from '../../profiles';
+import {SUBTITLE_BACKGROUNDS, SUBTITLE_COLORS, SUBTITLE_POSITIONS, SUBTITLE_SIZES, withCurrent, type SubtitleStyle} from '../../player/subtitleStyle';
 import {settings, saveSettings, preferences, change} from '../data/settings';
 import {focused, setFocus, pushScreen, popScreen} from '../core/focus';
 
@@ -63,6 +64,11 @@ export function Settings(props: {openNav: () => boolean; exit: () => boolean}) {
         label:format(v),checked:v===current,run:()=>save(v),
       }))),format(current));
     }
+    const restyle = (patch:Partial<SubtitleStyle>) => change({style:{...p.style,...patch}});
+    function look(label:string,hint:string,presets:typeof SUBTITLE_SIZES,key:'size'|'background'|'position') {
+      const options = withCurrent(presets,p.style[key]);
+      return pick(label,hint,options.map(o=>o[0]),p.style[key],v=>options.find(o=>o[0]===v)![1],v=>restyle({[key]:v}));
+    }
     switch (group()) {
       case 0: return [
         pick('Varsayılan kalite','Bağlantına uygun en yüksek çözünürlüğü seç.',QUALITY_OPTIONS.map(o=>Number(o.value)),p.quality,qualityLabel,quality=>change({quality})),
@@ -71,7 +77,11 @@ export function Settings(props: {openNav: () => boolean; exit: () => boolean}) {
       ];
       case 1: return [
         pick('Altyazı dili','Varsa bu dildeki altyazıyı aç.',['tr','en','off'],p.subtitle,v=>v==='tr'?'Türkçe':v==='en'?'İngilizce':'Kapalı',subtitle=>change({subtitle})),
-        pick('Yazı boyutu','Web oynatıcısının altyazı boyutunu ayarla.',[80,100,120,150],p.size,v=>'%'+v,size=>change({size})),
+        look('Yazı boyutu','Oynatıcıdaki altyazının boyutu.',SUBTITLE_SIZES,'size'),
+        look('Arka plan saydamlığı','Altyazının arkasındaki zeminin koyuluğu.',SUBTITLE_BACKGROUNDS,'background'),
+        look('Altyazı konumu','Altyazının ekrandaki yüksekliği.',SUBTITLE_POSITIONS,'position'),
+        pick('Altyazı rengi','Yazının rengi.',Object.keys(SUBTITLE_COLORS),p.style.color,v=>SUBTITLE_COLORS[v]!.label,color=>restyle({color})),
+        item('Kalın yazı','Altyazıyı kalın harflerle göster.',()=>restyle({bold:!p.style.bold}),p.style.bold),
       ];
       case 2: {
         const list = providers.error ? [] : providers() ?? [];

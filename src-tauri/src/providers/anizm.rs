@@ -632,7 +632,7 @@ impl MediaProvider for AnizmProvider {
         let mut translators = parse_translators(&html);
 
         // Anime detay sayfası verildiyse ilk fragman-olmayan bölüme geç.
-        if translators.is_empty() {
+        if translators.is_empty() && !crate::matching::is_episode_url(url) {
             if let Some(details) = parse_details(&html, &page_url) {
                 let target = details
                     .episodes

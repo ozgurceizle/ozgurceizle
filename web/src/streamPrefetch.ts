@@ -33,12 +33,17 @@ interface CacheEntry {
   promise: Promise<StreamResult | null>;
 }
 
-export function moviePrefetchKey(item: Pick<MediaItem, 'url'>): string {
-  return `movie:${item.url}`;
+type TitleKey = Pick<MediaItem, 'url' | 'title' | 'year' | 'providerId'>;
+
+/** Kayıt yalnız aynı site, ad ve yıl (dizide aynı sezon ve bölüm) için kullanılır. */
+const titleKey = (item: TitleKey) => [item.providerId, item.url, item.title, item.year ?? ''].join('|');
+
+export function moviePrefetchKey(item: TitleKey): string {
+  return `movie:${titleKey(item)}`;
 }
 
-export function episodePrefetchKey(show: Pick<MediaItem, 'url'>, episode: Pick<EpisodeItem, 'url'>): string {
-  return `episode:${show.url}|${episode.url}`;
+export function episodePrefetchKey(show: TitleKey, episode: Pick<EpisodeItem, 'url' | 'season' | 'episode'>): string {
+  return `episode:${titleKey(show)}|${episode.season}x${episode.episode}|${episode.url}`;
 }
 
 export function createStreamPrefetch(options: StreamPrefetchOptions = {}) {

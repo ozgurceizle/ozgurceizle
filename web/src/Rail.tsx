@@ -16,10 +16,13 @@ export function Rail({
   children,
   gap = 3,
   label,
+  arrows = 'always',
 }: {
   children: ReactNode;
   gap?: 0 | 0.5 | 1 | 1.5 | 2 | 3 | 4;
   label: string;
+  /** `hover`: oklar yalnızca imleç ya da odak şeridin üstündeyken görünür. */
+  arrows?: 'always' | 'hover';
 }) {
   const root = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLElement | null>(null);
@@ -84,6 +87,7 @@ export function Rail({
     <div
       ref={root}
       className={styles.rail}
+      data-arrows={arrows}
       data-start={edges.start ? '' : undefined}
       data-end={edges.end ? '' : undefined}
       onScrollCapture={schedule}>

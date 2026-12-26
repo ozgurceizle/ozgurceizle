@@ -35,7 +35,7 @@ function Picker() {
   try { reduced = JSON.parse(localStorage.getItem('ozgurceizle.tvPreferences.v1') || '{}').reduced === true; }
   catch { /* Invalid preferences use the system default. */ }
   const [avatars] = createResource(async () => {
-    return Promise.all(profiles.map(avatarFor));
+    return Promise.all(profiles.map(profile => avatarFor(profile)));
   });
   // Tek profil PIN'liyse "Kim izliyor?" atlanır, doğrudan PIN tuşları açılır; Geri seçim ekranına döner.
   const [locked, lock] = createSignal<Profile | undefined>(startupPinProfile() ?? undefined);

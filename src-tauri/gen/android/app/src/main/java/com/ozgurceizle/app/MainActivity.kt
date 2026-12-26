@@ -145,6 +145,8 @@ class MainActivity : TauriActivity() {
     // in case the page was paused while it played.
     flushProgress()
     pendingProgress = null
+    flushSettings()
+    pendingSettings.clear()
   }
 
   /** Hands a title's sources to the native player (PlayerActivity). */
@@ -294,6 +296,26 @@ class MainActivity : TauriActivity() {
       val quoted = JSONObject.quote(mode)
       val js = "window.__ozNativeSleep&&window.__ozNativeSleep($quoted,$minutes)"
       webView.post { webView.evaluateJavascript(js, null) }
+    }
+
+    /** Setting changes of the last player, sent once more on resume in case the page was paused. */
+    private val pendingSettings = mutableListOf<String>()
+
+    /**
+     * Called by PlayerActivity (main thread) when a player setting changes. `patch` is JSON with
+     * only the changed fields; the page writes them to the desktop player's own records
+     * (nativePlayerSettings.ts).
+     */
+    fun reportSettings(patch: JSONObject) {
+      val js = "window.__ozNativeSettings&&window.__ozNativeSettings($patch)"
+      pendingSettings += js
+      val webView = webViewRef?.get() ?: return
+      webView.post { webView.evaluateJavascript(js, null) }
+    }
+
+    private fun flushSettings() {
+      val webView = webViewRef?.get() ?: return
+      for (js in pendingSettings.toList()) webView.post { webView.evaluateJavascript(js, null) }
     }
 
     private fun flushProgress() {

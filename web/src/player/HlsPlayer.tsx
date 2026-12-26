@@ -40,16 +40,19 @@ import {
   isTypingTarget, languageLabel, needsVideoElementFullscreen, parseWebVTT, rateLabel, readStorage, writeStorage,
 } from './playerUtils.ts';
 import type { SubtitleCue } from './playerUtils.ts';
+import { savePlaybackRate, savedPlaybackRate } from './playbackRate.ts';
+import type { RateScope } from './playbackRate.ts';
+import {
+  DEFAULT_SUBTITLE_STYLE, SUBTITLE_BACKGROUNDS, SUBTITLE_COLORS, SUBTITLE_POSITIONS, SUBTITLE_SIZES, SUBTITLE_STYLE_KEY,
+  savedSubtitleStyle, withCurrent,
+} from './subtitleStyle.ts';
+import type { SubtitleStyle } from './subtitleStyle.ts';
 import { SeekBackward10Icon, SeekForward10Icon } from './SeekIcons.tsx';
 import { isAndroid } from '../tv.ts';
 import styles from './player.module.css';
 
 /* ---------------------------------------------------------------- ayarlar */
 
-/** Profil başına (profiles.ts `SCOPED_KEYS`), film / dizi / canlı için ayrı son hız. */
-const RATE_KEY = 'ozgurceizle.playbackRate.v1';
-const LEGACY_RATE_KEY = 'ozgurceizle:playback-rate';
-type RateScope = 'movie' | 'series' | 'other';
 const TIP_KEY = 'ozgurceizle.playerTip.v1';
 /** Kare kare ilerleme adımı: kare hızı bilinmediği için sinema standardı 24 fps. */
 const FRAME_STEP = 1 / 24;
@@ -60,48 +63,6 @@ const PAUSE_INFO_DELAY = 5000;
 const BOOST_STEP = 0.25;
 /** Ses yükseltici oturum boyunca (bölüm, kaynak değişse de) korunur; kaydedilmez. */
 let sessionBoost = 1;
-
-const SUBTITLE_STYLE_KEY = 'ozgurceizle:subtitle-style';
-
-interface SubtitleStyle { size: number; color: string; background: number; position: number; bold: boolean }
-const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = { size: 100, color: 'white', background: 62, position: 18, bold: true };
-/** Altyazı renkleri tema token'larına eşlenir; eski kayıtlı hex değerleri de tanınır. */
-const SUBTITLE_COLORS: Record<string, { label: string; css: string }> = {
-  white: { label: 'Beyaz', css: 'var(--color-text-primary)' },
-  yellow: { label: 'Sarı', css: 'var(--color-text-yellow)' },
-  cyan: { label: 'Mavi', css: 'var(--color-text-cyan)' },
-};
-const LEGACY_COLORS: Record<string, string> = { '#ffffff': 'white', '#ffe66d': 'yellow', '#8de8ff': 'cyan' };
-
-function savedSubtitleStyle(): SubtitleStyle {
-  return readStorage<SubtitleStyle>(SUBTITLE_STYLE_KEY, (raw) => {
-    const value = JSON.parse(raw) as Partial<SubtitleStyle> | null;
-    if (!value || typeof value !== 'object') return undefined;
-    const merged = { ...DEFAULT_SUBTITLE_STYLE, ...value };
-    merged.color = LEGACY_COLORS[merged.color] ?? (SUBTITLE_COLORS[merged.color] ? merged.color : 'white');
-    return merged;
-  }, DEFAULT_SUBTITLE_STYLE);
-}
-
-function validRate(value: unknown): number | undefined {
-  const rate = Number(value);
-  return (PLAYBACK_RATES as readonly number[]).includes(rate) ? rate : undefined;
-}
-
-function savedRates(): Partial<Record<RateScope, number>> {
-  return readStorage<Partial<Record<RateScope, number>>>(RATE_KEY, (raw) => {
-    const value = JSON.parse(raw) as unknown;
-    return value && typeof value === 'object' ? value as Partial<Record<RateScope, number>> : undefined;
-  }, {});
-}
-
-function savedPlaybackRate(scope: RateScope): number {
-  return validRate(savedRates()[scope]) ?? readStorage(LEGACY_RATE_KEY, validRate, 1);
-}
-
-function savePlaybackRate(scope: RateScope, rate: number): void {
-  writeStorage(RATE_KEY, JSON.stringify({ ...savedRates(), [scope]: rate }));
-}
 
 const pictureFilter = (picture: PictureSettings): string | undefined => {
   const tone = picture.brightness === 100 && picture.contrast === 100 && picture.saturation === 100
@@ -1514,17 +1475,17 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         },
         {
           id: 'sub-size', label: 'Altyazı boyutu', value: String(subtitleStyle.size),
-          options: [[85, 'Küçük'], [100, 'Normal'], [125, 'Büyük'], [150, 'Çok büyük']].map(([value, label]) => ({ value: String(value), label: String(label) })),
+          options: withCurrent(SUBTITLE_SIZES, subtitleStyle.size).map(([value, label]) => ({ value: String(value), label })),
           onChange: (value) => set({ size: Number(value) }),
         },
         {
           id: 'sub-bg', label: 'Altyazı arka planı', value: String(subtitleStyle.background),
-          options: [[0, 'Yok'], [35, 'Hafif'], [62, 'Koyu'], [85, 'Çok koyu']].map(([value, label]) => ({ value: String(value), label: String(label) })),
+          options: withCurrent(SUBTITLE_BACKGROUNDS, subtitleStyle.background).map(([value, label]) => ({ value: String(value), label })),
           onChange: (value) => set({ background: Number(value) }),
         },
         {
           id: 'sub-position', label: 'Altyazı konumu', value: String(subtitleStyle.position),
-          options: [[4, 'En alt'], [10, 'Alt'], [18, 'Orta'], [28, 'Üst'], [42, 'Daha üst'], [60, 'Ekranın üstü']].map(([value, label]) => ({ value: String(value), label: String(label) })),
+          options: withCurrent(SUBTITLE_POSITIONS, subtitleStyle.position).map(([value, label]) => ({ value: String(value), label })),
           onChange: (value) => set({ position: Number(value) }),
         },
         {

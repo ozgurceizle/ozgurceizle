@@ -731,7 +731,8 @@ impl MediaProvider for HdfilmcehennemiProvider {
         let (mut video_ids, mut direct_embeds) = Self::collect_video_sources(&html, &active_url);
 
         // If a series root page has no video player, navigate to its first episode.
-        if video_ids.is_empty() && direct_embeds.is_empty() {
+        if video_ids.is_empty() && direct_embeds.is_empty() && !crate::matching::is_episode_url(url)
+        {
             let first_ep = {
                 let doc = Html::parse_document(&html);
                 Self::parse_episodes_from_doc(&doc, &active_url)
