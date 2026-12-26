@@ -37,9 +37,9 @@ describe('sourceAlias', () => {
 
 describe('providerDisplayName', () => {
   it('gerçek adı yalnızca istenince parantez içinde gösterir', () => {
-    const p = {id: 'dizipal', name: 'DiziPal'};
-    expect(providerDisplayName(p, false)).toBe('Sirius');
-    expect(providerDisplayName(p, true)).toBe('Sirius (DiziPal)');
+    const p = {id: 'dizilla', name: 'DiziGOM'};
+    expect(providerDisplayName(p, false)).toBe('Polaris');
+    expect(providerDisplayName(p, true)).toBe('Polaris (DiziGOM)');
   });
 
   it('kendi adıyla görünen kaynakta adı tekrar etmez', () => {

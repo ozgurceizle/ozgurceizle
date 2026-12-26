@@ -93,6 +93,9 @@ altında. Yeni sağlayıcı yazma adımları [CONTRIBUTING.md](CONTRIBUTING.md#y
   çalışmıyorlar.
 - [ ] 🟡 **HDFilmizle** — kod duruyor (`providers/hdfilmizle.rs`), ama video sunucuları
   (Vidrame) kapalı ya da servis sağlayıcılarca engelli. Yeni sunucu adresleri bulunursa geri açılabilir.
+- [ ] 🟡 **Kapatılan kaynaklar** — kodları duruyor, uygulama sormuyor: DiziPal (site kapalı), Filmizle
+  (adres başka siteye yönleniyor), FilmEkseni (video sunucusu 403), FullHDFilm (istemciyi doğrulamaya
+  takıyor), HDFilmCenneti (bağlantı kesiliyor). Site düzelirse `aggregator.rs` listesine geri eklenir.
 - [ ] 🟢 **Embed çözücüleri:** Filemoon, StreamWish, Voe, Dood. Bunlar `net.rs` →
   `resolve_embed` içine eklenirse birçok sitenin "alternatif" kaynakları da oynar.
   *Not (30.11.2026):* şu an kayıtlı sitelerin film sayfalarında bu sunucuların hiçbiri geçmiyor; çözücü,

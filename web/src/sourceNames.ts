@@ -54,6 +54,16 @@ const SOURCES: Record<string, readonly [site: string, alias: string]> = {
   xtream: ['IPTV (Xtream)', 'IPTV'],
 };
 
+/**
+ * Kapatılan kaynaklar (aggregator.rs'teki listeyle aynı). Uygulama bunlara artık
+ * sormaz; geçmişte ve listelerde kayıtlı kalan içerikler kartta bu adları göstermez.
+ */
+const RETIRED = new Set(['dizipal', 'filmizle', 'filmekseni', 'hdfilmizle', 'fullhdfilm', 'hdfilmcenneti']);
+
+export function isRetiredSource(providerId: string): boolean {
+  return RETIRED.has(providerId);
+}
+
 /** Tabloda olmayan (yeni eklenen ya da gömülü oynatıcı) kaynaklara sabit bir ad. */
 const RESERVE = ['Zenit', 'Kuasar', 'Pulsar', 'Nebula', 'Kuyrukluyıldız', 'Meteor', 'Galaksi', 'Ufuk'];
 

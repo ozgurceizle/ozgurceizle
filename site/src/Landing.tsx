@@ -11,7 +11,7 @@ import {useMediaQuery} from '@astryxdesign/core/hooks';
 import {AndroidLogo, AppleLogo, ArrowRight, DownloadSimple, GithubLogo, LinuxLogo, WindowsLogo} from '@phosphor-icons/react';
 
 import {REPO_URL, RELEASES_URL, detectPlatform, useLatestRelease} from './release';
-import type {Platform} from './release';
+import type {DownloadLink, Platform} from './release';
 import css from './landing.module.css';
 
 const BASE = import.meta.env.BASE_URL;
@@ -134,7 +134,13 @@ function FaqItem({no, q, a, isOpen, onToggle}: {no: number; q: string; a: string
 export default function Landing() {
   const release = useLatestRelease();
   const platform = detectPlatform();
-  const primary = release.downloads.find(d => d.platform === platform)?.links[0];
+  const platformLinks = release.downloads.find(d => d.platform === platform)?.links ?? [];
+  const primary = platformLinks[0];
+  // Tarayıcı, Mac'in işlemcisini güvenilir biçimde söylemez: iki dosya da vitrinde durur.
+  const secondary = platform === 'mac' ? platformLinks[1] : undefined;
+  /** Sayfadaki sürümden eski bir dosya veriliyorsa düğme bunu söyler. */
+  const withVersion = (label: string, link?: DownloadLink) =>
+    link?.version && link.version !== release.version ? `${label} · v${link.version}` : label;
   const version = release.version ? `v${release.version}` : null;
   const isNarrow = useMediaQuery('(max-width: 720px)', false);
   const trending = useTrending();
@@ -202,12 +208,19 @@ export default function Landing() {
               </Text>
               <HStack gap={3} wrap="wrap" vAlign="center">
                 <Button
-                  label={primary ? `${primary.platformName} için indir` : 'Ücretsiz indir'}
+                  label={
+                    primary
+                      ? withVersion(`${primary.platformName} için indir${secondary ? ' (Apple Silicon)' : ''}`, primary)
+                      : 'Ücretsiz indir'
+                  }
                   variant="primary"
                   size="lg"
                   href={primary?.url ?? '#indir'}
                   icon={<Icon icon={DownloadSimple} />}
                 />
+                {secondary && (
+                  <Button label={withVersion('Intel Mac', secondary)} variant="secondary" size="lg" href={secondary.url} />
+                )}
                 <Button label="Diğer platformlar" variant="ghost" size="lg" href="#indir" endContent={<Icon icon={ArrowRight} />} />
               </HStack>
               <Text type="supporting" color="secondary">
@@ -307,7 +320,7 @@ export default function Landing() {
                   {d.links.map((l, i) => (
                     <Button
                       key={l.label}
-                      label={l.label}
+                      label={withVersion(l.label, l)}
                       variant={i === 0 ? 'primary' : 'secondary'}
                       href={l.url}
                       icon={i === 0 ? <Icon icon={DownloadSimple} /> : undefined}

@@ -13,6 +13,8 @@ on:
 permissions:
   contents: write
   deployments: write
+  # Eski taslak silinmeden önce o sürümün derlemesi sürüyor mu diye bakılır.
+  actions: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -58,12 +60,18 @@ jobs:
           fi
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
 
-          # Önceden aynı etiketle veya her-push taslağı olarak açılmış bir draft varsa güncelle.
-          id=$(gh release view "$tag" --json databaseId --jq .databaseId 2>/dev/null || true)
-          if [ -z "$id" ]; then
-            id=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=20" \
-              --jq '.[] | select(.draft == true) | .id' | head -n1 || true)
-          fi
+          # Bir sürümde yalnızca kendi dosyaları bulunur: sadece etiketi birebir aynı olan
+          # sürüm yeniden kullanılır. Başka etiketli bir taslak, hâlâ derlenen başka bir
+          # sürüme ait olabilir; ona dokunmak iki sürümün dosyalarını karıştırır.
+          export tag
+          same=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.tag) | "\(.draft) \(.id)"' | sort)
+          # "false" (yayımlanmış) "true"dan (taslak) önce sıralanır.
+          id=$(echo "$same" | head -n1 | cut -d' ' -f2)
+          # Aynı etiketli fazladan taslaklar, etiketle yükleme yapan adımları şaşırtır.
+          for extra in $(echo "$same" | tail -n +2 | awk '$1 == "true" { print $2 }'); do
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${extra}"
+          done
           if [ -z "$id" ]; then
             id=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases" \
               -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -F draft=true \
@@ -77,6 +85,31 @@ jobs:
               -F body=@notes.md >/dev/null
           fi
           test -n "$id"
+
+          # Aynı etiket yeniden derleniyorsa önceki denemenin dosyaları (latest.json dahil) kalmasın.
+          assets=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases/${id}/assets?per_page=100" --jq '.[].id')
+          for asset in $assets; do
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${asset}"
+          done
+
+          # Yarım kalmış eski sürümlerin taslaklarını temizle. Derlemesi süren (ya da durumu
+          # öğrenilemeyen) sürümün taslağı kalır; temizlik hatası sürümü durdurmaz.
+          drafts=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | select(.draft and (.tag_name | test("^v[0-9]+[.][0-9]+[.][0-9]+$"))) | "\(.id) \(.tag_name)"' || true)
+          while read -r old_id old_tag; do
+            if [ -z "$old_id" ] || [ "$old_tag" = "$tag" ]; then continue; fi
+            newest=$(printf '%s\n%s\n' "$old_tag" "$tag" | sort -V | tail -n1)
+            if [ "$newest" != "$tag" ]; then continue; fi
+            running=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/release.yml/runs?branch=${old_tag}&per_page=100" \
+              --jq '[.workflow_runs[] | select(.status != "completed")] | length' || echo unknown)
+            if [ "$running" != "0" ]; then
+              echo "Taslak bırakıldı: $old_tag (derleme durumu: $running)"
+              continue
+            fi
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${old_id}" || true
+            echo "Eski taslak silindi: $old_tag"
+          done <<< "$drafts"
+
           echo "release_id=$id" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           {
