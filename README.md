@@ -1,3 +1,7 @@
+[![Özgürce İzle fragmanı: izlemek için tıkla](docs/fragman.webp)](https://ozgurceizle.github.io/ozgurceizle/fragman.mp4)
+
+**[▶ Fragmanı sesli izle](https://ozgurceizle.github.io/ozgurceizle/fragman.mp4)** (52 sn)
+
 # Özgürce İzle
 
 Açık kaynaklı, reklamsız film ve dizi istemcisi. Windows, macOS, Linux, Android telefon/tablet ve Android TV'de çalışır.
