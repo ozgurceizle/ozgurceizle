@@ -16,14 +16,14 @@ export function CategoryTile({genre, item, width, onOpen}: {
   genre: string;
   item: MediaItem;
   width?: number;
-  onOpen: (genre: string) => void;
+  onOpen: (genre: string, tile?: HTMLElement | null) => void;
 }) {
   const [ref, isNear] = useNearViewport<HTMLElement>();
   const art = useArtwork(item, isNear, 'small');
   const [failed, setFailed] = useState<string[]>([]);
   const src = [art?.backdrop, item.poster].find(url => url && !failed.includes(url));
   return (
-    <ClickableCard label={genre} padding={0} width={width} variant="transparent" onClick={() => onOpen(genre)}>
+    <ClickableCard label={genre} padding={0} width={width} variant="transparent" onClick={() => onOpen(genre, ref.current)}>
       <figure ref={ref} className={styles.tile}>
         {src
           ? <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(old => [...old, src])} />
@@ -49,7 +49,7 @@ export function useCategories(catalog: MediaItem[]): {genre: string; item: Media
 }
 
 /** Arama penceresinin boş hâli: türlere göre gözat. */
-export function CategoryGrid({catalog, onOpen}: {catalog: MediaItem[]; onOpen: (genre: string) => void}) {
+export function CategoryGrid({catalog, onOpen}: {catalog: MediaItem[]; onOpen: (genre: string, tile?: HTMLElement | null) => void}) {
   const categories = useCategories(catalog);
   return (
     <Grid columns={{minWidth: 140, max: 4}} gap={3}>

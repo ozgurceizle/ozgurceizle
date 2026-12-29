@@ -1,0 +1,42 @@
+/* Ortak hareket dili: basış, sayfa değişimi, kategori karosunun sayfaya açılması. */
+
+/* Basılan kart hafifçe içeri çöker; kaydırırken parmak değdi diye oynamasın diye kısa bir gecikmeyle. */
+[data-card] [data-morph] {
+  transition: scale 320ms cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+
+[data-card]:active [data-morph] {
+  scale: 0.965;
+  transition: scale 140ms ease-out 50ms;
+}
+
+/* Geçiş sürerken de tıklanabilir. */
+::view-transition {
+  pointer-events: none;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 220ms;
+  animation-timing-function: ease-out;
+}
+
+::view-transition-group(kategori) {
+  animation-duration: 460ms;
+  animation-timing-function: cubic-bezier(0.2, 0.9, 0.25, 1);
+  overflow: clip;
+  border-radius: var(--radius-element);
+}
+
+::view-transition-old(kategori),
+::view-transition-new(kategori) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+  animation-duration: 320ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-card]:active [data-morph] { scale: none; }
+}

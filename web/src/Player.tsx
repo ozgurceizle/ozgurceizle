@@ -13,6 +13,7 @@ import {Link} from '@astryxdesign/core/Link';
 import {AspectRatio} from '@astryxdesign/core/AspectRatio';
 import {MapPin, ArrowsVertical, DownloadSimple, Moon, PictureInPicture, Record as RecordIcon, Screencast, Shuffle, Stack as StackIcon, StopCircle, Warning, FastForward, BookmarkSimple} from '@phosphor-icons/react';
 import {CastBar, CastDialog} from './CastDialog';
+import {useMorph} from './useMorph';
 import {toggleInList, useListIdsFor, useLists} from './lists';
 import {useCastStatus} from './cast';
 
@@ -159,6 +160,8 @@ export function Player({
   onEpisodeSelect,
   onClose,
 }: PlayerProps) {
+  // Basılan karttan ya da vitrinden büyüyerek açılır.
+  const entry = useMorph({});
   const showToast = useToast();
   // Kaynağın imzalı linki (genelde ~1 saat) dolunca yenisi buraya gelir.
   const [currentStream, setCurrentStream] = useState(stream);
@@ -1527,7 +1530,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
 
   return (
     <>
-    <Dialog isOpen variant="fullscreen" padding={0} onOpenChange={open => !open && void close()}>
+    <Dialog ref={entry.ref} isOpen variant="fullscreen" padding={0} onOpenChange={open => !open && void close()}>
       {/* Üst başlık dikdörtgeni kaldırıldı: video ekranı kenardan kenara kaplar; tüm eylemler oynatıcı ayarlarında. */}
       <VStack height="100%">
         {(cast.active || cast.error) && <CastBar />}

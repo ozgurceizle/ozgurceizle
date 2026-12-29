@@ -198,7 +198,7 @@ export const BackdropCard = memo(function BackdropCard({
       onMouseEnter={hover && isBare ? (event: MouseEvent<HTMLElement>) => hover.enter(item, event.currentTarget) : undefined}
       onMouseLeave={hover && isBare ? hover.leave : undefined}>
       <VStack gap={0}>
-        <div ref={frameRef} className={styles.frame} data-wide={isWide || undefined}>
+        <div ref={frameRef} data-morph="" className={styles.frame} data-wide={isWide || undefined}>
           {backdrop ? (
             <img
               className={styles.image}
@@ -348,7 +348,7 @@ export const Top10Card = memo(function Top10Card({
       onMouseEnter={hover ? (event: MouseEvent<HTMLElement>) => hover.enter(item, event.currentTarget) : undefined}
       onMouseLeave={hover ? hover.leave : undefined}>
       <VStack gap={2}>
-        <figure ref={ref} className={styles.top10Poster}>
+        <figure ref={ref} data-morph="" className={styles.top10Poster}>
           {poster ? (
             <img src={poster} alt="" loading="lazy" decoding="async" onError={() => setFailed(old => (old.includes(poster) ? old : [...old, poster]))} />
           ) : (
@@ -384,7 +384,7 @@ export function PosterThumb({item}: {item: MediaItem}) {
   const [failed, setFailed] = useState<string | null>(null);
   const poster = item.poster || art?.poster;
   return (
-    <figure className={styles.thumb}>
+    <figure data-morph="" className={styles.thumb}>
       {poster && failed !== poster ? (
         <img src={poster} alt="" loading="lazy" decoding="async" onError={() => setFailed(poster)} />
       ) : (

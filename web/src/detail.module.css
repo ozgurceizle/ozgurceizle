@@ -37,7 +37,6 @@
   object-fit: cover;
   object-position: center 20%;
   z-index: -2;
-  animation: fadeIn 400ms ease;
 }
 
 /* Vitrin arkasındaki fragman: tıklamayı engellemez, görselin katmanında. */

@@ -172,6 +172,7 @@ function HeroSlide({
       {backdrop || (item.poster && failed.backdrop !== item.poster) ? (
         <img
           key={backdrop}
+          data-morph="scene"
           className={styles.backdropImage}
           src={backdrop || item.poster}
           alt=""

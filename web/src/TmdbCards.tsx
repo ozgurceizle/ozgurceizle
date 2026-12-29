@@ -40,7 +40,7 @@ export const TmdbTitleCard = memo(function TmdbTitleCard({
   return (
     <ClickableCard data-card="" data-plain="" variant="transparent" label={title.title} padding={0} width={wide ? width : sizes.rail} onClick={() => onOpen(title)}>
       <VStack gap={0}>
-        <div className={cardStyles.frame}>
+        <div data-morph="" className={cardStyles.frame}>
           {image ? (
             <img
               className={`${cardStyles.image} ${image === backdropImage ? '' : cardStyles.poster}`}
@@ -112,7 +112,7 @@ export const PersonCard = memo(function PersonCard({
   return (
     <ClickableCard data-card="" data-plain="" variant="transparent" label={name} padding={0} width={width} onClick={() => onOpen(id)}>
       <VStack gap={0}>
-        <div className={cardStyles.frame}>
+        <div data-morph="" className={cardStyles.frame}>
           {image ? (
             <img className={cardStyles.image} src={image} alt="" loading="lazy" decoding="async" onError={() => setFailedImage(image)} />
           ) : (

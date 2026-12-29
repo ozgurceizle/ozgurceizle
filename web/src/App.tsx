@@ -5,6 +5,7 @@ import {AppShell} from '@astryxdesign/core/AppShell';
 import {Divider} from '@astryxdesign/core/Divider';
 import {NavItem, Navigation} from './Navigation';
 import {Kbd} from '@astryxdesign/core/Kbd';
+import {glide} from './glide';
 import {Sidebar} from './Sidebar';
 import type {SidebarItem} from './Sidebar';
 import {CategoryGrid, GenreStrip} from './Categories';
@@ -217,10 +218,13 @@ function readOriginalLanguages(): Record<string, string> {
   }
 }
 /** Üst üste açılan sayfalar: içerik, kataloğda olmayan yapım, kişi. */
-type Page =
+type PageTarget =
   | {kind: 'item'; item: MediaItem}
   | {kind: 'title'; ref: TmdbRef; title: string}
   | {kind: 'person'; id: number};
+/** `key` sayfa boyunca sabittir: içerik başka siteden çözülünce sayfa baştan kurulmaz. */
+type Page = PageTarget & {key: number};
+let pageCount = 0;
 
 /** Dar ekranlarda içerik kenar boşluğu, telefonda gezinme düzeni değişir. */
 const NARROW_QUERY = '(max-width: 900px)';
@@ -510,14 +514,14 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [player, series, openSearch]);
 
-  const goTo = (next: Section) => {
+  const goTo = (next: Section) => glide(() => {
     document.getElementById('astryx-app-shell-main')?.scrollTo({top: 0, behavior: 'instant'});
     setIsSearchOpen(false);
     setFiltersOpen(false);
     setSection(next);
     setQuery('');
     clearSearch();
-  };
+  });
 
   // Sites search descriptions too, so a result may not carry the query in its
   // title at all. Say so instead of presenting it as a match.
@@ -530,8 +534,16 @@ export function App() {
       return titles.some(t => words.some(w => t.includes(w)));
     });
   }, [isSearchView, results, activeQuery]);
-  const openDetail = useCallback((item: MediaItem) => setPages([{kind: 'item', item}]), []);
-  const pushPage = (page: Page) => setPages(stack => [...stack, page].slice(-12));
+  const openDetail = useCallback((item: MediaItem) => setPages([{kind: 'item', item, key: ++pageCount}]), []);
+  const pushPage = (page: PageTarget) => {
+    const key = ++pageCount;
+    setPages(stack => [...stack, {...page, key}].slice(-12));
+  };
+  // İlk karta basıldığında sayfanın kodu beklenmesin: açılış geçişi hemen başlar.
+  useEffect(() => {
+    const timer = window.setTimeout(() => void import('./DetailPage'), 1500);
+    return () => window.clearTimeout(timer);
+  }, []);
   const openTitle = (title: TmdbTitle) => {
     const match = matchCatalog(catalog, title);
     pushPage(match ? {kind: 'item', item: match} : {kind: 'title', ref: {id: title.id, type: title.type}, title: title.title});
@@ -578,10 +590,11 @@ export function App() {
     setGenreFilter(genre);
   };
   /** Arama penceresindeki ve ana sayfadaki tür karosu. */
-  const openCategory = (genre: string) => {
+  const openCategory = (genre: string, tile?: HTMLElement | null) => glide(() => {
+    document.getElementById('astryx-app-shell-main')?.scrollTo({top: 0, behavior: 'instant'});
     setIsSearchOpen(false);
     openGenre(genre);
-  };
+  }, tile);
   const people = usePeopleSearch(activeQuery);
 
   const showDiscover = section === 'discover' && !isSearchView;
@@ -872,7 +885,7 @@ export function App() {
                 />
               )}
             </HStack>
-            {!isOwnPage && !showList && !isSearchView && <GenreStrip options={GENRE_OPTIONS} value={genreFilter} onChange={setGenreFilter} />}
+            {!isOwnPage && !showList && !isSearchView && <GenreStrip options={GENRE_OPTIONS} value={genreFilter} onChange={genre => glide(() => setGenreFilter(genre))} />}
             {!isOwnPage && !showList && (filtersOpen || hasFilters) && (
               <HStack gap={3} vAlign="center" wrap="wrap">
                 {advanced && filtersOpen && (
@@ -1130,22 +1143,24 @@ export function App() {
       </Suspense>
 
       {/* Oynatıcı açıkken sayfalar gizlenir, kapanınca kaldığı yerden döner. */}
-      {topPage && !player && topPage.kind !== 'person' && (
-        <Suspense fallback={null}>
+      {/* Alttaki sayfalar yerinde kalır: geri dönünce üstteki sayfa açıldığı karta küçülür. */}
+      {!player && pages.map((page, index) => page.kind !== 'person' ? (
+        <Suspense key={page.key} fallback={null}>
           <DetailPage
-          key={pages.length + (topPage.kind === 'item' ? topPage.item.url : `${topPage.ref.type}:${topPage.ref.id}`)}
-          item={topPage.kind === 'item' ? topPage.item : null}
-          tmdbRef={topPage.kind === 'title' ? topPage.ref : null}
-          fallbackTitle={topPage.kind === 'title' ? topPage.title : undefined}
+          pageKey={page.key}
+          isCovered={index < pages.length - 1}
+          item={page.kind === 'item' ? page.item : null}
+          tmdbRef={page.kind === 'title' ? page.ref : null}
+          fallbackTitle={page.kind === 'title' ? page.title : undefined}
           catalog={catalog}
           busyUrl={busyUrl}
           loadingEpisodeUrl={loadingEpisodeUrl}
-          canGoBack={pages.length > 1}
+          canGoBack={index > 0}
           onBack={() => setPages(stack => stack.slice(0, -1))}
           onClose={() => setPages([])}
           onResolved={(resolved, url) =>
             setPages(stack =>
-              stack.map(p => (p.kind === 'item' && p.item.url === url ? {kind: 'item', item: resolved} : p)),
+              stack.map(p => (p.kind === 'item' && p.item.url === url ? {...p, item: resolved} : p)),
             )
           }
           onPlayMovie={openMovie}
@@ -1158,20 +1173,19 @@ export function App() {
           onOpenGenre={openGenre}
           />
         </Suspense>
-      )}
-      {topPage && !player && topPage.kind === 'person' && (
-        <Suspense fallback={null}>
+      ) : (
+        <Suspense key={page.key} fallback={null}>
           <PersonPage
-          key={`${pages.length}:${topPage.id}`}
-          id={topPage.id}
+          pageKey={page.key}
+          id={page.id}
           catalog={catalog}
-          canGoBack={pages.length > 1}
+          canGoBack={index > 0}
           onBack={() => setPages(stack => stack.slice(0, -1))}
           onClose={() => setPages([])}
           onOpenTitle={openTitle}
           />
         </Suspense>
-      )}
+      ))}
       <Suspense fallback={null}>
         {isTvPageOpen && <TvPageDialog onClose={() => setIsTvPageOpen(false)} />}
       </Suspense>
