@@ -7,6 +7,7 @@ import {hasVoiceSearch, listenRemoteSearch, listenVoiceSearch, startVoiceSearch}
 import {createResource} from '../core/resource';
 import {Poster} from '../core/Poster';
 import {focused, isFocused, popScreen, pushScreen, setFocus, type Dir, type RowSpec} from '../core/focus';
+import {Icon} from '../core/Icon';
 import {Grid, gridRows} from '../core/Grid';
 import {byPopularity, createCatalog, fallbackCatalog, visible} from '../data/catalog';
 import {Player, type Playback} from '../Player';
@@ -112,7 +113,7 @@ function Search(props: Props) {
         <h1>Arama</h1>
         <p class="tv-query" dir="rtl"><bdi>{input() || 'Film veya dizi ara'}</bdi></p>
         <Show when={voice}><button class="tv-voice" data-focused={isFocused('voice',0)()}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Sesle ara</button></Show>
+          <Icon name="mic"/>Sesle ara</button></Show>
         <section class="tv-keyboard">
           <For each={keys}>{(line,n) => <For each={line}>{(key,i) =>
             <button data-focused={isFocused('key'+n(),i())()}>{key}</button>

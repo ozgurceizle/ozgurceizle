@@ -7,6 +7,7 @@ import {qualityLabel, QUALITY_OPTIONS} from '../../quality';
 import {switchProfile} from '../../profiles';
 import {SUBTITLE_BACKGROUNDS, SUBTITLE_COLORS, SUBTITLE_POSITIONS, SUBTITLE_SIZES, withCurrent, type SubtitleStyle} from '../../player/subtitleStyle';
 import {settings, saveSettings, preferences, change} from '../data/settings';
+import {Icon, type IconName} from '../core/Icon';
 import {focused, setFocus, pushScreen, popScreen} from '../core/focus';
 
 export function Settings(props: {openNav: () => boolean; exit: () => boolean; openUpdate: () => void}) {
@@ -37,6 +38,7 @@ export function Settings(props: {openNav: () => boolean; exit: () => boolean; op
     saveSettings({hiddenProviders:[...hidden]});
   }
 
+  const groupIcons: IconName[] = ['playback','subtitles','sources','app'];
   const groups = ['Oynatma','Altyazılar','Kaynaklar','Uygulama'];
   const [group, section] = createSignal(0);
   const [inside, enter] = createSignal(false);
@@ -120,7 +122,7 @@ export function Settings(props: {openNav: () => boolean; exit: () => boolean; op
     <aside>
       <For each={groups}>{(name,i)=>
         <button data-focused={active(i(),false)} aria-current={group()===i()?'true':undefined}
-          onClick={()=>{section(i());pane(true);}}>{name}</button>}
+          onClick={()=>{section(i());pane(true);}}><Icon name={groupIcons[i()]!} filled={group()===i()}/>{name}</button>}
       </For>
     </aside>
     <section class="options">
@@ -130,7 +132,7 @@ export function Settings(props: {openNav: () => boolean; exit: () => boolean; op
           <strong>{row.label}<small>{row.hint}</small></strong>
           {typeof row.value==='boolean'
             ? <i role="switch" aria-checked={row.value} aria-label={row.label}/>
-            : <b>{row.value}　›</b>}
+            : <b>{row.value}<Icon name="next"/></b>}
         </button>}</For>
       </article>
     </section>
@@ -138,7 +140,7 @@ export function Settings(props: {openNav: () => boolean; exit: () => boolean; op
     <Show when={sheet()}>{data=><section class="choice" role="dialog">
       <h2>{data().title}</h2>
       <For each={data().options}>{(o,i)=><button data-focused={focused().row===String(i())}
-        onClick={()=>{dismiss();o.run();}}>{o.label}<b>{o.checked?'✓':''}</b></button>}</For>
+        onClick={()=>{dismiss();o.run();}}>{o.label}<Show when={o.checked}><Icon name="check"/></Show></button>}</For>
     </section>}</Show>
   </section>;
 }

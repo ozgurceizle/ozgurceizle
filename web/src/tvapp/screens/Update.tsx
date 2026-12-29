@@ -2,6 +2,7 @@
 import {createEffect, For, onCleanup, onMount, Show, on} from 'solid-js';
 import {isFocused, popScreen, pushScreen, setFocus} from '../core/focus';
 import {acknowledge, currentVersion, installUpdate, openPermission, snooze, startUpdate, update, type UpdatePhase} from '../data/update';
+import {Icon} from '../core/Icon';
 import './update.css';
 
 const titles: Record<UpdatePhase, string> = {
@@ -52,7 +53,7 @@ export function Update(props: {close: () => void}) {
   return <section class="tv-update" role="dialog" aria-label="Güncelleme">
     <section>
       <h1>{titles[phase()]}</h1>
-      <p class="versions">{currentVersion}<svg viewBox="0 0 24 24" aria-label="yeni sürüm" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16M14 6l6 6-6 6"/></svg><b>{update()?.version}</b></p>
+      <p class="versions">{currentVersion}<Icon name="arrow"/><b>{update()?.version}</b></p>
       <p role="status">{status()[phase()]}</p>
       <Show when={phase() === 'downloading'}>
         <section class="update-progress"><progress max="100" value={update()?.progress}/><b>%{update()?.progress}</b></section>

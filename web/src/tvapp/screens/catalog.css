@@ -3,10 +3,19 @@
   padding:1.5rem .75rem 0;
 }
 .drawer::before {
-  content:'';position:absolute;inset:0;z-index:-1;border-radius:inherit;opacity:0;
-  background:#232a38;box-shadow:0 2rem 5rem rgba(0,0,0,.6);}
-.drawer[data-open=true] {width:23rem;animation:tv-drawer 380ms var(--spring)}
-.drawer[data-open=true]::before {opacity:1}
+  content:'';position:absolute;z-index:-1;inset:0 auto 0 0;width:23rem;border-radius:1.75rem;background:#1e2431;
+  clip-path:inset(0 17.5rem 0 0 round 1.75rem);opacity:0;
+  transition:clip-path 360ms var(--spring),opacity 200ms ease-out;
+}
+/* Menü açılınca sayfa geri çekilir; gözün gideceği tek yer menüdür. */
+.drawer::after {
+  content:'';position:fixed;inset:0;z-index:-2;pointer-events:none;opacity:0;
+  background:linear-gradient(90deg,rgba(6,8,12,.92) 20%,rgba(6,8,12,.45));transition:opacity 280ms ease-out;
+}
+.drawer[data-open=true] {width:23rem}
+.drawer[data-open=true]::before {opacity:1;clip-path:inset(0 0 0 0 round 1.75rem)}
+.drawer[data-open=true]::after {opacity:1}
+.drawer button span,.nav-user strong {animation:tv-label 340ms var(--spring) backwards}
 .drawer>img {display:block;margin:0 0 1.25rem .6rem;width:2.8rem;height:2.8rem}
 .drawer button {
   display:flex;align-items:center;gap:1.35rem;white-space:nowrap;position:relative;
@@ -14,7 +23,7 @@
 }
 .drawer button:not([data-focused=true]) {background:none;color:rgba(244,246,251,.72)}
 .drawer button[aria-current]:not([data-focused=true]) {color:var(--accent)}
-.drawer svg {width:1.9rem;height:1.9rem;flex:none}
+.drawer .tv-icon {width:2rem;height:2rem}
 .drawer .nav-user {height:4.75rem;padding:0 .5rem;margin-bottom:1.75rem}
 .nav-user figure {
   flex:none;margin:0;width:3rem;height:3rem;border-radius:50%;overflow:hidden;
@@ -30,7 +39,10 @@
 .catalog>aside {position:absolute;z-index:4;top:2.2rem;right:9rem;background:var(--panel);padding:.5rem 1rem;border-radius:2rem;font-size:1.25rem}
 .backdrop {position:absolute;inset:0;transition:opacity 420ms ease-out}
 .backdrop[data-dim=true] {opacity:.3}
-.backdrop img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 20%;transition:opacity 620ms ease}
+.backdrop img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 20%;opacity:0;transform:scale(1.05);transition:opacity 700ms ease,transform 1600ms var(--spring)}
+.backdrop img[data-front=true] {opacity:1;transform:none}
+/* Raflarda gezerken yalnız saydamlık değişir; tam ekran ölçekleme kareyi rafa bırakır. */
+.backdrop[data-dim=true] img {transform:none;transition:opacity 500ms ease}
 .backdrop::after {
   content:'';position:absolute;inset:0;
   background:linear-gradient(0deg,var(--surface) 4%,rgba(11,13,18,.72) 26%,transparent 58%),
@@ -41,7 +53,12 @@
   transition:transform var(--glide) var(--spring),opacity 260ms;
 }
 .billboard[data-hidden=true] {opacity:0;transform:translate3d(0,-14rem,0)}
-.billboard h1 {margin:0;font-size:4.25rem;line-height:4.75rem;letter-spacing:-.08rem}
+.billboard h1 {margin:0;font-size:4.25rem;line-height:4.75rem}
+.hero-text>* {animation:tv-rise 620ms var(--spring) backwards}
+.hero-text>p {animation-delay:70ms}
+.hero-text>article {animation-delay:130ms}
+.billboard>footer {animation:tv-rise 620ms var(--spring) 180ms backwards}
+.shelves>* {animation:tv-rise 620ms var(--spring) 120ms backwards}
 .title-logo {display:block;max-width:34rem;max-height:11rem;object-fit:contain;object-position:left bottom}
 .title-logo.light {filter:brightness(0) invert(1)}
 .billboard p {margin:1.5rem 0 .75rem;font-size:1.25rem;line-height:1.75rem;font-weight:500;color:rgba(244,246,251,.82);white-space:pre}
@@ -49,13 +66,14 @@
 .billboard footer {display:flex;align-items:center;gap:1rem;margin-top:1.75rem}
 .billboard button,.detail-actions button {
   display:flex;align-items:center;gap:.75rem;height:4.25rem;margin:0;padding:0 2.1rem;border-radius:2.2rem;
-  transition:transform 300ms var(--spring);
+  transition:transform 340ms var(--bounce),background-color 180ms;
 }
 .billboard button[data-focused=true],.detail-actions button[data-focused=true] {transform:scale(1.07)}
-.billboard button svg {width:1.6rem;height:1.6rem;fill:currentColor}
+[data-pressed] :is(.billboard,.detail-actions) button[data-focused=true] {transform:scale(1.01);transition-duration:120ms}
 .billboard nav {display:flex;gap:.6rem;margin-left:1.5rem}
-.billboard nav i {width:.6rem;height:.6rem;border-radius:1rem;background:rgba(255,255,255,.35);transition:width 300ms var(--spring)}
-.billboard nav i[data-on=true] {width:1.8rem;background:white}
+.billboard nav i {width:.6rem;height:.6rem;border-radius:1rem;background:rgba(255,255,255,.35);overflow:hidden;transition:width 420ms var(--spring)}
+.billboard nav i[data-on=true] {width:3rem}
+.billboard nav b {display:block;height:100%;border-radius:inherit;background:white;transform-origin:left;animation:tv-fill linear both}
 
 .shelves {
   position:absolute;inset:0 3rem 0 11rem;transform:translate3d(0,47.5rem,0);
@@ -77,7 +95,7 @@
 .tv-card progress {display:block;width:100%;margin-top:.7rem}
 .tv-channel-card,.tv-channel-card[data-focused=true] {
   position:relative;display:block;width:100%;height:10.5rem;margin:0;padding:0;overflow:hidden;border-radius:1rem;
-  background:linear-gradient(150deg,#2a3344,#171c27);color:var(--ink);transition:transform 340ms var(--spring);
+  background:linear-gradient(150deg,#2a3344,#171c27);color:var(--ink);transition:transform 380ms var(--bounce);
 }
 .tv-channel-card[data-focused=true] {transform:scale(1.08);box-shadow:0 0 0 .2rem white;z-index:2}
 .tv-channel-card img {position:absolute;inset:1.25rem 3rem 3.75rem;width:calc(100% - 6rem);height:5.5rem;object-fit:contain}

@@ -140,11 +140,19 @@ export function installRemote(): () => void {
     const {row, index} = position();
     const active = frame.screen.rows().find(r => r.id === row);
     if (!active?.size() || index >= active.size()) return restore(frame);
+    // Basılı tutulduğu sürece odaktaki öğe hafifçe içeri çöker.
+    document.documentElement.dataset.pressed = '';
     frame.screen.onSelect?.(row, index);
   }
+  const release = () => { delete document.documentElement.dataset.pressed; };
   window.addEventListener('keydown', keydown);
+  window.addEventListener('keyup', release);
+  window.addEventListener('blur', release);
   return () => {
     cancel();
+    release();
     window.removeEventListener('keydown', keydown);
+    window.removeEventListener('keyup', release);
+    window.removeEventListener('blur', release);
   };
 }

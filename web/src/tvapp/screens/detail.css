@@ -35,6 +35,9 @@
 .detail-similar h2 { margin: 0 0 1.5rem; font-size: 1.75rem; line-height: 2.125rem }
 .detail-similar .tv-viewport,.detail-episodes .tv-viewport { overflow: visible !important }
 .tv-detail header { width: 66rem }
+.tv-detail header > *, .detail-episodes, .detail-similar { animation: tv-rise 480ms var(--spring) 60ms backwards }
+.tv-detail header > :nth-child(n+3) { animation-delay: 110ms }
+.detail-episodes, .detail-similar { animation-delay: 170ms }
 .tv-detail header h1, .tv-detail header p {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -45,7 +48,7 @@
 .tv-detail header p { -webkit-line-clamp: 4; width: 50rem; margin: 1.625rem 0 2rem }
 .detail-meta, .detail-actions { display: flex; gap: 1rem }
 .detail-meta { margin-top: 1.5rem; gap: .65rem }
-.tv-detail small { font: 500 1.25rem/1.75rem Roboto,Arial,sans-serif }
+.tv-detail small { font: 500 1.25rem/1.75rem var(--font) }
 .detail-meta small, .detail-sources small {
   padding: .2rem .75rem;
   border-radius: .5rem;
@@ -67,7 +70,7 @@
   text-align: left;
   background: transparent;
   opacity: .85;
-  transition: transform 340ms var(--spring), opacity 200ms;
+  transition: transform 380ms var(--bounce), opacity 200ms;
 }
 .detail-episodes figure {
   margin: 0 0 .8rem;
@@ -90,6 +93,7 @@
   position:absolute;
   inset:0 0 0 auto;
   width:42rem;
+  animation:tv-sheet 380ms var(--spring);
   padding:4rem 3rem;
   background:var(--surface);
 }
