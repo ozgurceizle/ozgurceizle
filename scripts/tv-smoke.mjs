@@ -84,6 +84,8 @@ try {
   await card.waitFor();
   await key('Escape');
   await hero.waitFor();
+  // Detay kartına küçülürken bir an daha sayfadadır; raf sayımı ondan sonra.
+  await page.locator('.tv-detail').waitFor({state:'detached'});
   for (let i=0;i<5;i++) {
     await key('ArrowDown');
     await card.waitFor();

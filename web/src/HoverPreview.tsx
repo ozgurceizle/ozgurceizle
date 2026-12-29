@@ -201,7 +201,7 @@ function PreviewCard({item, rect, onClose, onPlay, onOpen}: PreviewActions & {it
       onMouseLeave={onClose}
       role="dialog"
       aria-label={item.title}>
-      <button type="button" className={styles.media} onClick={run(() => onOpen(item))} aria-label={`${item.title}: daha fazla bilgi`}>
+      <button type="button" data-morph="" className={styles.media} onClick={run(() => onOpen(item))} aria-label={`${item.title}: daha fazla bilgi`}>
         {trailer && showTrailer ? (
           <iframe
             className={styles.trailer}

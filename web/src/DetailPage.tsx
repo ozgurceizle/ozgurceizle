@@ -1,4 +1,5 @@
 import {useTrailer} from './useTrailer';
+import {useMorph} from './useMorph';
 import {useEffect, useMemo, useState} from 'react';
 import type {ReactNode} from 'react';
 import {Dialog, DialogHeader} from '@astryxdesign/core/Dialog';
@@ -97,6 +98,10 @@ export interface DetailPageProps {
   onSearch: (query: string) => void;
   /** Tür etiketine basılınca o türdeki içerikler (uygulamanın tür adıyla). */
   onOpenGenre?: (genre: string) => void;
+  /** Sayfanın yığındaki kimliği. */
+  pageKey?: number;
+  /** Üstünde başka bir sayfa açık: fragman susar, sayfa yerini korur. */
+  isCovered?: boolean;
   /** TV: sayfa açılınca odak "Oynat / Devam et" düğmesine gelir. */
   hasPlayFocus?: boolean;
 }
@@ -134,14 +139,25 @@ export function DetailPage(props: DetailPageProps) {
   const tmdb = details.status === 'ready' ? details.data : null;
   const title = item?.title ?? tmdb?.title ?? fallbackTitle ?? '';
 
+  const morph = useMorph({
+    pageKey: props.pageKey,
+    mediaUrl: item?.url,
+    hero: `.${styles.hero}`,
+    scroller: `.${styles.page}`,
+    onPull: () => (props.canGoBack ? morph.close(props.onBack) : close()),
+    isPullWhole: !props.canGoBack,
+  });
+  const close = () => morph.close(onClose, true);
+
   return (
     <Dialog
+      ref={morph.ref}
       isOpen
       variant="fullscreen"
       padding={0}
       aria-label={title}
-      onOpenChange={open => !open && onClose()}>
-      <DetailBody {...props} tmdb={tmdb} isTmdbLoading={details.status === 'loading'} title={title} />
+      onOpenChange={open => !open && close()}>
+      <DetailBody {...props} onClose={close} onBack={() => morph.close(props.onBack)} isSettled={morph.isSettled} tmdb={tmdb} isTmdbLoading={details.status === 'loading'} title={title} />
     </Dialog>
   );
 }
@@ -167,7 +183,9 @@ function DetailBody({
   onSearch,
   onOpenGenre,
   hasPlayFocus = false,
-}: DetailPageProps & {tmdb: TmdbDetails | null; isTmdbLoading: boolean; title: string}) {
+  isCovered = false,
+  isSettled,
+}: DetailPageProps & {isSettled: boolean; tmdb: TmdbDetails | null; isTmdbLoading: boolean; title: string}) {
   const showToast = useToast();
   // Sade modda yalnız izlemek için gerekenler; eşleşme düzeltme, birlikte izle, izleme durumu ve favori Gelişmiş modda.
   const {advancedMode: advanced} = useSettings();
@@ -181,7 +199,7 @@ function DetailBody({
   const fail = (url: string | null) => url && setFailedImages(list => (list.includes(url) ? list : [...list, url]));
   const isDarkLogo = useIsDarkLogo(logo);
   const [trailer, setTrailer] = useState<Video | null>(null);
-  const heroTrailer = isTvForced ? undefined : tmdb?.videos[0];
+  const heroTrailer = isTvForced || !isSettled || isCovered ? undefined : tmdb?.videos[0];
   const {frame: trailerFrame, src, muted: isTrailerMuted, isPlaying: isTrailerPlaying, sound} = useTrailer(heroTrailer?.key);
   const muteHeroTrailer = () => sound(false);
   const isNarrow = useMediaQuery('(max-width: 720px)', false);
@@ -357,7 +375,9 @@ function DetailBody({
       {/* ── Vitrin ── */}
       <div className={styles.hero}>
         {backdrop ? (
-          <img key={backdrop} className={styles.heroImage} src={backdrop} alt="" onError={() => fail(backdrop)} />
+          <img key={backdrop} data-morph="" className={styles.heroImage} src={backdrop} alt=""
+            onLoad={event => { if (isSettled) event.currentTarget.animate({opacity: [0, 1]}, 400); }}
+            onError={() => fail(backdrop)} />
         ) : (
           item?.poster && <div className={styles.heroBlur} style={{backgroundImage: `url("${item.poster}")`}} />
         )}
@@ -572,6 +592,7 @@ function DetailBody({
         </VStack>
       </div>
 
+      {isSettled && (
       <VStack gap={10} className={styles.sections} paddingInline={pagePadding} paddingBlockEnd={10} paddingBlockStart={6}>
         {/* ── Kısa bilgiler ── */}
         {(tmdb?.cast.length || people.length || item) && (
@@ -651,6 +672,7 @@ function DetailBody({
           </Text>
         )}
       </VStack>
+      )}
 
       {trailer && <TrailerDialog video={trailer} onClose={() => setTrailer(null)} />}
       {isMatchOpen && item && (

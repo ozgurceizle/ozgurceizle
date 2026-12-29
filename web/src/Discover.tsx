@@ -121,7 +121,7 @@ interface DiscoverProps {
   onPlay?: (item: MediaItem) => void;
   onRetry: () => void;
   onShowAll: (target: RailTarget) => void;
-  onOpenGenre?: (genre: string) => void;
+  onOpenGenre?: (genre: string, tile?: HTMLElement | null) => void;
 }
 
 const AWARD_PATTERN = /\b(oscar|akademi ödül|altın palmiye|palme d'or|cannes|emmy|bafta|altın küre|golden globe|venedik|berlinale|ödüllü|award)\b/i;

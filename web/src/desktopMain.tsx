@@ -2,6 +2,7 @@ import '@astryxdesign/core/reset.css';
 import '@astryxdesign/core/astryx.css';
 import './tv.css';
 import './touch.css';
+import './motion.css';
 
 import {StrictMode, Suspense, lazy, useEffect, useMemo, useState} from 'react';
 import type {ReactNode} from 'react';

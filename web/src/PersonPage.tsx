@@ -25,6 +25,7 @@ import type {PersonCredit, TmdbPerson} from './tmdbData';
 import {TmdbTitleCard, matchCatalog} from './TmdbCards';
 import type {TmdbTitle} from './TmdbCards';
 import styles from './detail.module.css';
+import {useMorph} from './useMorph';
 
 type CreditTab = 'all' | 'movie' | 'tv' | 'crew';
 /** Filmografide bir seferde gösterilen satır sayısı. */
@@ -32,6 +33,7 @@ const FILMOGRAPHY_PAGE = 60;
 
 /** Oyuncu / yönetmen sayfası: fotoğraf, biyografi, bilinen işleri, filmografi. */
 export function PersonPage({
+  pageKey,
   id,
   catalog,
   canGoBack,
@@ -39,6 +41,7 @@ export function PersonPage({
   onClose,
   onOpenTitle,
 }: {
+  pageKey?: number;
   id: number;
   catalog: MediaItem[];
   canGoBack: boolean;
@@ -47,21 +50,29 @@ export function PersonPage({
   onOpenTitle: (title: TmdbTitle) => void;
 }) {
   const person = useTmdbPerson(id);
+  const morph = useMorph({
+    pageKey,
+    scroller: `.${styles.page}`,
+    onPull: () => (canGoBack ? morph.close(onBack) : close()),
+    isPullWhole: !canGoBack,
+  });
+  const close = () => morph.close(onClose, true);
   return (
     <Dialog
+      ref={morph.ref}
       isOpen
       variant="fullscreen"
       padding={0}
       aria-label={person.status === 'ready' ? person.data.name : 'Kişi'}
-      onOpenChange={open => !open && onClose()}>
+      onOpenChange={open => !open && close()}>
       <VStack gap={0} className={styles.page}>
         <HStack gap={2} justify="between" padding={4}>
           {canGoBack ? (
-            <IconButton label="Geri" tooltip="Geri" variant="secondary" icon={<Icon icon={ArrowLeft} />} onClick={onBack} />
+            <IconButton label="Geri" tooltip="Geri" variant="secondary" icon={<Icon icon={ArrowLeft} />} onClick={() => morph.close(onBack)} />
           ) : (
             <span />
           )}
-          <IconButton label="Kapat" tooltip="Kapat (Esc)" variant="secondary" icon={<Icon icon={X} />} onClick={onClose} />
+          <IconButton label="Kapat" tooltip="Kapat (Esc)" variant="secondary" icon={<Icon icon={X} />} onClick={close} />
         </HStack>
         {person.status === 'loading' ? (
           <Center padding={10}>

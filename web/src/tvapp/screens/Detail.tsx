@@ -15,6 +15,8 @@ import {focused, isFocused, popScreen, pushScreen, setFocus} from '../core/focus
 import {Icon, type IconName} from '../core/Icon';
 import {Rail} from '../core/Rail';
 import {indices} from '../core/VList';
+import {Morph} from '../../morph';
+import {preferences} from '../data/settings';
 import type {Playback} from '../Player';
 import './detail.css';
 
@@ -85,6 +87,22 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
     info()?.certification, item.rating ? '★ '+item.rating : info()?.rating ? '★ '+info()!.rating.toFixed(1) : null,
   ].filter(Boolean);
   let lastAction = 0;
+  let page!: HTMLElement;
+  let morph: Morph | undefined;
+  let hasFocus = false;
+  /** Benzer filmden açıldıysa önceki sayfa, yenisi onu kaplayana dek altta durur. */
+  const below = document.querySelector('.tv-detail:not([data-closing])')?.cloneNode(true) as HTMLElement | undefined;
+  /** Kumanda hemen alttaki sayfaya geçer; kart yerine dönerken gezinme beklemez. */
+  function release() {
+    if (hasFocus) popScreen();
+    hasFocus = false;
+  }
+  function leave() {
+    page.dataset.closing = '';
+    release();
+    if (morph) morph.close(props.close);
+    else props.close();
+  }
   function closeLayer() {
     openSheet(false);
     embed('');
@@ -106,7 +124,7 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
     if (row === 'episode') { props.play({item:show(),episode:episodes()[i]}); return; }
     if (unresolved) {
       if (found.error) finder.refetch();
-      else if (!found.loading && !found()) props.close();
+      else if (!found.loading && !found()) leave();
       return;
     }
     lastAction = i;
@@ -122,7 +140,16 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
       else { openSheet(true); setFocus('source-0',0); }
     }
   }
-  onMount(() => pushScreen({
+  onMount(() => {
+    if (below) {
+      below.dataset.still = '';
+      below.inert = true;
+      below.removeAttribute('role');
+      page.before(below);
+    }
+    morph = new Morph(page, {hero: '.tv-detail', isReduced: preferences().reduced, onSettled: () => below?.remove()});
+  });
+  onMount(() => { hasFocus = true; pushScreen({
     id:'detail',
     rows:() => video() ? [{id:'video',size:() => 1}] : sheet()
       ? indices(0,Math.max(1,sources().length)).map(i => ({id:'source-'+i,size:() => 1,
@@ -136,11 +163,11 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
     onSelect:select,
     onBack:() => {
       if (sheet() || video()) return closeLayer();
-      props.close();
+      leave();
       return true;
     },
-  }));
-  onCleanup(popScreen);
+  }); });
+  onCleanup(() => { morph?.dispose(); below?.remove(); release(); });
   const sourceStart = () => Math.max(0,(Number(focused().row.split('-')[1]) || 0)-5);
   const poster = item.poster?.replace(/\/t\/p\/(w\d+|original)\//,'/t/p/w342/');
   const background = () => {
@@ -149,7 +176,7 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
     const url = tmdbImage(info()?.backdropPath,'w1280');
     return url && failedArt() !== url ? url : poster;
   };
-  return <article class="tv-detail" role="dialog" aria-label="Detay" data-series={series} data-similar={similar().length > 0}>
+  return <article ref={page} class="tv-detail" role="dialog" aria-label="Detay" data-series={series} data-similar={similar().length > 0}>
     <Show when={background()} keyed>{src =>
       <img class="detail-art" data-poster={src === poster} src={src} alt="" decoding="async"
         onLoad={e => { e.currentTarget.dataset.ready = 'true'; }}

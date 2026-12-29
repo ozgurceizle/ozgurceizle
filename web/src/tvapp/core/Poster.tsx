@@ -25,7 +25,7 @@ export function Poster(props: {item: MediaItem; focused: boolean; index: number;
     : usable(own()) ?? usable(art()?.poster);
   return <button class="tv-card" classList={{wide: props.wide}} aria-label={props.item.title}
     data-index={props.index} data-focused={props.focused}>
-    <figure>
+    <figure data-morph="">
       <Show when={src()} fallback={<Show when={!art.loading}><strong>{props.item.title}</strong></Show>}>
         {url => <img src={url()} alt="" loading="lazy" decoding="async" data-ready={shown.has(url())}
           onLoad={e => { shown.add(url()); e.currentTarget.dataset.ready = 'true'; }}
