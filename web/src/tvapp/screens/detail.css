@@ -58,12 +58,19 @@
   white-space: nowrap;
 }
 .detail-meta small:first-child { color: var(--accent) }
-.detail-episodes { position: absolute; inset: auto 0 2.6rem 6rem }
+/* Dizide başlık ile bölümler aynı sütunda akar: başlık uzasa da araları kapanmaz. */
+.tv-detail[data-series=true] { flex-direction: column; align-items: stretch; justify-content: space-between; gap: 2.5rem; padding-right: 0 }
+.tv-detail[data-series=true] header { margin-top: 0; min-height: 0 }
+.tv-detail[data-series=true] header > p:not(.detail-people) { -webkit-line-clamp: 3; margin: 1.25rem 0 1.75rem }
+.detail-episodes { flex: none; min-width: 0 }
 .detail-episodes button { width: 100%; margin: 0 }
-.detail-episodes [data-row=season] { margin-bottom: 2.3rem }
+.detail-episodes [data-row=season] { margin-bottom: 2rem }
+/* Sezonlar sekmedir, eylem düğmesi değil: zeminsiz durur, yalnız seçili olan belirir. */
+.detail-episodes [data-row=season] button { height: 3.5rem; padding: 0 1rem; border-radius: 1.75rem }
+.detail-episodes [data-row=season] button:not([data-focused=true]) { background: none; color: var(--dim) }
 .detail-episodes [aria-pressed=true]:not([data-focused=true]) {
-  color: var(--accent);
-  background: var(--panel);
+  color: var(--ink) !important;
+  background: rgba(255,255,255,.16) !important;
 }
 .detail-episodes [data-row=episode] button {
   display: block;
