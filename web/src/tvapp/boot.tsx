@@ -11,6 +11,7 @@ import {installPhoneRemoteKeys} from '../remoteControl';
 import {activeProfile, getProfiles, hashPin, selectProfile, startupPinProfile, type Profile} from '../profiles';
 import {isAndroid} from '../tv';
 import {installRemote, pushScreen, popScreen, focused, setFocus} from './core/focus';
+import {Skeleton} from './core/Skeleton';
 import './tv.css';
 
 installErrorLog();
@@ -110,7 +111,7 @@ window.addEventListener('online', () => setOffline(false));
 render(() => <>
   <Show when={offline()}><aside class="offline" role="status">İnternet bağlantısı yok</aside></Show>
   <ErrorBoundary fallback={<StartupError/>}>
-  <Suspense fallback={<p>Açılıyor…</p>}>
+  <Suspense fallback={<Skeleton menu/>}>
     <Show when={profile()} fallback={<Picker/>}><Shell/></Show>
   </Suspense>
 </ErrorBoundary></>, document.getElementById('root')!);
