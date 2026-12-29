@@ -13,29 +13,7 @@ import {ArrowClockwise, DownloadSimple} from '@phosphor-icons/react';
 
 import {ReleaseNotesView} from './ReleaseNotesView';
 import {isAndroid} from './tv';
-
-/** Native side of the Android build (MainActivity.UpdateBridge). */
-interface AndroidBridge {
-  abi(): string;
-  canInstall(): boolean;
-  openInstallSettings(): void;
-  download(url: string, name: string): number;
-  progress(id: number): number;
-  install(name: string): boolean;
-}
-
-interface ReleaseAsset {
-  name: string;
-  url: string;
-  size: number;
-}
-
-interface LatestRelease {
-  version: string;
-  notes: string;
-  pageUrl: string;
-  assets: ReleaseAsset[];
-}
+import {androidBridge as bridge, isNewer, pickApk, type LatestRelease, type ReleaseAsset} from './updateCore';
 
 type Phase = 'available' | 'downloading' | 'ready' | 'installing' | 'permission' | 'error';
 
@@ -50,31 +28,6 @@ interface UpdateState {
 
 const CHECK_DELAY_MS = 4_000;
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
-
-function bridge(): AndroidBridge | null {
-  return (window as unknown as {OzgurceizleAndroid?: AndroidBridge}).OzgurceizleAndroid ?? null;
-}
-
-function isNewer(latest: string, current: string): boolean {
-  const parse = (v: string) => v.replace(/^v/, '').split(/[.-]/).map(n => parseInt(n, 10) || 0);
-  const a = parse(latest);
-  const b = parse(current);
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
-  }
-  return false;
-}
-
-/** The APK built for this device's CPU, falling back to the universal one. */
-function pickApk(assets: ReleaseAsset[], abi: string): ReleaseAsset | undefined {
-  const key = {'arm64-v8a': 'arm64', 'armeabi-v7a': 'arm', x86: 'x86', x86_64: 'x86_64'}[abi];
-  const apks = assets.filter(a => a.name.endsWith('.apk'));
-  return (
-    (key && apks.find(a => a.name.includes(`-Android-${key}-`))) ||
-    apks.find(a => a.name.includes('universal')) ||
-    apks[0]
-  );
-}
 
 function shortNotes(notes: string): string {
   return notes.replace(/\r/g, '').trim();

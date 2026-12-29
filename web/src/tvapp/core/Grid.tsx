@@ -1,7 +1,7 @@
 /** @jsxImportSource solid-js */
 import {For, createMemo} from 'solid-js';
 import {focused, type RowSpec} from './focus';
-import {indices, type Items} from './VList';
+import {Cell, indices, type Items} from './VList';
 
 export function gridRows(prefix: string, count: number, columns: number): RowSpec[] {
   return indices(0, Math.ceil(count / columns)).map(i => ({
@@ -20,7 +20,7 @@ export function Grid<T>(props: Items<T> & {prefix: string; columns: number; rowH
   const offset = () => Math.max(0, Math.min(first() - Math.floor((props.visibleRows ?? 1) / 2), count() - (props.visibleRows ?? 1)));
   const length = (n: number) => n * props.rowHeight + (props.unit ?? 'rem');
   const start = () => Math.max(0, offset() - 1);
-  const end = () => Math.min(count(), offset() + (props.visibleRows ? props.visibleRows + 1 : 5));
+  const end = () => Math.min(count(), offset() + (props.visibleRows ? props.visibleRows + 2 : 5));
   return (
     <section class="tv-viewport" style={{overflow: 'clip', 'overflow-clip-margin': '0.6rem'}}>
     <section class="grid" style={{
@@ -29,7 +29,7 @@ export function Grid<T>(props: Items<T> & {prefix: string; columns: number; rowH
       transform: `translate3d(0,${length(-offset())},0)`, 'will-change': 'transform',
     }}>
       <For each={indices(start() * props.columns, Math.min(props.items.length, end() * props.columns))}>
-        {i => <article>{i < props.items.length && props.children(props.items[i], i)}</article>}
+        {i => <article data-past={Math.floor(i / props.columns) < offset()}><Cell items={props.items} index={i} render={props.children}/></article>}
       </For>
     </section>
     </section>

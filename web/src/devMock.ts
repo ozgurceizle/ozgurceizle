@@ -439,6 +439,8 @@ export function installDevMock() {
         }
         case 'tmdb_request':
           return tmdbRequest(String(args.key ?? ''), String(args.path), (args.params ?? {}) as Record<string, string>);
+        case 'latest_release':
+          return (window as unknown as {__DEV_RELEASE__?: unknown}).__DEV_RELEASE__ ?? {version: '0.0.0', notes: '', pageUrl: '', assets: []};
         case 'live_channels':
           return CHANNELS;
         case 'iptv_load':

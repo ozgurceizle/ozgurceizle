@@ -1,7 +1,7 @@
 /** @jsxImportSource solid-js */
 import logo from '../../../brand/logo/lockup-horizontal-on-dark.svg';
 import {avatarFor} from './data/avatar';
-import {createResource} from 'solid-js';
+import {createResource} from './core/resource';
 import {render} from 'solid-js/web';
 import {createSignal, lazy, onCleanup, onMount, Show, For, Suspense, ErrorBoundary} from 'solid-js';
 import {onBackButtonPress, exit} from '@tauri-apps/api/app';
@@ -99,7 +99,7 @@ function Picker() {
 function StartupError() {
   onMount(()=>pushScreen({id:'startup',rows:()=>[{id:'reload',size:()=>1}],onSelect:()=>location.reload()}));
   onCleanup(popScreen);
-  return <section class="confirm"><h2>⚠　Uygulama açılamadı.</h2>
+  return <section class="confirm"><h2>Uygulama açılamadı.</h2>
     <button data-focused="true" onClick={()=>location.reload()}>Tekrar dene</button>
   </section>;
 }

@@ -1,5 +1,5 @@
-﻿/** @jsxImportSource solid-js */
-import {createMemo, createResource, createSignal, For, onCleanup, onMount, Show} from 'solid-js';
+/** @jsxImportSource solid-js */
+import {createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack} from 'solid-js';
 import {api, playableSources, providerSummary, type MediaItem} from '../../api';
 import {resolveTmdbRef, tmdbImage} from '../../artwork';
 import {fetchDetails, fetchSeason, formatRuntime} from '../../tmdbData';
@@ -7,13 +7,17 @@ import {continueEpisode, episodeKey, historyEntryFor, historyKey, progressRatio}
 import {toggleInList, useLists, WATCH_LATER_ID} from '../../lists';
 import {metaOf} from '../../meta';
 import {youtubeVideoOf} from '../../youtube';
+import {createResource} from '../core/resource';
+import {Poster} from '../core/Poster';
+import {fallbackCatalog, similarTo, visible} from '../data/catalog';
+import {createFinder, isUnresolved} from '../data/categories';
 import {focused, isFocused, popScreen, pushScreen, setFocus} from '../core/focus';
 import {Rail} from '../core/Rail';
 import {indices} from '../core/VList';
 import type {Playback} from '../Player';
 import './detail.css';
 
-export function Detail(props: {item: MediaItem; close: () => void; play: (request: Playback) => void}) {
+export function Detail(props: {item: MediaItem; close: () => void; play: (request: Playback) => void; open: (item: MediaItem) => void}) {
   const item = props.item;
   const series = item.mediaType === 'series';
   const youtube = youtubeVideoOf(item);
@@ -25,7 +29,11 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
     const ref = await resolveTmdbRef(item).catch(() => null);
     return ref && fetchDetails(ref).catch(() => null);
   });
-  const [details, retry] = createResource(async () => series ? api.details(item).catch(() => null) : item);
+  // TMDB listesinden açılan içerik önce kaynaklarda bulunur; sayfa o sırada bilgileriyle açıktır.
+  const unresolved = isUnresolved(item);
+  const [found, finder] = createFinder(item, () => visible(fallbackCatalog()));
+  createEffect(() => { const hit = found(); if (hit && focused().screen === 'detail') untrack(() => props.open(hit)); });
+  const [details, retry] = createResource(async () => series && !unresolved ? api.details(item).catch(() => null) : item);
   const show = () => details() ?? item;
   const seasons = createMemo(() => [...new Set(show().episodes.map(ep => ep.season))].sort((a,b) => a-b));
   const [season, choose] = createSignal(resume?.season);
@@ -39,6 +47,13 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
   function episodeKeyForStill(ep: {season:number; episode:number}) {
     return ep.season + '/' + ep.episode;
   }
+  // Dizilerde bu alan bölümlerindir; benzerler yalnız film sayfasında gösterilir.
+  const similar = createMemo(() => series || info.loading ? [] : similarTo(item,
+    info()?.recommendations.map(r => r.title) ?? [], info()?.genres.map(g => g.name) ?? meta?.genres ?? []));
+  const people = () => {
+    const cast = info()?.cast.slice(0,4).map(c => c.name) ?? meta?.cast?.slice(0,4) ?? [];
+    return cast.length ? 'Oyuncular: ' + cast.join(', ') : '';
+  };
   const contains = () => useLists().find(l => l.id === WATCH_LATER_ID)?.entries.some(e => e.key === historyKey(item));
   const [saved, save] = createSignal(contains());
   const [sheet, openSheet] = createSignal(false);
@@ -47,15 +62,15 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
   const [stream, refresh] = createResource(() => sheet() && (series ? first() : item), async target =>
     ('season' in target ? api.episodeStream(show(),target) : api.movieStream(item)).catch(() => null));
   const sources = createMemo(() => playableSources(stream.loading ? null : stream() ?? null));
-  const missing = () => series && !details.loading && !first();
+  const missing = () => series && !unresolved && !details.loading && !first();
   const playLabel = () => {
     if (details.loading && series) return 'Yükleniyor…';
-    if (missing()) return '↻  Tekrar dene';
-    if (series && resume && episodeKey(first()) === episodeKey(resume)) return '▶  Devam et S'+resume.season+' B'+resume.episode;
-    return !series && history && !history.finished ? '▶  Devam et' : '▶  Oynat';
+    if (missing()) return 'Yeniden dene';
+    if (series && resume && episodeKey(first()) === episodeKey(resume)) return 'Devam et S'+resume.season+' B'+resume.episode;
+    return !series && history && !history.finished ? 'Devam et' : 'Oynat';
   };
-  const actions = () => [playLabel(), ...(!youtube ? ['Kaynak seç'] : []),
-    saved() ? '✓  Listem' : '＋  Listem', ...(trailer() ? ['Fragman'] : [])];
+  const actions = () => unresolved ? [found.loading || found() ? 'Kaynaklarda aranıyor…' : found.error ? 'Yeniden ara' : 'Geri dön'] : [playLabel(), ...(!youtube ? ['Kaynak seç'] : []),
+    saved() ? 'Listemde ✓' : 'Listeme ekle', ...(trailer() ? ['Fragman'] : [])];
   const chips = () => [
     series ? 'Dizi' : 'Film', item.year || info()?.releaseDate?.slice(0,4),
     ...(info()?.genres.map(g => g.name) ?? meta?.genres ?? []).slice(0,2),
@@ -80,7 +95,13 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
       return;
     }
     if (row === 'season') { choose(seasons()[i]); return; }
+    if (row === 'similar') { props.open(similar()[i]!); return; }
     if (row === 'episode') { props.play({item:show(),episode:episodes()[i]}); return; }
+    if (unresolved) {
+      if (found.error) finder.refetch();
+      else if (!found.loading && !found()) props.close();
+      return;
+    }
     lastAction = i;
     if (i === 1 + Number(!youtube)) {
       toggleInList(WATCH_LATER_ID,item);
@@ -103,6 +124,7 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
           {id:'actions',size:() => actions().length},
           {id:'season',initialIndex:seasons().indexOf(current()),size:() => seasons().length},
           {id:'episode',initialIndex:0,size:() => episodes().length},
+          {id:'similar',initialIndex:0,size:() => similar().length},
         ],
     onSelect:select,
     onBack:() => {
@@ -118,7 +140,7 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
     const url = tmdbImage(info()?.backdropPath,'w1280');
     return url && failedArt() !== url ? url : poster;
   };
-  return <article class="tv-detail" role="dialog" aria-label="Detay" data-series={series}>
+  return <article class="tv-detail" role="dialog" aria-label="Detay" data-series={series} data-similar={similar().length > 0}>
     <Show when={background()} keyed>{src =>
       <img class="detail-art" data-poster={src === poster} src={src} alt="" decoding="async"
         onError={e => { e.currentTarget.hidden = true; markFailed(src); }}/>}
@@ -127,10 +149,12 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
       <h1>{item.title}</h1>
       <section class="detail-meta"><For each={chips()}>{chip => <small>{chip}</small>}</For></section>
       <p>{info()?.overview || show().description || item.description || meta?.description}</p>
+      <Show when={people()}><p class="detail-people">{people()}</p></Show>
       <section class="detail-actions">
         <For each={actions()}>{(label,i) => <button data-focused={isFocused('actions',i())()}>{label}</button>}</For>
       </section>
-      <Show when={missing()}><p role="alert">ⓘ Bölümler alınamadı.</p></Show>
+      <Show when={unresolved && !found.loading && !found()}><p role="alert">{found.error ? 'Kaynaklara ulaşılamadı.' : 'Bu yapım şu an hiçbir kaynakta yok.'}</p></Show>
+      <Show when={missing()}><p role="alert">Bölümler alınamadı. Kaynak şu an yanıt vermiyor olabilir.</p></Show>
     </header>
     <Show when={series && seasons().length > 0}>
       <section class="detail-episodes">
@@ -162,12 +186,20 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
         </section>
       </section>
     </Show>
+    <Show when={similar().length}>
+      <section class="detail-similar">
+        <h2>Benzer filmler</h2>
+        <Rail row="similar" items={similar()} cardWidth={12} gap={1.5} visibleCount={8}>
+          {(other,i) => <Poster item={other} index={i} focused={isFocused('similar',i)()}/>}
+        </Rail>
+      </section>
+    </Show>
     <Show when={sheet()}>
       <aside class="detail-sources" role="dialog" aria-label="Kaynak seç">
         <h2>Kaynak seç</h2>
         <p>{series ? 'S'+first().season+' B'+first().episode+' · ' : ''}{item.title}</p>
         <Show when={sources().length} fallback={<>
-          <p>{stream.loading ? 'Kaynaklar aranıyor…' : 'ⓘ Kaynak bulunamadı.'}</p>
+          <p>{stream.loading ? 'Kaynaklar aranıyor…' : 'Kaynak bulunamadı.'}</p>
           <button data-focused="true">{stream.loading ? 'Vazgeç' : 'Tekrar dene'}</button>
         </>}>
           <For each={indices(sourceStart(), Math.min(sourceStart()+8,sources().length))}>{i =>

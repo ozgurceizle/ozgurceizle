@@ -1,6 +1,7 @@
 /** @jsxImportSource solid-js */
-import {createMemo, createResource, createSignal, Show, For, onCleanup, onMount} from 'solid-js';
-import {invoke} from '@tauri-apps/api/core';
+import {createMemo, createSignal, Show, For, onCleanup, onMount} from 'solid-js';
+import {createResource} from '../core/resource';
+import {checkForUpdate, currentVersion, update} from '../data/update';
 import {api} from '../../api';
 import {qualityLabel, QUALITY_OPTIONS} from '../../quality';
 import {switchProfile} from '../../profiles';
@@ -8,19 +9,18 @@ import {SUBTITLE_BACKGROUNDS, SUBTITLE_COLORS, SUBTITLE_POSITIONS, SUBTITLE_SIZE
 import {settings, saveSettings, preferences, change} from '../data/settings';
 import {focused, setFocus, pushScreen, popScreen} from '../core/focus';
 
-declare const __TV_VERSION__: string;
-export function Settings(props: {openNav: () => boolean; exit: () => boolean}) {
+export function Settings(props: {openNav: () => boolean; exit: () => boolean; openUpdate: () => void}) {
   const [providers, {refetch}] = createResource(api.providers);
   const [message, report] = createSignal('');
   const [position, scroll] = createSignal(0);
+  let gone = false;
+  onCleanup(() => { gone = true; });
   async function check() {
     report('Güncellemeler denetleniyor…');
-    try {
-      const release = await invoke<{version:string}>('latest_release');
-      const version = release.version.replace(/^v/, '');
-      report(version.localeCompare(__TV_VERSION__, 'en', {numeric:true}) > 0
-        ? 'Yeni sürüm mevcut · ' + version : 'Sürüm güncel');
-    } catch { report('Güncelleme bilgisine ulaşılamadı'); }
+    const result = await checkForUpdate();
+    if (gone) return;
+    report(result === 'failed' ? 'Güncelleme bilgisine ulaşılamadı. Bağlantını kontrol et.' : result === 'current' ? 'En güncel sürümü kullanıyorsun.' : '');
+    if (result === 'found' && focused().screen === 'settings') props.openUpdate();
   }
   function clearCache() {
     for (const name of ['catalogCache.v1','meta.v2','avatarCache.v1'])
@@ -89,10 +89,10 @@ export function Settings(props: {openNav: () => boolean; exit: () => boolean}) {
           : [item(providers.loading?'Yükleniyor…':'Tekrar dene','Kaynak listesini yenile.',()=>void refetch())];
       }
       default: return [
+        item('Güncelleme','Yüklü sürüm '+currentVersion,check,update() ? update()!.version+' hazır' : 'Denetle'),
         item('Önbelleği temizle','Kayıtlı katalog, içerik bilgisi ve avatarları sil.',clearCache),
         item('Profil değiştir','Profil seçimine dön.',switchProfile),
         item('Klasik TV arayüzü','Uygulamayı klasik görünümde yeniden başlat.',classic),
-        item('Güncellemeleri denetle','Yüklü sürüm · '+__TV_VERSION__,check),
       ];
     }
   });

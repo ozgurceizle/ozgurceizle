@@ -1,0 +1,38 @@
+/* Odak: kart yaylanarak öne gelir, gölgesi derinleşir. Gölge ayrı katmanda yalnız saydamlıkla
+   değişir; TV kutularında gölgeyi her karede yeniden boyatmak akıcılığı bozar. */
+.tv-card,.tv-card[data-focused=true] {
+  position:relative;display:block;width:100%;margin:0;padding:0;background:none;color:var(--ink);
+  border-radius:1rem;overflow:visible;
+}
+.tv-card::before {
+  content:'';position:absolute;inset:0 0 auto;aspect-ratio:2/3;border-radius:1rem;opacity:0;
+  box-shadow:0 1.6rem 3rem .2rem rgba(0,0,0,.75);
+  transition:opacity 260ms ease-out;
+}
+.tv-card.wide::before {aspect-ratio:16/9}
+.tv-card[data-focused=true] {z-index:2}
+.tv-card[data-focused=true]::before {opacity:1}
+.tv-card figure {
+  position:relative;display:block;margin:0;width:100%;aspect-ratio:2/3;overflow:hidden;
+  border-radius:1rem;background:#1b212e;backface-visibility:hidden;
+  transition:transform 340ms var(--spring);
+}
+.tv-card.wide figure {aspect-ratio:16/9}
+.tv-card[data-focused=true] figure {transform:scale(1.1);box-shadow:0 0 0 .2rem white}
+.tv-card figure img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.tv-card figure>strong {
+  position:absolute;inset:auto 1rem 1.1rem;text-align:left;font-size:1.5rem;line-height:1.85rem;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden;overflow-wrap:anywhere;
+}
+.tv-card>small {
+  display:block;margin-top:1rem;font-size:1.25rem;line-height:1.6rem;font-weight:500;color:var(--dim);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left;
+  transition:transform 340ms var(--spring),color 200ms;
+}
+.tv-card[data-focused=true]>small {color:var(--ink);transform:translate3d(0,1rem,0)}
+.tv-card.wide[data-focused=true]>small {transform:translate3d(0,.55rem,0)}
+.shell[data-reduced=true] .tv-card[data-focused=true] :is(figure,small) {transform:none}
+@media (prefers-reduced-motion:reduce) {.tv-card[data-focused=true] :is(figure,small) {transform:none}}
+
+.tv-tile figure::after {content:'';position:absolute;inset:0;background:linear-gradient(0deg,rgba(6,8,12,.88),rgba(6,8,12,.1) 75%)}
+.tv-card.tv-tile figure>strong {z-index:1;font-size:1.75rem;line-height:2.1rem;-webkit-line-clamp:1}

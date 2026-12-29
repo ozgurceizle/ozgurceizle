@@ -1,31 +1,77 @@
-﻿import {createResource} from 'solid-js';
+import {createSignal} from 'solid-js';
+import {createResource} from '../core/resource';
 import {api, type MediaItem} from '../../api';
 import {cachedCatalog, saveCatalog} from '../../catalogCache';
 import {ratingOf, seededShuffle, todaySeed, yearOf} from '../../robot';
 import {useContinueWatching} from '../../history';
 import {listItems, useLists} from '../../lists';
-import {metaOf, useGenreGroups} from '../../meta';
+import {crawlCatalog, metaOf, onMetaChange, useGenreGroups} from '../../meta';
 import {isLocal} from '../../local';
-import {useNewEpisodeSeries} from '../../follow';
+import {checkFollowedSeries, useNewEpisodeSeries} from '../../follow';
 import {YOUTUBE_PROVIDER} from '../../youtube';
 import {isAgeBlocked} from '../../parental';
 import {settings, withoutHiddenProviders} from './settings';
+
+/** Tür bilgisi arka planda geldikçe artar; raflar odak altında sık sık kaymasın diye seyrek duyurulur. */
+const [metaVersion, bumpMeta] = createSignal(0);
+export {metaVersion};
+const META_EVERY_MS = 15_000;
+let metaTimer: number | undefined;
+onMetaChange(() => {
+  metaTimer ??= window.setTimeout(() => { metaTimer = undefined; bumpMeta(n => n + 1); }, META_EVERY_MS);
+});
+
+/** TV kutusu zayıf olabilir: yalnız öne çıkan içerikler, açılış yatıştıktan sonra taranır. */
+const CRAWL_LIMIT = 240;
+let background = false;
+function startBackground(items: MediaItem[]) {
+  if (background || !items.length) return;
+  background = true;
+  window.setTimeout(() => void crawlCatalog(byPopularity(items).slice(0, CRAWL_LIMIT)), 10_000);
+  window.setTimeout(() => void checkFollowedSeries().then(count => { if (count) bumpMeta(n => n + 1); }), 25_000);
+}
 
 export function visible(items: MediaItem[]) {
   return withoutHiddenProviders(items, settings().hiddenProviders).filter(item => !isAgeBlocked(item));
 }
 
 export function createCatalog(page: string, search: () => string) {
-  return createResource(() => page === 'Canlı TV' ? false : page === 'Arama' ? search().trim() || false : page, async key => {
+  return createResource(() => page === 'Canlı TV' ? false : page === 'Arama' ? search().trim() || false : page, async (key, {refetching}) => {
     if (page === 'Arama') return api.search(key);
-    const items = await api.popular();
-    saveCatalog(items);
-    return [...new Map(items.map(i => [i.url, i])).values()];
+    return loadCatalog(refetching);
   });
 }
 
-export function fallbackCatalog() {
-  return cachedCatalog()?.items ?? [];
+const FRESH_MS = 20 * 60 * 1000;
+let shared: {items: MediaItem[]; at: number} | undefined;
+let pending: Promise<MediaItem[]> | undefined;
+let stored: MediaItem[] | undefined;
+
+/** Eldeki en iyi katalog: bu oturumda gelen, yoksa cihazda kayıtlı olan. Açılışta hemen gösterilir. */
+export function fallbackCatalog(): MediaItem[] {
+  return shared?.items ?? (stored ??= unique(cachedCatalog()?.items ?? []));
+}
+
+const unique = (items: MediaItem[]) => [...new Map(items.map(i => [i.url, i])).values()];
+
+/**
+ * Katalog bütün sayfalarda ortaktır: menüde gezinmek binlerce içeriği yeniden indirip
+ * diske yazmaz. Değişmeyen içerik eski nesnesiyle kalır, kartı yeniden çizilmez.
+ */
+function loadCatalog(force: boolean): Promise<MediaItem[]> {
+  if (!force && shared && Date.now() - shared.at < FRESH_MS) return Promise.resolve(shared.items);
+  return pending ??= api.popular().then(fresh => {
+    const known = new Map(fallbackCatalog().map(i => [i.url, i]));
+    const items = unique(fresh).map(item => {
+      const old = known.get(item.url);
+      return old && JSON.stringify(old) === JSON.stringify(item) ? old : item;
+    });
+    shared = {items, at: Date.now()};
+    stored = undefined;
+    window.setTimeout(() => saveCatalog(fresh), 5_000);
+    startBackground(items);
+    return items;
+  }).finally(() => { pending = undefined; });
 }
 
 export function shelves(items: MediaItem[], listsOnly: boolean) {
@@ -104,6 +150,36 @@ function popularityScore(item: MediaItem, currentYear: number): number {
   if (item.poster) score += 40;
   if (item.description) score += 15;
   return score;
+}
+
+export function byPopularity(items: MediaItem[]): MediaItem[] {
+  const year = new Date().getFullYear();
+  const scores = new Map(items.map(i => [i, popularityScore(i, year)]));
+  return items.slice().sort((a, b) => scores.get(b)! - scores.get(a)!);
+}
+
+/** Filmler/Diziler sayfasının sıralamaları. */
+export function sections(items: MediaItem[]): {id: string; title: string; items: MediaItem[]}[] {
+  if (!items.length) return [];
+  const popular = byPopularity(items);
+  return [
+    {id: 'popular', title: 'Popüler', items: popular},
+    {id: 'new', title: 'En yeni', items: popular.filter(i => yearOf(i) > 0).sort((a, b) => yearOf(b) - yearOf(a))},
+    {id: 'top', title: 'En iyi', items: popular.filter(i => ratingOf(i) >= 6).sort((a, b) => ratingOf(b) - ratingOf(a))},
+  ].filter(section => section.id === 'popular' || section.items.length >= 4);
+}
+
+const titleKey = (text: string) => text.toLocaleLowerCase('tr-TR').replace(/[^\p{L}\p{N}]+/gu, '');
+
+/** Katalogdaki benzerler: önce TMDB'nin önerdikleri, sonra en çok ortak türü olanlar. */
+export function similarTo(item: MediaItem, recommended: string[], genres: string[], limit = 14): MediaItem[] {
+  const pool = visible(fallbackCatalog()).filter(i => i.mediaType === item.mediaType && i.url !== item.url
+    && titleKey(i.title) !== titleKey(item.title));
+  const wanted = new Set(recommended.filter(Boolean).map(titleKey));
+  const first = pool.filter(i => wanted.has(titleKey(i.title)) || (i.originalTitle && wanted.has(titleKey(i.originalTitle))));
+  const shared = (i: MediaItem) => (metaOf(i)?.genres ?? []).filter(g => genres.includes(g)).length;
+  const rest = byPopularity(pool.filter(i => !first.includes(i) && shared(i) > 0)).sort((a, b) => shared(b) - shared(a));
+  return [...first, ...rest].slice(0, limit);
 }
 
 /** Curated rails built from the merged popular catalog (shared with the TV layout). */

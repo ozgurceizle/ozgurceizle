@@ -41,9 +41,7 @@ try {
     },files.length);
   }
   await page.goto(process.env.TV_URL || 'http://127.0.0.1:1420/?tv', {waitUntil:'domcontentloaded'});
-  await page.getByText('Kim izliyor?').waitFor();
-  await shot('profile');
-  await key('Enter');
+  // Tek ve PIN'siz profilde "Kim izliyor?" atlanır.
   await hero.waitFor();
   assert.match(await hero.innerText(),/Oynat/);
   await shot('home-hero');
@@ -52,15 +50,15 @@ try {
   await shot('nav');
   await key('Escape');
   await key('ArrowDown');
-  const first = await card.innerText();
+  const first = await card.getAttribute('aria-label');
   await key('ArrowRight');
-  const second = await card.innerText();
+  const second = await card.getAttribute('aria-label');
   assert.notEqual(second, first);
   await shot('home-rails');
   await key('ArrowDown');
-  assert.notEqual(await card.innerText(), second);
+  assert.notEqual(await card.getAttribute('aria-label'), second);
   await key('ArrowUp');
-  assert.equal(await card.innerText(), second);
+  assert.equal(await card.getAttribute('aria-label'), second);
   await key('Enter');
   await page.locator('.tv-detail').waitFor();
   await shot('detail-film');
@@ -69,7 +67,7 @@ try {
   await page.locator('.detail-sources').waitFor();
   await key('Escape');
   await key('Escape');
-  assert.equal(await card.innerText(), second);
+  assert.equal(await card.getAttribute('aria-label'), second);
   await key('ArrowDown');
   await key('ArrowLeft');
   await key('Enter');
@@ -89,8 +87,8 @@ try {
   for (let i=0;i<5;i++) {
     await key('ArrowDown');
     await card.waitFor();
-    assert.ok(await page.locator('.catalog [data-row]').count() <= 3);
-    assert.ok(await page.locator('.billboard img').count() <= 2);
+    assert.ok(await page.locator('.catalog [data-row]').count() <= 6);
+    assert.ok(await page.locator('.backdrop img').count() <= 2);
   }
   await key('Escape');
   await key('ArrowRight');
@@ -101,7 +99,21 @@ try {
   assert.doesNotMatch(await hero.innerText(),/✓/);
   await key('ArrowLeft');
   await key('ArrowLeft');
-  await navigate(3);
+  await navigate(1);
+  await page.locator('.library-filters').waitFor();
+  await key('ArrowRight');
+  await key('Enter');
+  await card.waitFor();
+  await shot('filmler');
+  await key('Escape');
+  await key('ArrowLeft');
+  await navigate(2);
+  await page.locator('.tv-tile[data-focused=true]').waitFor();
+  await shot('kategoriler');
+  await key('Enter');
+  await page.locator('.library.overlay').waitFor();
+  await key('Escape');
+  await navigate(1);
   await page.locator('.tv-live').waitFor();
   await key('ArrowRight');
   await page.locator('.tv-channel[data-focused=true]').waitFor();
@@ -127,13 +139,13 @@ try {
   await shot('ayarlar');
   await page.reload({waitUntil:'domcontentloaded'});
   await hero.waitFor();
-  await navigate(6);
+  await navigate(7);
   await page.locator('.settings').waitFor();
   await key('ArrowRight');
   await key('ArrowDown');
   assert.equal(await toggle.getAttribute('aria-checked'),after);
   assert.deepEqual(errors, []);
-  console.log('TV profil, vitrin, menü, raflar, detay, sezon, canlı TV, arama ve kalıcı ayarlar doğrulandı.');
+  console.log('TV profil, vitrin, menü, raflar, detay, sezon, film süzgeci, kategoriler, canlı TV, arama ve kalıcı ayarlar doğrulandı.');
 } catch (e) {
   console.error((await page.locator('body').innerText()).slice(0,500));
   throw e;

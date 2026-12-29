@@ -1,0 +1,24 @@
+.library {height:100vh}
+.library.overlay {position:fixed;inset:0;z-index:10;background:var(--surface);animation:tv-enter 320ms var(--spring)}
+.library-page {padding:3.375rem 3rem 0 11rem}
+.library.overlay .library-page {padding-left:8.75rem}
+.library-page>h1 {margin:0 0 1.75rem;transition:opacity 260ms}
+.library-filters {margin-bottom:1.25rem;transition:opacity 260ms}
+.library-filters button {width:100%;height:4rem;margin:0;padding:0 1rem;border-radius:2rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.library-filters button:not([data-focused=true]) {background:none;color:var(--dim)}
+.library-filters button[aria-pressed=true]:not([data-focused=true]) {background:rgba(255,255,255,.14);color:var(--ink)}
+.library-page .tv-viewport,.library-page .rail {overflow:visible !important}
+.library-page>.tv-viewport {transition:transform var(--glide) var(--spring)}
+/* İkinci satıra inince başlık ve süzgeç çekilir, afişler bütün ekranı kullanır. */
+.library.lifted .library-page>h1,.library.lifted .library-filters {opacity:0}
+.library.lifted .library-page>.tv-viewport {transform:translate3d(0,-10rem,0)}
+.library-page .grid {column-gap:2.5rem}
+.library-page .grid article {min-width:0;padding-top:1.5rem;width:15rem}
+.library-page .grid {grid-template-columns:repeat(6,15rem) !important}
+.library-page.tiles .grid {grid-template-columns:repeat(4,1fr) !important;column-gap:2rem}
+.library-page.tiles .grid article {width:auto}
+.library-wait {display:grid;grid-template-columns:repeat(6,15rem);gap:4rem 2.5rem;padding-top:1.5rem}
+.library-wait i {height:22.5rem;border-radius:1rem;background:#161b25}
+.library-empty {padding-top:9rem}
+.library-empty h2 {margin:0 0 1rem}
+.library-empty p {margin:0 0 2rem;color:var(--dim)}

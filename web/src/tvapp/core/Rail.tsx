@@ -1,7 +1,7 @@
 /** @jsxImportSource solid-js */
 import {For, createMemo} from 'solid-js';
 import {focused} from './focus';
-import {indices, type Items} from './VList';
+import {Cell, indices, type Items} from './VList';
 
 interface RailProps<T> extends Items<T> {
   row: string;
@@ -24,8 +24,8 @@ export function Rail<T>(props: RailProps<T>) {
       transform: `translate3d(${offset(-left())},0,0)`, 'will-change': 'transform',
     }}>
       <For each={indices(start(), end())}>{i =>
-        <article style={{flex: '0 0 ' + props.cardWidth + (props.unit ?? 'rem')}}>
-          {i < props.items.length && props.children(props.items[i], i)}
+        <article data-past={i < left()} style={{flex: '0 0 ' + props.cardWidth + (props.unit ?? 'rem')}}>
+          <Cell items={props.items} index={i} render={props.children}/>
         </article>
       }</For>
     </section>

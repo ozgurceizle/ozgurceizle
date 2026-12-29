@@ -1,0 +1,21 @@
+.tv-update {
+  position:fixed;inset:0;z-index:60;display:flex;align-items:center;gap:8rem;
+  padding:3.375rem 6rem 3.375rem 12rem;background:var(--surface);animation:tv-enter 360ms var(--spring);
+}
+.tv-update > section {flex:1 1 0;min-width:0;max-width:56rem}
+.tv-update h1 {margin:0 0 1.5rem}
+.tv-update p {margin:0 0 2.5rem;color:var(--dim);max-width:44rem}
+.tv-update .versions {display:flex;align-items:center;gap:1rem;font-size:2rem;line-height:2.5rem;font-variant-numeric:tabular-nums;margin-bottom:2rem}
+.tv-update .versions svg {width:2rem;height:2rem}
+.tv-update .versions b {color:var(--accent)}
+.update-progress {display:flex;align-items:center;gap:1.5rem;margin-bottom:2.5rem;font-variant-numeric:tabular-nums}
+.update-progress progress {flex:1;max-width:38rem;height:.6rem}
+.tv-update footer {display:flex;gap:1rem}
+.tv-update footer button {height:4.5rem;margin:0;padding:0 2.25rem;border-radius:2.25rem}
+.tv-update aside {flex:0 0 38rem;background:var(--panel);border-radius:1.25rem;padding:2.5rem}
+.tv-update aside h2 {margin:0 0 1.5rem;font-size:1.75rem;line-height:2.25rem}
+.tv-update ul {margin:0;padding:0;list-style:none}
+.tv-update li {
+  margin-bottom:1rem;color:rgba(244,246,251,.82);font-size:1.375rem;line-height:1.9rem;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;
+}
