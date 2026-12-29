@@ -1,5 +1,6 @@
 @import '@fontsource-variable/host-grotesk/index.css';
-html { font-size: calc(100vw / 120); }
+/* 16:9 dışındaki pencerede dar olan kenar ölçüyü belirler; satırlar üst üste binmez. */
+html { font-size: min(calc(100vw / 120), calc(100vh / 67.5)); }
 *, *::before, *::after { box-sizing: border-box }
 body {
   --surface: #0b0d12;
