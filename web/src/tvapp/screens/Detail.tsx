@@ -144,12 +144,15 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
   const sourceStart = () => Math.max(0,(Number(focused().row.split('-')[1]) || 0)-5);
   const poster = item.poster?.replace(/\/t\/p\/(w\d+|original)\//,'/t/p/w342/');
   const background = () => {
+    // Yatay görsel yoldayken afiş büyütülüp gösterilmez; bulanık bir ara kare olurdu.
+    if (info.loading) return;
     const url = tmdbImage(info()?.backdropPath,'w1280');
     return url && failedArt() !== url ? url : poster;
   };
   return <article class="tv-detail" role="dialog" aria-label="Detay" data-series={series} data-similar={similar().length > 0}>
     <Show when={background()} keyed>{src =>
       <img class="detail-art" data-poster={src === poster} src={src} alt="" decoding="async"
+        onLoad={e => { e.currentTarget.dataset.ready = 'true'; }}
         onError={e => { e.currentTarget.hidden = true; markFailed(src); }}/>}
     </Show>
     <header>

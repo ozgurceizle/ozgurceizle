@@ -18,6 +18,8 @@
   object-fit: cover;
   z-index: -2;
 }
+.detail-art { opacity: 0; transition: opacity 600ms ease }
+.detail-art[data-ready=true] { opacity: 1 }
 .detail-art[data-poster=true] { left: auto; width: 50%; object-position: center 25% }
 .tv-detail::before {
   content: '';

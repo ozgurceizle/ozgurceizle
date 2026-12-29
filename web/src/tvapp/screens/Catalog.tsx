@@ -11,6 +11,7 @@ import {Poster, posterOf as poster} from '../core/Poster';
 import {focused, isFocused, popScreen, pushScreen, setFocus, type Dir} from '../core/focus';
 import {CategoryTile} from '../core/CategoryTile';
 import {Icon} from '../core/Icon';
+import {Skeleton} from '../core/Skeleton';
 import {Rail} from '../core/Rail';
 import {VList} from '../core/VList';
 import {createCatalog, fallbackCatalog, metaVersion, shelves, visible} from '../data/catalog';
@@ -237,15 +238,15 @@ export function Catalog(props: Props) {
   onMount(()=>{ if (page==='Ana sayfa') window.setTimeout(()=>void loadCategoryArt(),3000); });
   return <section class="catalog" classList={{compact:compact(),plain:!withHero}} onClick={activate}>
     <Show when={lists().length} fallback={
-      <section class="catalog-state">
-        <Show when={!catalog.loading} fallback={<For each={[1,2,3,4,5,6,7]}>{()=> <article/>}</For>}>
+      <Show when={!catalog.loading} fallback={<Skeleton plain={!withHero}/>}>
+        <section class="catalog-state">
           <div>
             <h2>{catalog.error ? 'Katalog yüklenemedi' : page==='Listem' ? 'Listen henüz boş' : 'İçerik bulunamadı'}</h2>
             <p>{page==='Listem' && !catalog.error ? 'Bir film ya da dizinin sayfasında “Listeme ekle”yi seç, burada toplansın.' : 'Bağlantını ve Ayarlar’daki kaynakları kontrol et.'}</p>
             <button data-focused={isFocused('retry',0)()}>Yeniden dene</button>
           </div>
-        </Show>
-      </section>
+        </section>
+      </Show>
     }>
       <Show when={!playing()}><Backdrop item={compact() ? ambient() ?? spotlight() : spotlight()} dim={compact()}/></Show>
       <Show when={withHero} fallback={<h1 class="page-title">{page}</h1>}>

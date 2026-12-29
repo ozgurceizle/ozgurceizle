@@ -101,7 +101,6 @@
 .tv-channel-card img {position:absolute;inset:1.25rem 3rem 3.75rem;width:calc(100% - 6rem);height:5.5rem;object-fit:contain}
 .tv-channel-card strong {position:absolute;inset:auto 1rem .9rem;font-size:1.25rem;line-height:1.6rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .catalog-state {height:100%;padding-left:11rem;display:flex;align-items:center;gap:2.25rem}
-.catalog-state article {width:15rem;height:22.5rem;flex:none;border-radius:1rem;background:#161b25}
 .catalog-state h2 {margin:0 0 1rem}
 .catalog-state p {margin:0 0 2rem;color:var(--dim);max-width:44rem}
 .shell[data-reduced=true] :is(.tv-channel-card,.billboard button,.detail-actions button)[data-focused=true] {transform:none}
