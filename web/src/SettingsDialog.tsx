@@ -319,8 +319,8 @@ export function SettingsDialog({
             onChange={v => updateSettings({tvLayout: v})}
           />
           <CheckboxList
-            label="Alt menüdeki düğmeler"
-            description="İşaretlediğin düğmeler alt menüde görünür. Ana sayfa, Diziler, Filmler ve Listelerim hep yerinde kalır."
+            label="Yan menüdeki düğmeler"
+            description="Bilgisayarda solda duran menüde görünür. Ana sayfa, Diziler, Filmler ve listelerin hep yerinde kalır."
             value={BOTTOM_NAV_ITEMS.filter(id => !settings.bottomNavHidden.includes(id))}
             onChange={visible => updateSettings({bottomNavHidden: BOTTOM_NAV_ITEMS.filter(id => !visible.includes(id))})}>
             {BOTTOM_NAV_ITEMS.filter(id => id !== 'downloads' || isTauriRuntime()).map(id => (

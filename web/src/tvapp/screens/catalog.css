@@ -75,8 +75,9 @@
 .billboard nav i[data-on=true] {width:3rem}
 .billboard nav b {display:block;height:100%;border-radius:inherit;background:white;transform-origin:left;animation:tv-fill linear both}
 
+/* Vitrin metni gibi ekranın altından ölçülür: 16:9'dan uzun pencerede ikisi birlikte iner, çakışmaz. */
 .shelves {
-  position:absolute;inset:0 3rem 0 11rem;transform:translate3d(0,47.5rem,0);
+  position:absolute;inset:0 3rem 0 11rem;transform:translate3d(0,calc(100vh - 20rem),0);
   transition:transform var(--glide) var(--spring);
 }
 .shelves .tv-viewport {overflow:visible !important}

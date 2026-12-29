@@ -1,4 +1,4 @@
-import {memo, useRef, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import type {KeyboardEvent} from 'react';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
 import {Heading, Text} from '@astryxdesign/core/Text';
@@ -37,26 +37,8 @@ function heroMeta(item: MediaItem, withSource: boolean): string {
     .join(' • ');
 }
 
-// memo: seçim değişince yalnız seçili durumu değişen iki küçük resim yeniden çizilir.
-const SceneChoice = memo(function SceneChoice({item, selected, choose}: {
-  item: MediaItem;
-  selected: boolean;
-  choose: (url: string) => void;
-}) {
-  const compact = useMediaQuery('(max-width: 60rem)', false);
-  const art = useArtwork(item, !compact, 'small');
-  const [failed, setFailed] = useState(false);
-  const src = art?.backdrop || item.poster;
-  return (
-    // Gezgin odak: Tab ile yalnız seçili küçük resme gelinir, oklar aralarında gezdirir.
-    <button type="button" className={styles.choice} aria-pressed={selected} aria-label={item.title}
-      title={item.title} tabIndex={selected ? 0 : -1} onClick={() => choose(item.url)}>
-      {!compact && (src && !failed
-        ? <img src={src} alt="" decoding="async" onError={() => setFailed(true)} />
-        : <Text type="supporting" maxLines={2}>{item.title}</Text>)}
-    </button>
-  );
-});
+/** Vitrin bu aralıkla kendiliğinden sıradakine geçer; kullanıcı seçim yapınca durur. */
+const ADVANCE_MS = 10_000;
 
 export function FeaturedHero({choices, busyUrl, onOpen, onInfo}: {
   choices: MediaItem[];
@@ -64,13 +46,37 @@ export function FeaturedHero({choices, busyUrl, onOpen, onInfo}: {
   onOpen: (item: MediaItem) => void;
   onInfo: (item: MediaItem) => void;
 }) {
-  const [chosen, choose] = useState('');
+  const [chosen, setChosen] = useState('');
+  /** Kullanıcı bir başlık seçti: vitrin artık kendiliğinden değişmez. */
+  const [isPinned, setIsPinned] = useState(false);
+  const [isHeld, setIsHeld] = useState(false);
+  const isStill = useMediaQuery('(prefers-reduced-motion: reduce)', false);
+  const isAutomatic = !isPinned && !isStill && choices.length > 1;
+  const choose = (url: string) => {
+    setIsPinned(true);
+    setChosen(url);
+  };
   const index = Math.max(0, choices.findIndex(item => item.url === chosen));
   const item = choices[index];
   const start = useRef<{x: number; y: number} | null>(null);
+  const next = choices[(index + 1) % Math.max(1, choices.length)];
+  useEffect(() => {
+    if (!isAutomatic || isHeld || !next) return undefined;
+    const timer = window.setInterval(() => {
+      // Üstte bir pencere açıkken, sayfa kaymışken ya da sekme arkadayken yerinde kalır.
+      const main = document.getElementById('astryx-app-shell-main');
+      if (document.hidden || document.querySelector('dialog[open]') || (main?.scrollTop ?? 0) > 200) return;
+      setChosen(next.url);
+    }, ADVANCE_MS);
+    return () => window.clearInterval(timer);
+  }, [isAutomatic, isHeld, next]);
   if (!item) return null;
   return (
     <section className={styles.showcase} aria-label="Öne çıkanlar"
+      onMouseEnter={() => setIsHeld(true)}
+      onMouseLeave={() => setIsHeld(false)}
+      onFocus={() => setIsHeld(true)}
+      onBlur={() => setIsHeld(false)}
       onTouchStart={event => {
         const point = event.touches[0];
         start.current = event.touches.length === 1 ? {x: point.clientX, y: point.clientY} : null;
@@ -102,7 +108,10 @@ export function FeaturedHero({choices, busyUrl, onOpen, onInfo}: {
           event.currentTarget.querySelectorAll<HTMLButtonElement>('button')[next]?.focus();
         }}>
           {choices.map((choice, i) => (
-            <SceneChoice key={choice.url} item={choice} selected={index === i} choose={choose} />
+            // Gezgin odak: Tab ile yalnız seçili çizgiye gelinir, oklar aralarında gezdirir.
+            <button key={choice.url} type="button" className={styles.choice} aria-pressed={index === i}
+              aria-label={choice.title} title={choice.title} tabIndex={index === i ? 0 : -1}
+              onClick={() => choose(choice.url)} />
           ))}
         </nav>
       )}
@@ -176,7 +185,7 @@ function HeroSlide({
       <div className={styles.shade} />
       {isCompact ? (
         <VStack gap={3} padding={4} className={styles.mobileBody}>
-          <VStack gap={2}>
+          <VStack gap={3} hAlign="center">
             {logo ? (
               <img
                 key={logo}
@@ -192,15 +201,8 @@ function HeroSlide({
               </Heading>
             )}
             <Text type="supporting" weight="semibold" maxLines={1}>
-              {heroMeta(item, advanced)}
+              {[heroMeta(item, false), genres].filter(Boolean).join(' • ')}
             </Text>
-            {item.description && (
-              <div className={styles.description}>
-                <Text type="body" color="secondary" maxLines={2}>
-                  {item.description}
-                </Text>
-              </div>
-            )}
             {isBusy ? (
               <HStack gap={2} vAlign="center">
                 <Spinner size="sm" />
@@ -209,7 +211,7 @@ function HeroSlide({
                 </Text>
               </HStack>
             ) : (
-              <VStack gap={2} className={advanced || resumeEpisode || progress > 0 ? undefined : styles.mobileActions}>
+              <VStack gap={2} width="100%" className={advanced || resumeEpisode || progress > 0 ? undefined : styles.mobileActions}>
                 <Button
                   label={playLabel}
                   variant="primary"

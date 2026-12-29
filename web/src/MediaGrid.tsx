@@ -129,6 +129,7 @@ export const BackdropCard = memo(function BackdropCard({
   episode,
   onFocusItem,
   isBare = false,
+  isWide = false,
 }: {
   item: MediaItem;
   isBusy: boolean;
@@ -140,6 +141,8 @@ export const BackdropCard = memo(function BackdropCard({
    * satırı yok, künye üzerine gelince açılan önizlemede.
    */
   isBare?: boolean;
+  /** Afiş yerine yatay sahne görseli; ad ve künye altında yazar ("Devam et"). */
+  isWide?: boolean;
   /** Replaces the year/type line ("Devam et" rail: episode and time left). */
   caption?: string;
   /** "Devam et": kalınan bölüm; varsa o bölümün TMDB görseli gösterilir. */
@@ -150,10 +153,11 @@ export const BackdropCard = memo(function BackdropCard({
   const [frameRef, isNear, frameWidth] = useNearViewport<HTMLDivElement>();
   // TV kutularında bellek dar: kart ~280 px, küçük görsel yeter (780 px'lik görselin sekizde biri).
   // Masaüstünde de kart ekranda küçük görsele sığıyorsa o istenir.
-  const wide = isTvForced || getSettings().tvLayout;
+  const isTvCard = isTvForced || getSettings().tvLayout;
+  const wide = isTvCard || isWide;
   const [failedPosters, setFailedPosters] = useState<string[]>([]);
   const sourcePoster = item.poster && !failedPosters.includes(item.poster) ? item.poster : null;
-  const artSize = wide ? 'small' : cardBackdropSize(frameWidth, window.devicePixelRatio);
+  const artSize = isTvCard ? 'small' : cardBackdropSize(frameWidth, window.devicePixelRatio);
   const art = useArtwork(item, isNear && (wide || !sourcePoster), artSize);
   const still = tmdbImage(
     useEpisodeStill(wide && episode ? item : null, episode?.season ?? null, episode?.episode ?? null, isNear),
@@ -165,9 +169,11 @@ export const BackdropCard = memo(function BackdropCard({
   const backdrop = wantedBackdrop && failedBackdrop !== wantedBackdrop ? wantedBackdrop : null;
   const watch = watchState(useHistoryEntry(item));
   const newEpisodes = newEpisodeCount(useFollowState(item.mediaType === 'series' ? item : null));
-  const meta = caption ?? [item.year, item.mediaType === 'series' ? 'Dizi' : 'Film'].filter(Boolean).join(' • ');
+  // Dar raf afişinde yalnız yıl: tür ile birlikte satıra sığmaz.
+  const kind = item.mediaType === 'series' ? 'Dizi' : 'Film';
+  const meta = caption ?? (isBare && !isWide ? item.year || kind : [item.year, kind].filter(Boolean).join(' • '));
   // Dokunmatikte önizleme yok: raf kartının adı ve künyesi afişin altında yazar.
-  const hasText = !isBare || (!wide && hasNoHover);
+  const hasText = !isBare || (!isTvCard && (isWide || hasNoHover));
   const hover = useHoverPreview();
   const [failedLogo, setFailedLogo] = useState<string | null>(null);
   const logo = isBare && !still && art?.logo && failedLogo !== art.logo ? art.logo : null;
@@ -192,7 +198,7 @@ export const BackdropCard = memo(function BackdropCard({
       onMouseEnter={hover && isBare ? (event: MouseEvent<HTMLElement>) => hover.enter(item, event.currentTarget) : undefined}
       onMouseLeave={hover && isBare ? hover.leave : undefined}>
       <VStack gap={0}>
-        <div ref={frameRef} className={styles.frame}>
+        <div ref={frameRef} className={styles.frame} data-wide={isWide || undefined}>
           {backdrop ? (
             <img
               className={styles.image}
@@ -214,7 +220,7 @@ export const BackdropCard = memo(function BackdropCard({
           ) : (
             <CardFallback title={item.title} />
           )}
-          {(wide || (!poster && !hasText)) && (
+          {(isTvCard || (!poster && !hasText)) && (
             <>
               <div className={styles.shade} />
               <div className={styles.brand}>
@@ -233,8 +239,8 @@ export const BackdropCard = memo(function BackdropCard({
               </div>
             </>
           )}
-          {isBare && caption && <span className={styles.caption}>{caption}</span>}
-          {isBare && newEpisodes > 0 && (
+          {isBare && !isWide && caption && <span className={styles.caption}>{caption}</span>}
+          {isBare && !hasText && newEpisodes > 0 && (
             <span className={styles.flag}>{newEpisodes === 1 ? 'Yeni bölüm' : `${newEpisodes} yeni bölüm`}</span>
           )}
           <QuickDownloadButton item={item} hasPreview={isBare} />
@@ -254,7 +260,7 @@ export const BackdropCard = memo(function BackdropCard({
             </div>
           )}
         </div>
-        {!wide && hasText && (
+        {!isTvCard && hasText && (
           <VStack paddingBlockStart={2}>
             <Text weight="semibold" maxLines={1}>{item.title}</Text>
           </VStack>
@@ -355,7 +361,7 @@ export const Top10Card = memo(function Top10Card({
           <Text weight="semibold" maxLines={1}>{item.title}</Text>
           <HStack gap={2} vAlign="center" justify="between">
             <Text type="supporting" color="secondary" maxLines={1}>
-              {[item.year, item.mediaType === 'series' ? 'Dizi' : 'Film'].filter(Boolean).join(' • ')}
+              {item.year || (item.mediaType === 'series' ? 'Dizi' : 'Film')}
             </Text>
             {item.rating && (
               <HStack gap={0.5} vAlign="center">
