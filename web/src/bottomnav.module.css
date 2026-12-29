@@ -19,7 +19,7 @@
   padding: var(--spacing-1);
   border-radius: var(--radius-full, 999px);
   /* Cam tonu: koyu ve saydam, arkadaki afişler görünsün ama yazı okunsun. */
-  background: color-mix(in srgb, var(--color-background-body) 52%, transparent);
+  background: color-mix(in srgb, var(--color-background-body) 80%, transparent);
   backdrop-filter: blur(14px) saturate(1.6);
   -webkit-backdrop-filter: blur(14px) saturate(1.6);
   box-shadow:
@@ -143,9 +143,7 @@
   border: 0;
   border-radius: var(--radius-full, 999px);
   background: transparent;
-  color: color-mix(in srgb, var(--color-text-primary) 78%, transparent);
-  text-shadow: 0 1px 2px rgb(0 0 0 / 0.6);
-  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.35));
+  color: color-mix(in srgb, var(--color-text-primary) 80%, transparent);
   font: inherit;
   cursor: pointer;
   flex-shrink: 0;
@@ -187,7 +185,7 @@
 }
 
 .label {
-  font-size: 11px;
+  font-size: 0.75rem;
   line-height: 1.2;
   font-weight: 500;
   white-space: nowrap;
@@ -282,11 +280,6 @@
 
 :global(html[data-lite-glass]) .drop {
   box-shadow: none;
-}
-
-:global(html[data-lite-glass]) .item {
-  text-shadow: none;
-  filter: none;
 }
 
 /* Alt menüden açılan menüler de cam. */

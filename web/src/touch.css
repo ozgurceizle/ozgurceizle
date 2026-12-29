@@ -1,0 +1,12 @@
+/*
+ * Dokunmatik ekran: düğme, giriş ve seçiciler parmağa göre büyür (44px). Renk ya da
+ * yoğunluk değil, giriş aracı ayarıdır; bütün görünümlerde (temalarda) aynı uygulanır.
+ * Fareli bilgisayarda ve kumandalı TV'de temanın kendi ölçüleri kalır.
+ */
+@media (pointer: coarse) {
+  html:not([data-tv]) [data-astryx-theme] {
+    --size-element-sm: 36px;
+    --size-element-md: 44px;
+    --size-element-lg: 48px;
+  }
+}

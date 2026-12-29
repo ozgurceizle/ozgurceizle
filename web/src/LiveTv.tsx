@@ -481,7 +481,7 @@ export function LiveTv({onPlay, matches, onMatchesChange}: {onPlay: PlayChannel;
         />
       ) : (
         <VStack gap={4}>
-          <Grid columns={{minWidth: 200, max: 8}} gap={4}>
+          <Grid columns={{minWidth: 164, max: 6}} gap={3}>
             {visible.slice(0, shown).map(c => (
               <ChannelCard
                 key={c.id + c.url}

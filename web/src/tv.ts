@@ -55,6 +55,9 @@ export const isTv =
   isAndroid && (/OzgurceizleTV/.test(ua) || (!/OzgurceizleMobile/.test(ua) && !/Mobile/i.test(ua)));
 
 /** TV düzeni ayardan bağımsız olarak zorunlu: gerçek TV ya da masaüstünde `?tv` önizlemesi. */
+/** Üzerine gelme yok (telefon, tablet): önizlemeyle verilen bilgi kartta yazılır. */
+export const hasNoHover = typeof window !== 'undefined' && !!window.matchMedia?.('(hover: none)').matches;
+
 export const isTvForced = isTv || new URLSearchParams(window.location.search).has('tv');
 
 /**

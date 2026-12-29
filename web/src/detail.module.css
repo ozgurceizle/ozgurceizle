@@ -58,6 +58,12 @@
   z-index: -2;
   pointer-events: none;
   overflow: hidden;
+  opacity: 0;
+  transition: opacity 600ms ease;
+}
+
+.trailerViewport[data-playing] {
+  opacity: 1;
 }
 
 .heroTrailer {
@@ -106,6 +112,12 @@
   display: flex;
   justify-content: space-between;
   z-index: 1;
+}
+
+/* Açık renkli görselin üstünde de okunur. */
+.topBar button {
+  background-color: rgb(0 0 0 / 0.62) !important;
+  color: white !important;
 }
 
 .logo {
@@ -279,9 +291,43 @@ html[data-tv] .episodes {
   max-width: 80ch;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .page { scroll-behavior: auto; }
+  .heroImage { animation: none; }
+  .trailerViewport { transition: none; }
+}
+
+/* Telefon: görsel üstte 16:9 durur, metin onun altından başlar; yazı görselin üstüne yığılmaz. */
 @media (max-width: 720px) {
   .hero {
-    min-height: min(72dvh, 520px);
+    --media-height: max(56.25vw, 13rem);
+    min-height: 0;
+  }
+  .heroImage,
+  .trailerViewport {
+    inset: 0 0 auto;
+    height: var(--media-height);
+  }
+  .heroShade {
+    inset: 0 0 auto;
+    height: calc(var(--media-height) + 1px);
+    background: linear-gradient(0deg, light-dark(rgb(0 0 0 / 0.78), var(--color-background-body)) 0%, transparent 62%);
+  }
+  .heroBody.heroBody {
+    min-width: 0;
+    padding-top: calc(var(--media-height) + var(--spacing-3));
+  }
+  /* Logo görselin içinde kalır: beyaz logolar açık temada da okunur. */
+  .heroBody.heroBody:has(> .logo) {
+    padding-top: calc(var(--media-height) - 5.25rem);
+  }
+  /* İç içe satırlar tek akış olur: Oynat tam genişlik, ötekiler altında yan yana. */
+  .actions > :first-child:not(button) {
+    display: contents;
+  }
+  .actions > *,
+  .actions > :first-child > * {
+    flex: 1 1 auto;
   }
   .logo {
     max-height: 72px;

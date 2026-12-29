@@ -4,14 +4,13 @@ import {Rail} from './Rail';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
 import {Heading} from '@astryxdesign/core/Text';
 import {Button} from '@astryxdesign/core/Button';
-import {Center} from '@astryxdesign/core/Center';
-import {Spinner} from '@astryxdesign/core/Spinner';
 
 import type {MediaItem} from './api';
 import {BackdropCard, MediaGrid, Top10Card} from './MediaGrid';
 import {HoverPreviewProvider} from './HoverPreview';
 import {useBillboardShell} from './billboard';
 import {FeaturedHero} from './FeaturedHero';
+import {HomeSkeleton} from './HomeSkeleton';
 import {ratingOf, seededShuffle, todaySeed, yearOf} from './robot';
 import {continueEpisode, forgetEntry, historyKey, remainingLabel, useContinueWatching, useFinishedEntries} from './history';
 import {listItems, removeFromList, useLists} from './lists';
@@ -388,7 +387,7 @@ export function Discover({items, isLoading, busyUrl, onOpen, onPlay, onRetry, on
   useBillboardShell(featured.length > 0 && !isLoading && items.length > 0);
 
   if (isLoading && items.length === 0) {
-    return <Center minHeight="60dvh"><Spinner size="xl" aria-label="İçerikler yükleniyor" /></Center>;
+    return <HomeSkeleton />;
   }
   if (items.length === 0) {
     return <MediaGrid items={items} isLoading={isLoading} busyUrl={busyUrl} query="" onOpen={onOpen} onRetry={onRetry} />;
@@ -398,7 +397,7 @@ export function Discover({items, isLoading, busyUrl, onOpen, onPlay, onRetry, on
     <section className={`${cardStyles.rail} ${cardStyles.top10Rail}`}>
       <VStack gap={3}>
         <HStack gap={3} vAlign="center">
-          <StackItem size="fill"><Heading level={2}>Bugünün popülerleri</Heading></StackItem>
+          <StackItem size="fill"><Heading level={3} accessibilityLevel={2}>Bugünün popülerleri</Heading></StackItem>
           <Button label="Tümünü gör" variant="ghost" size="sm" onClick={() => onShowAll('all')} />
         </HStack>
         <Rail gap={3} label="Bugünün popülerleri">
@@ -413,7 +412,7 @@ export function Discover({items, isLoading, busyUrl, onOpen, onPlay, onRetry, on
   return (
     <HoverPreviewProvider onPlay={play} onOpen={onOpen}>
     {featured.length > 0 && <FeaturedHero choices={featured} busyUrl={busyUrl} onOpen={play} onInfo={onOpen} />}
-    <div ref={railsRef} className={featured.length ? cardStyles.overHero : undefined}>
+    <div ref={railsRef} className={featured.length ? `${cardStyles.overHero} ${cardStyles.gutter}` : cardStyles.gutter}>
     <VStack gap={8}>
       {top10After < 0 && top10Rail}
       {rails.map((rail, index) => (

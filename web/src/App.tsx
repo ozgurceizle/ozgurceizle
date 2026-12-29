@@ -76,7 +76,7 @@ import type {BottomNavItemId} from './settings';
 import {useT} from './i18n';
 import {fold, ratingOf, yearOf} from './robot';
 import {GENRES, metaOf, useMetaVersion} from './meta';
-import {MediaGrid} from './MediaGrid';
+import {MediaGrid, PosterThumb} from './MediaGrid';
 import {Discover, isAnime, isAnimeOnly, isArchiveItem, isDocumentaryOrArchive} from './Discover';
 import {AppContextMenu} from './ContextMenu';
 import {SeriesDialog} from './SeriesDialog';
@@ -124,6 +124,7 @@ import {qualityLabel, useMaxVideoHeight} from './quality';
 import {hasNativePlayer} from './nativePlayer';
 import {initPanicShortcut, usePanicShortcut} from './panic';
 import {FAVORITES_ID, WATCH_LATER_ID, addToList, createList, deleteList, isBuiltInList, listItems, removeFromList, renameList, useLists} from './lists';
+import cardStyles from './card.module.css';
 
 type BrowseSection = 'discover' | 'all' | 'movie' | 'series' | 'anime' | 'docs' | 'live' | 'matches' | 'iptv';
 /** A browse section, or one of the user's lists (`list:<id>`). */
@@ -150,7 +151,7 @@ const RATING_FILTERS = [
   {value: '8', label: 'IMDb 8+'},
 ];
 const SORT_OPTIONS = [
-  {value: 'default', label: 'Önerilen sıralama'},
+  {value: 'default', label: 'Önerilen'},
   {value: 'newest', label: 'Yeni çıkanlar'},
   {value: 'rating', label: 'En yüksek puan'},
   {value: 'oldest', label: 'En eskiler'},
@@ -164,7 +165,7 @@ const DURATION_FILTERS = [
   {value: 'long', label: '2 saatten uzun'},
 ];
 const LANGUAGE_FILTERS = [
-  {value: 'all', label: 'Tümü'},
+  {value: 'all', label: 'Her dil'},
   {value: 'tr', label: 'Türkçe'},
   {value: 'en', label: 'İngilizce'},
   {value: 'ko', label: 'Korece'},
@@ -770,7 +771,7 @@ export function App() {
           </>}>
         </Navigation>
       )}>
-      <VStack gap={6}>
+      <VStack gap={6} className={showDiscover ? undefined : cardStyles.gutter}>
         <CastBar />
         {error && <Banner status="error" title="İçerikler yüklenemedi" description={error} collapsible={false} />}
         {zs.offlineSince !== null && (
@@ -795,7 +796,7 @@ export function App() {
               <StackItem size="fill">
                 <HStack gap={3} vAlign="center">
                   <Heading level={1} maxLines={2} wordBreak="break-word">{heading}</Heading>
-                  {!busy && !isOwnPage && <Token label={`${count} ${t('action.itemsCount')}`} size="sm" />}
+                  {!busy && !isOwnPage && count > 0 && <Token label={`${count} ${t('action.itemsCount')}`} size="sm" />}
                 </HStack>
               </StackItem>
               {showList && activeListItems.length > 0 && (
@@ -954,7 +955,8 @@ export function App() {
           <EmptyState
             icon={<Icon icon={BookmarkSimple} size="lg" />}
             title="Bu liste boş"
-            description="Bir filmin kaynak seçme penceresinde ya da dizi sayfasında “Listeye ekle” düğmesiyle ekleyebilirsin."
+            description="Bir film ya da dizinin sayfasındaki “Listeye ekle” düğmesiyle buraya eklersin."
+            actions={<Button label="Filmlere göz at" onClick={() => goTo('movie')} />}
           />
         ) : showList ? (
           <MediaGrid
@@ -1015,7 +1017,12 @@ export function App() {
 
       {/* Arama popup'ı: yazarken katalogda anında eşleşme, Enter'da tüm sitelerde arama. */}
       {isSearchOpen && (
-        <Dialog isOpen aria-label={t('search.label')} onOpenChange={open => !open && setIsSearchOpen(false)} width={640} maxHeight="80dvh">
+        // Üstte sabit: sonuçlar gelirken kutu kaymaz, telefonda klavyenin altında kalmaz.
+        <Dialog isOpen aria-label={t('search.label')} onOpenChange={open => !open && setIsSearchOpen(false)}
+          width={isPhone ? 'calc(100vw - var(--spacing-6))' : 640} maxHeight={isPhone ? '56dvh' : '76dvh'}
+          position={isPhone
+            ? {top: 'calc(var(--spacing-3) + env(safe-area-inset-top))', start: 'var(--spacing-3)'}
+            : {top: '12dvh', start: 'calc(50vw - 320px)'}}>
           <Layout
             content={
               <LayoutContent padding={4}>
@@ -1039,7 +1046,7 @@ export function App() {
                       <ListItem
                         label={`“${query.trim()}” için tüm sitelerde ara`}
                         startContent={<Icon icon={MagnifyingGlass} />}
-                        endContent={<Kbd keys="Enter" />}
+                        endContent={isPhone ? undefined : <Kbd keys="Enter" />}
                         onClick={() => submitSearch(query)}
                       />
                       {quickResults.map(item => (
@@ -1047,7 +1054,7 @@ export function App() {
                           key={item.url}
                           label={item.title}
                           description={[item.year, item.mediaType === 'series' ? 'Dizi' : 'Film'].filter(Boolean).join(' · ')}
-                          startContent={<Icon icon={item.mediaType === 'series' ? Television : FilmSlate} />}
+                          startContent={<PosterThumb item={item} />}
                           endContent={<Icon icon={CaretRight} color="secondary" />}
                           onClick={() => quickPick(item)}
                         />
@@ -1075,10 +1082,10 @@ export function App() {
                     </VStack>
                   ) : (
                     <Text type="supporting" color="secondary">
-                      Film ya da dizi adını yaz: katalogdaki eşleşmeler anında çıkar, Enter ile tüm sitelerde aranır.
+                      Film ya da dizi adını yaz: katalogdaki eşleşmeler anında çıkar, {isPhone ? 'klavyedeki ara tuşuyla' : 'Enter ile'} tüm sitelerde aranır.
                     </Text>
                   )}
-                  <HStack gap={3} vAlign="center">
+                  {!isPhone && <HStack gap={3} vAlign="center">
                     <HStack gap={1} vAlign="center">
                       <Kbd keys="Enter" />
                       <Text type="supporting" color="secondary">tüm sitelerde ara</Text>
@@ -1087,7 +1094,7 @@ export function App() {
                       <Kbd keys="Escape" />
                       <Text type="supporting" color="secondary">kapat</Text>
                     </HStack>
-                  </HStack>
+                  </HStack>}
                 </VStack>
               </LayoutContent>
             }

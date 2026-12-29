@@ -189,7 +189,7 @@ function DetailBody({
   const isDarkLogo = useIsDarkLogo(logo);
   const [trailer, setTrailer] = useState<Video | null>(null);
   const heroTrailer = isTvForced ? undefined : tmdb?.videos[0];
-  const {frame: trailerFrame, src, muted: isTrailerMuted, sound} = useTrailer(heroTrailer?.key);
+  const {frame: trailerFrame, src, muted: isTrailerMuted, isPlaying: isTrailerPlaying, sound} = useTrailer(heroTrailer?.key);
   const muteHeroTrailer = () => sound(false);
   const isNarrow = useMediaQuery('(max-width: 720px)', false);
   const pagePadding = isNarrow ? 4 : 8;
@@ -363,8 +363,14 @@ function DetailBody({
     <VStack gap={0} className={`${styles.page} ${isPopup ? styles.popup : ''}`}>
       {/* ── Vitrin ── */}
       <div className={styles.hero}>
-        {heroTrailer ? (
-          <section className={styles.trailerViewport} aria-hidden="true">
+        {backdrop ? (
+          <img key={backdrop} className={styles.heroImage} src={backdrop} alt="" onError={() => fail(backdrop)} />
+        ) : (
+          item?.poster && <div className={styles.heroBlur} style={{backgroundImage: `url("${item.poster}")`}} />
+        )}
+        {/* Fragman oynamaya başlayınca görselin üstünde belirir. */}
+        {heroTrailer && (
+          <section className={styles.trailerViewport} data-playing={isTrailerPlaying || undefined} aria-hidden="true">
             <iframe
               ref={trailerFrame}
               className={styles.heroTrailer}
@@ -376,10 +382,6 @@ function DetailBody({
               referrerPolicy="strict-origin-when-cross-origin"
             />
           </section>
-        ) : backdrop ? (
-          <img key={backdrop} className={styles.heroImage} src={backdrop} alt="" onError={() => fail(backdrop)} />
-        ) : (
-          item?.poster && <div className={styles.heroBlur} style={{backgroundImage: `url("${item.poster}")`}} />
         )}
         <div className={styles.heroShade} />
         <div className={styles.topBar}>
@@ -407,7 +409,6 @@ function DetailBody({
             )}
             <IconButton
               label={t('action.close')}
-              tooltip={`${t('action.close')} (Esc)`}
               aria-label={t('action.close')}
               variant="secondary"
               icon={<Icon icon={X} />}
@@ -415,7 +416,7 @@ function DetailBody({
             />
           </HStack>
         </div>
-        <VStack gap={4} paddingInline={pagePadding} paddingBlockEnd={8} paddingBlockStart={10}>
+        <VStack gap={4} className={styles.heroBody} paddingInline={pagePadding} paddingBlockEnd={isNarrow ? 4 : 8} paddingBlockStart={10}>
           {logo ? (
             <img key={logo} className={`${styles.logo} ${isDarkLogo ? styles.logoLight : ''}`} src={logo} alt={title} onError={() => fail(logo)} />
           ) : (
@@ -423,13 +424,19 @@ function DetailBody({
               {title}
             </Heading>
           )}
-          <HStack gap={2} wrap="wrap" vAlign="center">
-            <Token label={isSeries ? t('detail.series') : t('detail.movie')} color={isSeries ? 'purple' : 'blue'} />
-            {year && <Token label={year} />}
-            {lengthLabel && <Token label={lengthLabel} icon={<Icon icon={isSeries ? ListBullets : Clock} />} />}
-            {tmdb?.certification && <Token label={tmdb.certification} />}
-            {rating && <Token label={rating} color="yellow" icon={<Icon icon={Star} />} />}
-            {tmdb?.genres.slice(0, 4).map(g => {
+          <HStack gap={3} wrap="wrap" vAlign="center">
+            <Text weight="semibold">
+              {[isSeries ? t('detail.series') : t('detail.movie'), year, lengthLabel, tmdb?.certification].filter(Boolean).join(' • ')}
+            </Text>
+            {rating && (
+              <HStack gap={1} vAlign="center">
+                <Icon icon={Star} size="sm" color="warning" />
+                <Text weight="semibold" hasTabularNumbers>{rating}</Text>
+              </HStack>
+            )}
+          </HStack>
+          {!!tmdb?.genres.length && <HStack gap={2} wrap="wrap" vAlign="center">
+            {tmdb.genres.slice(0, 4).map(g => {
               const target = onOpenGenre ? catalogGenre(g.name) : null;
               return (
                 <Token
@@ -441,7 +448,7 @@ function DetailBody({
                 />
               );
             })}
-          </HStack>
+          </HStack>}
           <VStack gap={2} className={styles.heroText}>
             {tmdb?.tagline && (
               <Text type="large" weight="semibold" className={styles.tagline}>
@@ -459,7 +466,7 @@ function DetailBody({
               </VStack>
             ) : null}
           </VStack>
-          <HStack className={styles.actions} gap={3} wrap="wrap" vAlign="center">
+          <HStack className={styles.actions} gap={2} wrap="wrap" vAlign="center">
             {item ? (
               <HStack gap={2} wrap="wrap" vAlign="center">
                 <Button
@@ -467,6 +474,7 @@ function DetailBody({
                   aria-label={isUpcoming ? `${title} — ${t('detail.upcoming')}` : `${playLabel} — ${title}`}
                   variant="primary"
                   size="lg"
+                  width={isNarrow ? '100%' : undefined}
                   icon={<Icon icon={Play} />}
                   isLoading={isPlayBusy}
                   isDisabled={isUpcoming || (isSeries && isLoadingEpisodes)}
@@ -494,15 +502,6 @@ function DetailBody({
                       section?.querySelector<HTMLElement>('button:enabled, [role="combobox"]')?.focus({preventScroll: true, focusVisible: true} as FocusOptions);
                       section?.scrollIntoView({block: 'start', behavior: 'instant'});
                     }}
-                  />
-                )}
-                {advanced && tmdb && (
-                  <Button
-                    label={t('detail.wrongMatch')}
-                    aria-label={`${t('detail.wrongMatch')} (${title})`}
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setIsMatchOpen(true)}
                   />
                 )}
               </HStack>
@@ -555,6 +554,16 @@ function DetailBody({
                   toggleInList(FAVORITES_ID, item);
                   showToast({body: inFavorites ? `${item.title} favorilerden çıkarıldı` : `${item.title} → “Favorilerim”`, uniqueID: 'fav'});
                 }}
+              />
+            )}
+            {/* En sonda: günlük kullanılan düğmeleri itmez. */}
+            {advanced && item && tmdb && (
+              <Button
+                label={t('detail.wrongMatch')}
+                aria-label={`${t('detail.wrongMatch')} (${title})`}
+                variant="ghost"
+                size="sm"
+                onClick={() => setIsMatchOpen(true)}
               />
             )}
           </HStack>
