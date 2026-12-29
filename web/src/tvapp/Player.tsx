@@ -8,6 +8,7 @@ import {isAgeBlocked, limitMessage, watchLimit} from '../parental';
 import {cueAt, formatTime, parseWebVTT, type SubtitleCue} from '../player/playerUtils';
 import {SUBTITLE_HEX} from '../player/subtitleStyle';
 import {addWatchTime} from '../stats';
+import {Icon} from './core/Icon';
 import {popScreen, pushScreen} from './core/focus';
 import {preferences} from './data/settings';
 
@@ -232,7 +233,7 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
           {formatTime(elapsed())}<progress max={duration()} value={elapsed()}/>{formatTime(duration())}
         </Show>
       </footer>
-      <Show when={paused() && !status()}><strong class="paused"><svg viewBox="0 0 24 24" aria-label="Duraklatıldı"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg></strong></Show>
+      <Show when={paused() && !status()}><strong class="paused"><Icon name="pause" filled/></strong></Show>
     </Show>
     <output style={{position:'absolute', left:'5%', top:'5%'}}>{status()}</output>
     <p style={{position:'absolute', bottom:Math.max(visible() ? 18 : 0,settings.style.position) + '%', width:'100%', 'text-align':'center',

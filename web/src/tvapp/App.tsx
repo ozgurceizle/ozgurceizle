@@ -8,21 +8,12 @@ import {Catalog} from './screens/Catalog';
 import {Browse, Categories} from './screens/Library';
 import {Settings} from './screens/Settings';
 import {Update} from './screens/Update';
+import {Icon, type IconName} from './core/Icon';
 import {due, update, watchUpdates} from './data/update';
 import {preferences} from './data/settings';
 import {activeProfile, switchProfile} from '../profiles';
 
-const icons = [
-  'M3 10 12 3l9 7v11h-6v-7H9v7H3Z',
-  'M3 4h18v16H3zM7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4',
-  'M3 8h18v13H3zM6 4h12M10 12l5 2.5-5 2.5z',
-  'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
-  'M2 6h20v13H2zM7 22h10M9 2l3 4 3-4',
-  'M17 17l5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
-  'M5 3h14v18l-7-5-7 5z',
-  'M12 2l2 3 4-.3 1 3.6 3 2.2-1 3.5-2 2 .1 3.3-4 .3-3.1 2.4-3-2.4-4-.3V16l-2-2-1-3.5 3-2.2 1-3.6 4 .3zM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
-];
-const updateIcon = 'M12 3v12M7 10l5 5 5-5M4 20h16';
+const icons: IconName[] = ['home', 'film', 'series', 'grid', 'live', 'search', 'saved', 'settings'];
 const pages = ['Ana sayfa', 'Filmler', 'Diziler', 'Kategoriler', 'Canlı TV', 'Arama', 'Listem', 'Ayarlar'];
 
 export default function App() {
@@ -105,12 +96,12 @@ export default function App() {
         aria-current={name === page() ? 'page' : undefined}
         data-focused={navFocused(name)}
         onClick={() => overlay() === 'nav' ? choose(i()) : openNav()}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d={icons[i()]}/></svg> {overlay() === 'nav' && name}
+        <Icon name={icons[i()]!} filled={name === page()}/>{overlay() === 'nav' && <span style={{'animation-delay':25*i()+'ms'}}>{name}</span>}
       </button>}</For>
       <Show when={update()}>{state => <button class="nav-update" aria-label="Güncelleme" data-focused={navFocused('update')}
         onClick={() => overlay() === 'nav' ? pick('update') : openNav()}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d={updateIcon}/></svg>
-        {overlay() === 'nav' && (state().phase === 'downloading' ? 'İndiriliyor %' + state().progress : 'Güncelle')}
+        <Icon name="download"/>
+        {overlay() === 'nav' && <span>{state().phase === 'downloading' ? 'İndiriliyor %' + state().progress : 'Güncelle'}</span>}
       </button>}</Show>
     </nav>
     <Show when={overlay() === 'update'}><Update close={() => show('')}/></Show>

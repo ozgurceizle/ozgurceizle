@@ -94,9 +94,9 @@ try {
   await key('ArrowRight');
   await key('ArrowRight');
   await key('Enter');
-  assert.match(await hero.innerText(),/✓/);
+  assert.match(await hero.innerText(),/Listemde/);
   await key('Enter');
-  assert.doesNotMatch(await hero.innerText(),/✓/);
+  assert.doesNotMatch(await hero.innerText(),/Listemde/);
   await key('ArrowLeft');
   await key('ArrowLeft');
   await navigate(1);

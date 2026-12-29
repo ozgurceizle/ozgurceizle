@@ -10,6 +10,7 @@ import {createResource} from '../core/resource';
 import {Poster, posterOf as poster} from '../core/Poster';
 import {focused, isFocused, popScreen, pushScreen, setFocus, type Dir} from '../core/focus';
 import {CategoryTile} from '../core/CategoryTile';
+import {Icon} from '../core/Icon';
 import {Rail} from '../core/Rail';
 import {VList} from '../core/VList';
 import {createCatalog, fallbackCatalog, metaVersion, shelves, visible} from '../data/catalog';
@@ -39,12 +40,12 @@ function Backdrop(props:{item:MediaItem; dim:boolean}) {
   });
   return <section class="backdrop" data-dim={props.dim}>
     <For each={[0,1]}>{i=><img src={pictures()[i] || undefined} alt="" decoding="async"
-      style={{opacity:front()===i && pictures()[i] ? 1 : 0}}
+      data-front={front()===i && !!pictures()[i]}
       onLoad={()=>reveal(i)} onError={()=>replace(['',''])}/>}</For>
   </section>;
 }
 
-function Billboard(props:{item:MediaItem; hidden:boolean; saved:boolean; busy:boolean; slot:number; slots:number}) {
+function Billboard(props:{item:MediaItem; hidden:boolean; saved:boolean; busy:boolean; slot:number; slots:number; cycle:object|undefined}) {
   const [info] = createResource(() => props.item, async item => {
     const ref = await resolveTmdbRef(item);
     return {item, data: ref ? await fetchDetails(ref) : null};
@@ -64,16 +65,19 @@ function Billboard(props:{item:MediaItem; hidden:boolean; saved:boolean; busy:bo
       series() && seasons ? seasons+' sezon' : minutes ? minutes+' dk' : '', props.item.rating && '★ '+props.item.rating].filter(Boolean).join('  ·  ');
   };
   return <header class="billboard" data-hidden={props.hidden}>
-    <Show when={logo()?.item === props.item && logo()} fallback={<h1>{props.item.title}</h1>}>
-      {art=><img class="title-logo" classList={{light:art().dark}} src={art().url} alt={props.item.title} decoding="async"/>}
-    </Show>
-    <p>{facts()}</p>
-    <article>{details()?.overview || props.item.description || meta()?.description}</article>
+    <Show when={props.item} keyed>{item=><section class="hero-text">
+      <Show when={logo()?.item === item && logo()} fallback={<Show when={!logo.loading}><h1>{item.title}</h1></Show>}>
+        {art=><img class="title-logo" classList={{light:art().dark}} src={art().url} alt={item.title} decoding="async"/>}
+      </Show>
+      <p>{facts()}</p>
+      <article>{details()?.overview || item.description || meta()?.description}</article>
+    </section>}</Show>
     <footer>
-      <button data-focused={isFocused('hero',0)()}>{props.busy ? 'Açılıyor…' : <><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>Oynat</>}</button>
-      <button data-focused={isFocused('hero',1)()}>Detay</button>
-      <button data-focused={isFocused('hero',2)()}>{props.saved ? 'Listemde ✓' : 'Listeme ekle'}</button>
-      <Show when={props.slots > 1}><nav aria-hidden="true"><For each={Array.from({length:props.slots},(_,i)=>i)}>{i=><i data-on={i===props.slot}/>}</For></nav></Show>
+      <button data-focused={isFocused('hero',0)()}><Icon name="play" filled/>{props.busy ? 'Açılıyor…' : 'Oynat'}</button>
+      <button data-focused={isFocused('hero',1)()}><Icon name="info"/>Detay</button>
+      <button data-focused={isFocused('hero',2)()}><Icon name={props.saved ? 'check' : 'plus'}/>{props.saved ? 'Listemde' : 'Listeme ekle'}</button>
+      <Show when={props.slots > 1}><nav aria-hidden="true"><For each={Array.from({length:props.slots},(_,i)=>i)}>{i=>
+        <i data-on={i===props.slot}><Show when={i===props.slot && props.cycle} keyed>{_=><b style={{'animation-duration':HERO_EVERY_MS+'ms'}}/>}</Show></i>}</For></nav></Show>
     </footer>
   </header>;
 }
@@ -129,6 +133,8 @@ export function Catalog(props: Props) {
     return mixed.length ? mixed.slice(0,5) : media()[0]?.items.slice(0,1) ?? [];
   });
   const [slot, turn] = createSignal(0);
+  /** Vitrin sayacı her baştan başladığında yenilenir; göstergedeki çubuk da onunla başlar. */
+  const [cycle, restart] = createSignal<object>();
   const spotlight = () => heroes()[slot() % Math.max(1,heroes().length)]!;
   const saved = () => {
     revision();
@@ -199,8 +205,9 @@ export function Catalog(props: Props) {
   createEffect(()=>{
     const f = focused();
     if (f.screen!==page || f.row!=='hero' || busy() || heroes().length<2 || preferences().reduced) return;
+    restart({});
     const next = setInterval(()=>{ turn(n=>(n+1)%heroes().length); },HERO_EVERY_MS);
-    onCleanup(()=>clearInterval(next));
+    onCleanup(()=>{ clearInterval(next); restart(); });
   });
 
   function card(item:MediaItem,row:string,index:number) {
@@ -242,7 +249,7 @@ export function Catalog(props: Props) {
     }>
       <Show when={!playing()}><Backdrop item={compact() ? ambient() ?? spotlight() : spotlight()} dim={compact()}/></Show>
       <Show when={withHero} fallback={<h1 class="page-title">{page}</h1>}>
-        <Billboard item={spotlight()} hidden={compact()} saved={saved()} busy={busy()} slot={slot()} slots={heroes().length}/>
+        <Billboard item={spotlight()} hidden={compact()} saved={saved()} busy={busy()} slot={slot()} slots={heroes().length} cycle={cycle()}/>
       </Show>
       <section class="shelves">
         <VList items={lists()} index={selection()} rowHeight={heightOf}>

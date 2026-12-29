@@ -1,3 +1,4 @@
+@import '@fontsource-variable/host-grotesk/index.css';
 html { font-size: calc(100vw / 120); }
 *, *::before, *::after { box-sizing: border-box }
 body {
@@ -7,19 +8,24 @@ body {
   --dim: rgba(244,246,251,.64);
   --accent: #a3f635;
   /* Hafif yaylanan, kesilince yeniden hedeflenebilen eğri; raf kaymaları ve odak aynı hissi paylaşır. */
-  --spring: cubic-bezier(.2,.9,.25,1);
-  --glide: 460ms;
+  --spring: cubic-bezier(.22,.8,.2,1);
+  /* Odaklanan öğe hedefini çok az aşıp yerine oturur. */
+  --bounce: cubic-bezier(.34,1.45,.5,1);
+  --glide: 520ms;
+  --font: 'Host Grotesk Variable', Roboto, sans-serif;
   background: var(--surface);
   color: var(--ink);
   margin: 0;
   overflow: hidden;
-  font: 400 1.5rem/2.125rem Roboto, Arial, sans-serif;
+  font: 430 1.5rem/2.125rem var(--font);
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
 }
-h1 { font: 700 3.5rem/4rem Roboto, Arial, sans-serif }
-h2 { font: 600 2.5rem/3rem Roboto, Arial, sans-serif }
+h1 { font: 640 3.5rem/4rem var(--font); letter-spacing: -.02em }
+h2 { font: 600 2.5rem/3rem var(--font); letter-spacing: -.015em }
 button {
   font: inherit;
-  font-weight: 600;
+  font-weight: 560;
   border: none;
   border-radius: .75rem;
   background: rgba(255,255,255,.13);
@@ -44,7 +50,7 @@ button[data-focused=true] { color: var(--surface); background: white }
 .person figure {
   margin:0 auto 2rem; width:10rem;height:10rem; background:var(--panel);
   line-height:10rem; font-size:4rem; border-radius:1.25rem;
-  transition: transform 160ms cubic-bezier(.2,.8,.2,1);
+  transition: transform 340ms var(--bounce);
 }
 .person img {width:100%;height:100%;display:block;object-fit:cover;object-position:center 20%;border-radius:inherit}
 .person[data-focused=true] {color:white}
@@ -61,14 +67,26 @@ button[data-focused=true] { color: var(--surface); background: white }
 .transport b {color:var(--accent)}
 .transport progress {flex:1;height:.6rem}
 .paused {position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:rgba(0,0,0,.65);border-radius:50%;width:8rem;height:8rem}
-.paused svg {display:block;width:4rem;margin:2rem;fill:white}
+.paused svg {display:block;width:4rem;height:4rem;margin:2rem;color:white}
 .rail, .grid, .vlist, .options article { transition: transform var(--glide) var(--spring) }
 strong, b { font-weight:600 }
 progress { appearance:none; border:0; height:.4rem; border-radius:1rem; overflow:hidden; background:rgba(255,255,255,.28) }
 progress::-webkit-progress-bar { background:rgba(255,255,255,.28); border-radius:1rem }
 progress::-webkit-progress-value { background:var(--accent); border-radius:1rem }
-@keyframes tv-enter { from { opacity:0; transform:scale(1.03) } }
-@keyframes tv-drawer { from { opacity:.4; transform:translate3d(-1.5rem,0,0) } }
+/* Hareket dili: içerik kısa bir yoldan yerine gelir, hiçbir şey bekletmez. Yalnız saydamlık ve
+   konum oynar; bunları TV'nin grafik birimi çizer. `translate`, öğenin kendi transform'unu bozmaz. */
+@keyframes tv-enter { from { opacity:0; transform:scale(1.04) } }
+@keyframes tv-rise { from { opacity:0; translate:0 2.25rem } }
+@keyframes tv-label { from { opacity:0; translate:-1rem 0 } }
+@keyframes tv-sheet { from { translate:100% 0 } }
+@keyframes tv-fade { from { opacity:0 } }
+@keyframes tv-fill { from { transform:scaleX(0) } }
+.tv-icon { width:1.75rem; height:1.75rem; flex:none; fill:currentColor }
+.settings > *, .tv-explore > *, .library-page > *, .page-title { animation:tv-rise 460ms var(--spring) backwards }
+.settings > :nth-child(3), .tv-explore > :nth-child(2), .library-page > :nth-child(2) { animation-delay:50ms }
+.library-page > :nth-child(3) { animation-delay:100ms }
+.confirm { animation:tv-fade 220ms ease-out }
+.confirm > * { animation:tv-rise 380ms var(--spring) backwards }
 .shell[data-reduced=true] *, .shell[data-reduced=true] *::after, .shell[data-reduced=true] *::before { transition:none !important; animation:none !important }
 @media (prefers-reduced-motion: reduce) {
   *, *::after, *::before { transition:none !important; animation:none !important }
@@ -79,18 +97,22 @@ progress::-webkit-progress-value { background:var(--accent); border-radius:1rem 
 .settings h1 {grid-column:1/-1; margin:0 0 4rem}
 .settings button {display:flex;align-items:center;justify-content:space-between;width:100%;height:5rem;margin-bottom:.75rem;text-align:left}
 .settings button:not([data-focused=true]) {background:#151923}
+/* Seçili grup dolu renkle, odak beyazla ayrılır. */
+.settings aside button {justify-content:flex-start;gap:1.25rem}
 .settings aside button:not([data-focused=true]) {background:none;color:var(--dim)}
 .settings aside button[aria-current]:not([data-focused=true]) {color:var(--accent);background:var(--panel)}
 .settings p {grid-column:2;color:var(--accent)}
 .options {height:45rem;overflow:hidden}
 .options button {height:6.75rem;padding:0 2rem}
-.options small {display:block;font:400 1.25rem/1.75rem Roboto,Arial,sans-serif;opacity:.7;margin-top:.25rem}
-.options b {font-weight:500}
+.options small {display:block;font:430 1.25rem/1.75rem var(--font);opacity:.7;margin-top:.25rem}
+.options b {display:flex;align-items:center;gap:.75rem;font-weight:500}
+.options b .tv-icon {width:1.4rem;height:1.4rem;opacity:.6}
 .options i {background:#515968;padding:.25rem;border-radius:2rem;width:4rem}
-.options i::before {content:'';display:block;background:white;width:1.75rem;height:1.75rem;border-radius:50%}
+.options i {transition:background 200ms}
+.options i::before {transition:transform 260ms var(--bounce);content:'';display:block;background:white;width:1.75rem;height:1.75rem;border-radius:50%}
 .options i[aria-checked=true] {background:var(--accent)}
 .options i[aria-checked=true]::before {background:var(--surface);transform:translateX(100%)}
-.choice {position:fixed;inset:0 0 0 auto;width:42rem;padding:6rem 4rem;background:#10141d;z-index:20}
+.choice {position:fixed;inset:0 0 0 auto;width:42rem;padding:6rem 4rem;background:#10141d;z-index:20;animation:tv-sheet 380ms var(--spring)}
 .choice::before {content:'';position:absolute;right:100%;top:0;height:100%;width:100vw;background:rgba(0,0,0,.7)}
 
 .picker[data-reduced=true] .person figure {transition:none;transform:none}

@@ -12,10 +12,17 @@ import {Poster} from '../core/Poster';
 import {fallbackCatalog, similarTo, visible} from '../data/catalog';
 import {createFinder, isUnresolved} from '../data/categories';
 import {focused, isFocused, popScreen, pushScreen, setFocus} from '../core/focus';
+import {Icon, type IconName} from '../core/Icon';
 import {Rail} from '../core/Rail';
 import {indices} from '../core/VList';
 import type {Playback} from '../Player';
 import './detail.css';
+
+const icons: Record<string, IconName> = {
+  'Kaynak seç': 'sources', 'Listemde': 'check', 'Listeme ekle': 'plus', 'Fragman': 'trailer',
+  'Kaynaklarda aranıyor…': 'search', 'Geri dön': 'back', 'Yeniden ara': 'retry', 'Yeniden dene': 'retry',
+};
+const actionIcon = (label: string): IconName => icons[label] ?? 'play';
 
 export function Detail(props: {item: MediaItem; close: () => void; play: (request: Playback) => void; open: (item: MediaItem) => void}) {
   const item = props.item;
@@ -70,7 +77,7 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
     return !series && history && !history.finished ? 'Devam et' : 'Oynat';
   };
   const actions = () => unresolved ? [found.loading || found() ? 'Kaynaklarda aranıyor…' : found.error ? 'Yeniden ara' : 'Geri dön'] : [playLabel(), ...(!youtube ? ['Kaynak seç'] : []),
-    saved() ? 'Listemde ✓' : 'Listeme ekle', ...(trailer() ? ['Fragman'] : [])];
+    saved() ? 'Listemde' : 'Listeme ekle', ...(trailer() ? ['Fragman'] : [])];
   const chips = () => [
     series ? 'Dizi' : 'Film', item.year || info()?.releaseDate?.slice(0,4),
     ...(info()?.genres.map(g => g.name) ?? meta?.genres ?? []).slice(0,2),
@@ -151,7 +158,7 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
       <p>{info()?.overview || show().description || item.description || meta?.description}</p>
       <Show when={people()}><p class="detail-people">{people()}</p></Show>
       <section class="detail-actions">
-        <For each={actions()}>{(label,i) => <button data-focused={isFocused('actions',i())()}>{label}</button>}</For>
+        <For each={actions()}>{(label,i) => <button data-focused={isFocused('actions',i())()}><Icon name={actionIcon(label)} filled={!i()}/>{label}</button>}</For>
       </section>
       <Show when={unresolved && !found.loading && !found()}><p role="alert">{found.error ? 'Kaynaklara ulaşılamadı.' : 'Bu yapım şu an hiçbir kaynakta yok.'}</p></Show>
       <Show when={missing()}><p role="alert">Bölümler alınamadı. Kaynak şu an yanıt vermiyor olabilir.</p></Show>
