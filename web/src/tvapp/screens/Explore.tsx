@@ -1,17 +1,21 @@
 /** @jsxImportSource solid-js */
-import {createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show, untrack} from 'solid-js';
+import {createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack} from 'solid-js';
 import {api, type LiveChannel, type MediaItem} from '../../api';
 import {getIptvConfig, toSource} from '../../iptvStore';
 import {rememberSearch, useRecentSearches} from '../../recentSearches';
+import {hasVoiceSearch, listenRemoteSearch, listenVoiceSearch, startVoiceSearch} from '../../remoteControl';
+import {createResource} from '../core/resource';
+import {Poster} from '../core/Poster';
 import {focused, isFocused, popScreen, pushScreen, setFocus, type Dir, type RowSpec} from '../core/focus';
 import {Grid, gridRows} from '../core/Grid';
-import {createCatalog, visible} from '../data/catalog';
+import {byPopularity, createCatalog, fallbackCatalog, visible} from '../data/catalog';
 import {Player, type Playback} from '../Player';
 import {Detail} from './Detail';
 import './explore.css';
 
 type Props = {page:string; openNav:()=>boolean; exit:()=>boolean};
 const keys = ['ABCÇDE','FGĞHIİ','JKLMNO','ÖPQRSŞ','TUÜVWX','YZ0123','456789'].map(s => [...s]).concat([['Sil','Boşluk','Temizle']]);
+const COLUMNS = 4;
 
 // Only the active pane contributes rows so vertical navigation never leaks across panes.
 function panes(props: Props, left: () => RowSpec[], right: () => RowSpec[],
@@ -55,7 +59,7 @@ function Loading() {
 }
 
 function Retry(props:{message:string}) {
-  return <section class="tv-again"><strong>↻</strong><p>{props.message}</p>
+  return <section class="tv-again"><p>{props.message}</p>
     <button data-focused={isFocused('exploreRetry',0)()}>Tekrar dene</button></section>;
 }
 const retry = {id:'exploreRetry',size:()=>1};
@@ -75,22 +79,28 @@ function Search(props: Props) {
   const [catalog, {refetch}] = createCatalog('Arama',query);
   const pending = () => !!term() && (term() !== query() || catalog.loading);
   const results = createMemo(() => !term() || pending() || catalog.error ? [] : visible(catalog() ?? []));
-  const keyboard = keys.map((line,i) => ({id:'key'+i,size:()=>line.length}));
-  const suggestions = () => !term() && recent().length > 0;
+  const voice = hasVoiceSearch();
+  const keyboard = [...(voice ? [{id:'voice',size:()=>1}] : []), ...keys.map((line,i) => ({id:'key'+i,size:()=>line.length}))];
+  const popular = byPopularity(visible(fallbackCatalog())).slice(0,24);
+  const shown = () => term() ? results() : popular;
+  // Sesli arama ve telefondaki kumandadan gelen metin.
+  const hear = (text:string) => type(text.slice(0,100));
+  onMount(() => { onCleanup(listenVoiceSearch(hear)); onCleanup(listenRemoteSearch(hear)); });
   function right() {
-    if (!term()) return gridRows('recent',recent().length,1);
-    return pending() ? [] : results().length ? gridRows('hit',results().length,4) : [retry];
+    if (!term()) return [{id:'recent',size:()=>Math.min(4,recent().length)}, ...gridRows('hit',popular.length,COLUMNS)].filter(row => row.size());
+    return pending() ? [] : results().length ? gridRows('hit',results().length,COLUMNS) : [retry];
   }
   const pane = panes(props,()=>keyboard,right,(row,i) => {
     if (row === retry.id) { void refetch(); return; }
-    if (row.startsWith('recent')) {
-      const value = recent()[Number(row.slice(6))];
+    if (row === 'voice') startVoiceSearch();
+    else if (row === 'recent') {
+      const value = recent()[i]!;
       pane.back();
       type(value);
     } else if (row.startsWith('hit')) {
-      rememberSearch(term());
-      update(useRecentSearches());
-      open(results()[Number(row.slice(3))*4+i]);
+      const item = shown()[Number(row.slice(3))*COLUMNS+i];
+      if (term()) { rememberSearch(term()); update(useRecentSearches()); }
+      open(item);
     } else {
       const key = keys[Number(row.slice(3))][i];
       type(s => key === 'Sil' ? s.slice(0,-1) : key === 'Temizle' ? '' : (s + (key === 'Boşluk' ? ' ' : key)).slice(0,100));
@@ -101,6 +111,8 @@ function Search(props: Props) {
       <section>
         <h1>Arama</h1>
         <p class="tv-query" dir="rtl"><bdi>{input() || 'Film veya dizi ara'}</bdi></p>
+        <Show when={voice}><button class="tv-voice" data-focused={isFocused('voice',0)()}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Sesle ara</button></Show>
         <section class="tv-keyboard">
           <For each={keys}>{(line,n) => <For each={line}>{(key,i) =>
             <button data-focused={isFocused('key'+n(),i())()}>{key}</button>
@@ -108,27 +120,24 @@ function Search(props: Props) {
         </section>
       </section>
       <section>
-        <h2>{term() ? 'Arama sonuçları' : 'Son aramalar'}</h2>
-        <Show when={suggestions()}><For each={recent()}>{(q,i) =>
-          <button class="tv-recent" data-focused={isFocused('recent'+i(),0)()}>↶　{q}</button>
-        }</For></Show>
-        <Show when={!term() && !suggestions()}><p>Henüz arama yapmadınız.</p></Show>
+        <Show when={!term() && recent().length}>
+          <h2>Son aramalar</h2>
+          <section class="tv-recents"><For each={recent().slice(0,4)}>{(q,i) =>
+            <button data-focused={isFocused('recent',i())()}>{q}</button>}</For></section>
+        </Show>
+        <h2>{term() ? 'Sonuçlar' : 'Popüler'}</h2>
         <Show when={pending()}><Loading/></Show>
         <Show when={term() && !pending() && !results().length}>
           <Retry message={catalog.error ? 'Arama yapılamadı.' : 'Sonuç bulunamadı.'}/>
         </Show>
-        <Show when={results().length}>
-          <Grid items={results()} prefix="hit" visibleRows={2} columns={4} rowHeight={25}>
-            {(item,i) => <button class="tv-hit" classList={{typographic: !item.poster}} data-focused={isFocused('hit'+Math.floor(i/4),i%4)()}>
-              <Show when={item.poster}><img alt="" loading="lazy" decoding="async" src={item.poster?.replace(/\/t\/p\/(w\d+|original)\//,'/t/p/w342/')}/></Show>
-              <Show when={!item.poster}><small>{item.mediaType === 'movie' ? 'FİLM' : 'DİZİ'}</small></Show>
-              <strong>{item.title}</strong>
-            </button>}
+        <Show when={!pending() && shown().length}>
+          <Grid items={shown()} prefix="hit" visibleRows={1} columns={COLUMNS} rowHeight={28}>
+            {(item,i) => <Poster item={item} index={i} caption focused={isFocused('hit'+Math.floor(i/COLUMNS),i%COLUMNS)()}/>}
           </Grid>
         </Show>
       </section>
     </section>
-    <Show when={detail()} keyed>{item => <Detail item={item} play={play} close={() => open()}/>}</Show>
+    <Show when={detail()} keyed>{item => <Detail item={item} play={play} open={open} close={() => open()}/>}</Show>
     <Show when={playing()} keyed>{request => <Player request={request} close={() => play()}/>}</Show>
   </>;
 }

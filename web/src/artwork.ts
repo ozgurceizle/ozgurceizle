@@ -1,3 +1,4 @@
+import {normalize} from './tmdbMatch';
 import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import type {RefObject} from 'react';
 import {invoke} from '@tauri-apps/api/core';
@@ -140,16 +141,6 @@ if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', () => {
     if (saveTimer !== undefined) writeCache();
   });
-}
-
-function normalize(text: string): string {
-  return text
-    .toLocaleLowerCase('tr-TR')
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/ı/g, 'i')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
 }
 
 function keyOf(item: MediaItem): string {
@@ -347,6 +338,12 @@ export async function resolveTmdbRef(item: MediaItem): Promise<TmdbRef | null> {
   const entry = await resolve(item);
   if (!entry || 'miss' in entry) return null;
   return {id: entry.i, type: item.mediaType === 'series' ? 'tv' : 'movie'};
+}
+
+/** Tek seferlik görsel sorgusu (hook dışı kullanım, ör. TV kartları); bulunamazsa null. */
+export async function resolveArtwork(item: MediaItem, size: ArtworkSize = 'card'): Promise<Artwork | null> {
+  if (!tmdbKey()) return null;
+  return toArtwork(await resolve(item), size);
 }
 
 /**
@@ -597,26 +594,14 @@ export function useNearViewport<T extends Element>(): [RefObject<T | null>, bool
 
 const logoTone = new Map<string, boolean>();
 
-/**
- * Logo koyu renkli mi? Koyu arka planda kaybolan (siyah) logolar beyaza
- * çevrilerek gösterilir. Küçük boyutu bir tuvale çizilip ortalama
- * parlaklığına bakılır; sonuç oturum boyunca hatırlanır.
- */
-export function useIsDarkLogo(url: string | null): boolean {
-  const [isDark, setIsDark] = useState(() => (url ? logoTone.get(url) ?? false : false));
-  useEffect(() => {
-    if (!url) {
-      setIsDark(false);
-      return;
-    }
-    const known = logoTone.get(url);
-    if (known !== undefined) {
-      setIsDark(known);
-      return;
-    }
-    let isCurrent = true;
+/** Logonun ortalama parlaklığını küçük bir tuvalde ölçer; koyuysa true. Sonuç hatırlanır. */
+export function isDarkLogo(url: string): Promise<boolean> {
+  const known = logoTone.get(url);
+  if (known !== undefined) return Promise.resolve(known);
+  return new Promise(resolve => {
     const image = new Image();
     image.crossOrigin = 'anonymous';
+    image.onerror = () => resolve(false);
     image.onload = () => {
       let dark = false;
       try {
@@ -641,10 +626,34 @@ export function useIsDarkLogo(url: string | null): boolean {
         // Tuval okunamadı (CORS): olduğu gibi bırak.
       }
       logoTone.set(url, dark);
-      if (isCurrent) setIsDark(dark);
+      resolve(dark);
     };
     // Ölçüm için en küçük boyut yeter.
     image.src = url.replace(/\/t\/p\/w\d+\//, '/t/p/w92/');
+  });
+}
+
+/**
+ * Logo koyu renkli mi? Koyu arka planda kaybolan (siyah) logolar beyaza
+ * çevrilerek gösterilir. Küçük boyutu bir tuvale çizilip ortalama
+ * parlaklığına bakılır; sonuç oturum boyunca hatırlanır.
+ */
+export function useIsDarkLogo(url: string | null): boolean {
+  const [isDark, setIsDark] = useState(() => (url ? logoTone.get(url) ?? false : false));
+  useEffect(() => {
+    if (!url) {
+      setIsDark(false);
+      return;
+    }
+    const known = logoTone.get(url);
+    if (known !== undefined) {
+      setIsDark(known);
+      return;
+    }
+    let isCurrent = true;
+    void isDarkLogo(url).then(dark => {
+      if (isCurrent) setIsDark(dark);
+    });
     return () => {
       isCurrent = false;
     };

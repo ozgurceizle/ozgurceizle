@@ -1,0 +1,33 @@
+/** @jsxImportSource solid-js */
+import {createSignal, Show, type JSX} from 'solid-js';
+import type {MediaItem} from '../../api';
+import {resolveArtwork} from '../../artwork';
+import {createResource} from './resource';
+import './poster.css';
+
+export const posterOf = (item: MediaItem) => item.poster?.replace(/\/t\/p\/(w\d+|original)\//, '/t/p/w342/');
+
+/**
+ * Kart görseli. Sitenin afişi yoksa ya da açılmazsa TMDB'dekine düşer; o da
+ * yoksa içeriğin adı kart yüzünü doldurur. `wide` yatay sahne görseli ister.
+ */
+export function Poster(props: {item: MediaItem; focused: boolean; index: number; wide?: boolean; children?: JSX.Element; caption?: boolean}) {
+  const [broken, breakUrl] = createSignal<readonly string[]>([]);
+  const own = () => posterOf(props.item);
+  const usable = (url: string | null | undefined) => url && !broken().includes(url) ? url : undefined;
+  const [art] = createResource(() => (props.wide || !usable(own())) && props.item,
+    item => resolveArtwork(item, props.wide ? 'card' : 'small').catch(() => null));
+  const src = () => props.wide
+    ? usable(art()?.backdrop) ?? (art.loading ? undefined : usable(own()) ?? usable(art()?.poster))
+    : usable(own()) ?? usable(art()?.poster);
+  return <button class="tv-card" classList={{wide: props.wide}} aria-label={props.item.title}
+    data-index={props.index} data-focused={props.focused}>
+    <figure>
+      <Show when={src()} fallback={<Show when={!art.loading}><strong>{props.item.title}</strong></Show>}>
+        {url => <img src={url()} alt="" loading="lazy" decoding="async" onError={() => breakUrl(old => [...old, url()])}/>}
+      </Show>
+      {props.children}
+    </figure>
+    <Show when={props.caption}><small>{props.item.title}</small></Show>
+  </button>;
+}

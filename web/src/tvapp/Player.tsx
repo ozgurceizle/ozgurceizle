@@ -221,7 +221,7 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
       }}/>
     <Show when={unavailable()}>
       <section class="confirm">
-        <h2>⚠　Yayın açılamadı.</h2>
+        <h2>Yayın açılamadı</h2>
         <button data-focused="true" onClick={toggle}>Tekrar dene</button>
       </section>
     </Show>
@@ -232,7 +232,7 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
           {formatTime(elapsed())}<progress max={duration()} value={elapsed()}/>{formatTime(duration())}
         </Show>
       </footer>
-      <Show when={paused() && !status()}><strong class="paused">Ⅱ</strong></Show>
+      <Show when={paused() && !status()}><strong class="paused"><svg viewBox="0 0 24 24" aria-label="Duraklatıldı"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg></strong></Show>
     </Show>
     <output style={{position:'absolute', left:'5%', top:'5%'}}>{status()}</output>
     <p style={{position:'absolute', bottom:Math.max(visible() ? 18 : 0,settings.style.position) + '%', width:'100%', 'text-align':'center',

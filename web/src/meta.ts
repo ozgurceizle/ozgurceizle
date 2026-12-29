@@ -104,6 +104,11 @@ function flush() {
   }, 1500);
 }
 
+/** Yeni bilgi geldikçe `fn` çağrılır; aboneliği bitiren işlevi döner. */
+export function onMetaChange(fn: () => void): () => void {
+  return subscribe(fn);
+}
+
 function subscribe(fn: () => void) {
   listeners.add(fn);
   return () => {

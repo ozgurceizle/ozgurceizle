@@ -180,9 +180,13 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun openInstallSettings() {
       runOnUiThread {
-        runCatching {
-          startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
-        }
+        // Bazı TV'lerde uygulamaya özel izin ekranı yok: sırayla genel listeye, güvenliğe ve ayarlara düşülür.
+        listOf(
+          Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")),
+          Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES),
+          Intent(Settings.ACTION_SECURITY_SETTINGS),
+          Intent(Settings.ACTION_SETTINGS),
+        ).any { runCatching { startActivity(it) }.isSuccess }
       }
     }
 

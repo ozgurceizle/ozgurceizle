@@ -20,7 +20,8 @@ The Vite tv-store-snapshots plugin tags relative shared TS imports with
 also export React hooks. data/snapshot.ts reads a snapshot and evaluates
 memo selectors immediately. It does not subscribe. Invalidate selectors
 with Solid signals after mutations. Do not call hooks requiring state, refs
-or effects. Use Solid resources for async data. Desktop keeps its original
+or effects. Use `core/resource.ts` for async data, not
+Solid's createResource: that one triggers the root Suspense and blanks the screen. Desktop keeps its original
 module graph. The production build checks static imports from entry, boot
 and App. Inspect dist/.vite/manifest.json for chunk names and dynamic imports.
 

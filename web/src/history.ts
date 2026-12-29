@@ -53,8 +53,16 @@ function normalize(raw: string): string {
  * (ya da boş) verebiliyor, o zaman kart ile kayıt eşleşmezdi.
  * Latin harfi olmayan ad boşa iner; o adlar aynı kaydı paylaşmasın diye olduğu gibi yazılır.
  */
+// Raflar, türler ve geçmiş aynı içeriğin anahtarını defalarca sorar; binlerce başlıkta
+// adı her seferinde yeniden normalleştirmek zayıf cihazlarda arayüzü donduruyordu.
+const keys = new WeakMap<MediaItem, {title: string; type: string; key: string}>();
+
 export function historyKey(item: MediaItem): string {
-  return `${item.mediaType}|${normalize(item.title) || item.title.trim().toLowerCase()}`;
+  const known = keys.get(item);
+  if (known && known.title === item.title && known.type === item.mediaType) return known.key;
+  const key = `${item.mediaType}|${normalize(item.title) || item.title.trim().toLowerCase()}`;
+  keys.set(item, {title: item.title, type: item.mediaType, key});
+  return key;
 }
 
 /** Sezon/bölüm numarası varsa onu kullanır; böylece başka siteden açılan aynı bölüm de eşleşir. */
