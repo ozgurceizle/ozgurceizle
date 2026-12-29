@@ -1,13 +1,13 @@
 import '@astryxdesign/core/reset.css';
 import '@astryxdesign/core/astryx.css';
 import './tv.css';
+import './touch.css';
 
 import {StrictMode, Suspense, lazy, useEffect, useMemo, useState} from 'react';
 import type {ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Theme} from '@astryxdesign/core/theme';
-import {Center} from '@astryxdesign/core/Center';
-import {Spinner} from '@astryxdesign/core/Spinner';
+import {HomeSkeleton} from './HomeSkeleton';
 import {DEFAULT_THEME, loadLook, loadedLook} from './looks';
 import {UpdateNotice} from './UpdateNotice';
 import {DownloadsPanel} from './DownloadsPanel';
@@ -104,11 +104,7 @@ if (root && isDownloadsPanel) {
         <ProfileGate>
           {() => (
             <Suspense
-              fallback={
-                <Center minHeight="100dvh">
-                  <Spinner size="xl" label="Açılıyor…" />
-                </Center>
-              }>
+              fallback={<HomeSkeleton />}>
               <Screen />
             </Suspense>
           )}

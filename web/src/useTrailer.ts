@@ -1,5 +1,8 @@
 import {useEffect, useRef, useState} from 'react';
 
+/** YouTube oynatmaya başlayınca başlığını ve duraklat simgesini bu kadar gösterir. */
+const CHROME_FADE_MS = 3500;
+
 export function trailerStart(seconds: number) {
   return seconds < 25 ? 0 : Math.min(32, Math.floor(seconds * 0.42));
 }
@@ -7,6 +10,8 @@ export function trailerStart(seconds: number) {
 export function useTrailer(key?: string, dialog = false) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [muted, setMuted] = useState(false);
+  /** Video oynuyor ve YouTube'un açılıştaki başlığı ile düğmeleri kayboldu. */
+  const [isPlaying, setIsPlaying] = useState(false);
   const wantsSound = useRef(true);
   const origin = dialog ? 'https://www.youtube-nocookie.com' : 'https://www.youtube.com';
   const src = origin + '/embed/' + encodeURIComponent(key ?? '') +
@@ -29,9 +34,11 @@ export function useTrailer(key?: string, dialog = false) {
     if (!key) return;
     wantsSound.current = true;
     setMuted(false);
+    setIsPlaying(false);
     let ready = false;
     let duration = 0;
     let playing = false;
+    let reveal = 0;
     let start: number | undefined;
     // Keep third-party scripts inside the iframe, outside the Tauri app.
     const listen = () => frame.current?.contentWindow?.postMessage(
@@ -63,6 +70,7 @@ export function useTrailer(key?: string, dialog = false) {
         if (info?.playerState === 1) playing = true;
       }
       if (data.event === 'onStateChange' && info === 1) playing = true;
+      if (playing && !reveal) reveal = window.setTimeout(() => setIsPlaying(true), CHROME_FADE_MS);
       // Seeking during initialDelivery can stall YouTube before it loads media.
       if (start === undefined && playing && duration) {
         start = trailerStart(duration);
@@ -78,8 +86,9 @@ export function useTrailer(key?: string, dialog = false) {
       window.removeEventListener('message', receive);
       window.clearInterval(timer);
       window.clearTimeout(timeout);
+      window.clearTimeout(reveal);
     };
   }, [key, origin, dialog]);
 
-  return {frame, src, muted, sound};
+  return {frame, src, muted, isPlaying, sound};
 }

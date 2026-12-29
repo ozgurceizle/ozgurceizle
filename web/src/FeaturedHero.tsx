@@ -268,10 +268,6 @@ function HeroSlide({
           )}
           <StackItem size="fill">
             <VStack gap={variant === 'tv' ? 2 : 4}>
-              <HStack gap={2} vAlign="center">
-                <img src="./logo.svg" width={26} height={26} alt="" />
-                <Text type="supporting" weight="bold">GÜNÜN SEÇKİSİ</Text>
-              </HStack>
               {logo ? (
                 <img
                   key={logo}

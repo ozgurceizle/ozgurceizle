@@ -4,6 +4,7 @@ import {api, type LiveChannel, type MediaItem} from '../../api';
 import {getIptvConfig, toSource} from '../../iptvStore';
 import {rememberSearch, useRecentSearches} from '../../recentSearches';
 import {hasVoiceSearch, listenRemoteSearch, listenVoiceSearch, startVoiceSearch} from '../../remoteControl';
+import {followSearch, mergeResults} from '../../lateResults';
 import {createResource} from '../core/resource';
 import {Poster} from '../core/Poster';
 import {focused, isFocused, popScreen, pushScreen, setFocus, type Dir, type RowSpec} from '../core/focus';
@@ -79,7 +80,20 @@ function Search(props: Props) {
   });
   const [catalog, {refetch}] = createCatalog('Arama',query);
   const pending = () => !!term() && (term() !== query() || catalog.loading);
-  const results = createMemo(() => !term() || pending() || catalog.error ? [] : visible(catalog() ?? []));
+  // Yavaş sitelerin sonuçları ilk yanıttan sonra gelir; ekrana burada eklenir.
+  const [late, setLate] = createSignal<MediaItem[]>();
+  createEffect(() => {
+    const first = catalog();
+    const value = query();
+    setLate(undefined);
+    if (!value || !first || catalog.loading || catalog.error) return;
+    onCleanup(followSearch(() => api.search(value), fresh => {
+      const before = untrack(late) ?? first;
+      const next = mergeResults(before, fresh, value, untrack(() => focused().row.startsWith('hit')));
+      if (next !== before) setLate(next);
+    }));
+  });
+  const results = createMemo(() => !term() || pending() || catalog.error ? [] : visible(late() ?? catalog() ?? []));
   const voice = hasVoiceSearch();
   const keyboard = [...(voice ? [{id:'voice',size:()=>1}] : []), ...keys.map((line,i) => ({id:'key'+i,size:()=>line.length}))];
   const popular = byPopularity(visible(fallbackCatalog())).slice(0,24);

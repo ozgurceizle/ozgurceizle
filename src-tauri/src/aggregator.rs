@@ -1364,7 +1364,22 @@ fn rank_by_query(items: &mut [MediaItem], query: &str) {
     if q.is_empty() {
         return;
     }
-    items.sort_by_cached_key(|i| relevance(i, &q));
+    items.sort_by_cached_key(|i| (relevance(i, &q), phrase_rank(i, &q)));
+}
+
+/// "you" is a word in "You and Me" but only letters in "Young Royals":
+/// 0 = the title starts with the query, 1 = holds it as whole words, 2 = letters only.
+fn phrase_rank(item: &MediaItem, query_norm: &str) -> u8 {
+    let phrase = format!(" {query_norm} ");
+    title_variants(item)
+        .iter()
+        .map(|t| match format!(" {t} ").find(&phrase) {
+            Some(0) => 0,
+            Some(_) => 1,
+            None => 2,
+        })
+        .min()
+        .unwrap_or(2)
 }
 
 /// Sources whose titles open in the site's own embedded player (no stream is extracted).
@@ -2568,5 +2583,19 @@ mod playback_tests {
         agg.search_all("Dune 1984").await;
         agg.search_all("  dune   2021 ").await;
         assert_eq!(agg.listings.lock().await.search.len(), 2);
+    }
+
+    #[test]
+    fn whole_words_rank_before_letters_inside_a_word() {
+        let mut items: Vec<MediaItem> = ["Young Royals", "Dive into You", "You and Me", "You"]
+            .iter()
+            .map(|t| title(t, None, MediaType::Series, &format!("https://s/{t}")))
+            .collect();
+        rank_by_query(&mut items, "you");
+        let order: Vec<&str> = items.iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(
+            order,
+            ["You", "You and Me", "Dive into You", "Young Royals"]
+        );
     }
 }

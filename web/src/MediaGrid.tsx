@@ -2,7 +2,6 @@ import {memo, useEffect, useState} from 'react';
 import type {MouseEvent} from 'react';
 import {Grid} from '@astryxdesign/core/Grid';
 import {ClickableCard} from '@astryxdesign/core/ClickableCard';
-import {Card} from '@astryxdesign/core/Card';
 import {AspectRatio} from '@astryxdesign/core/AspectRatio';
 import {Center} from '@astryxdesign/core/Center';
 import {HStack, VStack} from '@astryxdesign/core/Stack';
@@ -16,7 +15,6 @@ import {ProgressBar} from '@astryxdesign/core/ProgressBar';
 import {CheckCircle, MagnifyingGlass, Star} from '@phosphor-icons/react';
 
 import type {MediaItem} from './api';
-import {providerSummary} from './api';
 import {continueEpisode, progressRatio, useHistoryEntry} from './history';
 import {dragItemProps} from './dnd';
 import {newEpisodeCount, useFollowState} from './follow';
@@ -24,8 +22,7 @@ import type {HistoryEntry, Progress} from './history';
 import {cardBackdropSize, isUpcomingItem, tmdbImage, useArtwork, useArtworkState, useIsDarkLogo, useNearViewport} from './artwork';
 import {useHoverPreview} from './HoverPreview';
 import {useEpisodeStill} from './tmdbData';
-import {useMetaGenres} from './meta';
-import {isTvForced} from './tv';
+import {hasNoHover, isTvForced} from './tv';
 import {getSettings, useCardSizes, useSettings} from './settings';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
 import {CardFallback} from './CardFallback';
@@ -65,16 +62,13 @@ export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry, on
     return (
       <Grid columns={GRID_COLUMNS} gap={4}>
         {Array.from({length: SKELETON_COUNT}, (_, i) => (
-          <Card key={i} padding={0}>
-            <VStack gap={0}>
-              <AspectRatio ratio={2 / 3}>
-                <Skeleton index={i} radius={0} />
-              </AspectRatio>
-              <VStack gap={1} padding={3}>
-                <Skeleton index={i} height={12} width="60%" />
-              </VStack>
-            </VStack>
-          </Card>
+          <VStack key={i} gap={2}>
+            <AspectRatio ratio={2 / 3}>
+              <Skeleton index={i} />
+            </AspectRatio>
+            <Skeleton index={i} height={14} width="70%" />
+            <Skeleton index={i} height={12} width="45%" />
+          </VStack>
         ))}
       </Grid>
     );
@@ -121,116 +115,6 @@ export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry, on
     </VStack>
   );
 }
-
-export const MediaCard = memo(function MediaCard({
-  item,
-  isBusy,
-  onOpen,
-  width,
-  onFocusItem,
-  caption,
-}: {
-  item: MediaItem;
-  /** Replaces the year/type line ("Devam et" rail: episode and time left). */
-  caption?: string;
-  isBusy: boolean;
-  onOpen: (item: MediaItem) => void;
-  /** TV: tells the hero which card the remote is on. */
-  onFocusItem?: (item: MediaItem) => void;
-  /** Fixed card width for carousels; grid cards size to their column. */
-  width?: number;
-}) {
-  const meta = caption ?? [item.year, item.mediaType === 'series' ? 'Dizi' : 'Film'].filter(Boolean).join(' • ');
-  const watch = watchState(useHistoryEntry(item));
-  const newEpisodes = newEpisodeCount(useFollowState(item.mediaType === 'series' ? item : null));
-  const [failedPoster, setFailedPoster] = useState<string | null>(null);
-  const poster = item.poster && failedPoster !== item.poster ? item.poster : null;
-
-  return (
-    <ClickableCard
-      data-card=""
-      label={item.title}
-      padding={0}
-      width={width}
-      onClick={() => onOpen(item)}
-      {...dragItemProps(item)}
-      data-media-url={item.url}
-      aria-busy={isBusy || undefined}
-      onFocus={onFocusItem ? () => onFocusItem(item) : undefined}>
-      <VStack gap={0}>
-        {/* No Overlay here: it registers as a nested pressable container,
-            and ClickableCard ignores clicks that land inside one. */}
-        <AspectRatio ratio={2 / 3} fit="cover">
-          {poster ? (
-            <img
-              src={poster}
-              alt={item.title}
-              loading="lazy"
-              decoding="async"
-              onError={() => setFailedPoster(poster)}
-            />
-          ) : (
-            <CardFallback title={item.title} isFilling />
-          )}
-        </AspectRatio>
-        <QuickDownloadButton item={item} />
-        {watch.progress && (
-          <ProgressBar
-            label="İzlenen kısım"
-            isLabelHidden
-            value={Math.round(progressRatio(watch.progress) * 100)}
-            max={100}
-          />
-        )}
-        <VStack gap={1} padding={3}>
-          <Text weight="semibold" maxLines={1}>
-            {item.title}
-          </Text>
-          <HStack gap={2} vAlign="center" justify="between">
-            <Text type="supporting" color="secondary" maxLines={1}>
-              {meta}
-            </Text>
-            {item.rating && (
-              <HStack gap={0.5} vAlign="center">
-                <Icon icon={Star} size="xsm" color="warning" />
-                <Text type="supporting" color="secondary" hasTabularNumbers>
-                  {item.rating}
-                </Text>
-              </HStack>
-            )}
-          </HStack>
-          {isBusy ? (
-            <HStack gap={2} vAlign="center">
-              <Spinner size="sm" />
-              <Text type="supporting" color="accent" maxLines={1}>
-                Kaynaklar hazırlanıyor…
-              </Text>
-            </HStack>
-          ) : newEpisodes > 0 ? (
-            <Text type="supporting" color="accent" weight="semibold" maxLines={1}>
-              {newEpisodes === 1 ? 'Yeni bölüm' : `${newEpisodes} yeni bölüm`}
-            </Text>
-          ) : watch.isWatched ? (
-            <HStack gap={1} vAlign="center">
-              <Icon icon={CheckCircle} size="xsm" color="success" />
-              <Text type="supporting" color="secondary" maxLines={1}>
-                İzlendi
-              </Text>
-            </HStack>
-          ) : isUpcomingItem(item) ? (
-            <Text type="supporting" color="accent" weight="semibold" maxLines={1}>
-              Yakında
-            </Text>
-          ) : (
-            <Text type="supporting" color="accent" maxLines={1}>
-              {providerSummary(item)}
-            </Text>
-          )}
-        </VStack>
-      </VStack>
-    </ClickableCard>
-  );
-});
 
 /**
  * Standart düzende afiş, TV'de sahne görüntüsü. Eksik afişler yalnız
@@ -279,11 +163,11 @@ export const BackdropCard = memo(function BackdropCard({
   const poster = sourcePoster ?? (art?.poster && !failedPosters.includes(art.poster) ? art.poster : null);
   const wantedBackdrop = wide || !poster ? still ?? art?.backdrop ?? null : null;
   const backdrop = wantedBackdrop && failedBackdrop !== wantedBackdrop ? wantedBackdrop : null;
-  // Tür etiketi: sitelerin sayfalarından okunan türlerin ilk ikisi (okundukça gelir).
-  const genres = useMetaGenres(item);
   const watch = watchState(useHistoryEntry(item));
   const newEpisodes = newEpisodeCount(useFollowState(item.mediaType === 'series' ? item : null));
-  const meta = caption ?? [item.year, item.mediaType === 'series' ? 'Dizi' : 'Film', genres].filter(Boolean).join(' • ');
+  const meta = caption ?? [item.year, item.mediaType === 'series' ? 'Dizi' : 'Film'].filter(Boolean).join(' • ');
+  // Dokunmatikte önizleme yok: raf kartının adı ve künyesi afişin altında yazar.
+  const hasText = !isBare || (!wide && hasNoHover);
   const hover = useHoverPreview();
   const [failedLogo, setFailedLogo] = useState<string | null>(null);
   const logo = isBare && !still && art?.logo && failedLogo !== art.logo ? art.logo : null;
@@ -292,9 +176,11 @@ export const BackdropCard = memo(function BackdropCard({
   return (
     <ClickableCard
       data-card=""
+      data-plain=""
       label={item.title}
       padding={0}
       width={width}
+      variant="transparent"
       onClick={() => {
         hover?.leave();
         onOpen(item);
@@ -306,7 +192,7 @@ export const BackdropCard = memo(function BackdropCard({
       onMouseEnter={hover && isBare ? (event: MouseEvent<HTMLElement>) => hover.enter(item, event.currentTarget) : undefined}
       onMouseLeave={hover && isBare ? hover.leave : undefined}>
       <VStack gap={0}>
-        <div ref={frameRef} className={`${styles.frame} ${isBare ? styles.bare : ''}`}>
+        <div ref={frameRef} className={styles.frame}>
           {backdrop ? (
             <img
               className={styles.image}
@@ -328,7 +214,7 @@ export const BackdropCard = memo(function BackdropCard({
           ) : (
             <CardFallback title={item.title} />
           )}
-          {(wide || !poster) && (
+          {(wide || (!poster && !hasText)) && (
             <>
               <div className={styles.shade} />
               <div className={styles.brand}>
@@ -368,13 +254,13 @@ export const BackdropCard = memo(function BackdropCard({
             </div>
           )}
         </div>
-        {!wide && !isBare && poster && (
-          <VStack paddingInline={2} paddingBlockStart={2}>
+        {!wide && hasText && (
+          <VStack paddingBlockStart={2}>
             <Text weight="semibold" maxLines={1}>{item.title}</Text>
           </VStack>
         )}
-        {!isBare && (
-        <HStack gap={2} vAlign="center" justify="between" padding={2}>
+        {hasText && (
+        <HStack gap={2} vAlign="center" justify="between" paddingBlock={0.5}>
           {art?.isUpcoming && (
             <Text type="supporting" color="accent" weight="semibold" maxLines={1}>
               Yakında
@@ -467,11 +353,37 @@ export const Top10Card = memo(function Top10Card({
         </figure>
         <VStack gap={0.5}>
           <Text weight="semibold" maxLines={1}>{item.title}</Text>
-          <Text type="supporting" color="secondary" maxLines={1}>
-            {[item.year, item.mediaType === 'series' ? 'Dizi' : 'Film', item.rating && `★ ${item.rating}`].filter(Boolean).join('  ·  ')}
-          </Text>
+          <HStack gap={2} vAlign="center" justify="between">
+            <Text type="supporting" color="secondary" maxLines={1}>
+              {[item.year, item.mediaType === 'series' ? 'Dizi' : 'Film'].filter(Boolean).join(' • ')}
+            </Text>
+            {item.rating && (
+              <HStack gap={0.5} vAlign="center">
+                <Icon icon={Star} size="xsm" color="warning" />
+                <Text type="supporting" color="secondary" hasTabularNumbers>
+                  {item.rating}
+                </Text>
+              </HStack>
+            )}
+          </HStack>
         </VStack>
       </VStack>
     </ClickableCard>
   );
 });
+
+/** Arama sonucu satırındaki küçük afiş; kaynakta yoksa TMDB'den tamamlanır. */
+export function PosterThumb({item}: {item: MediaItem}) {
+  const art = useArtwork(item, !item.poster, 'small');
+  const [failed, setFailed] = useState<string | null>(null);
+  const poster = item.poster || art?.poster;
+  return (
+    <figure className={styles.thumb}>
+      {poster && failed !== poster ? (
+        <img src={poster} alt="" loading="lazy" decoding="async" onError={() => setFailed(poster)} />
+      ) : (
+        <CardFallback title={item.title} isFilling />
+      )}
+    </figure>
+  );
+}

@@ -2,6 +2,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useToast} from '@astryxdesign/core/Toast';
 
 import {api, errorText, episodeTitle, liveStream, playableSources} from './api';
+import {followSearch, mergeResults} from './lateResults';
 import type {EpisodeItem, LiveChannel, MediaItem, ProviderInfo, StreamResult} from './api';
 import {continueEpisode, episodeKey, historyEntryFor, resumePosition} from './history';
 import {isUpcomingItem} from './artwork';
@@ -129,9 +130,12 @@ export function useOzgurceizle(isTvLayout = false) {
     }
   }, []);
 
+  const stopFollowing = useRef<() => void>(() => undefined);
+  useEffect(() => () => stopFollowing.current(), []);
   const runSearch = useCallback(async (q: string) => {
     const trimmed = q.trim();
     const id = ++searchId.current;
+    stopFollowing.current();
     searching.current = Boolean(trimmed);
     setActiveQuery(trimmed);
     if (!trimmed) {
@@ -149,6 +153,10 @@ export function useOzgurceizle(isTvLayout = false) {
       setResults(list);
       if (list.length > 0) rememberSearch(trimmed);
       setStatus(`'${trimmed}' için ${list.length} sonuç`);
+      // Yavaş sitelerin sonuçları ilk yanıttan sonra gelir; ekrana burada eklenir.
+      stopFollowing.current = followSearch(() => api.search(trimmed), fresh =>
+        setResults(shown => mergeResults(shown, uniqueByUrl(fresh), trimmed, window.scrollY > 0
+          || (document.getElementById('astryx-app-shell-main')?.scrollTop ?? 0) > 0)));
     } catch (err) {
       if (id !== searchId.current) return;
       setResults([]);

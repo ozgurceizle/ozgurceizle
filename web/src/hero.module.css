@@ -134,7 +134,13 @@
   grid-template-columns: 1.25fr 1fr;
 }
 
+/* Yüklenirken vitrinin yerini tutar (HomeSkeleton). */
+.skeleton {
+  min-height: clamp(24rem, 40vw, 64vh);
+}
+
 @media (max-width: 45rem) {
+  .skeleton { min-height: clamp(19rem, 49svh, 28rem); }
   .hero:not(.tv) {
     display: flex;
     align-items: flex-end;

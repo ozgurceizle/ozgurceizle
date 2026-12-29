@@ -13,7 +13,6 @@ import {tmdbImage} from './artwork';
 import type {TmdbTitle} from './tmdbMatch';
 import {CardFallback} from './CardFallback';
 import cardStyles from './card.module.css';
-import styles from './detail.module.css';
 
 export {matchCatalog, type TmdbTitle} from './tmdbMatch';
 
@@ -39,7 +38,7 @@ export const TmdbTitleCard = memo(function TmdbTitleCard({
   const candidates = wide ? [backdropImage, poster] : [poster, backdropImage];
   const image = candidates.find(url => url && !failed.includes(url)) ?? null;
   return (
-    <ClickableCard label={title.title} padding={0} width={wide ? width : sizes.rail} onClick={() => onOpen(title)}>
+    <ClickableCard data-card="" data-plain="" variant="transparent" label={title.title} padding={0} width={wide ? width : sizes.rail} onClick={() => onOpen(title)}>
       <VStack gap={0}>
         <div className={cardStyles.frame}>
           {image ? (
@@ -54,7 +53,7 @@ export const TmdbTitleCard = memo(function TmdbTitleCard({
           ) : (
             <CardFallback title={title.title} />
           )}
-          {(wide || image !== poster || !poster) && (
+          {wide && (
             <>
               <div className={cardStyles.shade} />
               <div className={cardStyles.brand}>
@@ -68,12 +67,12 @@ export const TmdbTitleCard = memo(function TmdbTitleCard({
             </div>
           )}
         </div>
-        {!wide && poster && image === poster && (
-          <VStack paddingInline={2} paddingBlockStart={2}>
+        {!wide && (
+          <VStack paddingBlockStart={2}>
             <Text weight="semibold" maxLines={1}>{title.title}</Text>
           </VStack>
         )}
-        <HStack gap={2} vAlign="center" justify="between" padding={2}>
+        <HStack gap={2} vAlign="center" justify="between" paddingBlock={0.5}>
           <Text type="supporting" color="secondary" maxLines={1}>
             {caption ?? [title.year, title.type === 'tv' ? 'Dizi' : 'Film'].filter(Boolean).join(' • ')}
           </Text>
@@ -111,18 +110,18 @@ export const PersonCard = memo(function PersonCard({
   const [failedImage, setFailedImage] = useState<string | null>(null);
   const image = wantedImage && failedImage !== wantedImage ? wantedImage : null;
   return (
-    <ClickableCard label={name} padding={0} width={width} onClick={() => onOpen(id)}>
+    <ClickableCard data-card="" data-plain="" variant="transparent" label={name} padding={0} width={width} onClick={() => onOpen(id)}>
       <VStack gap={0}>
-        <div className={styles.person}>
+        <div className={cardStyles.frame}>
           {image ? (
-            <img src={image} alt="" loading="lazy" decoding="async" onError={() => setFailedImage(image)} />
+            <img className={cardStyles.image} src={image} alt="" loading="lazy" decoding="async" onError={() => setFailedImage(image)} />
           ) : (
             <Center height="100%">
               <Icon icon={User} size="lg" color="tertiary" />
             </Center>
           )}
         </div>
-        <VStack gap={0.5} padding={2}>
+        <VStack gap={0.5} paddingBlock={2}>
           <Text weight="semibold" maxLines={1}>
             {name}
           </Text>
