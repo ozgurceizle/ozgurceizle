@@ -11,6 +11,7 @@ import {HoverPreviewProvider} from './HoverPreview';
 import {useBillboardShell} from './billboard';
 import {FeaturedHero} from './FeaturedHero';
 import {HomeSkeleton} from './HomeSkeleton';
+import {CategoryTile, useCategories} from './Categories';
 import {ratingOf, seededShuffle, todaySeed, yearOf} from './robot';
 import {continueEpisode, forgetEntry, historyKey, remainingLabel, useContinueWatching, useFinishedEntries} from './history';
 import {listItems, removeFromList, useLists} from './lists';
@@ -24,6 +25,8 @@ import {useForYou} from './tastes';
 import {YOUTUBE_PROVIDER} from './youtube';
 
 const RAIL_SIZE = 16;
+/** Afiş yerine yatay sahne görseliyle çizilen raflar. */
+const WIDE_RAILS = new Set(['continue', 'new-episodes', 'top']);
 
 export interface Rail {
   id: string;
@@ -118,6 +121,7 @@ interface DiscoverProps {
   onPlay?: (item: MediaItem) => void;
   onRetry: () => void;
   onShowAll: (target: RailTarget) => void;
+  onOpenGenre?: (genre: string) => void;
 }
 
 const AWARD_PATTERN = /\b(oscar|akademi ödül|altın palmiye|palme d'or|cannes|emmy|bafta|altın küre|golden globe|venedik|berlinale|ödüllü|award)\b/i;
@@ -279,10 +283,13 @@ export function buildRails(items: MediaItem[]): Rail[] {
   }
 }
 
-export function Discover({items, isLoading, busyUrl, onOpen, onPlay, onRetry, onShowAll}: DiscoverProps) {
+export function Discover({items, isLoading, busyUrl, onOpen, onPlay, onRetry, onShowAll, onOpenGenre}: DiscoverProps) {
   const continueRail = useContinueRail(items);
   const newEpisodesRail = useNewEpisodesRail(items);
   const [railsRef, CARD_WIDTH] = useRowCardWidth();
+  // Yatay sahne kartı iki afiş genişliğinde: raflar aynı sütunlara oturur.
+  const WIDE_WIDTH = CARD_WIDTH * 2 + 12;
+  const TILE_WIDTH = Math.max(160, Math.round(CARD_WIDTH * 1.4));
   // Süreler okundukça "Kısa filmler" dolar.
   const metaVersion = useMetaVersion();
   // Yerli bilgisi TMDB'den de gelir; eşleşmeler tamamlandıkça şerit dolar.
@@ -307,6 +314,7 @@ export function Discover({items, isLoading, busyUrl, onOpen, onPlay, onRetry, on
     [lists, items],
   );
   const genreRails = useGenreRails(items);
+  const categories = useCategories(items);
   const finished = useFinishedEntries(RAIL_SIZE);
   const watchedRail = useMemo<Rail | null>(
     () =>
@@ -409,11 +417,22 @@ export function Discover({items, isLoading, busyUrl, onOpen, onPlay, onRetry, on
     </section>
   );
 
+  // Kategoriler, ilk katalog rafından sonra.
+  const categoriesAfter = Math.min(rails.length - 1, Math.max(0, top10After + listRails.length + 1));
+  const categoryRail = onOpenGenre && categories.length >= 4 && (
+    <VStack gap={3} className={cardStyles.rail}>
+      <Heading level={3} accessibilityLevel={2}>Kategoriler</Heading>
+      <Rail gap={3} label="Kategoriler">
+        {categories.map(c => <CategoryTile key={c.genre} genre={c.genre} item={c.item} width={TILE_WIDTH} onOpen={onOpenGenre} />)}
+      </Rail>
+    </VStack>
+  );
+
   return (
     <HoverPreviewProvider onPlay={play} onOpen={onOpen}>
     {featured.length > 0 && <FeaturedHero choices={featured} busyUrl={busyUrl} onOpen={play} onInfo={onOpen} />}
-    <div ref={railsRef} className={featured.length ? `${cardStyles.overHero} ${cardStyles.gutter}` : cardStyles.gutter}>
-    <VStack gap={8}>
+    <div ref={railsRef} className={featured.length ? cardStyles.overHero : undefined}>
+    <VStack gap={10}>
       {top10After < 0 && top10Rail}
       {rails.map((rail, index) => (
         <Fragment key={rail.id}>
@@ -438,12 +457,15 @@ export function Discover({items, isLoading, busyUrl, onOpen, onPlay, onRetry, on
             )}
           </HStack>
           <Rail gap={3} label={rail.title}>
-            {rail.items.map(item =>
+            {rail.items.map(item => {
+              const isWide = WIDE_RAILS.has(rail.id);
+              return (
               editing === rail.id && rail.onRemove ? (
-                <VStack key={item.url} gap={2} width={CARD_WIDTH}>
+                <VStack key={item.url} gap={2} width={isWide ? WIDE_WIDTH : CARD_WIDTH}>
                   <BackdropCard
                     item={item}
-                    width={CARD_WIDTH}
+                    isWide={isWide}
+                    width={isWide ? WIDE_WIDTH : CARD_WIDTH}
                     isBusy={busyUrl === item.url}
                     onOpen={onOpen}
                     caption={rail.captions?.[item.url]}
@@ -460,19 +482,21 @@ export function Discover({items, isLoading, busyUrl, onOpen, onPlay, onRetry, on
                 <BackdropCard
                   key={item.url}
                   item={item}
-                  width={CARD_WIDTH}
+                  isWide={isWide}
+                  width={isWide ? WIDE_WIDTH : CARD_WIDTH}
                   isBusy={busyUrl === item.url}
                   onOpen={onOpen}
                   caption={rail.captions?.[item.url]}
                   episode={rail.episodes?.[item.url]}
                   isBare
                 />
-              ),
-            )}
+              ));
+            })}
           </Rail>
         </VStack>
         </div>
         {index === top10After && top10Rail}
+        {index === categoriesAfter && categoryRail}
         </Fragment>
       ))}
     </VStack>
@@ -498,7 +522,7 @@ function useRowCardWidth(): [(el: HTMLDivElement | null) => void, number] {
     observer.observe(el);
     return () => observer.disconnect();
   }, [el]);
-  const base = width >= 1280 ? 8 : width >= 1080 ? 7 : width >= 800 ? 5 : width >= 600 ? 4 : width >= 390 ? 3 : 2;
+  const base = width >= 1500 ? 8 : width >= 1180 ? 7 : width >= 960 ? 6 : width >= 760 ? 5 : width >= 560 ? 4 : width >= 330 ? 3 : 2;
   const count = Math.max(2, base + (density === 'compact' ? 1 : density === 'roomy' ? -1 : 0));
   const gap = 12;
   const peek = 0.22;

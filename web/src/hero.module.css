@@ -136,27 +136,7 @@
 
 /* Yüklenirken vitrinin yerini tutar (HomeSkeleton). */
 .skeleton {
-  min-height: clamp(24rem, 40vw, 64vh);
-}
-
-@media (max-width: 45rem) {
-  .skeleton { min-height: clamp(19rem, 49svh, 28rem); }
-  .hero:not(.tv) {
-    display: flex;
-    align-items: flex-end;
-    min-height: clamp(19rem, 49svh, 28rem);
-  }
-  .hero:not(.tv) .shade {
-    background: linear-gradient(to top, var(--color-background-body), color-mix(in srgb, var(--color-background-body) 86%, transparent) 32%, transparent 74%);
-  }
-  .mobileBody.mobileBody { padding-top: 8rem; }
-}
-
-@media (min-width: 45.01rem) and (max-width: 56.25rem) {
-  .hero.billboard {
-    margin-inline: calc(-1 * var(--spacing-3));
-    margin-top: calc(-1 * var(--spacing-3));
-  }
+  min-height: clamp(26rem, 74svh, 48rem);
 }
 
 /* Koyu logo: koyu zeminde okunmadığı için beyaza çevrilir. */
@@ -164,45 +144,54 @@
   filter: brightness(0) invert(1) drop-shadow(0 2px 10px rgb(0 0 0 / 0.6));
 }
 
-/* v2.1 — vitrin modu (masaüstü ana sayfa): görsel kenardan kenara, üst menü
-   üstüne biner, alttaki raflar vitrinin alt kısmına taşar. Netflix web
-   düzenindeki gibi sol altta logo, künye, üç satır açıklama ve iki büyük düğme. */
-.billboard {
-  margin-inline: calc(-1 * var(--spacing-6));
-  margin-top: calc(-1 * var(--spacing-6));
-  border-radius: 0;
-  height: auto;
-  min-height: clamp(29rem, 48vw, 76vh);
-  padding-top: 4rem;
+/* Bilgisayar ve tablet: görsel yan menünün kenarından ekranın sağına yayılır, altı
+   sayfa rengine erir. Sol altta logo, künye, üç satır açıklama ve düğmeler. */
+.billboard,
+.billboard.hasBackdrop {
   display: flex;
   align-items: flex-end;
-  padding-left: calc(4vw - var(--spacing-8));
-  padding-bottom: clamp(4rem, 7vw, 8rem);
+  margin-top: calc(-1 * var(--page-pad));
+  margin-inline: calc(-1 * var(--page-pad));
+  height: auto;
+  min-height: clamp(28rem, 80vh, 54rem);
+  padding-inline: calc(var(--page-pad) - var(--spacing-8));
+  padding-bottom: 3rem;
+  border-radius: 0;
   background: var(--color-background-body);
 }
 
-.billboard.hasBackdrop {
-  min-height: clamp(29rem, 48vw, 76vh);
+/* Metin her temada koyu geçişin üstünde durur: renkler koyu temadan gelir. */
+.billboard > :last-child,
+.mobileBody {
+  color-scheme: dark;
+  color: white;
+}
+
+.mobileBody > * > :global(.astryx-text),
+.billboard .description > *,
+.billboard .description {
+  color: rgb(255 255 255 / 0.86) !important;
 }
 
 .billboard .backdropImage {
   object-position: center 18%;
 }
 
+/* Yazının altındaki koyuluk açık temada da kalır: metin her zaman beyaz. */
 .billboard .shade {
   background:
-    linear-gradient(77deg, rgb(0 0 0 / 0.9) 0%, rgb(0 0 0 / 0.54) 38%, rgb(0 0 0 / 0) 78%),
-    linear-gradient(180deg, rgb(0 0 0 / 0.5) 0%, rgb(0 0 0 / 0) 16%),
-    linear-gradient(0deg, var(--color-background-body) 0%, rgb(0 0 0 / 0) 26%);
+    linear-gradient(0deg, light-dark(transparent, var(--color-background-body)) 0%, transparent 22%),
+    linear-gradient(90deg, rgb(0 0 0 / 0.75) 0%, rgb(0 0 0 / 0.62) 22%, rgb(0 0 0 / 0.34) 44%, rgb(0 0 0 / 0.1) 62%, transparent 76%),
+    linear-gradient(0deg, rgb(0 0 0 / 0.6) 0%, transparent 50%);
 }
 
 .billboard .logo {
-  max-width: min(520px, 34vw);
-  max-height: min(9rem, 18vh);
+  max-width: min(30rem, 42%);
+  max-height: min(10rem, 20vh);
 }
 
 .billboard .description {
-  max-width: min(600px, 38vw);
+  max-width: min(36rem, 52%);
 }
 
 /* Görsel yoksa afiş kutusu yerine afişin kendisi zemin olur. */
@@ -214,39 +203,15 @@
   opacity: 0.45;
 }
 
-/* Bilgi düğmesi, görselden bağımsız olarak okunur. */
-.billboard .actions > :nth-child(2) {
-  background: rgb(109 109 110 / 0.7) !important;
+/* İkincil düğme görselin üstünde de okunur. */
+.billboard .actions > :nth-child(n + 2) {
+  background: rgb(60 60 62 / 0.78) !important;
   color: white !important;
   border-color: transparent !important;
 }
 
-.billboard .actions > :nth-child(2):hover {
-  background: rgb(109 109 110 / 0.45) !important;
-}
-
-/* Üst menü vitrinin üstüne biner: önce saydam, sayfa kayınca koyu zemin. */
-@media (min-width: 45.01rem) {
-:global(html[data-billboard]) :global(.astryx-app-shell-header):not(:has([aria-keyshortcuts][aria-current])) {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 30;
-  background: linear-gradient(180deg, rgb(0 0 0 / 0.72) 10%, rgb(0 0 0 / 0));
-  transition: background-color 300ms ease;
-}
-
-:global(html[data-billboard]) :global(.astryx-app-shell-header) :global(.astryx-layout-header),
-:global(html[data-billboard]) :global(.astryx-app-shell-header) :global(.astryx-top-nav) {
-  background-color: transparent;
-  border-color: transparent;
-  box-shadow: none;
-}
-
-:global(html[data-billboard][data-scrolled]) :global(.astryx-app-shell-header) {
-  background-color: var(--color-background-body);
-}
+.billboard .actions > :nth-child(n + 2):hover {
+  background: rgb(92 92 95 / 0.85) !important;
 }
 
 .showcase {
@@ -254,81 +219,77 @@
   touch-action: pan-y pinch-zoom;
 }
 
+/* Vitrin çizgileri: seçili olan uzar. */
 .choices {
-  display: flex;
   position: absolute;
-  right: max(0rem, calc(4vw - var(--spacing-6)));
-  bottom: clamp(5rem, 9vw, 10rem);
+  right: 0;
+  bottom: 5rem;
+  display: flex;
   align-items: center;
-  gap: var(--spacing-2);
 }
 
 .choice {
   position: relative;
-  width: clamp(3.4rem, 6vw, 7.5rem);
+  width: 2.25rem;
+  height: 2.75rem;
   padding: 0;
-  border-radius: var(--radius-element);
-  aspect-ratio: 1.65;
-  overflow: hidden;
   border: none;
-  background: var(--color-background-surface);
-  color: var(--color-text-primary);
+  border-radius: var(--radius-inner);
+  background: transparent;
   cursor: pointer;
-  opacity: .7;
+  transition: width 300ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.choice img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+.choice[aria-pressed="true"] { width: 3.5rem; }
+
+.choice::before {
+  content: '';
+  position: absolute;
+  inset: calc(50% - 2px) var(--spacing-1);
+  border-radius: var(--radius-full);
+  background: rgb(255 255 255 / 0.42);
+  transition: background-color 200ms ease;
 }
 
-.choice[aria-pressed="true"], .choice:hover, .choice:focus-visible {
-  opacity: 1;
-  outline: .125rem solid var(--color-text-primary);
-  outline-offset: .125rem;
+.choice[aria-pressed="true"]::before { background: var(--color-accent); }
+
+@media (hover: hover) {
+  .choice:not([aria-pressed="true"]):hover::before { background: white; }
 }
 
-.choice[aria-pressed="true"] {
-  outline-color: var(--color-accent);
+.choice:focus-visible {
+  outline: 2px solid white;
+  outline-offset: -4px;
 }
 
-@media (min-width: 60.01rem) {
-  .billboard .actions { max-width: 50vw; }
-}
-
-@media (max-width: 60rem) {
-  .choices {
-    inset: auto 0 4vw;
-    justify-content: center;
-    gap: 0;
-  }
-
-  .choice {
-    width: 2.75rem;
-    height: 2.75rem;
-    background: transparent;
-    opacity: 1;
-  }
-
-  .choice::before {
-    content: '';
-    position: absolute;
-    inset: 46% var(--spacing-1);
-    border-radius: var(--radius-full);
-    background: color-mix(in srgb, var(--color-text-primary) 38%, transparent);
-  }
-
-  .choice[aria-pressed="true"]::before { background: var(--color-accent); }
-  .choice:not(:focus-visible) { outline: none; }
-}
-
+/* Telefon: görsel ekranın üstünden başlar, üst çubuk onun üstüne biner. */
 @media (max-width: 45rem) {
-  .choices { position: static; }
-  .mobileBody.mobileBody { padding-top: 7rem; }
+  .hero.hero:not(.tv) {
+    display: flex;
+    align-items: flex-end;
+    margin-top: calc(-1 * var(--page-pad));
+    margin-inline: calc(-1 * var(--page-pad));
+    min-height: clamp(26rem, 74svh, 40rem);
+    border-radius: 0;
+    background: var(--color-background-body);
+  }
+  .hero.hero:not(.tv) .shade {
+    background:
+      linear-gradient(0deg, light-dark(transparent, var(--color-background-body)) 0%, transparent 30%),
+      linear-gradient(0deg, rgb(0 0 0 / 0.86) 0%, rgb(0 0 0 / 0.62) 32%, transparent 64%),
+      linear-gradient(180deg, rgb(0 0 0 / 0.6) 0%, transparent 22%);
+  }
+  .mobileBody.mobileBody { padding-block: 8rem var(--spacing-4); }
+  .mobileBody .logo { max-width: 78%; max-height: 7rem; object-position: center bottom; }
+  .choices {
+    position: static;
+    justify-content: center;
+    margin-top: var(--spacing-1);
+  }
+  .choice::before { background: color-mix(in srgb, var(--color-text-primary) 30%, transparent); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .showcase .backdropImage { animation: none; }
+  .choice { transition: none; }
 }

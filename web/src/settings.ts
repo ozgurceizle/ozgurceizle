@@ -68,11 +68,11 @@ export interface Settings {
   discordPresence: boolean;
   /** İsteğe bağlı özel Discord Application ID (boşsa derlemedeki kimlik kullanılır). */
   discordClientId: string;
-  /** Alt menüde gizlenen düğmeler (gelişmiş mod; `BOTTOM_NAV_ITEMS` kimlikleri). */
+  /** Yan menüde gizlenen düğmeler (gelişmiş mod; `BOTTOM_NAV_ITEMS` kimlikleri). */
   bottomNavHidden: string[];
 }
 
-/** Alt menüde açılıp kapatılabilen düğmeler, çubuktaki sırasıyla. */
+/** Yan menüde açılıp kapatılabilen düğmeler, çubuktaki sırasıyla. */
 export const BOTTOM_NAV_ITEMS = ['anime', 'docs', 'downloads', 'live', 'iptv', 'all', 'random', 'party'] as const;
 export type BottomNavItemId = (typeof BOTTOM_NAV_ITEMS)[number];
 

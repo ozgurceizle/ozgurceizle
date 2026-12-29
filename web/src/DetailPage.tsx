@@ -134,20 +134,14 @@ export function DetailPage(props: DetailPageProps) {
   const tmdb = details.status === 'ready' ? details.data : null;
   const title = item?.title ?? tmdb?.title ?? fallbackTitle ?? '';
 
-  // Bilgisayarda Netflix'teki gibi ortada açılan pencere; telefonda ve TV'de tam ekran.
-  const isPhone = useMediaQuery('(max-width: 720px)', false);
-  const isPopup = !isPhone && !document.documentElement.hasAttribute('data-tv');
-
   return (
     <Dialog
       isOpen
-      variant={isPopup ? 'standard' : 'fullscreen'}
-      width={isPopup ? 'min(1080px, 94vw)' : undefined}
-      maxHeight={isPopup ? '94dvh' : undefined}
+      variant="fullscreen"
       padding={0}
       aria-label={title}
       onOpenChange={open => !open && onClose()}>
-      <DetailBody {...props} tmdb={tmdb} isTmdbLoading={details.status === 'loading'} title={title} isPopup={isPopup} />
+      <DetailBody {...props} tmdb={tmdb} isTmdbLoading={details.status === 'loading'} title={title} />
     </Dialog>
   );
 }
@@ -173,8 +167,7 @@ function DetailBody({
   onSearch,
   onOpenGenre,
   hasPlayFocus = false,
-  isPopup = false,
-}: DetailPageProps & {tmdb: TmdbDetails | null; isTmdbLoading: boolean; title: string; isPopup?: boolean}) {
+}: DetailPageProps & {tmdb: TmdbDetails | null; isTmdbLoading: boolean; title: string}) {
   const showToast = useToast();
   // Sade modda yalnız izlemek için gerekenler; eşleşme düzeltme, birlikte izle, izleme durumu ve favori Gelişmiş modda.
   const {advancedMode: advanced} = useSettings();
@@ -360,7 +353,7 @@ function DetailBody({
     .sort((a, b) => Number(!!b.match) - Number(!!a.match)), [tmdb, catalog]);
 
   return (
-    <VStack gap={0} className={`${styles.page} ${isPopup ? styles.popup : ''}`}>
+    <VStack gap={0} className={styles.page}>
       {/* ── Vitrin ── */}
       <div className={styles.hero}>
         {backdrop ? (
@@ -579,7 +572,7 @@ function DetailBody({
         </VStack>
       </div>
 
-      <VStack gap={10} paddingInline={pagePadding} paddingBlockEnd={10} paddingBlockStart={2}>
+      <VStack gap={10} className={styles.sections} paddingInline={pagePadding} paddingBlockEnd={10} paddingBlockStart={6}>
         {/* ── Kısa bilgiler ── */}
         {(tmdb?.cast.length || people.length || item) && (
           <Grid columns={{minWidth: 260, max: 3}} gap={6}>

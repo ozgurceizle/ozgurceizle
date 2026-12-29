@@ -5,7 +5,9 @@ import {AppShell} from '@astryxdesign/core/AppShell';
 import {Divider} from '@astryxdesign/core/Divider';
 import {NavItem, Navigation} from './Navigation';
 import {Kbd} from '@astryxdesign/core/Kbd';
-import {BottomNav, BottomNavDivider, BottomNavItem} from './BottomNav';
+import {Sidebar} from './Sidebar';
+import type {SidebarItem} from './Sidebar';
+import {CategoryGrid, GenreStrip} from './Categories';
 import {ProfileNavItem} from './ProfileSwitcher';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
 import {Heading, Text} from '@astryxdesign/core/Text';
@@ -44,6 +46,7 @@ import {
   EyeSlash,
   FilmReel,
   FilmSlate,
+  SlidersHorizontal,
   GearSix,
   Keyboard,
   House,
@@ -54,7 +57,6 @@ import {
   SquaresFour,
   Television,
   DotsThreeOutline,
-  CaretDown,
   CaretRight,
   ClockCounterClockwise,
 } from '@phosphor-icons/react';
@@ -124,7 +126,6 @@ import {qualityLabel, useMaxVideoHeight} from './quality';
 import {hasNativePlayer} from './nativePlayer';
 import {initPanicShortcut, usePanicShortcut} from './panic';
 import {FAVORITES_ID, WATCH_LATER_ID, addToList, createList, deleteList, isBuiltInList, listItems, removeFromList, renameList, useLists} from './lists';
-import cardStyles from './card.module.css';
 
 type BrowseSection = 'discover' | 'all' | 'movie' | 'series' | 'anime' | 'docs' | 'live' | 'matches' | 'iptv';
 /** A browse section, or one of the user's lists (`list:<id>`). */
@@ -173,7 +174,7 @@ const LANGUAGE_FILTERS = [
   {value: 'es', label: 'İspanyolca'},
   {value: 'fr', label: 'Fransızca'},
 ];
-const GENRE_OPTIONS = [{value: 'all', label: 'Her tür'}, ...GENRES.map(g => ({value: g, label: g}))];
+const GENRE_OPTIONS = [{value: 'all', label: 'Tümü'}, ...GENRES.map(g => ({value: g, label: g}))];
 const ORIGIN_OPTIONS = [
   {value: 'all', label: 'Yerli ve yabancı'},
   {value: 'local', label: 'Yerli'},
@@ -231,7 +232,7 @@ export function App() {
   const isPhone = useMediaQuery(PHONE_QUERY, false);
   // Sade mod (varsayılan): akış platformu kadar az düğme. Araçlar Gelişmiş modda.
   const {advancedMode: advanced, bottomNavHidden} = useSettings();
-  /** Alt menüde görünen düğme mi (Ayarlar → Görünüm → Alt menüdeki düğmeler). İndirilenler yalnız uygulamada. */
+  /** Yan menüde görünen düğme mi (Ayarlar → Görünüm → Yan menüdeki düğmeler). İndirilenler yalnız uygulamada. */
   const navShown = (id: BottomNavItemId) => !bottomNavHidden.includes(id) && (id !== 'downloads' || isTauriRuntime());
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isTmdbOpen, setIsTmdbOpen] = useState(false);
@@ -251,7 +252,7 @@ export function App() {
   const hasIptv = useIptvConfig().lists.length > 0;
   const [providerFilter, setProviderFilter] = useState('all');
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const compactFilters = isPhone && advanced;
+  const compactFilters = advanced;
   const filterWidth = (width: number) => isPhone ? 'calc(50% - var(--spacing-2))' : width;
   const [yearFilter, setYearFilter] = useState('all');
   const [ratingFilter, setRatingFilter] = useState('0');
@@ -310,6 +311,10 @@ export function App() {
     originFilter !== 'all' ||
     durationFilter !== 'all' ||
     languageFilter !== 'all';
+  /** "Filtreler" düğmesinin arkasındaki bir süzgeç açık mı (tür ve sıralama zaten görünür). */
+  const hasExtraFilters =
+    providerFilter !== 'all' || yearFilter !== 'all' || ratingFilter !== '0' || multiOnly ||
+    originFilter !== 'all' || durationFilter !== 'all' || languageFilter !== 'all';
   const byFilters = useCallback(
     (item: MediaItem) => {
       const year = yearOf(item);
@@ -572,6 +577,11 @@ export function App() {
     setSection('all');
     setGenreFilter(genre);
   };
+  /** Arama penceresindeki ve ana sayfadaki tür karosu. */
+  const openCategory = (genre: string) => {
+    setIsSearchOpen(false);
+    openGenre(genre);
+  };
   const people = usePeopleSearch(activeQuery);
 
   const showDiscover = section === 'discover' && !isSearchView;
@@ -674,71 +684,75 @@ export function App() {
 
   const searching = isSearchView || isSearchVisible;
   const navSection = (target: BrowseSection, icon: typeof House) => (
-    <NavItem label={sectionTitles[target]} icon={isPhone ? icon : undefined}
+    <NavItem label={sectionTitles[target]} icon={icon}
       isSelected={section === target && !searching} onClick={() => goTo(target)} />
   );
-  const searchAction = (
-    <NavItem label={t('search.label')} title={t('search.tooltip')} icon={MagnifyingGlass}
-      isSelected={searching} onClick={openSearch} shortcut={isPhone ? undefined : '/'} />
-  );
-  const primary = (
+  const listIcon = (id: string) => (id === WATCH_LATER_ID ? BookmarkSimple : id === FAVORITES_ID ? Heart : ListBullets);
+  /** Telefonun alt sekmeleri. */
+  const phoneTabs = (
     <>
       {navSection('discover', House)}
       {navSection('series', Television)}
+      <NavItem label={t('search.label')} title={t('search.tooltip')} icon={MagnifyingGlass} isSelected={searching} onClick={openSearch} />
       {navSection('movie', FilmSlate)}
-      {!isPhone && navSection('matches', Broadcast)}
-      {isPhone && searchAction}
       <DropdownMenu
         items={listMenuItems}
-        placement={isPhone ? 'above' : 'below'}
-        alignment={isPhone ? 'end' : 'start'}
+        placement="above"
+        alignment="end"
         menuWidth={240}
         renderTrigger={props => (
-          <NavItem {...props} label={t('nav.lists')} icon={isPhone ? ListBullets : undefined}
-            isSelected={Boolean(activeList) && !searching} />
+          <NavItem {...props} label={t('nav.lists')} icon={ListBullets} isSelected={Boolean(activeList) && !searching} />
         )}
       />
     </>
   );
-  /* Bilgisayarda ana sekmeler alttaki liquid glass menüde. */
-  const desktopTabs = (
-    <BottomNav label={t('nav.menu')}>
-      {(['discover', 'series', 'movie'] as const).map((target, index) => (
-        <BottomNavItem key={target} label={sectionTitles[target]} icon={[House, Television, FilmSlate][index]}
-          isSelected={section === target && !searching} onClick={() => goTo(target)} />
-      ))}
-      <DropdownMenu
-        items={listMenuItems}
-        placement="above"
-        menuWidth={240}
-        renderTrigger={props => (
-          <BottomNavItem {...props} label={t('nav.lists')} icon={ListBullets} isSelected={Boolean(activeList) && !searching} />
-        )}
-      />
-      {advanced && (
-        <>
-          <BottomNavDivider />
-          {([
-            ['anime', Sparkle, 'Anime'],
-            ['docs', Planet, sectionTitles.docs],
-            ['downloads', DownloadSimple, 'İndirilenler'],
-            ['live', Broadcast, t('nav.live')],
-            ...(hasIptv ? [['iptv', FilmReel, sectionTitles.iptv] as const] : []),
-            ['all', SquaresFour, t('nav.allTitles')],
-          ] as const).filter(([target]) => navShown(target)).map(([target, icon, label]) =>
-            target === 'downloads' ? (
-              <BottomNavItem key={target} label={label} icon={icon} isSelected={isDownloadsOpen} onClick={() => setIsDownloadsOpen(true)} />
-            ) : (
-              <BottomNavItem key={target} label={label} icon={icon}
-                isSelected={section === target && !searching} onClick={() => goTo(target)} />
-            ),
-          )}
-          {(navShown('random') || navShown('party')) && <BottomNavDivider />}
-          {navShown('random') && <BottomNavItem label={t('action.random')} icon={Shuffle} disabled={catalog.length === 0} onClick={() => setIsRandomOpen(true)} />}
-          {navShown('party') && <BottomNavItem label={t('nav.party')} icon={UsersThree} onClick={() => openWatchTogether()} />}
-        </>
-      )}
-    </BottomNav>
+  const sidebarSection = (target: BrowseSection, icon: typeof House): SidebarItem => ({
+    id: target, label: sectionTitles[target], icon, isSelected: section === target && !searching, onClick: () => goTo(target),
+  });
+  const sidebar = (
+    <Sidebar
+      settingsLabel={t('action.settings')}
+      onSettings={openSettings}
+      groups={[
+        {
+          title: t('nav.menu'),
+          isTitleHidden: true,
+          items: [
+            {id: 'search', label: t('search.label'), icon: MagnifyingGlass, isSelected: searching, end: <Kbd keys="/" />, onClick: openSearch},
+            sidebarSection('discover', House),
+            sidebarSection('series', Television),
+            sidebarSection('movie', FilmSlate),
+            ...(advanced && navShown('live') ? [{...sidebarSection('live', Broadcast), isSelected: showLive}] : []),
+          ],
+        },
+        {
+          title: 'Keşfet',
+          items: advanced ? [
+            ...(navShown('anime') ? [sidebarSection('anime', Sparkle)] : []),
+            ...(navShown('docs') ? [sidebarSection('docs', Planet)] : []),
+            ...(hasIptv && navShown('iptv') ? [sidebarSection('iptv', FilmReel)] : []),
+            ...(navShown('all') ? [sidebarSection('all', SquaresFour)] : []),
+            ...(navShown('random') ? [{id: 'random', label: t('action.random'), icon: Shuffle, isDisabled: catalog.length === 0, onClick: () => setIsRandomOpen(true)}] : []),
+            ...(navShown('party') ? [{id: 'party', label: t('nav.party'), icon: UsersThree, onClick: () => openWatchTogether()}] : []),
+            ...(navShown('downloads') ? [{id: 'downloads', label: 'İndirilenler', icon: DownloadSimple, isSelected: isDownloadsOpen, onClick: () => setIsDownloadsOpen(true)}] : []),
+          ] : [],
+        },
+        {
+          title: t('nav.lists'),
+          items: [
+            ...lists.map(list => ({
+              id: `list:${list.id}`,
+              label: list.name,
+              icon: listIcon(list.id),
+              isSelected: activeList?.id === list.id && !searching,
+              end: list.entries.length > 0 ? <Text type="supporting" color="secondary" hasTabularNumbers>{list.entries.length}</Text> : undefined,
+              onClick: () => goTo(`list:${list.id}`),
+            })),
+            {id: 'new-list', label: t('nav.newList'), icon: Plus, onClick: () => setNaming({mode: 'new' as const, withItem: null})},
+          ],
+        },
+      ]}
+    />
   );
   const moreItems: DropdownMenuOption[] = [
     {id: 'anime', label: 'Anime', icon: <Icon icon={Sparkle} />, onClick: () => goTo('anime')},
@@ -753,25 +767,26 @@ export function App() {
   const more = advanced && (
     <DropdownMenu items={moreItems} alignment="end" menuWidth={248} menuMaxHeight={440}
       renderTrigger={props => (
-        <NavItem {...props} label={t('nav.more')} icon={isPhone ? DotsThreeOutline : CaretDown}
-          iconOnly={isPhone} isSelected={!searching && moreItems.some(item => 'id' in item && item.id === section)} />
+        <NavItem {...props} label={t('nav.more')} icon={DotsThreeOutline}
+          iconOnly isSelected={!searching && moreItems.some(item => 'id' in item && item.id === section)} />
       )}
     />
   );
 
   return (
-    <AppShell contentPadding={isNarrow ? 3 : 6}
-      topNav={!player && (
-        <Navigation label={isPhone ? t('nav.tools') : t('nav.menu')} onHome={() => goTo('discover')}
+    <AppShell contentPadding={isPhone ? 4 : isNarrow ? 6 : 8} variant="wash"
+      mobileNav={{breakpoint: 'none', hasToggle: false}}
+      sideNav={!player && !isPhone && sidebar}
+      topNav={!player && isPhone && (
+        <Navigation label={t('nav.tools')} onHome={() => goTo('discover')}
           actions={<>
-            {isPhone && <NavItem iconOnly label={sectionTitles.matches} icon={Broadcast} isSelected={section === 'matches' && !searching} onClick={() => goTo('matches')} />}
-            {isPhone ? more : searchAction}
+            <NavItem iconOnly label={sectionTitles.matches} icon={Broadcast} isSelected={section === 'matches' && !searching} onClick={() => goTo('matches')} />
+            {more}
             <NavItem iconOnly label={t('action.settings')} icon={GearSix} onClick={openSettings} />
             <ProfileNavItem />
-          </>}>
-        </Navigation>
+          </>} />
       )}>
-      <VStack gap={6} className={showDiscover ? undefined : cardStyles.gutter}>
+      <VStack gap={6}>
         <CastBar />
         {error && <Banner status="error" title="İçerikler yüklenemedi" description={error} collapsible={false} />}
         {zs.offlineSince !== null && (
@@ -796,7 +811,7 @@ export function App() {
               <StackItem size="fill">
                 <HStack gap={3} vAlign="center">
                   <Heading level={1} maxLines={2} wordBreak="break-word">{heading}</Heading>
-                  {!busy && !isOwnPage && count > 0 && <Token label={`${count} ${t('action.itemsCount')}`} size="sm" />}
+                  {!isPhone && !busy && !isOwnPage && count > 0 && <Token label={`${count} ${t('action.itemsCount')}`} size="sm" />}
                 </HStack>
               </StackItem>
               {showList && activeListItems.length > 0 && (
@@ -826,16 +841,27 @@ export function App() {
                   ]}
                 />
               )}
+              {!isOwnPage && !showList && (
+                <Selector
+                  label="Sıralama"
+                  isLabelHidden
+                  width={isPhone ? 152 : 190}
+                  options={SORT_OPTIONS}
+                  value={sortOrder}
+                  onChange={v => setSortOrder(v ?? 'default')}
+                />
+              )}
               {compactFilters && !isOwnPage && !showList && (
                 <Button
                   label={filtersOpen ? t('action.done') : t('action.filters')}
                   aria-expanded={filtersOpen}
-                  variant={hasFilters ? 'primary' : 'secondary'}
-                  size="sm"
+                  variant={hasExtraFilters ? 'primary' : 'secondary'}
+                  icon={<Icon icon={SlidersHorizontal} />}
+                  isIconOnly={isPhone}
                   onClick={() => setFiltersOpen(open => !open)}
                 />
               )}
-              {advanced && !isOwnPage && (!compactFilters || filtersOpen || showList) && (
+              {advanced && !isOwnPage && (filtersOpen || showList) && (
                 <Selector
                   label="Kaynak"
                   isLabelHidden
@@ -846,9 +872,10 @@ export function App() {
                 />
               )}
             </HStack>
-            {!isOwnPage && !showList && (!compactFilters || filtersOpen) && (
+            {!isOwnPage && !showList && !isSearchView && <GenreStrip options={GENRE_OPTIONS} value={genreFilter} onChange={setGenreFilter} />}
+            {!isOwnPage && !showList && (filtersOpen || hasFilters) && (
               <HStack gap={3} vAlign="center" wrap="wrap">
-                {advanced && (
+                {advanced && filtersOpen && (
                   <Selector
                     label="Yıl"
                     isLabelHidden
@@ -858,15 +885,7 @@ export function App() {
                     onChange={v => setYearFilter(v ?? 'all')}
                   />
                 )}
-                <Selector
-                  label="Tür"
-                  isLabelHidden
-                  width={filterWidth(170)}
-                  options={GENRE_OPTIONS}
-                  value={genreFilter}
-                  onChange={v => setGenreFilter(v ?? 'all')}
-                />
-                {advanced && (
+                {advanced && filtersOpen && (
                   <Selector
                     label="Yapım"
                     isLabelHidden
@@ -876,7 +895,7 @@ export function App() {
                     onChange={v => setOriginFilter((v as 'all' | 'local' | 'foreign' | null) ?? 'all')}
                   />
                 )}
-                {advanced && (
+                {advanced && filtersOpen && (
                   <Selector
                     label="Orijinal dil"
                     isLabelHidden
@@ -886,7 +905,7 @@ export function App() {
                     onChange={v => setLanguageFilter(v ?? 'all')}
                   />
                 )}
-                {advanced && (
+                {advanced && filtersOpen && (
                   <Selector
                     label="Süre"
                     isLabelHidden
@@ -896,7 +915,7 @@ export function App() {
                     onChange={v => setDurationFilter(v ?? 'all')}
                   />
                 )}
-                {advanced && (
+                {advanced && filtersOpen && (
                   <Selector
                     label="IMDb puanı"
                     isLabelHidden
@@ -906,15 +925,7 @@ export function App() {
                     onChange={v => setRatingFilter(v ?? '0')}
                   />
                 )}
-                <Selector
-                  label="Sıralama"
-                  isLabelHidden
-                  width={filterWidth(180)}
-                  options={SORT_OPTIONS}
-                  value={sortOrder}
-                  onChange={v => setSortOrder(v ?? 'default')}
-                />
-                {advanced && (
+                {advanced && filtersOpen && (
                   <Switch
                     label="Dublaj ve altyazı seçenekli"
                     value={multiOnly}
@@ -982,6 +993,7 @@ export function App() {
             onPlay={playOrOpen}
             onRetry={refresh}
             onShowAll={target => goTo(target)}
+            onOpenGenre={openCategory}
           />
           </>
         ) : (
@@ -1019,14 +1031,14 @@ export function App() {
       {isSearchOpen && (
         // Üstte sabit: sonuçlar gelirken kutu kaymaz, telefonda klavyenin altında kalmaz.
         <Dialog isOpen aria-label={t('search.label')} onOpenChange={open => !open && setIsSearchOpen(false)}
-          width={isPhone ? 'calc(100vw - var(--spacing-6))' : 640} maxHeight={isPhone ? '56dvh' : '76dvh'}
-          position={isPhone
-            ? {top: 'calc(var(--spacing-3) + env(safe-area-inset-top))', start: 'var(--spacing-3)'}
-            : {top: '12dvh', start: 'calc(50vw - 320px)'}}>
+          variant={isPhone ? 'fullscreen' : 'standard'} width={720} maxHeight="80dvh"
+          position={isPhone ? undefined : {top: '10dvh', start: 'calc(50vw - 360px)'}}>
           <Layout
             content={
               <LayoutContent padding={4}>
                 <VStack gap={4}>
+                  <HStack gap={2} vAlign="center">
+                  <StackItem size="fill">
                   <TextInput
                     label={t('search.label')}
                     isLabelHidden
@@ -1041,6 +1053,9 @@ export function App() {
                     hasAutoFocus
                     width="100%"
                   />
+                  </StackItem>
+                  {isPhone && <Button label="Vazgeç" variant="ghost" onClick={() => setIsSearchOpen(false)} />}
+                  </HStack>
                   {query.trim() ? (
                     <List hasDividers>
                       <ListItem
@@ -1060,7 +1075,9 @@ export function App() {
                         />
                       ))}
                     </List>
-                  ) : recentSearches.length > 0 ? (
+                  ) : (
+                    <VStack gap={6}>
+                    {recentSearches.length > 0 && (
                     <VStack gap={2}>
                       <HStack gap={2} vAlign="center" justify="between">
                         <Text type="supporting" color="secondary" weight="bold">
@@ -1080,12 +1097,14 @@ export function App() {
                         ))}
                       </List>
                     </VStack>
-                  ) : (
-                    <Text type="supporting" color="secondary">
-                      Film ya da dizi adını yaz: katalogdaki eşleşmeler anında çıkar, {isPhone ? 'klavyedeki ara tuşuyla' : 'Enter ile'} tüm sitelerde aranır.
-                    </Text>
+                    )}
+                    <VStack gap={3}>
+                      <Heading level={3} accessibilityLevel={2}>Kategoriler</Heading>
+                      <CategoryGrid catalog={catalog} onOpen={openCategory} />
+                    </VStack>
+                    </VStack>
                   )}
-                  {!isPhone && <HStack gap={3} vAlign="center">
+                  {!isPhone && query.trim() && <HStack gap={3} vAlign="center">
                     <HStack gap={1} vAlign="center">
                       <Kbd keys="Enter" />
                       <Text type="supporting" color="secondary">tüm sitelerde ara</Text>
@@ -1268,7 +1287,7 @@ export function App() {
         />
         </Suspense>
       )}
-      {!player && (isPhone ? <Navigation mobile label={t('nav.menu')}>{primary}</Navigation> : desktopTabs)}
+      {!player && isPhone && <Navigation mobile label={t('nav.menu')}>{phoneTabs}</Navigation>}
     </AppShell>
   );
 }
