@@ -1,4 +1,4 @@
-import {memo, useEffect, useState} from 'react';
+import {memo, useEffect, useRef, useState} from 'react';
 import type {MouseEvent} from 'react';
 import {Grid} from '@astryxdesign/core/Grid';
 import {ClickableCard} from '@astryxdesign/core/ClickableCard';
@@ -21,6 +21,7 @@ import {newEpisodeCount, useFollowState} from './follow';
 import type {HistoryEntry, Progress} from './history';
 import {cardBackdropSize, isUpcomingItem, tmdbImage, useArtwork, useArtworkState, useIsDarkLogo, useNearViewport} from './artwork';
 import {useHoverPreview} from './HoverPreview';
+import {isUnresolved} from './library';
 import {useEpisodeStill} from './tmdbData';
 import {hasNoHover, isTvForced} from './tv';
 import {getSettings, useCardSizes, useSettings} from './settings';
@@ -41,9 +42,16 @@ interface MediaGridProps {
   /** Liste sayfası: her kartın altında "Listeden çıkar". */
   onRemove?: (item: MediaItem) => void;
   removeLabel?: string;
+  /** Listenin kimliği: değişince baştan gösterilir. Verilmezse aramadan ve ilk içerikten çıkarılır. */
+  listId?: string;
+  /** Liste aşağı indikçe uzuyorsa. */
+  feed?: {isDone: boolean; isLoading: boolean; hasFailed: boolean; more: () => void};
 }
 
-export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry, onRemove, removeLabel}: MediaGridProps) {
+/** Ekrana bu kadar kala sıradaki kartlar hazırlanır; kaydıran kullanıcı listenin sonunu görmez. */
+const AHEAD = '1600px';
+
+export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry, onRemove, removeLabel, listId, feed}: MediaGridProps) {
   const isPhone = useMediaQuery('(max-width: 45rem)', false);
   const fitsPair = useMediaQuery('(min-width: 22rem)', false);
   const {density} = useSettings();
@@ -51,25 +59,34 @@ export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry, on
   const GRID_COLUMNS = isPhone && fitsPair && density !== 'roomy'
     ? 2
     : {minWidth: sizes.gridMin, max: sizes.gridMax};
-  const pageSize = isPhone ? 60 : 180;
+  const pageSize = isPhone ? 30 : 60;
   const [visibleLimit, setVisibleLimit] = useState(pageSize);
   // Liste gerçekten değişince (yeni arama ya da başka bir liste) sayfalama başa döner.
   // Üst bileşen aynı içerikli yeni bir dizi verdiğinde "Daha fazla göster" ile açılanlar kaybolmasın.
-  const listKey = `${query}\u0000${items[0]?.url ?? ''}`;
+  const listKey = listId ?? `${query}\u0000${items[0]?.url ?? ''}`;
   useEffect(() => setVisibleLimit(pageSize), [pageSize, listKey]);
+  const end = useRef<HTMLDivElement>(null);
+  const hasMore = visibleLimit < items.length || (!!feed && !feed.isDone);
+  const isWaiting = !!feed?.isLoading && visibleLimit >= items.length;
+  const isStopped = !!feed?.hasFailed && visibleLimit >= items.length;
+  const more = feed?.more;
+  // Listenin sonu yaklaşınca sıradaki kartlar açılır; eldekiler bitiyorsa yeni sayfa istenir.
+  useEffect(() => {
+    const target = end.current;
+    if (!target || !hasMore || isWaiting || isStopped) return undefined;
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(e => e.isIntersecting)) return;
+      if (visibleLimit < items.length) setVisibleLimit(limit => limit + pageSize);
+      if (visibleLimit + pageSize >= items.length) more?.();
+    }, {root: document.getElementById('astryx-app-shell-main'), rootMargin: `${AHEAD} 0px`});
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [hasMore, isWaiting, isStopped, visibleLimit, items.length, pageSize, more]);
 
-  if (isLoading && items.length === 0) {
+  if (items.length === 0 && (isLoading || (feed && !feed.isDone && !feed.hasFailed))) {
     return (
       <Grid columns={GRID_COLUMNS} gap={4}>
-        {Array.from({length: SKELETON_COUNT}, (_, i) => (
-          <VStack key={i} gap={2}>
-            <AspectRatio ratio={2 / 3}>
-              <Skeleton index={i} />
-            </AspectRatio>
-            <Skeleton index={i} height={14} width="70%" />
-            <Skeleton index={i} height={12} width="45%" />
-          </VStack>
-        ))}
+        {skeletons(SKELETON_COUNT)}
       </Grid>
     );
   }
@@ -84,7 +101,7 @@ export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry, on
             ? `“${query}” için hiçbir sağlayıcıda eşleşme yok. Farklı bir yazım deneyin.`
             : 'Sağlayıcılara ulaşılamadı ya da filtre tüm içerikleri gizliyor.'
         }
-        actions={<Button label="Tekrar dene" onClick={onRetry} />}
+        actions={<Button label="Tekrar dene" onClick={() => (feed?.hasFailed ? feed.more() : onRetry())} />}
       />
     );
   }
@@ -102,19 +119,29 @@ export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry, on
             <BackdropCard key={item.url} item={item} isBusy={busyUrl === item.url} onOpen={onOpen} />
           ),
         )}
+        {isWaiting && skeletons(isPhone ? 4 : 12)}
       </Grid>
-      {visibleLimit < items.length && (
-        <Center>
-          <Button
-            label={`Daha fazla göster (${items.length - visibleLimit > pageSize ? `${pageSize}+` : items.length - visibleLimit})`}
-            variant="secondary"
-            onClick={() => setVisibleLimit(limit => limit + pageSize)}
-          />
-        </Center>
-      )}
+      <Center ref={end}>
+        {isStopped && (
+          <VStack gap={2} hAlign="center">
+            <Text color="secondary">Listenin devamı yüklenemedi.</Text>
+            <Button label="Tekrar dene" variant="secondary" onClick={more} />
+          </VStack>
+        )}
+      </Center>
     </VStack>
   );
 }
+
+const skeletons = (count: number) => Array.from({length: count}, (_, i) => (
+  <VStack key={`bekleyen-${i}`} gap={2}>
+    <AspectRatio ratio={2 / 3}>
+      <Skeleton index={i} />
+    </AspectRatio>
+    <Skeleton index={i} height={14} width="70%" />
+    <Skeleton index={i} height={12} width="45%" />
+  </VStack>
+));
 
 /**
  * Standart düzende afiş, TV'de sahne görüntüsü. Eksik afişler yalnız
@@ -243,7 +270,7 @@ export const BackdropCard = memo(function BackdropCard({
           {isBare && !hasText && newEpisodes > 0 && (
             <span className={styles.flag}>{newEpisodes === 1 ? 'Yeni bölüm' : `${newEpisodes} yeni bölüm`}</span>
           )}
-          <QuickDownloadButton item={item} hasPreview={isBare} />
+          {!isUnresolved(item) && <QuickDownloadButton item={item} hasPreview={isBare} />}
           {isBusy && (
             <div className={styles.busy}>
               <Spinner size="md" label="Kaynaklar hazırlanıyor…" />

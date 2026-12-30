@@ -42,7 +42,7 @@ const PersonPage = lazy(() => import('./PersonPage').then(m => ({default: m.Pers
 reloadSettings();
 
 /** OK ile açılan sayfalar: içerik, katalogda olmayan yapım, kişi. */
-type TvPage = {kind: 'item'; item: MediaItem} | {kind: 'title'; ref: TmdbRef; title: string} | {kind: 'person'; id: number};
+type TvPage = {kind: 'item'; item: MediaItem} | {kind: 'title'; title: TmdbTitle} | {kind: 'person'; id: number};
 import cardStyles from './card.module.css';
 import tvStyles from './tvcard.module.css';
 import {buildRails, isAnime, isAnimeOnly, useContinueRail, useGenreRails, useNewEpisodesRail} from './Discover';
@@ -200,7 +200,7 @@ export function TvApp() {
   }, []);
   const openTitle = (title: TmdbTitle) => {
     const match = matchCatalog(catalog, title);
-    pushPage(match ? {kind: 'item', item: match} : {kind: 'title', ref: {id: title.id, type: title.type}, title: title.title});
+    pushPage(match ? {kind: 'item', item: match} : {kind: 'title', title});
   };
   /** Kartta uzun OK: kaynak seçici olmadan doğrudan oynat (kaldığı yerden / sıradaki bölüm). */
   const play = useCallback((item: MediaItem) => void playDirect(item), [playDirect]);
@@ -611,10 +611,11 @@ export function TvApp() {
             />
           ) : (
             <DetailPage
-              key={pages.length + (topPage.kind === 'item' ? topPage.item.url : `${topPage.ref.type}:${topPage.ref.id}`)}
+              key={pages.length + (topPage.kind === 'item' ? topPage.item.url : `${topPage.title.type}:${topPage.title.id}`)}
               item={topPage.kind === 'item' ? topPage.item : null}
-              tmdbRef={topPage.kind === 'title' ? topPage.ref : null}
-              fallbackTitle={topPage.kind === 'title' ? topPage.title : undefined}
+              tmdbRef={topPage.kind === 'title' ? topPage.title : null}
+              wanted={topPage.kind === 'title' ? topPage.title : null}
+              onFound={item => setPages(stack => stack.map(p => (p === topPage ? {kind: 'item', item} : p)))}
               catalog={catalog}
               busyUrl={busyUrl}
               loadingEpisodeUrl={zs.loadingEpisodeUrl}

@@ -6,7 +6,9 @@ import {Grid, gridRows} from '../core/Grid';
 import {CategoryTile} from '../core/CategoryTile';
 import {Poster} from '../core/Poster';
 import {Rail} from '../core/Rail';
-import {CATEGORIES, POPULAR, loadCategoryArt, localTitles, mergeTitles, moreOf, readFeed, type Category} from '../data/categories';
+import {CATEGORIES, hasType, loadCategoryArt, localTitles, queryOf, readFeed, tmdbTypeOf, type Category} from '../data/categories';
+import {feedFor, mergeTitles, type LibraryQuery} from '../../library';
+import {ratingOf, yearOf} from '../../robot';
 import {byPopularity, createCatalog, fallbackCatalog, metaVersion, sections, visible} from '../data/catalog';
 import {Player, type Playback} from '../Player';
 import {Detail} from './Detail';
@@ -18,8 +20,9 @@ export interface Section {
   id: string;
   title: string;
   items: MediaItem[];
-  /** Doluysa liste TMDB'deki kategoriyle sürer ve aşağı indikçe uzar. */
-  feed?: [Category, MediaType];
+  /** Doluysa liste tam katalogla sürer ve aşağı indikçe uzar. */
+  feed?: LibraryQuery;
+  compare?: (a: MediaItem, b: MediaItem) => number;
 }
 
 /** Üstte süzgeç şeridi, altta aşağı indikçe uzayan afiş ızgarası. */
@@ -32,11 +35,12 @@ export function Library(props: {
   const [chosen, choose] = createSignal('');
   const current = createMemo(() => props.sections().find(s => s.id === chosen()) ?? props.sections()[0]);
   const chosenIndex = () => Math.max(0, props.sections().findIndex(s => s.id === current()?.id));
-  const feed = () => { const f = current()?.feed; return f && readFeed(...f); };
-  const items = createMemo(() => mergeTitles(current()?.items ?? NO_ITEMS, feed()?.items ?? NO_ITEMS));
-  const waiting = () => props.loading || (!items().length && !!feed() && !feed()!.done);
-  const more = () => { const f = current()?.feed; if (f) void moreOf(...f); };
-  createEffect(() => { if (current()?.feed) untrack(() => { if (!feed()!.page) more(); }); });
+  const source = createMemo(() => { const query = current()?.feed; return query && feedFor(query); });
+  const feed = () => { const f = source(); return f && readFeed(f); };
+  const items = createMemo(() => mergeTitles(current()?.items ?? NO_ITEMS, feed()?.items ?? NO_ITEMS, current()?.compare, feed()?.isDone ?? true));
+  const waiting = () => props.loading || (!items().length && !!feed() && !feed()!.isDone && !feed()!.hasFailed);
+  const more = () => void source()?.more();
+  createEffect(() => { if (source()) untrack(() => { if (!feed()!.items.length) more(); }); });
 
   const onEdge = (dir: Dir) => dir === 'left' && !!props.edge?.();
   const filter = {id: 'filter', size: () => props.sections().length, onEdge};
@@ -110,6 +114,11 @@ export function Library(props: {
   </section>;
 }
 
+const SORTED: Record<string, {sort: 'newest' | 'rating'; compare: (a: MediaItem, b: MediaItem) => number}> = {
+  new: {sort: 'newest', compare: (a, b) => yearOf(b) - yearOf(a)},
+  top: {sort: 'rating', compare: (a, b) => ratingOf(b) - ratingOf(a)},
+};
+
 /** Filmler ve Diziler: sıralamalar, ardından bütün kategoriler. */
 export function Browse(props: {page: string; openNav: () => boolean; exit: () => boolean}) {
   const type = props.page === 'Filmler' ? 'movie' : 'series';
@@ -119,8 +128,8 @@ export function Browse(props: {page: string; openNav: () => boolean; exit: () =>
     metaVersion();
     if (!all().length) return [];
     const of = localTitles(byPopularity(all()));
-    return [...sections(all()).map((s): Section => s.id === 'popular' ? {...s, feed: [POPULAR, type]} : s), ...CATEGORIES.filter(c => c[type === 'movie' ? 'movie' : 'tv'] !== undefined)
-      .map((c): Section => ({id: c.id, title: c.title, items: of(c), feed: [c, type]}))];
+    return [...sections(all()).map((s): Section => ({...s, ...SORTED[s.id], feed: {types: [tmdbTypeOf(type)], sort: SORTED[s.id]?.sort}})),
+      ...CATEGORIES.filter(c => hasType(c, type)).map((c): Section => ({id: c.id, title: c.title, items: of(c), feed: queryOf(c, type)}))];
   });
   return <Library id={props.page} title={props.page} sections={list} loading={catalog.loading} failed={!!catalog.error} retry={refetch}
     edge={props.openNav} back={props.exit}/>;
@@ -135,8 +144,8 @@ export function CategoryPage(props: {category: Category; close: () => void}) {
     const local = localTitles(popular)(c);
     const of = (type: MediaType) => local.filter(i => i.mediaType === type);
     return [
-      ...(c.movie !== undefined ? [{id: 'movie', title: 'Filmler', items: of('movie'), feed: [c, 'movie'] as [Category, MediaType]}] : []),
-      ...(c.tv !== undefined ? [{id: 'series', title: 'Diziler', items: of('series'), feed: [c, 'series'] as [Category, MediaType]}] : []),
+      ...(hasType(c, 'movie') ? [{id: 'movie', title: 'Filmler', items: of('movie'), feed: queryOf(c, 'movie')}] : []),
+      ...(hasType(c, 'series') ? [{id: 'series', title: 'Diziler', items: of('series'), feed: queryOf(c, 'series')}] : []),
     ];
   });
   return <Library id="category" title={c.title} sections={list} loading={false} overlay back={() => { props.close(); return true; }}/>;

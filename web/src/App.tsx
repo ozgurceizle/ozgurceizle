@@ -6,6 +6,8 @@ import {Divider} from '@astryxdesign/core/Divider';
 import {NavItem, Navigation} from './Navigation';
 import {Kbd} from '@astryxdesign/core/Kbd';
 import {glide} from './glide';
+import {feedFor, isUnresolved, mergeTitles, titleOf, LIBRARY_LIMIT, type LibraryQuery, type LibrarySort} from './library';
+import {useFeed} from './useFeed';
 import {Sidebar} from './Sidebar';
 import type {SidebarItem} from './Sidebar';
 import {CategoryGrid, GenreStrip} from './Categories';
@@ -104,7 +106,8 @@ import {PersonCard, matchCatalog} from './TmdbCards';
 import {usePeopleSearch} from './tmdbData';
 import {Rail} from './Rail';
 import type {TmdbTitle} from './TmdbCards';
-import type {TmdbRef} from './artwork';
+import type {TmdbRef, TmdbType} from './artwork';
+import {useTmdbKey} from './artwork';
 const TvPageDialog = lazy(() => import('./TvPageDialog').then(m => ({default: m.TvPageDialog})));
 const SettingsDialog = lazy(() => import('./SettingsDialog').then(m => ({default: m.SettingsDialog})));
 const ShortcutsDialog = lazy(() => import('./ShortcutsDialog').then(m => ({default: m.ShortcutsDialog})));
@@ -175,6 +178,20 @@ const LANGUAGE_FILTERS = [
   {value: 'es', label: 'İspanyolca'},
   {value: 'fr', label: 'Fransızca'},
 ];
+/** Tam katalogla süren bölümler ve içlerindeki yapım tipleri. */
+const SECTION_TYPES: Partial<Record<Section, TmdbType[]>> = {
+  all: ['movie', 'tv'], movie: ['movie'], series: ['tv'], anime: ['tv', 'movie'], docs: ['movie', 'tv'],
+};
+/** Ekrandaki sırayı korur; yeniler sona eklenir, listeden düşenler çıkar. */
+function keepOrder(shown: MediaItem[], next: MediaItem[]): MediaItem[] {
+  const left = new Map(next.map(item => [item.url, item]));
+  const kept = shown.flatMap(old => {
+    const item = left.get(old.url);
+    left.delete(old.url);
+    return item ? [item] : [];
+  });
+  return [...kept, ...left.values()];
+}
 const GENRE_OPTIONS = [{value: 'all', label: 'Tümü'}, ...GENRES.map(g => ({value: g, label: g}))];
 const ORIGIN_OPTIONS = [
   {value: 'all', label: 'Yerli ve yabancı'},
@@ -219,8 +236,8 @@ function readOriginalLanguages(): Record<string, string> {
 }
 /** Üst üste açılan sayfalar: içerik, kataloğda olmayan yapım, kişi. */
 type PageTarget =
-  | {kind: 'item'; item: MediaItem}
-  | {kind: 'title'; ref: TmdbRef; title: string}
+  | {kind: 'item'; item: MediaItem; /** TMDB listesinden bulunduysa kimliği baştan bellidir. */ ref?: TmdbRef}
+  | {kind: 'title'; title: TmdbTitle}
   | {kind: 'person'; id: number};
 /** `key` sayfa boyunca sabittir: içerik başka siteden çözülünce sayfa baştan kurulmaz. */
 type Page = PageTarget & {key: number};
@@ -461,6 +478,30 @@ export function App() {
   );
 
   const isSearchView = activeQuery.length > 0;
+  const tmdbApiKey = useTmdbKey();
+  // Sitelerin ana sayfası birkaç yüz içerik gösterir; bölüm ve tür listeleri tam katalogla sürer.
+  // Kaynağa ya da dublaja göre süzerken yalnız kaynağı bilinen içerik gösterilebilir.
+  const feed = useMemo(() => {
+    const types = SECTION_TYPES[section];
+    if (!types || isSearchView || providerFilter !== 'all' || multiOnly) return null;
+    const genres = [section === 'anime' ? 'Anime' : section === 'docs' ? 'Belgesel' : null, genreFilter === 'all' ? null : genreFilter]
+      .filter((g): g is string => !!g);
+    return feedFor({
+      types,
+      genres,
+      sort: sortOrder as LibrarySort,
+      year: yearFilter === 'all' ? undefined : yearFilter,
+      rating: Number(ratingFilter) || undefined,
+      origin: originFilter === 'all' ? undefined : originFilter,
+      duration: durationFilter === 'all' ? undefined : (durationFilter as LibraryQuery['duration']),
+      language: languageFilter === 'all' ? undefined : languageFilter,
+    });
+  }, [section, isSearchView, providerFilter, multiOnly, genreFilter, sortOrder, yearFilter, ratingFilter, originFilter, durationFilter, languageFilter, tmdbApiKey, activeProfile]);
+  const library = useFeed(feed);
+  const {items: feedItems, isDone: isFeedDone} = library;
+  /** Gösterilen listenin kimliği: değişince ızgara baştan başlar. */
+  const listId = [section, activeQuery, providerFilter, multiOnly, genreFilter, sortOrder, yearFilter, ratingFilter, originFilter, durationFilter, languageFilter].join('|');
+  const shownList = useRef<{id: string; items: MediaItem[]}>({id: '', items: []});
   const gridItems = useMemo(() => {
     const source = isSearchView ? results : catalog;
     const filtered = source.filter(item => {
@@ -471,16 +512,25 @@ export function App() {
       }
       return byProvider(item) && byFilters(item);
     });
-    if (sortOrder === 'default') return filtered;
+    if (sortOrder === 'default') {
+      const merged = mergeTitles(filtered, feedItems);
+      const shown = shownList.current;
+      // Kaydırırken türü yeni öğrenilen içerik araya girip kartları kaydırmasın: sona eklenir.
+      const isReading = shown.id === listId && (document.getElementById('astryx-app-shell-main')?.scrollTop ?? 0) > 200;
+      const next = isReading ? keepOrder(shown.items, merged) : merged;
+      shownList.current = {id: listId, items: next};
+      return next;
+    }
     // Ada göre sıralamada her başlık bir kez katlanır (karşılaştırma başına değil).
     const folded = sortOrder === 'title' ? new Map(filtered.map(item => [item, fold(item.title)])) : null;
-    return [...filtered].sort((a, b) => {
+    const compare = (a: MediaItem, b: MediaItem) => {
       if (sortOrder === 'newest') return (yearOf(b) || 0) - (yearOf(a) || 0);
       if (sortOrder === 'oldest') return (yearOf(a) || 9999) - (yearOf(b) || 9999);
       if (sortOrder === 'rating') return ratingOf(b) - ratingOf(a);
-      return folded!.get(a)!.localeCompare(folded!.get(b)!, 'tr');
-    });
-  }, [isSearchView, results, catalog, section, byProvider, byFilters, sortOrder]);
+      return (folded!.get(a) ?? fold(a.title)).localeCompare(folded!.get(b) ?? fold(b.title), 'tr');
+    };
+    return mergeTitles(filtered.sort(compare), feedItems, compare, isFeedDone);
+  }, [isSearchView, results, catalog, section, byProvider, byFilters, sortOrder, feedItems, isFeedDone, listId]);
   const discoverItems = useMemo(() => catalog.filter(byProvider), [catalog, byProvider]);
 
   const providerOptions = useMemo(
@@ -534,7 +584,10 @@ export function App() {
       return titles.some(t => words.some(w => t.includes(w)));
     });
   }, [isSearchView, results, activeQuery]);
-  const openDetail = useCallback((item: MediaItem) => setPages([{kind: 'item', item, key: ++pageCount}]), []);
+  const openDetail = useCallback((item: MediaItem) => {
+    const page: PageTarget = isUnresolved(item) ? {kind: 'title', title: titleOf(item)} : {kind: 'item', item};
+    setPages([{...page, key: ++pageCount}]);
+  }, []);
   const pushPage = (page: PageTarget) => {
     const key = ++pageCount;
     setPages(stack => [...stack, {...page, key}].slice(-12));
@@ -546,7 +599,7 @@ export function App() {
   }, []);
   const openTitle = (title: TmdbTitle) => {
     const match = matchCatalog(catalog, title);
-    pushPage(match ? {kind: 'item', item: match} : {kind: 'title', ref: {id: title.id, type: title.type}, title: title.title});
+    pushPage(match ? {kind: 'item', item: match} : {kind: 'title', title});
   };
   const searchFor = (text: string) => {
     setPages([]);
@@ -619,7 +672,7 @@ export function App() {
     : activeList
       ? activeList.name
       : sectionTitles[section as BrowseSection];
-  const count = showDiscover ? discoverItems.length : showList ? activeListItems.length : gridItems.length;
+  const count = showDiscover ? discoverItems.length : showList ? activeListItems.length : Math.max(gridItems.length, library.total);
   const busy = isLoading || isSearching;
   const refresh = () => (isSearchView ? void runSearch(activeQuery) : void loadPopular(true));
 
@@ -824,7 +877,7 @@ export function App() {
               <StackItem size="fill">
                 <HStack gap={3} vAlign="center">
                   <Heading level={1} maxLines={2} wordBreak="break-word">{heading}</Heading>
-                  {!isPhone && !busy && !isOwnPage && count > 0 && <Token label={`${count} ${t('action.itemsCount')}`} size="sm" />}
+                  {!isPhone && !busy && !isOwnPage && count > 0 && <Token label={`${count.toLocaleString('tr-TR')}${library.total >= LIBRARY_LIMIT ? '+' : ''} ${t('action.itemsCount')}`} size="sm" />}
                 </HStack>
               </StackItem>
               {showList && activeListItems.length > 0 && (
@@ -1030,6 +1083,8 @@ export function App() {
             )}
             <MediaGrid
               items={gridItems}
+              listId={listId}
+              feed={feed ? library : undefined}
               isLoading={isSearchView ? isSearching : isLoading}
               busyUrl={busyUrl}
               query={activeQuery}
@@ -1150,8 +1205,11 @@ export function App() {
           pageKey={page.key}
           isCovered={index < pages.length - 1}
           item={page.kind === 'item' ? page.item : null}
-          tmdbRef={page.kind === 'title' ? page.ref : null}
-          fallbackTitle={page.kind === 'title' ? page.title : undefined}
+          tmdbRef={page.kind === 'title' ? page.title : page.ref ?? null}
+          wanted={page.kind === 'title' ? page.title : null}
+          onFound={item =>
+            setPages(stack => stack.map(p => (p.key === page.key && p.kind === 'title' ? {kind: 'item', item, ref: {id: p.title.id, type: p.title.type}, key: p.key} : p)))
+          }
           catalog={catalog}
           busyUrl={busyUrl}
           loadingEpisodeUrl={loadingEpisodeUrl}
