@@ -1,7 +1,10 @@
 name: Release
 
 # A `v*` tag (or a manual run) builds every platform and publishes one GitHub
-# release. Each build job runs in the `release` environment, so it also shows
+# release. Android comes first: once every per-CPU APK is uploaded the release is
+# published (phones and TVs update from it), then the desktop builds and the
+# universal APK are added to it. If an APK fails, nothing is published.
+# Each build job runs in the `release` environment, so it also shows
 # up under the repository's Deployments.
 
 on:
@@ -119,7 +122,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
   desktop:
-    needs: create-release
+    needs: [create-release, publish]
     name: desktop (${{ matrix.name }})
     environment:
       name: release
@@ -191,6 +194,96 @@ jobs:
 
   android:
     needs: create-release
+    name: android (${{ matrix.abi }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # arm: TV kutuları ve TV çubuklarının çoğu.
+          - {abi: arm, targets: armv7, rust: armv7-linux-androideabi}
+          - {abi: arm64, targets: aarch64, rust: aarch64-linux-android}
+          - {abi: x86, targets: i686, rust: i686-linux-android}
+          - {abi: x86_64, targets: x86_64, rust: x86_64-linux-android}
+    environment:
+      name: release
+      url: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ needs.create-release.outputs.tag }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: android-${{ matrix.abi }}
+
+      - run: npm ci
+
+      - name: Signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          app=src-tauri/gen/android/app
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$app/release.jks"
+            {
+              echo "storeFile=release.jks"
+              echo "storePassword=$KEYSTORE_PASSWORD"
+              echo "keyAlias=${KEY_ALIAS:-ozgurceizle}"
+              echo "keyPassword=$KEYSTORE_PASSWORD"
+            } > "$app/keystore.properties"
+          else
+            # Forks without the secret still get an installable (debug-signed) APK.
+            mkdir -p ~/.android
+            keytool -genkeypair -v -keystore ~/.android/debug.keystore -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      # The app picks the APK for its CPU by this file name (web/src/updateCore.ts).
+      - name: Build APK
+        env:
+          VITE_TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          tag="${{ needs.create-release.outputs.tag }}"
+          npx tauri android build --apk --split-per-abi --target ${{ matrix.targets }} --ci
+          apk=$(find "src-tauri/gen/android/app/build/outputs/apk/${{ matrix.abi }}" -name '*release*.apk' | head -n1)
+          test -n "$apk"
+          cp "$apk" "Ozgurceizle-Android-${{ matrix.abi }}-$tag.apk"
+          ls -la "Ozgurceizle-Android-${{ matrix.abi }}-$tag.apk"
+          gh release upload "$tag" "Ozgurceizle-Android-${{ matrix.abi }}-$tag.apk" --clobber
+
+  publish:
+    needs: [create-release, android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "${{ needs.create-release.outputs.tag }}" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+
+  # One APK for every CPU, for people who do not know which one they need.
+  android-universal:
+    needs: [create-release, publish]
+    name: android (universal)
     environment:
       name: release
       url: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ needs.create-release.outputs.tag }}
@@ -242,39 +335,17 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      # One universal APK (phones, tablets, TVs; every CPU) plus a smaller
-      # APK per CPU architecture for people who know which one they need.
-      - name: Build APKs
+      - name: Build APK
         env:
           VITE_TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           tag="${{ needs.create-release.outputs.tag }}"
-          out="$PWD/apk-out"; mkdir -p "$out"
-          apks=src-tauri/gen/android/app/build/outputs/apk
           npx tauri android build --apk --target aarch64 armv7 i686 x86_64 --ci
-          cp "$(find $apks/universal -name '*release*.apk' | head -n1)" "$out/Ozgurceizle-Android-universal-$tag.apk"
-          npx tauri android build --apk --split-per-abi --target aarch64 armv7 i686 x86_64 --ci
-          for dir in $apks/*/; do
-            abi=$(basename "$dir")
-            [ "$abi" = universal ] && continue
-            apk=$(find "$dir" -name '*release*.apk' | head -n1)
-            [ -n "$apk" ] && cp "$apk" "$out/Ozgurceizle-Android-$abi-$tag.apk"
-          done
-          ls -la "$out"
-
-      - name: Upload APKs
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ needs.create-release.outputs.tag }}" apk-out/*.apk --clobber
-
-  publish:
-    needs: [create-release, desktop, android]
-    if: ${{ !cancelled() && needs.create-release.result == 'success' }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Publish release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release edit "${{ needs.create-release.outputs.tag }}" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          apk=$(find "src-tauri/gen/android/app/build/outputs/apk/universal" -name '*release*.apk' | head -n1)
+          test -n "$apk"
+          cp "$apk" "Ozgurceizle-Android-universal-$tag.apk"
+          ls -la "Ozgurceizle-Android-universal-$tag.apk"
+          gh release upload "$tag" "Ozgurceizle-Android-universal-$tag.apk" --clobber
