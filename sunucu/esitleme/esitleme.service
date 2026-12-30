@@ -1,0 +1,47 @@
+[Unit]
+Description=Özgürce İzle eşitleme sunucusu
+After=local-fs.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=esitleme
+StateDirectoryMode=0700
+WorkingDirectory=/opt/esitleme
+Environment=ESITLEME_VERI=/var/lib/esitleme/veri.db
+EnvironmentFile=/etc/esitleme.conf
+ExecStart=/usr/bin/node /opt/esitleme/sunucu.mjs
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=45
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+LimitCORE=0
+TasksMax=32
+MemoryMax=256M
+StandardOutput=null
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

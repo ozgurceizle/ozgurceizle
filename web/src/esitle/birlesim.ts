@@ -13,10 +13,11 @@ export interface Durum {
   a: Record<string, [Damga, Deger]>;
 }
 
-/** Baştaki "z" beş bin yıl sonrasıdır: saat oraya itilip 9 haneyi taşırmasın. */
-const DAMGA = /^[0-9a-y][0-9a-z]{12}[A-Za-z0-9_-]{22}$/;
+const DAMGA = /^[0-9a-z]{13}[A-Za-z0-9_-]{22}$/;
 const otuzAlti = (n: number, hane: number) => n.toString(36).padStart(hane, '0');
 const EN_SAYAC = 36 ** 4 - 1;
+/** 2100: bundan ileri damga uydurmadır, alınmaz ve üretilmez. */
+export const EN_GEC = 4.102e12;
 
 export function damgala(ms: number, sayac: number, cihaz: string): Damga {
   return otuzAlti(Math.max(0, Math.floor(ms)), 9) + otuzAlti(sayac, 4) + cihaz;
@@ -47,7 +48,7 @@ export class Saat {
       this.#ms = ms;
       this.#sayac = 0;
     } else if (this.#sayac < EN_SAYAC) this.#sayac++;
-    else {
+    else if (this.#ms < EN_GEC) {
       this.#ms++;
       this.#sayac = 0;
     }
@@ -98,7 +99,7 @@ export function alanlar(durum: Durum): Map<string, Deger> {
 export function durumOku(ham: unknown): Durum | null {
   const d = ham as Durum | null;
   if (!d || typeof d !== 'object' || !d.a || typeof d.a !== 'object' || Array.isArray(d.a)) return null;
-  const damgaMi = (x: unknown): x is Damga => typeof x === 'string' && DAMGA.test(x);
+  const damgaMi = (x: unknown): x is Damga => typeof x === 'string' && DAMGA.test(x) && x.slice(0, 9) <= otuzAlti(EN_GEC, 9);
   if (d.d !== undefined && !damgaMi(d.d)) return null;
   if (!Object.values(d.a).every(alan => Array.isArray(alan) && alan.length === 2 && damgaMi(alan[0]))) return null;
   return d.d ? {d: d.d, a: d.a} : {a: d.a};

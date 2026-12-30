@@ -5,10 +5,11 @@ import {spawn} from 'node:child_process';
 import {createServer} from 'node:net';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import {Sunucu} from './ag';
-import {alanlar, duzYaz} from './birlesim';
-import {Defter, type Depo, type Satir} from './defter';
+import {alanlar, damgala, duzYaz, Saat} from './birlesim';
+import {Defter, type Depo, type Konum, type Satir} from './defter';
 import {koduGir, kodGoster, kodOku} from './esle';
 import {Hesap} from './hesap';
+import {cihazUret} from './sifre';
 import {etkinCihazlar} from './zincir';
 
 let adres = '';
@@ -24,7 +25,7 @@ beforeAll(async () => {
   adres = `http://127.0.0.1:${kapi}`;
   const {env, execPath} = (globalThis as any).process;
   const kod = `import('./sunucu/esitleme/sunucu.mjs').then(s => s.baslat({veri: ':memory:', alan: '127.0.0.1:${kapi}', port: ${kapi},
-    sinirlar: {ip: 100000, hesap: 100000, ac: 1000, oda: 1000}}))`;
+    sinirlar: {ip: 100000, hesap: 100000, ac: 1000, acGun: 1000, oda: 1000}}))`;
   surec = spawn(execPath, ['--no-warnings', '-e', kod], {
     env, stdio: 'inherit',
   });
@@ -38,13 +39,13 @@ afterAll(() => surec?.kill());
 
 class Bellek implements Depo {
   satirlar = new Map<string, Satir>();
-  imlec = 0;
+  konum?: Konum;
   async oku() {
-    return {satirlar: [...this.satirlar.values()], imlec: this.imlec};
+    return {satirlar: [...this.satirlar.values()], konum: this.konum};
   }
-  async yaz(satirlar: Satir[], imlec: number) {
+  async yaz(satirlar: Satir[], konum: Konum) {
     for (const s of satirlar) this.satirlar.set(JSON.stringify([s.tur, s.profil, s.anahtar]), structuredClone(s));
-    this.imlec = imlec;
+    this.konum = konum;
   }
 }
 
@@ -57,7 +58,7 @@ const sunucu = (kurcala?: Kurcala) => new Sunucu(adres, async (url, ayar) => {
   return new Response(JSON.stringify(yeni), {status: yanit.status});
 });
 
-const defterAc = (hesap: Hesap, depo: Depo = new Bellek()) => Defter.ac(depo, hesap.kim.ad, hesap.sunucu.simdi);
+const defterAc = (hesap: Hesap, depo: Depo = new Bellek()) => Defter.ac(depo, hesap.kim.ad, hesap.sunucu.saat);
 const govde = (d: Defter) => duzYaz(d.satirlar().map(s => [s.tur, s.profil, s.anahtar, s.durum]).sort((a, b) => (duzYaz(a) < duzYaz(b) ? -1 : 1)));
 
 async function ikinciCihaz(hesap: Hesap, s = sunucu()) {
@@ -247,7 +248,7 @@ describe('düşman sunucu', () => {
     for (let i = 0; i < 5; i++) da.koy('gecmis', 'main', `f${i}`, {k: i});
     await da.esitle(a);
     // Yedekten dönmüş sunucunun imleci cihazın gördüğünden geridedir.
-    depo.imlec = 1000;
+    depo.konum = {...depo.konum!, enSira: 1000};
     for (const s of depo.satirlar.values()) s.surum = 9;
     const geri = await defterAc(a, depo);
     await geri.esitle(a);
@@ -256,6 +257,88 @@ describe('düşman sunucu', () => {
     const db = await defterAc(b);
     await db.esitle(b);
     expect(db.satirlar()).toHaveLength(5);
+  });
+
+  it('çıkarılmış cihazın sunucuyla uydurduğu kayıt eldekini silemez', async () => {
+    const {hesap: a} = await Hesap.olustur(sunucu());
+    const b = await ikinciCihaz(a);
+    const kasa = await b.anahtarlik();
+    let uydurma: unknown;
+    let kurcala = false;
+    const h = Hesap.ac(sunucu((yol, yanit) => (kurcala && yol.startsWith('/v1/kayitlar?')
+      ? {kayitlar: [uydurma], bas: yanit.bas + 1, devam: false} : yanit)), a.kayit());
+    const d = await defterAc(h);
+    await h.cikar(b.kim.ad);
+    d.koy('gecmis', 'main', 'film', {k: 1});
+    await d.esitle(h);
+    for (const ms of [Date.now() + 9e9, 9.8e13]) {
+      const damga = damgala(ms, 0, b.kim.ad);
+      const metin = JSON.stringify({t: 'gecmis', p: 'main', k: 'film', s: {d: damga, a: {}}});
+      uydurma = {...await kasa.kapat(b.kim, await kasa.kayitId('gecmis', 'main', 'film'), 2, 1, metin), cihaz: b.kim.ad, sira: 99};
+      kurcala = true;
+      await d.esitle(h);
+      expect(alanlar(d.al('gecmis', 'main', 'film')!).get('k')).toBe(1);
+      kurcala = false;
+      await d.esitle(h);
+    }
+  });
+
+  it('biçimi bozuk yanıt konumu bozmaz, sonsuz döngüye sokmaz', async () => {
+    const {hesap: a} = await Hesap.olustur(sunucu());
+    const depo = new Bellek();
+    let kotu: unknown = null;
+    const h = Hesap.ac(sunucu((yol, yanit) => (kotu && yol.startsWith('/v1/kayitlar?') ? kotu : yanit)), a.kayit());
+    const d = await defterAc(h, depo);
+    d.koy('gecmis', 'main', 'film', {k: 1});
+    await d.esitle(h);
+    for (kotu of [
+      {kayitlar: [{sira: 'abc', surum: 1}], bas: 1, devam: false}, {kayitlar: [{sira: 1e308, surum: 1}], bas: 1e308, devam: true},
+      {kayitlar: [], bas: -1, devam: false}, {kayitlar: null, bas: 1}, {}, {kayitlar: Array(201).fill({sira: 1, surum: 1}), bas: 1},
+    ]) await expect(d.esitle(h), JSON.stringify(kotu).slice(0, 80)).rejects.toMatchObject({kod: 'yanit'});
+    // Hep "geri döndüm" diyen sunucu: bir kez inanılır, ikincide durulur.
+    let n = 5;
+    kotu = {kayitlar: [], get bas() { return n--; }, devam: false};
+    depo.konum = {...depo.konum!, enSira: 9};
+    const e = await defterAc(h, depo);
+    await e.esitle(h).catch(() => undefined);
+    expect(n).toBeGreaterThan(-3);
+    kotu = null;
+    await d.esitle(h);
+    expect(Object.values(depo.konum!).every(Number.isSafeInteger)).toBe(true);
+    expect(d.satirlar()).toMatchObject([{kirli: false}]);
+  });
+
+  it('ilk gönderimden hemen sonra yedeğe dönen sunucu da fark edilir', async () => {
+    const {hesap: a} = await Hesap.olustur(sunucu());
+    const depo = new Bellek();
+    const d = await defterAc(a, depo);
+    d.koy('gecmis', 'main', 'film', {k: 1});
+    await d.esitle(a);
+    expect(depo.konum!.enSira).toBe(1);
+  });
+
+  it('sığmayan tek kayıt ötekileri durdurmaz', async () => {
+    const {hesap: a} = await Hesap.olustur(sunucu());
+    const d = await defterAc(a);
+    d.koy('gecmis', 'main', 'dev', {k: 'x'.repeat(140_000)});
+    d.koy('gecmis', 'main', 'film', {k: 1});
+    await d.esitle(a);
+    expect(d.satirlar().map(s => [s.anahtar, s.kirli])).toEqual([['dev', true], ['film', false]]);
+  });
+
+  it('on cihaz kaybolsa da kurtarma kodu çalışır', async () => {
+    const {hesap: a, kod} = await Hesap.olustur(sunucu());
+    for (let i = 0; i < 9; i++) await a.ekle(await cihazUret());
+    await expect(a.ekle(await cihazUret())).rejects.toThrow('cihaz sınırı');
+    expect(etkinCihazlar((await Hesap.kurtar(sunucu(), kod))!.zincir)).toHaveLength(11);
+  });
+
+  it('damga saati ne sunucuya ne ileri kalmış cihaza kanar, sınırı aşmaz', async () => {
+    const s = new Sunucu(adres, async () => new Response(JSON.stringify({hata: 'saat', simdi: 4.1e12}), {status: 401}));
+    await s.istek('GET', '/v1/saat').catch(() => undefined);
+    expect(s.saat() - Date.now()).toBeLessThan(1000);
+    const saat = new Saat('A'.repeat(22), Date.now, damgala(4.102e12, 36 ** 4 - 1, 'B'.repeat(22)));
+    expect(saat.yeni() <= damgala(4.102e12, 36 ** 4 - 1, 'z'.repeat(22))).toBe(true);
   });
 
   it('uydurma sunucu saatine inanmaz', async () => {

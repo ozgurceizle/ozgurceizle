@@ -1,5 +1,5 @@
 /** Eşitleme hesabı: açma, cihaz ekleme ve çıkarma, kurtarma (docs/esitleme-protokolu.md §2, §3, §6). */
-import {Sunucu, SunucuHatasi} from './ag';
+import {Sunucu, SunucuHatasi, tamSayi, yanitSart} from './ag';
 import {rastgele, type Baytlar} from './kod';
 import {
   Anahtarlik, cihazUret, eskiyiAc, eskiyiKapat, kurtarmaAc, kurtarmaUret, kurtarmaYeriBul, sar, sarmaAc, taahhut,
@@ -83,6 +83,7 @@ export class Hesap {
   /** Öteki cihazların yaptığı ekleme ve çıkarmaları alır. */
   async guncelle(): Promise<void> {
     const {girisler, bas} = await this.istek<{girisler: Giris[]; bas: number}>('GET', `/v1/zincir?sonra=${this.zincir.sira}`);
+    yanitSart(tamSayi(bas));
     if (bas < this.zincir.sira) throw new ZincirHatasi('sunucudaki cihaz listesi geriye gitmiş');
     if (girisler.length) this.#gec(await zinciriIsle(this.zincir, girisler));
   }
@@ -96,6 +97,7 @@ export class Hesap {
   async anahtarlik(): Promise<Anahtarlik> {
     if (this.#anahtarlik) return this.#anahtarlik;
     const {donem, sarma, eskiler} = await this.istek<{donem: number; sarma: string; eskiler: Record<string, string>}>('GET', '/v1/anahtar');
+    yanitSart(tamSayi(donem) && !!eskiler);
     if (donem !== this.zincir.donem) await this.guncelle();
     const {taahhutler} = this.zincir;
     if (donem !== this.zincir.donem) throw new ZincirHatasi('anahtar dönemi zincire uymuyor');

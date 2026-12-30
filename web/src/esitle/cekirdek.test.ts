@@ -189,7 +189,7 @@ describe('birleştirme', () => {
 
   it('bozuk ya da tehlikeli durumu almaz', () => {
     const damga = damgala(1, 0, 'A'.repeat(22));
-    for (const kotu of [null, [], {}, {a: []}, {a: {x: 1}}, {a: {x: ['z', 1]}}, {a: {}, d: 5}, {a: {x: ['z' + damga.slice(1), 1]}}])
+    for (const kotu of [null, [], {}, {a: []}, {a: {x: 1}}, {a: {x: ['z', 1]}}, {a: {}, d: 5}, {a: {x: [damgala(4.2e12, 0, 'A'.repeat(22)), 1]}}])
       expect(durumOku(kotu), JSON.stringify(kotu)).toBeNull();
     const kirli = durumOku(JSON.parse(`{"a":{"__proto__":["${damga}",{"kotu":1}]}}`))!;
     birlestirDurum(kirli, {a: {}});
