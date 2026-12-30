@@ -10,10 +10,10 @@
     <link rel="dns-prefetch" href="https://image.tmdb.org" />
     <!-- splash:start (scripts/brand/build.mjs üretir, elle düzenleme) -->
     <style>
-      #boot-splash{position:fixed;inset:0;z-index:2147483000;margin:0;display:grid;place-items:center;background:#000000;transition:opacity .3s ease,visibility .3s}
+      #boot-splash{position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483000;margin:0;display:grid;place-items:center;background:#000000;transition:opacity .3s ease,visibility .3s}
       #boot-splash.is-done{opacity:0;visibility:hidden;pointer-events:none}
       #boot-splash:not(.is-done)~#root{visibility:hidden}
-      #boot-splash svg{width:clamp(7rem,31vmin,18rem);height:auto;overflow:visible}
+      #boot-splash svg{width:31vmin;min-width:7rem;max-width:18rem;height:auto;overflow:visible}
       #boot-splash .ticket{transform:rotate(-10deg)}
       @media (prefers-reduced-motion:no-preference){
         #boot-splash .ticket{animation:ticket-in 1600ms ease-in-out both}
@@ -31,6 +31,23 @@
   <body>
     <figure id="boot-splash" role="status" aria-label="Özgürce İzle açılıyor"><svg viewBox="0 0 1024 1024" aria-hidden="true"><g transform="translate(512 512)"><g class="idle"><g class="ticket"><path fill="#A3F635" d="M-390 -260H390Q450 -260 450 -200V-96A96 96 0 0 0 450 96V200Q450 260 390 260H-390Q-450 260 -450 200V96A96 96 0 0 0-450 -96V-200Q-450 -260 -390 -260Z"/><g transform="translate(-104 0)"><g class="eye eye-0" transform="scale(1 1)"><path fill="#000000" d="M-11.200000000000003 -106.26a54 54 0 0 1 98.4 44.52l-76 168a54 54 0 0 1 -98.4 -44.52Z"/></g></g><g transform="translate(104 0)"><g class="eye eye-1" transform="scale(1 1)"><path fill="#000000" d="M-11.200000000000003 -106.26a54 54 0 0 1 98.4 44.52l-76 168a54 54 0 0 1 -98.4 -44.52Z"/></g></g></g></g></g></svg></figure>
     <div id="root"></div>
+    <!-- Uygulama hiç başlayamazsa (Chrome 64 öncesi motor, inmeyen dosya) logo ekranında sonsuza dek beklenmesin.
+         Bu betik her motorda çalışmalı: ES5'ten yenisi kullanılmaz. -->
+    <script>
+      window.setTimeout(function () {
+        var root = document.getElementById('root');
+        if (!root || root.firstChild) return;
+        var old = /Chrome\/(\d+)/.exec(navigator.userAgent);
+        var isOld = !!old && Number(old[1]) < 64;
+        var box = document.createElement('p');
+        box.setAttribute('role', 'alert');
+        box.style.cssText = 'position:fixed;left:0;right:0;bottom:12%;z-index:2147483001;margin:0;padding:0 24px;text-align:center;font:18px/1.5 Roboto,sans-serif;color:#fff';
+        box.appendChild(document.createTextNode(isOld
+          ? 'Bu cihazdaki tarayıcı motoru çok eski (sürüm ' + old[1] + '). Play Store’dan “Android System WebView” uygulamasını güncelleyip yeniden dene.'
+          : 'Uygulama açılamadı. Kapatıp yeniden aç; sürerse Play Store’dan “Android System WebView” uygulamasını güncelle.'));
+        document.body.appendChild(box);
+      }, 25000);
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

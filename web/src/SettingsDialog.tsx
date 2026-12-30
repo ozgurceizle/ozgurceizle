@@ -29,6 +29,7 @@ import {isTauriRuntime} from './webApi';
 import {alwaysAskProfile, setAlwaysAskProfile} from './profiles';
 import {PartyIntro} from './party/PartyIntro';
 import {BOTTOM_NAV_ITEMS, updateSettings, useSettings} from './settings';
+import {isLight, type Performance} from './hafif';
 import {BRAND_LOOKS, BRAND_LOOK_NAMES, DEFAULT_BRAND_LOOK} from './brandLooks';
 import {clearErrorLog, errorLogCount, saveErrorLog} from './errorLog';
 import type {AudioChoice, BottomNavItemId, Density, Language, Look, ThemeChoice} from './settings';
@@ -291,6 +292,17 @@ export function SettingsDialog({
             options={themes}
             value={settings.theme}
             onChange={v => updateSettings({theme: (v as ThemeChoice | null) ?? 'dark'})}
+          />
+          <Selector
+            label={t('settings.performance')}
+            description={t(settings.performance === 'auto' && isLight() ? 'settings.performanceLightNow' : 'settings.performanceDesc')}
+            options={[
+              {value: 'auto', label: t('settings.performanceAuto')},
+              {value: 'full', label: t('settings.performanceFull')},
+              {value: 'light', label: t('settings.performanceLight')},
+            ]}
+            value={settings.performance}
+            onChange={v => updateSettings({performance: (v as Performance | null) ?? 'auto'})}
           />
           {settings.advancedMode && (
           <>

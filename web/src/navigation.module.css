@@ -111,18 +111,18 @@
 .bottom .item[aria-current]::after { top: 0; bottom: auto; inset-inline: 28%; }
 .bottom .item:focus-visible { outline-offset: -.2rem; }
 
-:global(#astryx-app-shell-main):has(.bottom) {
+:global(html.has-bottom-nav #astryx-app-shell-main) {
   padding-bottom: calc(5rem + env(safe-area-inset-bottom));
 }
 
 /* Ana sayfada üst çubuk vitrinin üstünde durur; sayfa kayınca zemin alır. */
-:global(html[data-billboard]) :global(.astryx-app-shell-header):has(.header) {
+:global(html.has-top-nav[data-billboard] .astryx-app-shell-header) {
   position: absolute;
   inset: 0 0 auto;
   z-index: 30;
 }
 
-:global(html[data-billboard]:not([data-scrolled])) :global(.astryx-app-shell-header):has(.header) {
+:global(html.has-top-nav[data-billboard]:not([data-scrolled]) .astryx-app-shell-header) {
   background: transparent !important;
 }
 

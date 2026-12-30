@@ -12,6 +12,8 @@
  * Chromium (Windows WebView2, Android WebView) SVG backdrop filtresini
  * destekler; WebKit'te (macOS, Linux) buzlu cam görünümüne düşülür.
  */
+import {isLight} from './hafif';
+
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 let counter = 0;
@@ -104,7 +106,7 @@ function displacementMap(w: number, h: number, radius: number, bevel: number): s
 export function isLowEndDevice(): boolean {
   if (typeof navigator === 'undefined') return false;
   const nav = navigator as Navigator & {deviceMemory?: number; connection?: {saveData?: boolean}};
-  if (document.documentElement.hasAttribute('data-tv')) return true;
+  if (isLight() || document.documentElement.hasAttribute('data-tv')) return true;
   if (nav.connection?.saveData) return true;
   if (typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 4) return true;
   if (typeof nav.hardwareConcurrency === 'number' && nav.hardwareConcurrency <= 4) return true;

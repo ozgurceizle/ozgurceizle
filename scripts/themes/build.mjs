@@ -34,7 +34,7 @@ const styleOf = t => {
 };
 const flagsOf = t => ({...styleOf(t).flags, ...(t.extra ?? {})});
 const afterOf = t => [...(styleOf(t).after ?? []), ...(t.after ?? [])];
-const desired = t => JSON.stringify({accent: t.accent, neutral: t.neutral, font: FONT, flags: flagsOf(t), after: afterOf(t)});
+const desired = t => JSON.stringify({accent: t.accent, neutral: t.neutral, font: t.font ?? FONT, flags: flagsOf(t), after: afterOf(t)});
 /** Derlenmiş modülün dışa aktardığı ad: mor-kanat → morKanatTheme */
 const exportName = slug => slug.replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase()) + 'Theme';
 
@@ -67,7 +67,7 @@ for (const t of THEMES) {
   fs.rmSync(at('src/themes', t.slug), {recursive: true, force: true});
   const flags = Object.entries(flagsOf(t)).flatMap(([k, v]) => [`--${k}`, String(v)]);
   astryx(['experimental', 'theme', 'editor', 'new', t.slug, '--like', 'neutral',
-    '--accent', t.accent, '--neutral', t.neutral, '--font', FONT, ...flags]);
+    '--accent', t.accent, '--neutral', t.neutral, '--font', t.font ?? FONT, ...flags]);
   // Her satır: [şey, değer, ...bayraklar] (ör. '--on', 'top-nav-item', '--mode', 'dark').
   for (const line of afterOf(t)) {
     astryx(['experimental', 'theme', 'editor', 'set', t.slug, ...line]);

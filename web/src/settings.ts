@@ -7,6 +7,7 @@
 import {useSyncExternalStore} from 'react';
 
 import {scopedKey} from './profiles';
+import {isLight, refreshLight, type Performance} from './hafif';
 import {BRAND_LOOKS, DEFAULT_BRAND_LOOK} from './brandLooks';
 
 import type {MediaItem} from './api';
@@ -28,6 +29,8 @@ export interface Settings {
   look: Look;
   /** Görünüm kullanıcı tarafından seçildi mi; seçilmediyse varsayılan görünüm değişince o da değişir. */
   lookPicked: boolean;
+  /** Hafif mod: otomatikte cihazın gücüne göre açılır (bkz. hafif.ts). */
+  performance: Performance;
   /** Telefonda ve masaüstünde de kumandayla gezilen TV düzenini kullan. */
   tvLayout: boolean;
   /** Arayüz dili: Türkçe veya İngilizce. */
@@ -100,6 +103,7 @@ const DEFAULTS: Settings = {
   theme: 'dark',
   look: DEFAULT_BRAND_LOOK,
   lookPicked: false,
+  performance: 'auto',
   tvLayout: false,
   language: 'tr',
   audio: 'any',
@@ -132,6 +136,9 @@ function numberIn(value: unknown, min: number, max: number, fallback: number): n
   return typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
 }
 
+/** Görünüm seçmemiş olanın görünümü: zayıf cihazda gölgesiz, sistem yazı tipli "Hafif". */
+const automaticLook = (): Look => (isLight() ? 'hafif' : DEFAULT_BRAND_LOOK);
+
 function load(): Settings {
   try {
     const raw = window.localStorage.getItem(KEY);
@@ -145,8 +152,9 @@ function load(): Settings {
       ...saved,
       // Görünümü kendisi seçmemiş olanlar her zaman güncel varsayılanı (v2: Özgürce) kullanır;
       // bir görünümü seçmiş olanınki korunur.
-      look: LOOKS.includes(saved.look as Look) && saved.lookPicked === true ? (saved.look as Look) : DEFAULT_BRAND_LOOK,
+      look: LOOKS.includes(saved.look as Look) && saved.lookPicked === true ? (saved.look as Look) : automaticLook(),
       lookPicked: saved.lookPicked === true,
+      performance: saved.performance === 'full' || saved.performance === 'light' ? saved.performance : 'auto',
       tvLayout: saved.tvLayout === true,
       askSourceBeforePlay: saved.askSourceBeforePlay === true,
       advancedMode: saved.advancedMode === true,
@@ -201,6 +209,10 @@ export function updateSettings(patch: Partial<Settings>) {
       for (const field of PROFILE_FIELDS) Object.assign(shared, {[field]: previous[field] ?? DEFAULTS[field]});
     }
     window.localStorage.setItem(KEY, JSON.stringify(shared));
+    if (patch.performance) {
+      refreshLight();
+      if (!current.lookPicked) current = {...current, look: automaticLook()};
+    }
   } catch {
     /* gizli mod / kota */
   }

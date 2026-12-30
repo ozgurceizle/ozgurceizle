@@ -3,6 +3,8 @@
 // Logo animasyonu yarıda kesilmesin diye en az SPLASH_MIN_MS bekler; bir şey
 // takılırsa SPLASH_MAX_MS sonra yine de kalkar.
 
+import {prefersStill} from './hafif';
+
 const SPLASH_MIN_MS = 1600; // scripts/brand/build.mjs: SPLASH_DONE_MS
 const SPLASH_MAX_MS = 30000;
 const FADE_MS = 300;
@@ -14,7 +16,7 @@ export function hideSplash() {
   isHidden = true;
   const el = document.getElementById('boot-splash');
   if (!el) return;
-  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduce = prefersStill();
   // TV'de bekleme ekleme. İçerik hazırsa küçük simge yerine tamamlanmış bileti göster.
   const tv = document.documentElement.hasAttribute('data-tv');
   if (tv) el.getAnimations?.({subtree: true}).forEach(animation => animation.cancel());

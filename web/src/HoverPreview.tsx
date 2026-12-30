@@ -1,3 +1,4 @@
+import {isLight} from './hafif';
 import {createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
@@ -52,7 +53,7 @@ export function useHoverPreview(): HoverApi | null {
   return useContext(HoverContext);
 }
 
-const canHover = () => !isTv && typeof window !== 'undefined' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+const canHover = () => !isTv && !isLight() && typeof window !== 'undefined' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
 export function HoverPreviewProvider({children, onPlay, onOpen}: PreviewActions & {children: ReactNode}) {
   const [open, setOpen] = useState<{item: MediaItem; rect: DOMRect} | null>(null);

@@ -1,3 +1,4 @@
+import {isLight} from './hafif';
 import {useEffect, useRef, useState} from 'react';
 import type {KeyboardEvent} from 'react';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
@@ -50,7 +51,7 @@ export function FeaturedHero({choices, busyUrl, onOpen, onInfo}: {
   /** Kullanıcı bir başlık seçti: vitrin artık kendiliğinden değişmez. */
   const [isPinned, setIsPinned] = useState(false);
   const [isHeld, setIsHeld] = useState(false);
-  const isStill = useMediaQuery('(prefers-reduced-motion: reduce)', false);
+  const isStill = useMediaQuery('(prefers-reduced-motion: reduce)', false) || isLight();
   const isAutomatic = !isPinned && !isStill && choices.length > 1;
   const choose = (url: string) => {
     setIsPinned(true);

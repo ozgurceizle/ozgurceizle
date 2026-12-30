@@ -9,6 +9,8 @@
  * Çerçeveden bağımsızdır; React arayüzü ve SolidJS TV arayüzü ortak kullanır.
  * Kartın görsel çerçevesi `data-morph` taşır (`scene`: vitrin görseli, kopyası alınmaz).
  */
+import {prefersStill} from './hafif';
+
 
 interface Box {x: number; y: number; w: number; h: number}
 interface Source {element: HTMLElement; box: Box; radius: number; copy: HTMLElement | null; at: number}
@@ -78,7 +80,7 @@ function paintImages(original: HTMLElement, copy: HTMLElement, box: Box) {
     Object.assign(node.style, {objectFit: style.objectFit, objectPosition: style.objectPosition, opacity: '1', transition: 'none', animation: 'none'});
     const size = boxOf(source);
     if (size.w >= box.w * 0.9 && size.h >= box.h * 0.9) {
-      Object.assign(node.style, {position: 'absolute', inset: '0', width: '100%', height: '100%', maxWidth: 'none'});
+      Object.assign(node.style, {position: 'absolute', top: '0', left: '0', width: '100%', height: '100%', maxWidth: 'none'});
     }
   });
 }
@@ -127,8 +129,6 @@ export interface MorphOptions {
   isInstant?: boolean;
   isReduced?: boolean;
 }
-
-const prefersStill = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
 function isOnScreen(element: HTMLElement | null | undefined): element is HTMLElement {
   if (!element?.isConnected) return false;
@@ -322,7 +322,7 @@ export class Morph {
     surface.style.transition = 'none';
     if (copy && box) {
       Object.assign(copy.style, {
-        position: 'absolute', inset: 'auto', left: '0', top: '0', margin: '0', zIndex: '50', pointerEvents: 'none',
+        position: 'absolute', right: 'auto', bottom: 'auto', left: '0', top: '0', margin: '0', zIndex: '50', pointerEvents: 'none',
         width: `${box.w}px`, height: `${box.h}px`, maxWidth: 'none', aspectRatio: 'auto', borderRadius: '0', boxShadow: 'none',
         overflow: 'hidden', transformOrigin: '0 0', transition: 'none', animation: 'none', visibility: 'visible', willChange: 'transform, opacity',
       });
