@@ -63,6 +63,8 @@ use crate::sites::SendSite;
 const POPULAR_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(8);
 const POPULAR_TIMEOUT: Duration = Duration::from_secs(10);
+/// After a front page that came in past the soft limit, how long the others get.
+const LATE_GRACE: Duration = Duration::from_millis(600);
 const EXTRACT_TIMEOUT: Duration = Duration::from_secs(20);
 const REACH_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_MERGED_PROVIDERS: usize = 4;
@@ -246,7 +248,7 @@ impl Aggregator {
             state.running.insert(key.clone(), rx.clone());
             let providers = self.providers.clone();
             let cache = self.listings.clone();
-            let deadline = tokio::time::Instant::now() + self.soft_limit;
+            let mut deadline = tokio::time::Instant::now() + self.soft_limit;
             tokio::spawn(async move {
                 let norm = query.as_deref().map(net::normalize_title);
                 let mut lists = vec![Vec::new(); providers.len()];
@@ -285,13 +287,24 @@ impl Aggregator {
                 }
                 let mut useful = 0;
                 let mut sent = false;
+                // Zayıf cihazın ilk açılışında süre dolduğunda hiçbir site yetişmemiş
+                // olabilir: boş ana sayfa yerine ilk cevap beklenir.
+                let mut starved = false;
                 loop {
-                    let next = if sent {
+                    let next = if sent || starved {
                         Ok(pending.next().await)
                     } else {
                         tokio::time::timeout_at(deadline, pending.next()).await
                     };
                     let done = matches!(next, Ok(None));
+                    if next.is_err()
+                        && query.is_none()
+                        && lists.iter().all(Vec::is_empty)
+                        && cache.lock().await.popular.is_none()
+                    {
+                        starved = true;
+                        continue;
+                    }
                     if let Ok(Some(result)) = next {
                         if let Some((index, items)) = result {
                             if !items.is_empty()
@@ -304,6 +317,11 @@ impl Aggregator {
                                     useful += 1;
                                 }
                                 lists[index] = items;
+                                if starved {
+                                    // Hemen arkasından gelenler de ilk ekrana girsin.
+                                    starved = false;
+                                    deadline = tokio::time::Instant::now() + LATE_GRACE;
+                                }
                             }
                         }
                         if sent || useful < 4 {
@@ -1817,6 +1835,25 @@ mod filler_tests {
         .await
         .unwrap();
         assert_eq!(agg.search_all("sintel").await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn popular_is_not_empty_while_every_site_is_late() {
+        let agg = Aggregator {
+            providers: vec![
+                Arc::new(Fake("Late One", Duration::from_millis(400))),
+                Arc::new(Fake("Late Two", Duration::from_millis(600))),
+            ],
+            soft_limit: Duration::from_millis(100),
+            ..Aggregator::new()
+        };
+        assert_eq!(agg.popular_all(false).await.len(), 2);
+        // Hiç site yoksa beklemek yerine boş döner.
+        let none = Aggregator {
+            providers: Vec::new(),
+            ..Aggregator::new()
+        };
+        assert!(none.popular_all(false).await.is_empty());
     }
 
     #[tokio::test]

@@ -1,5 +1,4 @@
 import {createSignal} from 'solid-js';
-import {isLight} from '../../hafif';
 import {getSettings, updateSettings, type Settings} from '../../settings';
 import {maxVideoHeight, setMaxVideoHeight} from '../../quality';
 import {readStorage} from '../../player/playerUtils';
@@ -24,7 +23,7 @@ const [preferences, setPreferences] = createSignal({
   style: savedSubtitleStyle(),
   subtitle: saved.subtitle === 'off' || saved.subtitle === 'en' ? saved.subtitle : 'tr' as string,
   autoNext: saved.autoNext !== false,
-  reduced: typeof saved.reduced === 'boolean' ? saved.reduced : isLight(),
+  reduced: saved.reduced === true,
 });
 export {preferences};
 
