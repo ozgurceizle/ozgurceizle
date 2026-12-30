@@ -1,6 +1,6 @@
 # Hesap ve eşitleme planı
 
-Durum: taslak, onay bekliyor. Kod yazılmadı, sunucuya bir şey kurulmadı.
+Durum: 1, 2 ve 3. aşama yerelde bitti. Sunucuya bir şey kurulmadı; sunucu adresi (`VITE_ESITLEME_SUNUCU`) verilmeden derlenen sürümde hesap bölümü görünmez.
 
 ## Ne olacak
 

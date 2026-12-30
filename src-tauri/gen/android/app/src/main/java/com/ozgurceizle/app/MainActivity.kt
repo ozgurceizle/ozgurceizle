@@ -45,6 +45,8 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    // Döndürme ve geri yükleme eski niyeti yeniden verir; bağlantı bir kez kullanılır.
+    if (savedInstanceState == null) takePairingLink(intent)
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     window.decorView.setBackgroundColor(Color.parseColor("#101010"))
     requestedOrientation =
@@ -76,6 +78,28 @@ class MainActivity : TauriActivity() {
     super.onDestroy()
   }
 
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    if (takePairingLink(intent)) {
+      webViewRef?.get()?.let { it.post { it.evaluateJavascript("window.dispatchEvent(new Event('ozgurceizle:esle'))", null) } }
+    }
+  }
+
+  @Volatile private var pairingLink = ""
+
+  private fun takePairingLink(intent: Intent?): Boolean {
+    val link = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.dataString ?: return false
+    if (!link.startsWith("ozgurceizle://esle?") || link.length > 200) return false
+    pairingLink = link
+    return true
+  }
+
+  /** `window.OzgurceizleLink`: the pairing link a camera app opened this app with, handed over once. */
+  inner class LinkBridge {
+    @JavascriptInterface
+    fun take(): String = pairingLink.also { pairingLink = "" }
+  }
+
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     val marker = if (isTv) " OzgurceizleTV" else " OzgurceizleMobile"
@@ -83,6 +107,7 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(UpdateBridge(), "OzgurceizleAndroid")
     webView.addJavascriptInterface(PlayerBridge(), "OzgurceizlePlayer")
     webView.addJavascriptInterface(VoiceBridge(), "OzgurceizleVoice")
+    webView.addJavascriptInterface(LinkBridge(), "OzgurceizleLink")
     webViewRef = WeakReference(webView)
     if (BuildConfig.WEB_DEBUG) WebView.setWebContentsDebuggingEnabled(true)
     if (isTv) {
