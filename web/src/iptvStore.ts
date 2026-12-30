@@ -7,7 +7,8 @@
 import {useSyncExternalStore} from 'react';
 
 import type {IptvSourceInput} from './api';
-import {readStorage, writeStorage} from './player/playerUtils';
+import {readStorage} from './player/playerUtils';
+import {writeStorage} from './storage';
 
 const STORAGE_KEY = 'ozgurceizle.iptv.v1';
 

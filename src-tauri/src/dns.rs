@@ -10,11 +10,16 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use futures::future::{select_ok, BoxFuture, FutureExt};
 use once_cell::sync::Lazy;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde_json::Value;
 
 const DOH_TIMEOUT: Duration = Duration::from_secs(4);
+/// The second endpoint is asked as well when the first is silent this long.
+const HEDGE_AFTER: Duration = Duration::from_millis(700);
+/// The system resolver's answer counts when DoH is silent this long.
+const SYSTEM_AFTER: Duration = Duration::from_secs(2);
 const MIN_TTL: u64 = 60;
 const MAX_TTL: u64 = 600;
 /// Above this many names, expired answers are thrown out before a new one is
@@ -35,6 +40,8 @@ static DOH_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
 
 type Resolved = (Vec<IpAddr>, Instant);
 static CACHE: Lazy<Mutex<HashMap<String, Resolved>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+
+static RUNNING: Lazy<crate::util::SingleFlight<Option<Vec<IpAddr>>>> = Lazy::new(Default::default);
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DohResolver;
@@ -74,30 +81,69 @@ fn parse_doh_answer(json: &Value) -> DohAnswer {
     DohAnswer::Empty
 }
 
-async fn doh_lookup(host: &str) -> Option<(Vec<IpAddr>, u64)> {
-    for endpoint in DOH_ENDPOINTS {
-        let res = DOH_CLIENT
-            .get(endpoint)
-            .query(&[("name", host), ("type", "A")])
-            .header("accept", "application/dns-json")
-            .send()
-            .await;
-        let Ok(res) = res else { continue };
-        let Ok(json) = res.json::<Value>().await else {
-            continue;
-        };
-        match parse_doh_answer(&json) {
-            DohAnswer::Found(ips, ttl) => return Some((ips, ttl)),
-            // NXDOMAIN from a public resolver is authoritative enough; try the
-            // next endpoint only when this one gave no usable answer at all.
-            DohAnswer::NxDomain => return None,
-            DohAnswer::Empty => {}
-        }
+type Lookup = Option<(Vec<IpAddr>, u64)>;
+
+/// One endpoint's word on a host; `Err` when it had none (blocked, down, empty).
+async fn ask_endpoint(endpoint: &'static str, host: String) -> Result<Lookup, ()> {
+    let res = DOH_CLIENT
+        .get(endpoint)
+        .query(&[("name", host.as_str()), ("type", "A")])
+        .header("accept", "application/dns-json")
+        .send()
+        .await
+        .map_err(drop)?;
+    match parse_doh_answer(&res.json::<Value>().await.map_err(drop)?) {
+        DohAnswer::Found(ips, ttl) => Ok(Some((ips, ttl))),
+        // NXDOMAIN from a public resolver is authoritative enough; the other
+        // endpoint matters only when this one gave no usable answer at all.
+        DohAnswer::NxDomain => Ok(None),
+        DohAnswer::Empty => Err(()),
     }
-    None
 }
 
-async fn system_lookup(host: &str) -> Option<Vec<IpAddr>> {
+/// `first`, joined by `second` when it fails or is slower than [`HEDGE_AFTER`].
+async fn doh_lookup(
+    first: BoxFuture<'static, Result<Lookup, ()>>,
+    second: BoxFuture<'static, Result<Lookup, ()>>,
+) -> Lookup {
+    let mut first = first;
+    match tokio::time::timeout(HEDGE_AFTER, &mut first).await {
+        Ok(Ok(answer)) => answer,
+        Ok(Err(())) => second.await.ok().flatten(),
+        Err(_) => select_ok([first, second])
+            .await
+            .ok()
+            .and_then(|(answer, _)| answer),
+    }
+}
+
+/// The DoH answer, or the system resolver's when DoH has none. A network that
+/// blocks both endpoints must not use up the page client's 4 s to connect: from
+/// [`SYSTEM_AFTER`] on, whichever answers first is taken.
+async fn with_system(
+    doh: BoxFuture<'static, Lookup>,
+    system: BoxFuture<'static, Option<Vec<IpAddr>>>,
+) -> Lookup {
+    let mut doh = doh;
+    let mut system = system.map(|ips| Some((ips?, MIN_TTL))).boxed();
+    match tokio::time::timeout(SYSTEM_AFTER, &mut doh).await {
+        Ok(Some(found)) => return Some(found),
+        Ok(None) => return system.await,
+        Err(_) => {}
+    }
+    tokio::select! {
+        found = &mut doh => match found {
+            Some(found) => Some(found),
+            None => system.await,
+        },
+        found = &mut system => match found {
+            Some(found) => Some(found),
+            None => doh.await,
+        },
+    }
+}
+
+async fn system_lookup(host: String) -> Option<Vec<IpAddr>> {
     let addrs = tokio::net::lookup_host((host, 0)).await.ok()?;
     let ips: Vec<IpAddr> = addrs.map(|a| a.ip()).collect();
     (!ips.is_empty()).then_some(ips)
@@ -111,12 +157,17 @@ pub async fn resolve_host(host: &str) -> Option<Vec<IpAddr>> {
         }
     }
     if key == "localhost" || key.ends_with(".localhost") {
-        return system_lookup(host).await;
+        return system_lookup(key).await;
     }
-    let (ips, ttl) = match doh_lookup(&key).await {
-        Some(found) => found,
-        None => (system_lookup(host).await?, MIN_TTL),
-    };
+    // A page's parallel requests to a new host share one lookup, and its answer
+    // is kept even when the request that started it has given up.
+    RUNNING.run(&key, look_up(key.clone())).await.flatten()
+}
+
+async fn look_up(key: String) -> Option<Vec<IpAddr>> {
+    let ask = |endpoint| ask_endpoint(endpoint, key.clone()).boxed();
+    let doh = doh_lookup(ask(DOH_ENDPOINTS[0]), ask(DOH_ENDPOINTS[1]));
+    let (ips, ttl) = with_system(doh.boxed(), system_lookup(key.clone()).boxed()).await?;
     if let Ok(mut cache) = CACHE.lock() {
         let now = Instant::now();
         if cache.len() >= CACHE_SWEEP_AT {
@@ -167,6 +218,49 @@ mod tests {
                 120
             )
         );
+    }
+
+    fn after<T: Send + 'static>(ms: u64, answer: T) -> BoxFuture<'static, T> {
+        async move {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            answer
+        }
+        .boxed()
+    }
+
+    fn found(last: u8) -> Lookup {
+        Some((vec![IpAddr::from([203, 0, 113, last])], 300))
+    }
+
+    /// 1.1.1.1 engelli ağ: ikinci sunucu ilkinin 3 sn'lik zaman aşımını beklemez.
+    #[tokio::test]
+    async fn silent_first_endpoint_is_hedged() {
+        let started = Instant::now();
+        let answer = doh_lookup(after(3000, Err(())), after(50, Ok(found(2)))).await;
+        assert_eq!(answer, found(2));
+        assert!(started.elapsed() < Duration::from_millis(1500));
+        // İlki yanıt verirse onunki geçerli; NXDOMAIN de yanıttır.
+        assert_eq!(
+            doh_lookup(after(10, Ok(found(1))), after(0, Ok(found(2)))).await,
+            found(1)
+        );
+        assert_eq!(
+            doh_lookup(after(10, Ok(None)), after(0, Ok(found(2)))).await,
+            None
+        );
+    }
+
+    /// İkisi de engelliyse sistem çözümleyicisi sayfa istemcisinin 4 sn'si dolmadan yanıtlar.
+    #[tokio::test]
+    async fn system_resolver_steps_in_while_doh_is_silent() {
+        let system = |ms| after(ms, Some(vec![IpAddr::from([198, 51, 100, 1])]));
+        let started = Instant::now();
+        let doh = doh_lookup(after(3000, Err(())), after(3000, Err(())));
+        let answer = with_system(doh.boxed(), system(20)).await.unwrap();
+        assert_eq!(answer, (vec![IpAddr::from([198, 51, 100, 1])], MIN_TTL));
+        assert!(started.elapsed() < Duration::from_millis(3000));
+        // DoH yanıt veriyorsa (engelli sayfa gösteren) sistem yanıtı kullanılmaz.
+        assert_eq!(with_system(after(300, found(1)), system(0)).await, found(1));
     }
 
     #[test]

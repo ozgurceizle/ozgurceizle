@@ -3,6 +3,7 @@ import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import type {RefObject} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import type {MediaItem} from './api';
+import {parseMap, writeCacheMap} from './storage';
 import {isWebApiEnabled, webApiCall} from './webApi';
 
 /**
@@ -109,8 +110,7 @@ type CacheEntry = {i: number; b: string | null; p?: string; l: string | null; r:
 
 function readCache(): Record<string, CacheEntry> {
   try {
-    const raw = localStorage.getItem(CACHE_KEY);
-    return raw ? (JSON.parse(raw) as Record<string, CacheEntry>) : {};
+    return parseMap(localStorage.getItem(CACHE_KEY));
   } catch {
     return {};
   }
@@ -121,13 +121,9 @@ let saveTimer: number | undefined;
 function writeCache() {
   window.clearTimeout(saveTimer);
   saveTimer = undefined;
-  try {
-    const keys = Object.keys(cache);
-    for (const key of keys.slice(0, Math.max(0, keys.length - MAX_CACHE_ENTRIES))) delete cache[key];
-    localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
-  } catch {
-    // Depolama dolu ya da kapalı: önbellek yalnızca bu oturumda kalır.
-  }
+  const keys = Object.keys(cache);
+  for (const key of keys.slice(0, Math.max(0, keys.length - MAX_CACHE_ENTRIES))) delete cache[key];
+  writeCacheMap(CACHE_KEY, cache);
 }
 /**
  * En çok saniyede bir yazar. Zamanlayıcı her çağrıda baştan kurulmaz: art arda
@@ -278,7 +274,12 @@ async function entryFor(item: MediaItem, hit: SearchResult): Promise<CacheEntry>
 }
 
 // Aynı anda en çok CONCURRENCY istek; aynı içerik için tek istek.
-const inflight = new Map<string, Promise<CacheEntry | null>>();
+interface Lookup {
+  promise: Promise<CacheEntry | null>;
+  /** Sonucu bekleyenler. Sırası gelmeden sıfıra inerse (kart ekrandan çıktı) hiç istek atılmaz. */
+  waiting: number;
+}
+const inflight = new Map<string, Lookup>();
 const queue: Array<() => void> = [];
 let running = 0;
 /** TMDB isteğini sıraya koyar; bu dosyanın aramalarıyla ortak sınırı paylaşır. */
@@ -307,23 +308,40 @@ function cached(item: MediaItem): CacheEntry | undefined {
 }
 
 function resolve(item: MediaItem): Promise<CacheEntry | null> {
+  return follow(item).promise;
+}
+
+/** `resolve` gibi; `leave` çağrılırsa ve başka bekleyen yoksa sıradaki arama düşer. */
+function follow(item: MediaItem): {promise: Promise<CacheEntry | null>; leave: () => void} {
   const known = cached(item);
-  if (known) return Promise.resolve(known);
+  if (known) return {promise: Promise.resolve(known), leave: () => undefined};
   const key = keyOf(item);
-  let pending = inflight.get(key);
-  if (!pending) {
-    pending = schedule(() => lookup(item))
+  let job = inflight.get(key);
+  if (!job) {
+    // Sıra boşsa arama hemen başlar; ilk bekleyen baştan sayılır.
+    const own: Lookup = {waiting: 1, promise: Promise.resolve(null)};
+    // Elle eşleştirme bu sırada kaydı değiştirdiyse eski aramanın sonucu üstüne yazılmaz.
+    const isCurrent = () => inflight.get(key) === own;
+    own.promise = schedule(async () => (own.waiting > 0 ? lookup(item) : null))
       .then(entry => {
-        cache[key] = entry;
-        saveCache();
-        announceLookup();
+        if (entry && isCurrent()) {
+          cache[key] = entry;
+          saveCache();
+          announceLookup();
+        }
         return entry;
       })
       .catch(() => null) // Ağ ya da anahtar hatası: önbelleğe yazmadan afişe düş.
-      .finally(() => inflight.delete(key));
-    inflight.set(key, pending);
+      .finally(() => {
+        if (isCurrent()) inflight.delete(key);
+      });
+    inflight.set(key, own);
+    job = own;
+  } else {
+    job.waiting++;
   }
-  return pending;
+  const current = job;
+  return {promise: current.promise, leave: () => { current.waiting--; }};
 }
 
 export type TmdbType = 'movie' | 'tv';
@@ -354,6 +372,12 @@ export function tmdbIsTurkish(item: MediaItem): boolean | null {
   const entry = cached(item);
   if (!entry || 'miss' in entry || entry.o === undefined) return null;
   return entry.o === 'tr';
+}
+
+/** Yapımın TMDB'deki özgün dili ("ko"); bilinmiyorsa null. */
+export function tmdbLanguage(item: MediaItem): string | null {
+  const entry = cached(item);
+  return (entry && !('miss' in entry) && entry.o?.toLowerCase()) || null;
 }
 
 /**
@@ -545,40 +569,51 @@ export function useArtworkState(item: MediaItem | null, isEnabled = true, size: 
     setEntry(known);
     if (known || !isEnabled || !key) return;
     let isCurrent = true;
-    const load = () => void resolve(item).then(found => {
-      if (isCurrent) setEntry(found);
-    });
+    let leave: (() => void) | undefined;
+    const load = () => {
+      const search = follow(item);
+      leave = search.leave;
+      void search.promise.then(found => {
+        if (isCurrent) setEntry(found);
+      });
+    };
     const timer = delayMs ? window.setTimeout(load, delayMs) : undefined;
     if (!delayMs) load();
     return () => {
       window.clearTimeout(timer);
       isCurrent = false;
+      leave?.();
     };
   }, [item, isEnabled, key, version, delayMs]);
   return [toArtwork(entry, size), entry === undefined && Boolean(item && key)];
 }
 
-/** Eleman ekrana yaklaşınca true olur (bir kez); kartların görselini tembel yükler. */
-export function useNearViewport<T extends Element>(): [RefObject<T | null>, boolean, number] {
+/**
+ * Eleman ekrana yaklaşınca true olur (bir kez); kartların görselini tembel yükler.
+ * `isEnabled` yanlışken izlenmez: sonucu kullanmayacak kart boşuna ikinci kez çizilmez.
+ */
+export function useNearViewport<T extends Element>(isEnabled = true): [RefObject<T | null>, boolean, number] {
   const ref = useRef<T | null>(null);
   const [isNear, setIsNear] = useState(false);
   // Öğenin yaklaştığı andaki genişliği: karta uygun görsel boyutunu seçmek için.
   const [nearWidth, setNearWidth] = useState(0);
   useEffect(() => {
     const el = ref.current;
-    if (!el || isNear) return;
-    const reached = () => {
-      setNearWidth(el.clientWidth);
+    if (!el || isNear || !isEnabled) return;
+    // Genişlik gözlemciden okunur; `clientWidth` her kartta yerleşimi yeniden hesaplatıyordu.
+    const reached = (width: number) => {
+      setNearWidth(width);
       setIsNear(true);
     };
     if (typeof IntersectionObserver === 'undefined') {
-      reached();
+      reached(el.clientWidth);
       return;
     }
     const observer = new IntersectionObserver(
       entries => {
-        if (entries.some(e => e.isIntersecting)) {
-          reached();
+        const near = entries.find(e => e.isIntersecting);
+        if (near) {
+          reached(near.boundingClientRect.width);
           observer.disconnect();
         }
       },
@@ -586,13 +621,15 @@ export function useNearViewport<T extends Element>(): [RefObject<T | null>, bool
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [isNear]);
+  }, [isNear, isEnabled]);
   return [ref, isNear, nearWidth];
 }
 
 // ── Logo okunurluğu ────────────────────────────────────────────────────
 
 const logoTone = new Map<string, boolean>();
+/** Uzun gezinmede büyümesin; unutulan logo gerekince yeniden ölçülür. */
+const MAX_TONES = 1000;
 
 /** Logonun ortalama parlaklığını küçük bir tuvalde ölçer; koyuysa true. Sonuç hatırlanır. */
 export function isDarkLogo(url: string): Promise<boolean> {
@@ -625,6 +662,7 @@ export function isDarkLogo(url: string): Promise<boolean> {
       } catch {
         // Tuval okunamadı (CORS): olduğu gibi bırak.
       }
+      if (logoTone.size >= MAX_TONES) logoTone.clear();
       logoTone.set(url, dark);
       resolve(dark);
     };

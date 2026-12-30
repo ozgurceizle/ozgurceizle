@@ -1,7 +1,8 @@
 /** @jsxImportSource solid-js */
-import {createSignal, Show, type JSX} from 'solid-js';
+import {createMemo, createSignal, Show, type JSX} from 'solid-js';
 import type {MediaItem} from '../../api';
 import {resolveArtwork} from '../../artwork';
+import {hurried} from './focus';
 import {createResource} from './resource';
 import './poster.css';
 
@@ -18,15 +19,20 @@ export function Poster(props: {item: MediaItem; focused: boolean; index: number;
   const [broken, breakUrl] = createSignal<readonly string[]>([]);
   const own = () => posterOf(props.item);
   const usable = (url: string | null | undefined) => url && !broken().includes(url) ? url : undefined;
-  const [art] = createResource(() => (props.wide || !usable(own())) && props.item,
+  // Hızla geçilen kart görsel de TMDB araması da istemez: kuyruk görünen kartlara kalır.
+  const settled = createMemo<boolean>(before => before || !hurried(), false);
+  const [art] = createResource(() => settled() && (props.wide || !usable(own())) && props.item,
     item => resolveArtwork(item, props.wide ? 'card' : 'small').catch(() => null));
-  const src = () => props.wide
-    ? usable(art()?.backdrop) ?? (art.loading ? undefined : usable(own()) ?? usable(art()?.poster))
-    : usable(own()) ?? usable(art()?.poster);
+  const src = () => {
+    const url = props.wide
+      ? usable(art()?.backdrop) ?? (art.loading ? undefined : usable(own()) ?? usable(art()?.poster))
+      : usable(own()) ?? usable(art()?.poster);
+    return url && (settled() || shown.has(url)) ? url : undefined;
+  };
   return <button class="tv-card" classList={{wide: props.wide}} aria-label={props.item.title}
     data-index={props.index} data-focused={props.focused}>
     <figure data-morph="">
-      <Show when={src()} fallback={<Show when={!art.loading}><strong>{props.item.title}</strong></Show>}>
+      <Show when={src()} fallback={<Show when={settled() && !art.loading}><strong>{props.item.title}</strong></Show>}>
         {url => <img src={url()} alt="" loading="lazy" decoding="async" data-ready={shown.has(url())}
           onLoad={e => { shown.add(url()); e.currentTarget.dataset.ready = 'true'; }}
           onError={() => breakUrl(old => [...old, url()])}/>}

@@ -8,7 +8,8 @@ import {useMemo, useSyncExternalStore} from 'react';
 import {api} from './api';
 import type {EpisodeItem, MediaItem} from './api';
 import {historyEntries, historyKey} from './history';
-import {readStorage, writeStorage} from './player/playerUtils';
+import {readStorage} from './player/playerUtils';
+import {writeStorage} from './storage';
 import {proxySession, toSession} from './proxyUrl';
 
 const STORAGE_KEY = 'ozgurceizle.follow.v1';
@@ -36,7 +37,9 @@ let store: Store = readStorage<Store>(
   STORAGE_KEY,
   raw => {
     const v: unknown = JSON.parse(raw);
-    return v && typeof v === 'object' ? (v as Store) : undefined;
+    if (!v || typeof v !== 'object') return undefined;
+    // Eksik kayıt raf çizilirken çöküyordu.
+    return Object.fromEntries(Object.entries(v as Store).filter(([, s]) => typeof s?.item?.title === 'string'));
   },
   {},
 );

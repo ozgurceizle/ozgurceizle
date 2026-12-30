@@ -525,17 +525,28 @@ async fn inspect_reqwest_response(res: reqwest::Response) -> Result<String, bool
             crate::health::mark_error();
             return Err(false);
         }
-        return res
-            .text()
-            .await
-            .inspect_err(record_error)
-            .map_err(|_| false);
+        // Uzunluğunu söylemeyen yanıt da aynı sınırda kesilir.
+        return match crate::util::text_capped(res, MAX_PAGE_BYTES as usize).await {
+            Ok(Some(text)) => Ok(text),
+            Ok(None) => {
+                crate::health::mark_error();
+                Err(false)
+            }
+            Err(e) => {
+                record_error(&e);
+                Err(false)
+            }
+        };
     }
     let mitigated = res
         .headers()
         .get("cf-mitigated")
         .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"challenge"));
-    let body = res.text().await.unwrap_or_default();
+    let body = crate::util::text_capped(res, MAX_PAGE_BYTES as usize)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default();
     Err(crate::cloudflare::is_challenge(
         status.as_u16(),
         mitigated,

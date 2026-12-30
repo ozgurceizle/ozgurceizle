@@ -10,7 +10,7 @@ import {invoke} from '@tauri-apps/api/core';
 import type {MediaItem} from './api';
 import {historyKey} from './history';
 import {backgroundTurn} from './background';
-import {readStorage, writeStorage} from './player/playerUtils';
+import {parseMap, writeCacheMap} from './storage';
 
 export interface MediaMeta {
   genres: string[];
@@ -40,19 +40,23 @@ export const GENRES = [
   'Gizem', 'Animasyon', 'Anime', 'Aile', 'Belgesel', 'Savaş', 'Tarih', 'Biyografi', 'Müzik', 'Western', 'Spor',
 ];
 
-let store: Record<string, Stored> = readStorage<Record<string, Stored>>(
-  STORAGE_KEY,
-  raw => {
-    const v: unknown = JSON.parse(raw);
-    return v && typeof v === 'object' ? (v as Record<string, Stored>) : undefined;
-  },
-  {},
-);
+function load(): Record<string, Stored> {
+  try {
+    const saved = parseMap<Stored>(window.localStorage.getItem(STORAGE_KEY));
+    for (const key of Object.keys(saved)) if (!Array.isArray(saved[key]!.genres)) delete saved[key];
+    return saved;
+  } catch {
+    return {};
+  }
+}
+
+let store: Record<string, Stored> = typeof window === 'undefined' ? {} : load();
 const listeners = new Set<() => void>();
 let saveTimer: number | null = null;
 
 /** Arrivals are announced at most this often: every announcement re-renders the catalog. */
 const PUBLISH_EVERY_MS = 2500;
+const SAVE_EVERY_MS = 20_000;
 /** While the user scrolls, announcements wait until scrolling stops. */
 const SCROLL_QUIET_MS = 800;
 let lastScrollAt = 0;
@@ -90,18 +94,28 @@ function flushWhenQuiet() {
 function flush() {
   store = {...store};
   listeners.forEach(fn => fn());
-  // Writing ~1 MB on every batch would stall the page; write once things settle.
+  // The whole store (up to ~2.7 MB) is written each time: during a crawl that stalled the
+  // page every few seconds, so arrivals are gathered and written at most this often.
+  saveTimer ??= window.setTimeout(save, SAVE_EVERY_MS);
+}
+
+function save() {
   if (saveTimer !== null) window.clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(() => {
-    const keys = Object.keys(store);
-    if (keys.length > MAX_ENTRIES) {
-      keys
-        .sort((a, b) => store[a].at - store[b].at)
-        .slice(0, keys.length - MAX_ENTRIES)
-        .forEach(k => delete store[k]);
-    }
-    writeStorage(STORAGE_KEY, JSON.stringify(store));
-  }, 1500);
+  saveTimer = null;
+  const byAge = Object.entries(store).sort(([, a], [, b]) => a.at - b.at);
+  for (const [key] of byAge.slice(0, Math.max(0, byAge.length - MAX_ENTRIES))) delete store[key];
+  writeCacheMap(STORAGE_KEY, Object.fromEntries(byAge.slice(-MAX_ENTRIES)));
+}
+
+// Uygulama kapanırken ya da arkaya geçerken (Android sonra sessizce öldürebilir) bekleyen yazma kaybolmasın.
+if (typeof window !== 'undefined') {
+  const saveNow = () => {
+    if (saveTimer !== null) save();
+  };
+  window.addEventListener('pagehide', saveNow);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) saveNow();
+  });
 }
 
 /** Yeni bilgi geldikçe `fn` çağrılır; aboneliği bitiren işlevi döner. */
@@ -179,10 +193,11 @@ export function metaOf(item: MediaItem): MediaMeta | null {
   return store[historyKey(item)] ?? null;
 }
 
-/** Re-renders whenever new information arrives (for genre rails and filters). */
-export function useMetaVersion(): Record<string, Stored> {
-  return useSyncExternalStore(subscribe, () => store);
+/** Re-renders whenever new information arrives (for genre rails and filters); never while `isNeeded` is false. */
+export function useMetaVersion(isNeeded = true): Record<string, Stored> {
+  return useSyncExternalStore(subscribe, () => (isNeeded ? store : NOTHING));
 }
+const NOTHING: Record<string, Stored> = {};
 
 /** Catalog titles grouped by genre, genres in display order, only those with enough titles. */
 export function useGenreGroups(items: MediaItem[], minItems = 6): {genre: string; items: MediaItem[]}[] {

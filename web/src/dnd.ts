@@ -36,9 +36,14 @@ export function dragItemProps(item: MediaItem) {
       e.dataTransfer.setData(MIME, JSON.stringify({...item, episodes: []}));
       e.dataTransfer.setData('text/plain', item.title);
       e.dataTransfer.effectAllowed = 'copy';
+      // Sürüklenen kart sökülürse `dragend` gelmez ve bırakma çekmecesi açık kalır (gridWindow.ts).
+      e.currentTarget.dataset.keep = '';
       setDragging(item);
     },
-    onDragEnd: () => setDragging(null),
+    onDragEnd: (e: DragEvent<HTMLElement>) => {
+      delete e.currentTarget.dataset.keep;
+      setDragging(null);
+    },
   };
 }
 

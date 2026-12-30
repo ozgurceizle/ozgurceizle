@@ -7,7 +7,8 @@ import {useMemo, useSyncExternalStore} from 'react';
 
 import type {MediaItem} from './api';
 import {historyKey} from './history';
-import {readStorage, writeStorage} from './player/playerUtils';
+import {readStorage} from './player/playerUtils';
+import {writeStorage} from './storage';
 import {scopedKey} from './profiles';
 import {proxySession, toSession} from './proxyUrl';
 
@@ -44,7 +45,12 @@ function defaults(): UserList[] {
 
 /** Eksik yerleşik listeleri ekler; eski varsayılan adı ("Sonra izle") yeniler. */
 function withBuiltIns(list: UserList[]): UserList[] {
-  const fixed = list.map(l => (l.id === WATCH_LATER_ID && l.name === 'Sonra izle' ? {...l, name: 'İzlemek istediklerim'} : l));
+  // Bozuk kayıt bütün uygulamayı düşürmesin: biçimi tutmayan liste ve öğe atılır.
+  const valid = list.filter(l => typeof l?.id === 'string' && Array.isArray(l.entries)).map(l => {
+    const entries = l.entries.filter(e => typeof e?.key === 'string' && typeof e.item?.title === 'string');
+    return entries.length === l.entries.length ? l : {...l, entries};
+  });
+  const fixed = valid.map(l => (l.id === WATCH_LATER_ID && l.name === 'Sonra izle' ? {...l, name: 'İzlemek istediklerim'} : l));
   const missing = defaults().filter(d => !fixed.some(l => l.id === d.id));
   // Yerleşik listeler her zaman başta: önce "İzlemek istediklerim", sonra "Favorilerim".
   const builtIns = defaults()

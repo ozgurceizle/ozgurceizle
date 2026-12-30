@@ -1,5 +1,5 @@
 import {memo, useEffect, useRef, useState} from 'react';
-import type {MouseEvent} from 'react';
+import type {CSSProperties, MouseEvent} from 'react';
 import {Grid} from '@astryxdesign/core/Grid';
 import {ClickableCard} from '@astryxdesign/core/ClickableCard';
 import {AspectRatio} from '@astryxdesign/core/AspectRatio';
@@ -27,6 +27,7 @@ import {hasNoHover, isTvForced} from './tv';
 import {getSettings, useCardSizes, useSettings} from './settings';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
 import {CardFallback} from './CardFallback';
+import {useGridWindow} from './gridWindow';
 import {QuickDownloadButton} from './QuickDownloadButton';
 import styles from './card.module.css';
 
@@ -42,16 +43,14 @@ interface MediaGridProps {
   /** Liste sayfası: her kartın altında "Listeden çıkar". */
   onRemove?: (item: MediaItem) => void;
   removeLabel?: string;
-  /** Listenin kimliği: değişince baştan gösterilir. Verilmezse aramadan ve ilk içerikten çıkarılır. */
-  listId?: string;
   /** Liste aşağı indikçe uzuyorsa. */
   feed?: {isDone: boolean; isLoading: boolean; hasFailed: boolean; more: () => void};
 }
 
-/** Ekrana bu kadar kala sıradaki kartlar hazırlanır; kaydıran kullanıcı listenin sonunu görmez. */
-const AHEAD = '1600px';
+/** Listenin sonuna bu kadar kala yeni sayfa istenir; kaydıran kullanıcı listenin sonunu görmez. */
+const AHEAD = '3200px';
 
-export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry, onRemove, removeLabel, listId, feed}: MediaGridProps) {
+export const MediaGrid = memo(function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry, onRemove, removeLabel, feed}: MediaGridProps) {
   const isPhone = useMediaQuery('(max-width: 45rem)', false);
   const fitsPair = useMediaQuery('(min-width: 22rem)', false);
   const {density} = useSettings();
@@ -59,29 +58,25 @@ export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry, on
   const GRID_COLUMNS = isPhone && fitsPair && density !== 'roomy'
     ? 2
     : {minWidth: sizes.gridMin, max: sizes.gridMax};
-  const pageSize = isPhone ? 30 : 60;
-  const [visibleLimit, setVisibleLimit] = useState(pageSize);
-  // Liste gerçekten değişince (yeni arama ya da başka bir liste) sayfalama başa döner.
-  // Üst bileşen aynı içerikli yeni bir dizi verdiğinde "Daha fazla göster" ile açılanlar kaybolmasın.
-  const listKey = listId ?? `${query}\u0000${items[0]?.url ?? ''}`;
-  useEffect(() => setVisibleLimit(pageSize), [pageSize, listKey]);
-  const end = useRef<HTMLDivElement>(null);
-  const hasMore = visibleLimit < items.length || (!!feed && !feed.isDone);
-  const isWaiting = !!feed?.isLoading && visibleLimit >= items.length;
-  const isStopped = !!feed?.hasFailed && visibleLimit >= items.length;
-  const more = feed?.more;
-  // Listenin sonu yaklaşınca sıradaki kartlar açılır; eldekiler bitiyorsa yeni sayfa istenir.
+  const grid = useRef<HTMLDivElement>(null);
+  const {start, end, kept, style, placeOf} = useGridWindow(grid, items.length, isPhone ? 12 : 42, `${density}|${isPhone}|${!!onRemove}|${!items.length}`);
+  const tail = useRef<HTMLDivElement>(null);
+  const {more, hasFailed = false} = feed ?? {};
+  const isWaiting = !!feed?.isLoading && end >= items.length;
+  const wantsMore = !!feed && !feed.isDone && !feed.isLoading;
+  /** Yüklenemeyen sayfa, sona yaklaşılınca bir kez daha kendiliğinden denenir. */
+  const retriedAt = useRef(-1);
   useEffect(() => {
-    const target = end.current;
-    if (!target || !hasMore || isWaiting || isStopped) return undefined;
+    const target = tail.current;
+    if (!target || !wantsMore || (hasFailed && retriedAt.current === items.length)) return undefined;
     const observer = new IntersectionObserver(entries => {
       if (!entries.some(e => e.isIntersecting)) return;
-      if (visibleLimit < items.length) setVisibleLimit(limit => limit + pageSize);
-      if (visibleLimit + pageSize >= items.length) more?.();
-    }, {root: document.getElementById('astryx-app-shell-main'), rootMargin: `${AHEAD} 0px`});
+      if (hasFailed) retriedAt.current = items.length;
+      more?.();
+    }, {root: document.getElementById('astryx-app-shell-main'), rootMargin: `${hasFailed ? '800px' : AHEAD} 0px`});
     observer.observe(target);
     return () => observer.disconnect();
-  }, [hasMore, isWaiting, isStopped, visibleLimit, items.length, pageSize, more]);
+  }, [wantsMore, hasFailed, items.length, more]);
 
   if (items.length === 0 && (isLoading || (feed && !feed.isDone && !feed.hasFailed))) {
     return (
@@ -106,23 +101,34 @@ export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry, on
     );
   }
 
+  const shown = Array.from({length: Math.max(0, end - start)}, (_, i) => start + i);
+  if (kept.length) {
+    const wanted = new Set(kept);
+    items.forEach((item, index) => {
+      if ((index < start || index >= end) && wanted.has(item.url)) shown.push(index);
+    });
+    shown.sort((a, b) => a - b);
+  }
+
   return (
     <VStack gap={4}>
-      <Grid columns={GRID_COLUMNS} gap={4}>
-        {items.slice(0, visibleLimit).map(item =>
-          onRemove ? (
-            <VStack key={item.url} gap={2}>
+      <Grid ref={grid} columns={GRID_COLUMNS} gap={4} style={style}>
+        {shown.map(index => {
+          const item = items[index]!;
+          const place = index < start || index >= end ? placeOf(index) : undefined;
+          return onRemove ? (
+            <VStack key={item.url} gap={2} style={place}>
               <BackdropCard item={item} isBusy={busyUrl === item.url} onOpen={onOpen} />
               <Button label={removeLabel ?? 'Kaldır'} variant="secondary" size="sm" onClick={() => onRemove(item)} />
             </VStack>
           ) : (
-            <BackdropCard key={item.url} item={item} isBusy={busyUrl === item.url} onOpen={onOpen} />
-          ),
-        )}
+            <BackdropCard key={item.url} item={item} isBusy={busyUrl === item.url} onOpen={onOpen} style={place} />
+          );
+        })}
         {isWaiting && skeletons(isPhone ? 4 : 12)}
       </Grid>
-      <Center ref={end}>
-        {isStopped && (
+      <Center ref={tail}>
+        {hasFailed && (
           <VStack gap={2} hAlign="center">
             <Text color="secondary">Listenin devamı yüklenemedi.</Text>
             <Button label="Tekrar dene" variant="secondary" onClick={more} />
@@ -131,7 +137,7 @@ export function MediaGrid({items, isLoading, busyUrl, query, onOpen, onRetry, on
       </Center>
     </VStack>
   );
-}
+});
 
 const skeletons = (count: number) => Array.from({length: count}, (_, i) => (
   <VStack key={`bekleyen-${i}`} gap={2}>
@@ -157,6 +163,7 @@ export const BackdropCard = memo(function BackdropCard({
   onFocusItem,
   isBare = false,
   isWide = false,
+  style,
 }: {
   item: MediaItem;
   isBusy: boolean;
@@ -176,14 +183,17 @@ export const BackdropCard = memo(function BackdropCard({
   episode?: {season: number; episode: number};
   /** TV: vitrine kumandanın hangi kartta olduğunu söyler. */
   onFocusItem?: (item: MediaItem) => void;
+  /** Izgara: pencerenin dışında tutulan kartın yeri. */
+  style?: CSSProperties;
 }) {
-  const [frameRef, isNear, frameWidth] = useNearViewport<HTMLDivElement>();
   // TV kutularında bellek dar: kart ~280 px, küçük görsel yeter (780 px'lik görselin sekizde biri).
   // Masaüstünde de kart ekranda küçük görsele sığıyorsa o istenir.
   const isTvCard = isTvForced || getSettings().tvLayout;
   const wide = isTvCard || isWide;
   const [failedPosters, setFailedPosters] = useState<string[]>([]);
   const sourcePoster = item.poster && !failedPosters.includes(item.poster) ? item.poster : null;
+  // Afişi olan dikey kart TMDB'ye sormaz; ekrana yaklaşması izlenmez.
+  const [frameRef, isNear, frameWidth] = useNearViewport<HTMLDivElement>(wide || !sourcePoster);
   const artSize = isTvCard ? 'small' : cardBackdropSize(frameWidth, window.devicePixelRatio);
   const art = useArtwork(item, isNear && (wide || !sourcePoster), artSize);
   const still = tmdbImage(
@@ -213,6 +223,7 @@ export const BackdropCard = memo(function BackdropCard({
       label={item.title}
       padding={0}
       width={width}
+      style={style}
       variant="transparent"
       onClick={() => {
         hover?.leave();

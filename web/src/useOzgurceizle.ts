@@ -90,6 +90,19 @@ export function useOzgurceizle(isTvLayout = false) {
   const [picker, setPicker] = useState<PickerState | null>(null);
   const [youtube, setYoutube] = useState<YoutubeVideo | null>(null);
 
+  /**
+   * Dışarıdan oynatıcı açma / kapama. Süren çözüm geçersiz kalır: sıradaki bölüm
+   * çözülürken kapatılan oynatıcı, çözüm bitince kendiliğinden yeniden açılmasın.
+   */
+  const replacePlayer = useCallback((next: PlayerState | null) => {
+    extractId.current += 1;
+    pendingKey.current = null;
+    setBusyUrl(null);
+    setLoadingEpisodeUrl(null);
+    setPicker(null);
+    setPlayer(next);
+  }, []);
+
   const catalogId = useRef(0);
   const searchId = useRef(0);
   const searching = useRef(false);
@@ -676,7 +689,7 @@ export function useOzgurceizle(isTvLayout = false) {
     busyUrl,
     loadingEpisodeUrl,
     player,
-    setPlayer,
+    setPlayer: replacePlayer,
     picker,
     youtube,
     closeYoutube,

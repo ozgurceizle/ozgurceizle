@@ -8,13 +8,13 @@ import {useListIdsFor, toggleInList, WATCH_LATER_ID} from '../../lists';
 import {metaOf} from '../../meta';
 import {createResource} from '../core/resource';
 import {Poster, posterOf as poster} from '../core/Poster';
-import {focused, isFocused, popScreen, pushScreen, setFocus, type Dir} from '../core/focus';
+import {focused, isFocused, setFocus, useScreen, type Dir} from '../core/focus';
 import {CategoryTile} from '../core/CategoryTile';
 import {Icon} from '../core/Icon';
 import {Skeleton} from '../core/Skeleton';
 import {Rail} from '../core/Rail';
 import {VList} from '../core/VList';
-import {createCatalog, fallbackCatalog, metaVersion, shelves, visible} from '../data/catalog';
+import {catalogShelves, createCatalog, fallbackCatalog, metaVersion, shelves, visible} from '../data/catalog';
 import {CATEGORIES, loadCategoryArt, type Category} from '../data/categories';
 import {preferences} from '../data/settings';
 import {Player, type Playback} from '../Player';
@@ -93,10 +93,14 @@ export function Catalog(props: Props) {
   const [revision, refresh] = createSignal(0);
   const update = () => refresh(n=>n+1);
   const items = createMemo(() => visible(catalog() ?? fallbackCatalog()));
+  // Detay ya da oynatıcı kapanınca yalnız kişisel raflar tazelenir; katalog rafları bütün kataloğu tarar.
+  const general = createMemo(() => {
+    metaVersion();
+    return page==='Listem' ? null : catalogShelves(items());
+  });
   const media = createMemo(() => {
     revision();
-    metaVersion();
-    return shelves(items(),page==='Listem');
+    return shelves(items(),general());
   });
   // Defer IPTV parsing until the viewer browses beyond the first two shelves.
   const [browse, requestChannels] = createSignal(false);
@@ -189,11 +193,11 @@ export function Catalog(props: Props) {
       } finally { if (ticket===generation) wait(false); }
     }
   }
-  onMount(()=>pushScreen({id:page,rows,onSelect:select,onFocus:focus,onBack:()=>{
+  useScreen({id:page,rows,onSelect:select,onFocus:focus,onBack:()=>{
     if (withHero && compact() && lists().length) { setFocus('hero',0); return true; }
     return props.exit();
-  }}));
-  onCleanup(()=>{ generation++; clearTimeout(timer); popScreen(); });
+  }});
+  onCleanup(()=>{ generation++; clearTimeout(timer); });
   createEffect(()=>{
     const f = focused();
     if (f.screen!==page || f.row!=='hero' || f.index!==0) { generation++; wait(false); }
@@ -207,7 +211,8 @@ export function Catalog(props: Props) {
     const f = focused();
     if (f.screen!==page || f.row!=='hero' || busy() || heroes().length<2 || preferences().reduced) return;
     restart({});
-    const next = setInterval(()=>{ turn(n=>(n+1)%heroes().length); },HERO_EVERY_MS);
+    // Arkadayken (yerel oynatıcı, ana ekran) yeni görsel açılmaz.
+    const next = setInterval(()=>{ if (!document.hidden) turn(n=>(n+1)%heroes().length); },HERO_EVERY_MS);
     onCleanup(()=>{ clearInterval(next); restart(); });
   });
 

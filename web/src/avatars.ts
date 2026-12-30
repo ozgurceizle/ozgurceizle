@@ -51,9 +51,8 @@ function load(style: AvatarStyle, seed: string): Promise<string> {
     job = import('./avatarRender').then(({renderAvatar}) => {
       const uri = renderAvatar(style, seed);
       remember(key, uri);
-      pending.delete(key);
       return uri;
-    });
+    }).finally(() => pending.delete(key)); // Kütüphane inemediyse sonraki istek yeniden dener.
     pending.set(key, job);
   }
   return job;

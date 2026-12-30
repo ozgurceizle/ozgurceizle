@@ -651,7 +651,10 @@ fn extract_reference_id(html: &str, target_ep_slug: Option<&str>) -> Option<Stri
 
 fn format_dyg_reference_id(ref_id: &str) -> String {
     let trimmed = ref_id.trim();
-    if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("startv_") {
+    if trimmed
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("startv_"))
+    {
         trimmed.to_string()
     } else {
         format!("StarTv_{trimmed}")

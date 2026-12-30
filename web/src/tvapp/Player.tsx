@@ -8,9 +8,11 @@ import {isAgeBlocked, limitMessage, watchLimit} from '../parental';
 import {cueAt, formatTime, parseWebVTT, type SubtitleCue} from '../player/playerUtils';
 import {SUBTITLE_HEX} from '../player/subtitleStyle';
 import {addWatchTime} from '../stats';
+import {isAndroid} from '../tv';
 import {Icon} from './core/Icon';
-import {popScreen, pushScreen} from './core/focus';
+import {useScreen} from './core/focus';
 import {preferences} from './data/settings';
+import {STALL_TICK_MS, stallWatch} from './data/stallWatch';
 
 export interface Playback {
   item?: MediaItem;
@@ -20,6 +22,11 @@ export interface Playback {
   index?: number;
   refresh?: boolean;
 }
+
+/** Bu kadar oynamış kaynak sağlamdır: koparsa ve başka kaynak kalmadıysa bir kez daha denenir. */
+const HEALTHY_S = 10;
+/** Aynı kurtarma bu süre dolmadan yinelenmez; işe yaramadıysa sıradaki kaynağa geçilir. */
+const RECOVER_EVERY_MS = 30_000;
 
 export function Player(props: {request: Playback; close: () => void}) {
   const [request, change] = createSignal(props.request);
@@ -55,6 +62,11 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
   let failed = false;
   let started = false;
   let advance: () => void = fail;
+  let ran = 0;
+  let recoveredAt = 0;
+  let nudgedAt = 0;
+  let resumeLater = false;
+  const watch = stallWatch();
 
   function fail() {
     if (abort.signal.aborted) return;
@@ -78,6 +90,7 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
     const delta = time - last;
     last = time;
     if (delta > 0 && delta < 5 && !video.seeking) {
+      ran += delta;
       addWatchTime(delta, channel ? 'live' : episode ? 'series' : 'movie', title);
     }
     if (Date.now() - saved >= 15000) save();
@@ -99,6 +112,50 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
     else if (video.src) void video.play().catch(() => {
       if (!failed && video.paused) message('Oynatmak için OK tuşuna basın.');
     });
+  }
+
+  /** Çözücü hatası çoğu zaman geçicidir: yayın aynı yerden bir kez yeniden bağlanır. */
+  function mediaFailed() {
+    if (abort.signal.aborted) return;
+    const age = Date.now() - recoveredAt;
+    if (!hls || failed) return advance();
+    // Aynı hata hem videodan hem hls.js'ten gelir.
+    if (age < 1000) return;
+    if (age < RECOVER_EVERY_MS) return advance();
+    recoveredAt = Date.now();
+    if (started && !channel) resume = video.currentTime;
+    started = false;
+    hls.recoverMediaError();
+  }
+
+  /** Donan yayında önce yükleme tazelenir (canlıda canlı ana dönülür), yetmezse sıradaki kaynağa geçilir. */
+  function unfreeze() {
+    if (!hls || !started || Date.now() - nudgedAt < 2 * RECOVER_EVERY_MS) return advance();
+    nudgedAt = Date.now();
+    toLiveEdge();
+    hls.startLoad(video.currentTime);
+  }
+
+  function toLiveEdge() {
+    const edge = channel ? hls?.liveSyncPosition : null;
+    if (edge && edge > video.currentTime + 1) last = video.currentTime = edge;
+  }
+
+  function visibility() {
+    if (document.hidden) save();
+    // Yalnız TV uygulamasında: ana ekrana dönülünce ses arkada sürmesin, ağ ve bellek boşalsın.
+    if (!isAndroid || failed) return;
+    if (document.hidden) {
+      resumeLater ||= started && !video.paused;
+      video.pause();
+      hls?.stopLoad();
+    } else {
+      hls?.startLoad();
+      if (!resumeLater) return;
+      resumeLater = false;
+      toLiveEdge();
+      toggle();
+    }
   }
 
   async function start() {
@@ -135,6 +192,9 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
       started = false;
       hls?.destroy();
       hls = undefined;
+      if (ran >= HEALTHY_S && attempt >= sources.length) attempt--;
+      ran = 0;
+      watch.reset();
       if (attempt >= sources.length) return fail();
       const source = sources[(first + attempt++) % sources.length];
       const generation = attempt;
@@ -151,9 +211,11 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
         const {default: Hls} = await import('hls.js');
         if (abort.signal.aborted || generation !== attempt) return;
         if (Hls.isSupported()) {
-          const engine = hls = new Hls({maxBufferLength: channel ? 12 : 24, maxBufferSize: 24000000});
+          const engine = hls = new Hls({maxBufferLength: channel ? 12 : 24, maxBufferSize: 24000000, backBufferLength: 15});
           engine.on(Hls.Events.ERROR, (_, data) => {
-            if (data.fatal && generation === attempt) advance();
+            if (!data.fatal || engine !== hls) return;
+            if (data.type === Hls.ErrorTypes.MEDIA_ERROR) mediaFailed();
+            else advance();
           });
           engine.on(Hls.Events.MANIFEST_PARSED, () => {
             if (!settings.quality) return;
@@ -176,30 +238,39 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
     advance();
   }
 
+  useScreen({
+    id: 'player',
+    rows: () => [{id: 'video', size: () => 1, onEdge(dir) {
+      reveal();
+      if (started && (dir === 'left' || dir === 'right') && video.seekable.length) {
+        const ranges = video.seekable;
+        const target = video.currentTime + (dir === 'left' ? -10 : 10);
+        video.currentTime = Math.max(ranges.start(0), Math.min(target, ranges.end(ranges.length - 1)));
+        last = video.currentTime;
+      }
+      return true;
+    }}],
+    onBack() { props.close(); return true; },
+    onSelect: toggle,
+  });
+  let guard: number;
   onMount(() => {
-    pushScreen({
-      id: 'player',
-      rows: () => [{id: 'video', size: () => 1, onEdge(dir) {
-        reveal();
-        if (started && (dir === 'left' || dir === 'right') && video.seekable.length) {
-          const ranges = video.seekable;
-          const target = video.currentTime + (dir === 'left' ? -10 : 10);
-          video.currentTime = Math.max(ranges.start(0), Math.min(target, ranges.end(ranges.length - 1)));
-          last = video.currentTime;
-        }
-        return true;
-      }}],
-      onBack() { props.close(); return true; },
-      onSelect: toggle,
-    });
     window.addEventListener('pagehide', save, {signal: abort.signal});
+    document.addEventListener('visibilitychange', visibility, {signal: abort.signal});
+    // Bağlantı kesildiği için kapanan yayın, internet gelince kendiliğinden sürer.
+    window.addEventListener('online', () => { if (failed) toggle(); }, {signal: abort.signal});
+    guard = window.setInterval(() => {
+      if (failed || !(hls || video.src)) return;
+      const isIdle = !navigator.onLine || document.hidden || (started && (video.paused || video.ended));
+      if (watch.tick({time: video.currentTime, isStarted: started, isIdle})) unfreeze();
+    }, STALL_TICK_MS);
     void start().catch(fail);
   });
   onCleanup(() => {
     clearTimeout(timer);
+    clearInterval(guard);
     abort.abort();
     save();
-    popScreen();
     hls?.destroy();
     video.removeAttribute('src');
     video.load();
@@ -212,10 +283,14 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
         started = true;
         if (video.paused) toggle();
       }}
-      onTimeUpdate={progress} onEnded={ended} onError={() => advance()}
+      onTimeUpdate={progress} onEnded={ended} onError={mediaFailed}
       onWaiting={() => !failed && message('Yükleniyor…')}
       onSeeked={() => !failed && message('')}
-      onPlaying={() => { pause(false); reveal(); message(''); }}
+      onPlaying={() => {
+        // Arkadayken açılan yayın geri dönülünce başlar.
+        if (isAndroid && document.hidden) { resumeLater = true; video.pause(); return; }
+        pause(false); reveal(); message('');
+      }}
       onPause={() => {
         save();
         if (started && !failed && !abort.signal.aborted) { pause(true); reveal(); }

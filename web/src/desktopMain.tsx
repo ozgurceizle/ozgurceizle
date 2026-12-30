@@ -8,6 +8,7 @@ import {StrictMode, Suspense, lazy, useEffect, useMemo, useState} from 'react';
 import type {ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Theme} from '@astryxdesign/core/theme';
+import {ErrorBoundary} from './ErrorBoundary';
 import {HomeSkeleton} from './HomeSkeleton';
 import {DEFAULT_THEME, loadLook, loadedLook} from './looks';
 import {UpdateNotice} from './UpdateNotice';
@@ -102,15 +103,20 @@ if (root && isDownloadsPanel) {
   createRoot(root).render(
     <StrictMode>
       <ThemedRoot>
-        <ProfileGate>
-          {() => (
-            <Suspense
-              fallback={<HomeSkeleton />}>
-              <Screen />
-            </Suspense>
-          )}
-        </ProfileGate>
-        <UpdateNotice />
+        <ErrorBoundary isWhole>
+          <ProfileGate>
+            {() => (
+              <Suspense
+                fallback={<HomeSkeleton />}>
+                <Screen />
+              </Suspense>
+            )}
+          </ProfileGate>
+        </ErrorBoundary>
+        {/* Ayrı durur: uygulama çökse de düzeltmeyi getiren güncelleme inebilsin. */}
+        <ErrorBoundary onError={() => undefined}>
+          <UpdateNotice />
+        </ErrorBoundary>
       </ThemedRoot>
     </StrictMode>,
   );

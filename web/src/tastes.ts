@@ -10,6 +10,7 @@ import type {MediaItem} from './api';
 import {historyEntries, historyKey, isWatched} from './history';
 import {metaOf, useMetaVersion} from './meta';
 import {scopedKey} from './profiles';
+import {parseMap, writeStorage} from './storage';
 
 export type Taste = 'like' | 'dislike';
 
@@ -19,8 +20,7 @@ type Store = Record<string, {taste: Taste; item: MediaItem; at: number}>;
 
 function load(): Store {
   try {
-    const raw = window.localStorage.getItem(scopedKey(KEY));
-    return raw ? (JSON.parse(raw) as Store) : {};
+    return parseMap(window.localStorage.getItem(scopedKey(KEY)));
   } catch {
     return {};
   }
@@ -42,11 +42,7 @@ export function setTaste(item: MediaItem, taste: Taste | null) {
   if (taste) next[key] = {taste, item: {...item, episodes: []}, at: Date.now()};
   else delete next[key];
   store = next;
-  try {
-    window.localStorage.setItem(scopedKey(KEY), JSON.stringify(next));
-  } catch {
-    /* kota */
-  }
+  writeStorage(KEY, JSON.stringify(next));
   listeners.forEach(fn => fn());
 }
 

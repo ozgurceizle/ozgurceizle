@@ -1,4 +1,4 @@
-import {Fragment, useEffect, useMemo, useState} from 'react';
+import {Fragment, memo, useEffect, useMemo, useState} from 'react';
 import {Card} from '@astryxdesign/core/Card';
 import {Rail} from './Rail';
 import {HStack, StackItem, VStack} from '@astryxdesign/core/Stack';
@@ -283,7 +283,7 @@ export function buildRails(items: MediaItem[]): Rail[] {
   }
 }
 
-export function Discover({items, isLoading, busyUrl, onOpen, onPlay, onRetry, onShowAll, onOpenGenre}: DiscoverProps) {
+export const Discover = memo(function Discover({items, isLoading, busyUrl, onOpen, onPlay, onRetry, onShowAll, onOpenGenre}: DiscoverProps) {
   const continueRail = useContinueRail(items);
   const newEpisodesRail = useNewEpisodesRail(items);
   const [railsRef, CARD_WIDTH] = useRowCardWidth();
@@ -503,7 +503,7 @@ export function Discover({items, isLoading, busyUrl, onOpen, onPlay, onRetry, on
     </div>
     </HoverPreviewProvider>
   );
-}
+});
 
 /**
  * Raf kartı genişliği: akış platformlarındaki gibi ekran genişliğine göre

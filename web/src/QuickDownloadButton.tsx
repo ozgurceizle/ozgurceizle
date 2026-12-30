@@ -66,6 +66,8 @@ export function QuickDownloadButton({item, hasPreview = false}: {item: MediaItem
     // Düğmenin üstündeyken kartın önizlemesi açılmaz; karta dönünce yeniden sayılır.
     <div
       className={styles.quickDownload}
+      // Yayın aranırken ya da kalite sorulurken kart ekrandan kayıp sökülmesin (gridWindow.ts).
+      data-keep={isBusy || found ? '' : undefined}
       onMouseEnter={hover ? () => hover.leave() : undefined}
       onMouseLeave={hover && hasPreview ? (event: MouseEvent<HTMLElement>) => {
         const card = (event.relatedTarget as Element | null)?.closest<HTMLElement>('[data-card]');

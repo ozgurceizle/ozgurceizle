@@ -3,14 +3,15 @@ import logo from '../../../brand/logo/lockup-horizontal-on-dark.svg';
 import {avatarFor} from './data/avatar';
 import {createResource} from './core/resource';
 import {render} from 'solid-js/web';
-import {createSignal, lazy, onCleanup, onMount, Show, For, Suspense, ErrorBoundary} from 'solid-js';
+import {createSignal, lazy, Show, For, Suspense, ErrorBoundary} from 'solid-js';
 import {onBackButtonPress, exit} from '@tauri-apps/api/app';
 import {installErrorLog} from '../errorLog';
 import {hideSplash} from '../splash';
 import {installPhoneRemoteKeys} from '../remoteControl';
+import {deferBackgroundWork} from '../background';
 import {activeProfile, getProfiles, hashPin, selectProfile, startupPinProfile, type Profile} from '../profiles';
 import {isAndroid} from '../tv';
-import {installRemote, pushScreen, popScreen, focused, setFocus} from './core/focus';
+import {installRemote, focused, setFocus, useScreen} from './core/focus';
 import {Skeleton} from './core/Skeleton';
 import './tv.css';
 
@@ -21,6 +22,8 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
 }
 installPhoneRemoteKeys();
 installRemote();
+// Kumandaya basılırken katalog taraması ve raf yenilemeleri bekler.
+window.addEventListener('keydown', deferBackgroundWork, true);
 if (isAndroid && '__TAURI_INTERNALS__' in window) {
   void onBackButtonPress(() => {
     window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', cancelable: true}));
@@ -64,7 +67,7 @@ function Picker() {
       } catch { report('PIN denetlenemedi'); }
     } else type((pin() + keys[i]).slice(0, 8));
   }
-  onMount(() => pushScreen({
+  useScreen({
     id: 'picker', rows: () => [{id: 'profiles', size: () => labels().length, wrap: true}],
     onSelect: (_, i) => void choose(i),
     onBack() {
@@ -78,8 +81,7 @@ function Picker() {
       report('');
       return true;
     },
-  }));
-  onCleanup(popScreen);
+  });
   return <main class="picker" data-reduced={reduced}>
     <img class="signature" src={logo} alt="Özgürce İzle"/>
     <h1>{locked() ? locked()!.name + ' · PIN ' + '•'.repeat(pin().length) : 'Kim izliyor?'}</h1>
@@ -98,8 +100,7 @@ function Picker() {
 }
 
 function StartupError() {
-  onMount(()=>pushScreen({id:'startup',rows:()=>[{id:'reload',size:()=>1}],onSelect:()=>location.reload()}));
-  onCleanup(popScreen);
+  useScreen({id:'startup',rows:()=>[{id:'reload',size:()=>1}],onSelect:()=>location.reload()});
   return <section class="confirm"><h2>Uygulama açılamadı.</h2>
     <button data-focused="true" onClick={()=>location.reload()}>Tekrar dene</button>
   </section>;
