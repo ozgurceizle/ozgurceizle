@@ -1,0 +1,126 @@
+/**
+ * Yeni cihaz ekleme (docs/esitleme-protokolu.md §7). Araya giren biri iki ekrandaki
+ * sayıyı tutturamaz: yeni cihaz anahtarlarını, karşı tarafınkini görmeden taahhüt eder.
+ */
+import type {Sunucu} from './ag';
+import {Hesap} from './hesap';
+import {b32coz, b64, rastgele} from './kod';
+import {cihazAdi, cihazUret, esleSayisi, esleTaahhudu, type EsleTarafi} from './sifre';
+
+export class EslemeHatasi extends Error {
+  constructor(readonly kod: 'kod' | 'sure' | 'uyusmuyor') {
+    super(`eşleştirme: ${kod}`);
+  }
+}
+
+interface Oda {
+  kod: string;
+  anahtar: string;
+}
+
+interface Mesaj {
+  taraf: 'acan' | 'katilan';
+  veri: string;
+}
+
+/** İki ekranda aynı olduğu kullanıcıya sorulan sayı ve onay. */
+export interface Onay<T> {
+  sayi: string;
+  onayla(): Promise<T>;
+}
+
+const SORMA_ARASI = 1500;
+const ODA_OMRU = 5 * 60_000;
+const ONEK = 'ozgurceizle://esle?';
+
+const uyu = (ms: number, iptal?: AbortSignal) => new Promise<void>((tamam, hata) => {
+  const sure = setTimeout(tamam, ms);
+  iptal?.addEventListener('abort', () => {
+    clearTimeout(sure);
+    hata(new Error('eşleştirme iptal'));
+  }, {once: true});
+});
+
+function tarafOku(veri: string): EsleTarafi & {hesap?: string} {
+  try {
+    const t = JSON.parse(veri);
+    if ([t.imza, t.degisim, t.r].every(x => typeof x === 'string')) return t;
+  } catch { /* aşağıda */ }
+  throw new EslemeHatasi('uyusmuyor');
+}
+
+/** Karşı tarafın ilk mesajını bekler. */
+async function bekle(sunucu: Sunucu, oda: Oda, taraf: Mesaj['taraf'], iptal?: AbortSignal, ara = SORMA_ARASI): Promise<string> {
+  const son = Date.now() + ODA_OMRU;
+  while (Date.now() < son) {
+    const {mesajlar} = await sunucu.istek<{mesajlar: Mesaj[]}>('POST', '/v1/oda/oku', oda, undefined, iptal);
+    const mesaj = mesajlar.find(m => m.taraf === taraf);
+    if (mesaj) return mesaj.veri;
+    await uyu(ara, iptal);
+  }
+  throw new EslemeHatasi('sure');
+}
+
+const yaz = (sunucu: Sunucu, oda: Oda, veri: unknown) =>
+  sunucu.istek('POST', '/v1/oda/yaz', {...oda, veri: JSON.stringify(veri)});
+
+/** Yeni cihazda: ekranda gösterilecek kod ve karekod, ardından öteki cihazın katılması. */
+export async function kodGoster(sunucu: Sunucu, ayar: {iptal?: AbortSignal; ara?: number} = {}) {
+  const kim = await cihazUret();
+  const ben: EsleTarafi = {imza: kim.imza, degisim: kim.degisim, r: b64(rastgele(32))};
+  const taahhut = await esleTaahhudu(ben, ben.r);
+  const {kod, anahtar} = await sunucu.istek<Oda>('POST', '/v1/oda', {ilk: taahhut});
+  const oda = {kod, anahtar};
+  return {
+    kod,
+    karekod: `${ONEK}k=${kod}&t=${taahhut}`,
+    async katilim(): Promise<Onay<Hesap>> {
+      const {hesap, ...o} = tarafOku(await bekle(sunucu, oda, 'katilan', ayar.iptal, ayar.ara));
+      if (typeof hesap !== 'string') throw new EslemeHatasi('uyusmuyor');
+      await yaz(sunucu, oda, ben);
+      const ekleyen = await cihazAdi(o);
+      return {
+        sayi: await esleSayisi(taahhut, hesap, o, ben),
+        // Öteki ekranda da onaylanana dek hesap bu cihazı tanımaz.
+        async onayla() {
+          const son = Date.now() + ODA_OMRU;
+          for (;;) {
+            try {
+              return await Hesap.baglan(sunucu, kim, hesap, ekleyen);
+            } catch (hata) {
+              if ((hata as {kod?: string}).kod !== 'yetki') throw hata;
+              if (Date.now() > son) throw new EslemeHatasi('sure');
+              await uyu(ayar.ara ?? SORMA_ARASI, ayar.iptal);
+            }
+          }
+        },
+      };
+    },
+  };
+}
+
+/** Karekoddan ya da elle yazılandan odanın kodunu ve (varsa) taahhüdü çıkarır. */
+export function kodOku(metin: string): {kod: string; taahhut?: string} | null {
+  const karekod = metin.startsWith(ONEK) ? new URLSearchParams(metin.slice(ONEK.length)) : null;
+  const kod = (karekod?.get('k') ?? metin).toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[ILİ]/g, '1');
+  if (kod.length !== 8 || !b32coz(kod)) return null;
+  return karekod ? {kod, taahhut: karekod.get('t') ?? ''} : {kod};
+}
+
+/** Hesabı olan cihazda: kodu yazılan cihazı ekler. */
+export async function koduGir(hesap: Hesap, girilen: {kod: string; taahhut?: string}, ayar: {iptal?: AbortSignal; ara?: number} = {}): Promise<Onay<void>> {
+  const {sunucu, kim} = hesap;
+  const {ilk, anahtar} = await sunucu.istek<{ilk: string; anahtar: string}>('POST', '/v1/oda/katil', {kod: girilen.kod});
+  if (girilen.taahhut !== undefined && girilen.taahhut !== ilk) throw new EslemeHatasi('uyusmuyor');
+  const oda = {kod: girilen.kod, anahtar};
+  // Taahhüt geldikten sonra seçilir: sunucu buna bakıp kendi anahtarını deneyemez.
+  const ben: EsleTarafi = {imza: kim.imza, degisim: kim.degisim, r: b64(rastgele(32))};
+  await yaz(sunucu, oda, {hesap: hesap.no, ...ben});
+  const o = tarafOku(await bekle(sunucu, oda, 'acan', ayar.iptal, ayar.ara));
+  if (await esleTaahhudu(o, o.r) !== ilk) throw new EslemeHatasi('uyusmuyor');
+  const ad = await cihazAdi(o);
+  return {
+    sayi: await esleSayisi(ilk, hesap.no, ben, o),
+    onayla: () => hesap.ekle({ad, imza: o.imza, degisim: o.degisim}),
+  };
+}
