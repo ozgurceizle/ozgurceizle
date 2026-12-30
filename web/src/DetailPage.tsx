@@ -70,6 +70,7 @@ import {isAgeBlocked, rememberCertification} from './parental';
 import {PersonCard, TmdbTitleCard, matchCatalog} from './TmdbCards';
 import type {TmdbTitle} from './TmdbCards';
 import styles from './detail.module.css';
+import {findPlayable} from './library';
 import {prefetchEpisode, prefetchMovie} from './streamPrefetch';
 import {youtubeVideoOf} from './youtube';
 import {openWatchTogether} from './watchTogether';
@@ -79,7 +80,9 @@ export interface DetailPageProps {
   item: MediaItem | null;
   /** Kataloğda olmayan yapım için TMDB kimliği ve adı. */
   tmdbRef?: TmdbRef | null;
-  fallbackTitle?: string;
+  /** Kaynaklarda henüz aranmamış yapım: sayfa açılınca aranır. */
+  wanted?: TmdbTitle | null;
+  onFound?: (item: MediaItem) => void;
   catalog: MediaItem[];
   busyUrl: string | null;
   loadingEpisodeUrl: string | null;
@@ -132,16 +135,16 @@ function catalogGenre(tmdbName: string): string | null {
 const PREFETCH_AFTER_MS = 1500;
 
 export function DetailPage(props: DetailPageProps) {
-  const {item, tmdbRef, fallbackTitle, onClose} = props;
+  const {item, tmdbRef, wanted, onClose} = props;
   const fromItem = useTmdbDetails(tmdbRef ? null : item);
   const fromRef = useTmdbDetailsByRef(tmdbRef ?? null);
   const details = tmdbRef ? fromRef : fromItem;
   const tmdb = details.status === 'ready' ? details.data : null;
-  const title = item?.title ?? tmdb?.title ?? fallbackTitle ?? '';
+  const title = item?.title ?? tmdb?.title ?? wanted?.title ?? '';
 
   const morph = useMorph({
     pageKey: props.pageKey,
-    mediaUrl: item?.url,
+    mediaUrl: item?.url ?? (tmdbRef ? `tmdb:${tmdbRef.type}/${tmdbRef.id}` : undefined),
     hero: `.${styles.hero}`,
     scroller: `.${styles.page}`,
     onPull: () => (props.canGoBack ? morph.close(props.onBack) : close()),
@@ -164,6 +167,8 @@ export function DetailPage(props: DetailPageProps) {
 
 function DetailBody({
   item,
+  wanted,
+  onFound,
   tmdb,
   isTmdbLoading,
   title,
@@ -205,6 +210,23 @@ function DetailBody({
   const isNarrow = useMediaQuery('(max-width: 720px)', false);
   const pagePadding = isNarrow ? 4 : 8;
   const [isMatchOpen, setIsMatchOpen] = useState(false);
+  // Tam listeden açılan yapım: sayfa bilgileriyle açıkken kaynaklarda aranır, bulununca oynatma düğmeleri gelir.
+  const [search, setSearch] = useState<{round: number; state: 'searching' | 'missing' | 'failed'}>({round: 0, state: 'searching'});
+  useEffect(() => {
+    if (!wanted || item) return undefined;
+    let isCurrent = true;
+    findPlayable(wanted, catalog).then(
+      hit => {
+        if (!isCurrent) return;
+        if (hit) onFound?.(hit);
+        else setSearch(old => ({...old, state: 'missing'}));
+      },
+      () => isCurrent && setSearch(old => ({...old, state: 'failed'})),
+    );
+    return () => { isCurrent = false; };
+    // Katalog her yenilendiğinde arama baştan başlamasın.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wanted?.type, wanted?.id, item === null, search.round]);
   // Yaş işareti bir kez öğrenilince çocuk profillerinde süzmek için saklanır.
   useEffect(() => {
     if (item && tmdb) rememberCertification(item, tmdb.certification);
@@ -519,14 +541,28 @@ function DetailBody({
                 )}
               </HStack>
             ) : (
-              <Button
-                label={t('detail.searchInApp')}
-                aria-label={`${t('detail.searchInApp')}: ${title}`}
-                variant="primary"
-                size="lg"
-                icon={<Icon icon={MagnifyingGlass} />}
-                onClick={() => onSearch(title)}
-              />
+              <HStack gap={2} wrap="wrap" vAlign="center">
+                <Button
+                  label={search.state === 'searching' ? t('detail.searching') : t('detail.searchAgain')}
+                  aria-label={`${search.state === 'searching' ? t('detail.searching') : t('detail.searchAgain')} — ${title}`}
+                  variant="primary"
+                  size="lg"
+                  width={isNarrow ? '100%' : undefined}
+                  icon={<Icon icon={MagnifyingGlass} />}
+                  isLoading={search.state === 'searching'}
+                  onClick={() => setSearch(old => ({round: old.round + 1, state: 'searching'}))}
+                />
+                {search.state !== 'searching' && (
+                  <Button
+                    label={t('detail.searchInApp')}
+                    aria-label={`${t('detail.searchInApp')}: ${title}`}
+                    variant="secondary"
+                    size="lg"
+                    icon={<Icon icon={MagnifyingGlass} />}
+                    onClick={() => onSearch(title)}
+                  />
+                )}
+              </HStack>
             )}
             {advanced && title && (
               <Button
@@ -580,6 +616,9 @@ function DetailBody({
               />
             )}
           </HStack>
+          {!item && search.state !== 'searching' && (
+            <Text color="secondary" role="status">{t(search.state === 'failed' ? 'detail.searchFailed' : 'detail.notFound')}</Text>
+          )}
           {isSeries && tmdb?.nextEpisode && (
             <HStack gap={2} vAlign="center">
               <Icon icon={CalendarBlank} color="accent" />

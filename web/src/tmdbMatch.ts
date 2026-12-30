@@ -50,13 +50,23 @@ export function itemNames(item: MediaItem): {title: string; original: string | n
 }
 
 /**
+ * Bir yapımın sitelerde yazılabileceği adlar: Türkçe, özgün ya da ikisi yan yana
+ * ("Iron Man 2 – Demir Adam 2"). Latin harfi olmayan adlar boş metne iner, sayılmaz.
+ */
+export function namesOf(title: string, original: string | null | undefined): string[] {
+  const own = normalize(title);
+  const other = normalize(original ?? '');
+  if (!own || !other || own === other) return [own || other].filter(Boolean);
+  return [own, other, `${own} ${other}`, `${other} ${own}`];
+}
+
+/**
  * TMDB yapımını uygulamanın kataloğunda bulur: tür aynı, adlardan biri
  * birebir ve yıl ±1. Yılı bilinmeyen kayıt ancak yılı tutan yoksa ve aynı
  * adla başka yılda bir yapım da yoksa kabul edilir ("Dune" 1984 mü 2021 mi?).
  */
 export function matchCatalog(catalog: MediaItem[], title: TmdbTitle): MediaItem | null {
-  // Latin harfi olmayan adlar boş metne iner; iki boş ad eşit sayılmaz.
-  const names = new Set([title.title, title.originalTitle].filter(Boolean).map(normalize).filter(Boolean));
+  const names = new Set(namesOf(title.title, title.originalTitle));
   const year = parseInt(title.year ?? '', 10) || 0;
   const type = title.type === 'tv' ? 'series' : 'movie';
   const named = catalog.filter(item => {
