@@ -141,6 +141,7 @@ class MainActivity : TauriActivity() {
 
   override fun onResume() {
     super.onResume()
+    WebViewRecovery.onResume(this)
     // Back from the native player: hand over its last position once more,
     // in case the page was paused while it played.
     flushProgress()

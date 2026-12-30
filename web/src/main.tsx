@@ -1,3 +1,4 @@
+import {prepareEngine} from './eski/motor';
 import {isTvForced} from './tv';
 
 function useTvEdition() {
@@ -13,5 +14,15 @@ function useTvEdition() {
   }
 }
 
-if (useTvEdition()) void import('./tvapp/boot');
-else void import('./desktopMain');
+async function start() {
+  const tv = useTvEdition();
+  // Eski motorlarda önce eksikler tamamlanır (bkz. eski/motor.ts); güncel motorda beklemeden geçer.
+  await prepareEngine(tv);
+  // Düz tarayıcıda geliştirme (`npm run dev`): sahte arka uç. Sürüm paketine girmez.
+  if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) (await import('./devMock')).installDevMock();
+  // Ayrı satırlar: tek ifadede yazılınca Vite TV girişinin stil dosyasını önyüklemiyor.
+  if (tv) await import('./tvapp/boot');
+  else await import('./desktopMain');
+}
+
+void start();

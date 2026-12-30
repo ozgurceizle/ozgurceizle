@@ -4,12 +4,13 @@ import type {themes} from './astryx-themes';
 type AppTheme = (typeof themes)["ozgurce"];
 
 /** Uygulamanın kendi görünümleri; ilki varsayılan ve uygulamayla gelir. */
-export const BRAND_LOOKS = ["ozgurce","ozgur","mor-kanat","camgobegi","sinema","gece-yarisi","komur","kagit","safir","indigo","lavanta","leylak","erik","gul","yakut","bordo","mercan","gunbatimi","bakir","kehribar","altin","kum","zeytin","neon","orman","zumrut","nane","turkuaz","okyanus","buz","retro"] as const;
+export const BRAND_LOOKS = ["ozgurce","hafif","ozgur","mor-kanat","camgobegi","sinema","gece-yarisi","komur","kagit","safir","indigo","lavanta","leylak","erik","gul","yakut","bordo","mercan","gunbatimi","bakir","kehribar","altin","kum","zeytin","neon","orman","zumrut","nane","turkuaz","okyanus","buz","retro"] as const;
 export type BrandLook = (typeof BRAND_LOOKS)[number];
 export const DEFAULT_BRAND_LOOK = "ozgurce" as const;
 
 export const BRAND_LOOK_NAMES: Record<BrandLook, {tr: string; en: string}> = {
   "ozgurce": {tr: "Özgürce · akış", en: "Özgürce · streaming"},
+  "hafif": {tr: "Hafif · zayıf cihaz", en: "Light · low-end devices"},
   "ozgur": {tr: "Özgür · marka", en: "Özgür · brand"},
   "mor-kanat": {tr: "Mor Kanat · cam", en: "Violet Wing · glass"},
   "camgobegi": {tr: "Camgöbeği · çizgi", en: "Cyan · outline"},
@@ -44,6 +45,12 @@ export const BRAND_LOOK_NAMES: Record<BrandLook, {tr: string; en: string}> = {
 
 /** Öteki görünümler yalnızca seçildiklerinde indirilir. */
 export const BRAND_LOADERS: Record<Exclude<BrandLook, typeof DEFAULT_BRAND_LOOK>, () => Promise<AppTheme>> = {
+  "hafif": () =>
+    Promise.all([
+      import('./themes/hafif/hafif.js'),
+      import('./themes/hafif/hafif.css'),
+      import('./themes/hafif/hafif.fonts.css'),
+    ]).then(([m]) => m.hafifTheme as AppTheme),
   "ozgur": () =>
     Promise.all([
       import('./themes/ozgur/ozgur.js'),

@@ -1,4 +1,4 @@
-import {forwardRef, useEffect} from 'react';
+import {forwardRef, useEffect, useLayoutEffect} from 'react';
 import type {ButtonHTMLAttributes, ReactNode} from 'react';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Text} from '@astryxdesign/core/Text';
@@ -17,6 +17,14 @@ interface NavigationProps {
 export function Navigation({label, children, mobile, onHome, actions}: NavigationProps) {
   useEffect(() => {
     if (!mobile && isLowEndDevice()) enableLiteGlass();
+  }, [mobile]);
+
+  // Kabuğun stilleri (navigation.module.css) hangi çubukların göründüğünü buradan bilir.
+  useLayoutEffect(() => {
+    const {classList} = document.documentElement;
+    const name = mobile ? 'has-bottom-nav' : 'has-top-nav';
+    classList.add(name);
+    return () => classList.remove(name);
   }, [mobile]);
 
   if (mobile) return <nav className={styles.bottom} aria-label={label}>{children}</nav>;

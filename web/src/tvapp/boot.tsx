@@ -6,6 +6,7 @@ import {render} from 'solid-js/web';
 import {createSignal, lazy, Show, For, Suspense, ErrorBoundary} from 'solid-js';
 import {onBackButtonPress, exit} from '@tauri-apps/api/app';
 import {installErrorLog} from '../errorLog';
+import {isLight} from '../hafif';
 import {hideSplash} from '../splash';
 import {installPhoneRemoteKeys} from '../remoteControl';
 import {deferBackgroundWork} from '../background';
@@ -17,9 +18,6 @@ import './tv.css';
 
 installErrorLog();
 document.documentElement.dataset.tv = '';
-if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
-  (await import('../devMock')).installDevMock();
-}
 installPhoneRemoteKeys();
 installRemote();
 // Kumandaya basılırken katalog taraması ve raf yenilemeleri bekler.
@@ -35,8 +33,11 @@ const [profile, setProfile] = createSignal(activeProfile());
 
 function Picker() {
   const profiles = getProfiles();
-  let reduced = false;
-  try { reduced = JSON.parse(localStorage.getItem('ozgurceizle.tvPreferences.v1') || '{}').reduced === true; }
+  let reduced = isLight();
+  try {
+    const saved = JSON.parse(localStorage.getItem('ozgurceizle.tvPreferences.v1') || '{}').reduced;
+    if (typeof saved === 'boolean') reduced = saved;
+  }
   catch { /* Invalid preferences use the system default. */ }
   const [avatars] = createResource(async () => {
     return Promise.all(profiles.map(profile => avatarFor(profile)));

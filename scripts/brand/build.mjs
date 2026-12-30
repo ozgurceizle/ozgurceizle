@@ -311,10 +311,10 @@ function splashHtml() {
   const body = frames(bounce, (y,r,x,h) => `translateY(${y}px) rotate(${r}deg) scale(${x},${h})`);
   const eyes = eyeXs.map((_,i) => `@keyframes ticket-eye-${i}{${frames(gaze(i), h => `scaleY(${h})`)}}`).join('\n');
   const css = `
-      #boot-splash{position:fixed;inset:0;z-index:2147483000;margin:0;display:grid;place-items:center;background:${C.night};transition:opacity .3s ease,visibility .3s}
+      #boot-splash{position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483000;margin:0;display:grid;place-items:center;background:${C.night};transition:opacity .3s ease,visibility .3s}
       #boot-splash.is-done{opacity:0;visibility:hidden;pointer-events:none}
       #boot-splash:not(.is-done)~#root{visibility:hidden}
-      #boot-splash svg{width:clamp(7rem,31vmin,18rem);height:auto;overflow:visible}
+      #boot-splash svg{width:31vmin;min-width:7rem;max-width:18rem;height:auto;overflow:visible}
       #boot-splash .ticket{transform:rotate(-10deg)}
       @media (prefers-reduced-motion:no-preference){
         #boot-splash .ticket{animation:ticket-in ${SPLASH_DONE_MS}ms ease-in-out both}

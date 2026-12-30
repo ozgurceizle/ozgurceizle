@@ -1,0 +1,82 @@
+{
+  "name": "hafif",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "corners",
+      "value": "small",
+      "source": "dial"
+    },
+    {
+      "thing": "accent",
+      "value": "#A3F635",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#5c5c5c",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "system-ui, Roboto, \"Segoe UI\", sans-serif",
+      "source": "dial"
+    },
+    {
+      "thing": "headings",
+      "value": "bold",
+      "source": "dial",
+      "axis": "weight"
+    },
+    {
+      "thing": "surfaces",
+      "value": "flat",
+      "source": "dial"
+    },
+    {
+      "thing": "buttons",
+      "value": "solid",
+      "source": "dial"
+    },
+    {
+      "thing": "type",
+      "value": "standard",
+      "source": "dial"
+    },
+    {
+      "thing": "--color-background-body",
+      "value": "#000000",
+      "source": "token",
+      "mode": "dark"
+    },
+    {
+      "thing": "background-color",
+      "value": "#000000",
+      "source": "property",
+      "on": "app-shell",
+      "mode": "dark"
+    },
+    {
+      "thing": "background-color",
+      "value": "#000000",
+      "source": "property",
+      "on": "layout-content",
+      "mode": "dark"
+    },
+    {
+      "thing": "--color-accent",
+      "value": "#4d7a16",
+      "source": "token",
+      "mode": "light"
+    },
+    {
+      "thing": "--color-on-accent",
+      "value": "#ffffff",
+      "source": "token",
+      "mode": "light"
+    }
+  ],
+  "palette": "94a90b32c74136c140f972567ba2c9f5469c8780a1a61787c89a19f7c9de71b3",
+  "lifted": []
+}

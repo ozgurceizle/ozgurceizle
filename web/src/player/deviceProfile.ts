@@ -23,6 +23,7 @@ export function detectDeviceTier(env: DeviceEnvironment = {
     return stick || (env.deviceMemory ?? 8) <= 2 || (env.cores ?? 8) <= 4 ||
       (env.physicalWidth ?? Infinity) <= 1280 ? 'mistick' : 'androidtv';
   }
+  if ((env.deviceMemory ?? 8) <= 2 || (env.cores ?? 8) <= 2) return 'mistick';
   return env.coarsePointer || /OzgurceizleMobile|Android|iPhone|iPad/i.test(env.ua) ||
     (env.deviceMemory ?? 8) <= 4 || (env.cores ?? 8) <= 4 ? 'mobile' : 'desktop';
 }

@@ -2,6 +2,7 @@ import {defineConfig} from 'vite';
 import react from '@vitejs/plugin-react';
 import solid from 'vite-plugin-solid';
 import {version} from './package.json';
+import {lowerCss} from './scripts/eski/css';
 
 // Keep a separate instance of shared stores for TV. Only the snapshot
 // readers are needed there. Desktop imports retain the real React hooks.
@@ -43,6 +44,21 @@ export default defineConfig({
           return resolved.id + '?tvstore';
       },
     },
+    {
+      // Her stil dosyasının eski motorlara çevrilmiş kopyası; yalnız onlarda yüklenir (web/src/eski/motor.ts).
+      name: 'eski-stiller',
+      enforce: 'post',
+      generateBundle: {
+        order: 'post',
+        handler(_, bundle) {
+          for (const file of Object.values(bundle)) {
+            if (file.type !== 'asset' || !file.fileName.endsWith('.css')) continue;
+            const source = typeof file.source === 'string' ? file.source : new TextDecoder().decode(file.source);
+            this.emitFile({type: 'asset', fileName: file.fileName.replace(/\.css$/, '.eski.css'), source: lowerCss(source)});
+          }
+        },
+      },
+    },
     react({exclude: tvSource}),
     solid({include: tvSource}),
   ],
@@ -52,7 +68,10 @@ export default defineConfig({
     manifest: true,
     outDir: '../dist',
     emptyOutDir: true,
-    target: 'es2022',
+    // Android 7–9 kutuların güncellenmemiş WebView'i de sözdizimini anlasın; eksik işlevler
+    // ve stiller web/src/eski/ altında tamamlanır.
+    target: 'chrome64',
+    cssTarget: 'es2022',
     rollupOptions: {
       output: {
         // React ve avatarlar kendi parçalarında (`@phosphor-icons/react` React sayılmaz:

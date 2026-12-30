@@ -1,4 +1,5 @@
 import {flushSync} from 'react-dom';
+import {prefersStill} from './hafif';
 
 type ViewTransition = {finished: Promise<void>; ready: Promise<void>; updateCallbackDone: Promise<void>};
 type WithTransitions = Document & {startViewTransition?: (update: () => void) => ViewTransition};
@@ -12,7 +13,7 @@ const SHARED = 'kategori';
  */
 export function glide(update: () => void, from?: HTMLElement | null) {
   const page = document as WithTransitions;
-  if (!page.startViewTransition || document.hidden || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+  if (!page.startViewTransition || document.hidden || prefersStill()) {
     update();
     return;
   }

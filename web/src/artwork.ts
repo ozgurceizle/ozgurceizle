@@ -1,3 +1,4 @@
+import {isLight} from './hafif';
 import {normalize} from './tmdbMatch';
 import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import type {RefObject} from 'react';
@@ -515,7 +516,10 @@ export function useTmdbLookupVersion(): number {
 
 /** TMDB görsel adresi; yol boşsa null. */
 export function tmdbImage(path: string | null | undefined, size: 'w92' | 'w185' | 'w300' | 'w500' | 'w780' | 'w1280' | 'h632' | 'original'): string | null {
-  return path ? `${IMAGES}/${size}${path}` : null;
+  if (!path) return null;
+  // Hafif modda büyük arka planlar bir boy küçük iner: çözülmüş 1280 px görsel ~3,7 MB bellek tutar.
+  const fit = !isLight() ? size : size === 'original' ? 'w1280' : size === 'w1280' ? 'w780' : size;
+  return `${IMAGES}/${fit}${path}`;
 }
 
 export type ArtworkSize = 'small' | 'card' | 'hero';
@@ -540,7 +544,7 @@ const LOGO_SIZES: Record<ArtworkSize, string> = {small: 'w185', card: 'w300', he
 function toArtwork(entry: CacheEntry | null | undefined, size: ArtworkSize): Artwork | null {
   if (!entry || 'miss' in entry) return null;
   return {
-    backdrop: entry.b ? `${IMAGES}/${BACKDROP_SIZES[size]}${entry.b}` : null,
+    backdrop: entry.b ? `${IMAGES}/${BACKDROP_SIZES[isLight() && size === 'hero' ? 'card' : size]}${entry.b}` : null,
     poster: tmdbImage(entry.p, 'w300'),
     logo: entry.l ? `${IMAGES}/${LOGO_SIZES[size]}${entry.l}` : null,
     isUpcoming: Boolean(entry.r && /^\d{4}-\d{2}-\d{2}$/.test(entry.r) && new Date(`${entry.r}T00:00:00`) > new Date()),

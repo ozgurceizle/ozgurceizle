@@ -3,6 +3,7 @@ import '@astryxdesign/core/astryx.css';
 import './tv.css';
 import './touch.css';
 import './motion.css';
+import './hafif.css';
 
 import {StrictMode, Suspense, lazy, useEffect, useMemo, useState} from 'react';
 import type {ReactNode} from 'react';
@@ -15,7 +16,8 @@ import {UpdateNotice} from './UpdateNotice';
 import {DownloadsPanel} from './DownloadsPanel';
 import {ProfileGate} from './ProfileGate';
 import {installTvNavigation, isTvForced} from './tv';
-import {getSettings, useSettings, useThemeMode} from './settings';
+import {LIGHT_EVENT, watchFrames} from './hafif';
+import {getSettings, reloadSettings, useSettings, useThemeMode} from './settings';
 import {installErrorLog} from './errorLog';
 import {installPhoneRemoteKeys} from './remoteControl';
 
@@ -26,12 +28,9 @@ installErrorLog();
 const App = lazy(() => import('./App').then(m => ({default: m.App})));
 const TvApp = lazy(() => import('./TvApp').then(m => ({default: m.TvApp})));
 
-// Düz tarayıcıda geliştirme (`npm run dev`): sahte arka uç. Sürüm paketine girmez.
-if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
-  (await import('./devMock')).installDevMock();
-}
-
 installTvNavigation();
+window.addEventListener(LIGHT_EVENT, reloadSettings);
+watchFrames();
 // Telefon kumandasının yön tuşları, OK ve Geri'si (yerel ağ kumanda sunucusu açıkken).
 installPhoneRemoteKeys();
 
@@ -40,7 +39,8 @@ installPhoneRemoteKeys();
 if (isTvForced || getSettings().tvLayout) document.documentElement.dataset.tv = '';
 
 // Seçili görünüm ilk çizimden önce hazır olsun; yoksa açılışta varsayılan tema bir an görünür.
-await loadLook(getSettings().look);
+// (Üst düzey await yok: Chrome 88 ve öncesi bu dosyayı hiç okuyamaz.)
+const lookReady = loadLook(getSettings().look);
 
 /** Ayarlardaki görünümü ve temayı (açık / koyu / sistem) uygular. */
 function TicketSpinner() {
@@ -86,38 +86,40 @@ function Screen() {
 const root = document.getElementById('root');
 // Menü çubuğu indirme paneli (tray.rs): profil ve uygulama yüklenmez.
 const isDownloadsPanel = new URLSearchParams(window.location.search).get('panel') === 'downloads';
-if (root && isDownloadsPanel) {
-  // Açılış logosu yalnızca ana pencere için; panelde hemen kalkar.
-  document.getElementById('boot-splash')?.remove();
-  // Pencere saydam (tray.rs): arka planı macOS'un bulanık panel yüzeyi verir.
-  document.documentElement.style.background = 'transparent';
-  document.body.style.background = 'transparent';
-  createRoot(root).render(
-    <StrictMode>
-      <ThemedRoot>
-        <DownloadsPanel />
-      </ThemedRoot>
-    </StrictMode>,
-  );
-} else if (root) {
-  createRoot(root).render(
-    <StrictMode>
-      <ThemedRoot>
-        <ErrorBoundary isWhole>
-          <ProfileGate>
-            {() => (
-              <Suspense
-                fallback={<HomeSkeleton />}>
-                <Screen />
-              </Suspense>
-            )}
-          </ProfileGate>
-        </ErrorBoundary>
-        {/* Ayrı durur: uygulama çökse de düzeltmeyi getiren güncelleme inebilsin. */}
-        <ErrorBoundary onError={() => undefined}>
-          <UpdateNotice />
-        </ErrorBoundary>
-      </ThemedRoot>
-    </StrictMode>,
-  );
-}
+void lookReady.then(() => {
+  if (root && isDownloadsPanel) {
+    // Açılış logosu yalnızca ana pencere için; panelde hemen kalkar.
+    document.getElementById('boot-splash')?.remove();
+    // Pencere saydam (tray.rs): arka planı macOS'un bulanık panel yüzeyi verir.
+    document.documentElement.style.background = 'transparent';
+    document.body.style.background = 'transparent';
+    createRoot(root).render(
+      <StrictMode>
+        <ThemedRoot>
+          <DownloadsPanel />
+        </ThemedRoot>
+      </StrictMode>,
+    );
+  } else if (root) {
+    createRoot(root).render(
+      <StrictMode>
+        <ThemedRoot>
+          <ErrorBoundary isWhole>
+            <ProfileGate>
+              {() => (
+                <Suspense
+                  fallback={<HomeSkeleton />}>
+                  <Screen />
+                </Suspense>
+              )}
+            </ProfileGate>
+          </ErrorBoundary>
+          {/* Ayrı durur: uygulama çökse de düzeltmeyi getiren güncelleme inebilsin. */}
+          <ErrorBoundary onError={() => undefined}>
+            <UpdateNotice />
+          </ErrorBoundary>
+        </ThemedRoot>
+      </StrictMode>,
+    );
+  }
+});

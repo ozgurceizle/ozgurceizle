@@ -1,0 +1,7 @@
+# wry'nin ürettiği RustWebViewClient sınıfına eklenir (build.rs: WRY_*_CLASS_EXTENSION).
+# Ağırlık WebViewRecovery.kt'de; burada yalnız çağrı var.
+[env]
+WRY_RUSTWEBVIEWCLIENT_CLASS_EXTENSION = """
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean =
+        WebViewRecovery.onRendererGone(view)
+"""

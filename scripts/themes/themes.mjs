@@ -27,6 +27,8 @@ export const STYLES = {
   siki: {tr: 'sıkı', en: 'compact', flags: {corners: 'small', surfaces: 'outlined', buttons: 'solid', type: 'compact', spacing: 'compact', 'text-size': 'small'}},
   dergi: {tr: 'dergi', en: 'editorial', flags: {corners: 'medium', surfaces: 'flat', buttons: 'outline', type: 'editorial', headings: 'light', spacing: 'roomy'}, after: [['headings', 'tight']]},
   retro: {tr: 'retro', en: 'retro', flags: {corners: 'square', surfaces: 'outlined', buttons: 'caps', type: 'display', headings: 'heavy'}, after: [['headings', 'wide']]},
+  // Zayıf cihazlar: gölge, cam ve ağ yazı tipi yok; düz yüzey, az köşe.
+  hafif: {tr: 'zayıf cihaz', en: 'low-end devices', flags: {corners: 'small', surfaces: 'flat', buttons: 'solid', type: 'standard', headings: 'bold'}},
   ferah: {tr: 'ferah', en: 'airy', flags: {corners: 'large', surfaces: 'raised', buttons: 'solid', type: 'standard', spacing: 'spacious', 'text-size': 'larger'}},
 };
 
@@ -43,6 +45,18 @@ export const THEMES = [
       ['color', '#000000', '--on', 'top-nav-item', '--state', 'selected', '--mode', 'dark'],
       ['background-color', '#141414', '--on', 'top-nav-item', '--state', 'selected', '--mode', 'light'],
       ['color', '#ffffff', '--on', 'top-nav-item', '--state', 'selected', '--mode', 'light'],
+    ],
+  },
+  // Hafif modda görünüm seçmemiş olanlara kendiliğinden gelir (web/src/hafif.ts). Yazı tipi cihazınki.
+  {
+    slug: 'hafif', style: 'hafif', tr: 'Hafif', en: 'Light', accent: '#A3F635', neutral: '#5c5c5c', font: 'system-ui, Roboto, "Segoe UI", sans-serif',
+    after: [
+      ['--color-background-body', '#000000', '--mode', 'dark'],
+      ['background-color', '#000000', '--on', 'app-shell', '--mode', 'dark'],
+      ['background-color', '#000000', '--on', 'layout-content', '--mode', 'dark'],
+      // Açık modda aynı yeşil beyazda okunmuyor: bir ton koyusu.
+      ['--color-accent', '#4d7a16', '--mode', 'light'],
+      ['--color-on-accent', '#ffffff', '--mode', 'light'],
     ],
   },
   {slug: 'ozgur', style: 'marka', tr: 'Özgür', en: 'Özgür', accent: '#2A4BFF', neutral: '#6b6e86'},
