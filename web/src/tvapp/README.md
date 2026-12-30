@@ -2,7 +2,7 @@
 
 Run `npm run dev` and open http://127.0.0.1:1420/?tv. Run `npm run tv:smoke`
 against that server. TV_URL and BENCH_CHROME override the URL and Chromium path.
-Set localStorage key `ozgurceizle.tvClassic` to `1` and reload for the React
+Set localStorage key `ozgurceizle.tvClassic.v2` to `1` and reload for the React
 version. Remove the key and reload to return to Solid.
 
 ## Compilation and shared stores
