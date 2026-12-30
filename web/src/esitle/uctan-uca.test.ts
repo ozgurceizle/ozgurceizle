@@ -1,53 +1,21 @@
 /** Gerçek sunucu (sunucu/esitleme) ayrı bir süreçte çalışır; aradaki ağ testte bozulabilir. */
-// @ts-expect-error Node türleri projede yok
-import {spawn} from 'node:child_process';
-// @ts-expect-error yukarıdaki gibi
-import {createServer} from 'node:net';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import {Sunucu} from './ag';
 import {alanlar, damgala, duzYaz, Saat} from './birlesim';
-import {Defter, type Depo, type Konum, type Satir} from './defter';
+import {Defter, type Depo} from './defter';
 import {koduGir, kodGoster, kodOku} from './esle';
 import {Hesap} from './hesap';
 import {cihazUret} from './sifre';
+import {Bellek, sunucuBaslat} from './testSunucu';
 import {etkinCihazlar} from './zincir';
 
 let adres = '';
-let surec: {kill(): void} | undefined;
+let kapat: () => void;
 
 beforeAll(async () => {
-  const kapi = await new Promise<number>(tamam => {
-    const s = createServer().listen(0, '127.0.0.1', () => {
-      const {port} = s.address();
-      s.close(() => tamam(port));
-    });
-  });
-  adres = `http://127.0.0.1:${kapi}`;
-  const {env, execPath} = (globalThis as any).process;
-  const kod = `import('./sunucu/esitleme/sunucu.mjs').then(s => s.baslat({veri: ':memory:', alan: '127.0.0.1:${kapi}', port: ${kapi},
-    sinirlar: {ip: 100000, hesap: 100000, ac: 1000, acGun: 1000, oda: 1000}}))`;
-  surec = spawn(execPath, ['--no-warnings', '-e', kod], {
-    env, stdio: 'inherit',
-  });
-  for (let i = 0; i < 100; i++) {
-    if (await fetch(adres + '/v1/saat').then(y => y.ok, () => false)) return;
-    await new Promise(tamam => setTimeout(tamam, 50));
-  }
-  throw new Error('sunucu açılmadı');
+  ({adres, kapat} = await sunucuBaslat());
 });
-afterAll(() => surec?.kill());
-
-class Bellek implements Depo {
-  satirlar = new Map<string, Satir>();
-  konum?: Konum;
-  async oku() {
-    return {satirlar: [...this.satirlar.values()], konum: this.konum};
-  }
-  async yaz(satirlar: Satir[], konum: Konum) {
-    for (const s of satirlar) this.satirlar.set(JSON.stringify([s.tur, s.profil, s.anahtar]), structuredClone(s));
-    this.konum = konum;
-  }
-}
+afterAll(() => kapat?.());
 
 /** Sunucu yanıtını yolda değiştirir: düşman sunucu. */
 type Kurcala = (yol: string, yanit: any, istek: any) => any;

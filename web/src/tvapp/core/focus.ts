@@ -6,6 +6,8 @@ export interface RowSpec {
   size: () => number;
   wrap?: boolean;
   initialIndex?: number;
+  /** Klavye gibi ızgaralar: satırda son kalınan yere değil, aynı sütuna geçilir. */
+  sameColumn?: boolean;
   onEdge?: (dir: Dir) => boolean;
 }
 export interface Screen {
@@ -96,7 +98,7 @@ function move(frame: Frame, dir: Dir, stride: number) {
   if (dir === 'up' || dir === 'down') {
     for (let i = at + step; rows[i]; i += step) {
       const target = rows[i];
-      if (target.size()) return apply(frame, target, frame.memory.get(target.id) ?? target.initialIndex ?? index);
+      if (target.size()) return apply(frame, target, target.sameColumn ? index : frame.memory.get(target.id) ?? target.initialIndex ?? index);
     }
     current.onEdge?.(dir);
     return;

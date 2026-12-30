@@ -58,6 +58,22 @@ Kurallar:
 - `imza`: yazan cihaz, `E("kayit-imza", hesapId, kayitId, d, surum, b64(H(kutu metni)))`.
 - İstemci, yazanı zincirde bulunmayan ya da imzası tutmayan kaydı atar.
 
+Kayıt türleri (`web/src/esitle/kopru.ts`). `profil`, profil kimliğidir; ilk profil `main`.
+
+| Tür | Profil | Anahtar | Alanlar |
+|---|---|---|---|
+| `gecmis` | var | geçmiş anahtarı | `o` içerik, `s` [konum, süre, bitti, tarih, bölüm, sıradaki], `b:<bölüm>` [konum, süre, bitti, tarih] |
+| `takip` | var | geçmiş anahtarı | `o` içerik, `g` görülen bölüm sayısı |
+| `liste` | var | liste kimliği | `ad`, `t` açılış |
+| `oge` | var | JSON [liste, içerik] | `o` içerik, `t` eklenme |
+| `kanal` | var | kanal kimliği | `s` sıra |
+| `profil` | boş | profil kimliği | `ad`, `r` [resim türü, tohum], `y` yaş sınırı, `s` günlük süre, `u` uyku saati, `t` açılış |
+| `cihaz` | boş | cihaz kimliği | `ad`, `g` son görüldüğü gün |
+
+- Bir kayıt yalnız kullanıcı sildiyse silinir. Cihazda bulunmaması (80'e kırpma, bozulan depo) silme sayılmaz.
+- İçerik bilgisinde vekilin portu ve anahtarı bulunmaz. Yalnız o cihazda açılan içerik (dosya, yerel sunucu) gönderilmez.
+- Profil PIN'i cihazda kalır.
+
 ## 5. İstek imzası
 
 Başlıklar: `X-Oz-Hesap`, `X-Oz-Cihaz` (`cihazId` ya da `kurtarma`), `X-Oz-Zaman` (ms), `X-Oz-Tek` (rastgele 16 bayt `b64`), `X-Oz-Imza`.
