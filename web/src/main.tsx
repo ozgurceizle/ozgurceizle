@@ -7,7 +7,8 @@ function useTvEdition() {
     // before the chosen edition can consume the one-shot profile switch.
     // Menü çubuğu indirme paneli (tray.rs) her zaman masaüstü girişinden çizilir.
     if (new URLSearchParams(window.location.search).get('panel') === 'downloads') return false;
-    if (localStorage.getItem('ozgurceizle.tvClassic') === '1') return false;
+    // v2: 3.0.x TV'de güncelleyici yalnız klasik arayüzdeydi; güncellemek için oraya geçenler yeni arayüze dönsün.
+    if (localStorage.getItem('ozgurceizle.tvClassic.v2') === '1') return false;
     return isTvForced || JSON.parse(localStorage.getItem('ozgurceizle.settings.v1') ?? '{}')?.tvLayout === true;
   } catch {
     return isTvForced;

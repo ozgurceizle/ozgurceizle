@@ -29,7 +29,7 @@ export function Settings(props: {openNav: () => boolean; exit: () => boolean; op
     report('Kayıtlı katalog, içerik bilgisi ve avatar önbelleği temizlendi');
   }
   function classic() {
-    localStorage.setItem('ozgurceizle.tvClassic','1');
+    localStorage.setItem('ozgurceizle.tvClassic.v2','1');
     location.reload();
   }
   function toggle(id:string) {
