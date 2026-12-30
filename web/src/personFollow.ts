@@ -7,7 +7,8 @@ import {useSyncExternalStore} from 'react';
 
 import type {MediaItem} from './api';
 import {tmdbKey} from './artwork';
-import {readStorage, writeStorage} from './player/playerUtils';
+import {readStorage} from './player/playerUtils';
+import {writeStorage} from './storage';
 import {fetchPerson} from './tmdbData';
 import type {TmdbPerson} from './tmdbData';
 import {matchCatalog} from './TmdbCards';

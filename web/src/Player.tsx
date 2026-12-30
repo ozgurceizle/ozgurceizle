@@ -55,6 +55,7 @@ import {clearDiscordPresence, updateDiscordPresence} from './discordPresence';
 import {formatTime} from './player/playerUtils';
 import {isAndroid} from './tv';
 import {isTauriRuntime} from './webApi';
+import {prefetchEpisode} from './streamPrefetch';
 import {DownloadChoiceDialog} from './DownloadChoiceDialog';
 import type {DownloadChoice} from './downloads';
 import {rememberDownloadPoster} from './downloads';
@@ -90,7 +91,11 @@ interface PlayerProps {
 
 type LoadMode = 'hls' | 'file';
 
-const SAVE_INTERVAL_MS = 5000;
+/* Her yazış bütün geçmişi depoya yazar ve arkadaki ana sayfayı yeniden çizdirir. Duraklatınca,
+   kapanınca ve pencere gizlenince ayrıca yazıldığı için aralık uzun tutulur. */
+const SAVE_INTERVAL_MS = 15_000;
+/** Bitime bu kadar kala sıradaki bölümün akışı arkada çözülür (ön çözüm 3 dk geçerli). */
+const PREFETCH_NEXT_S = 90;
 const DOWNLOAD_SETTINGS_KEY = 'ozgurceizle.downloads.settings.v1';
 
 interface RemoteCommandPayload {
@@ -125,6 +130,8 @@ const NEXT_COUNTDOWN_S = 10;
 const STILL_WATCHING_AFTER = 3;
 /* Kanal değişince oynatıcı yeniden kurulur; kanal listesi açık kalsın diye durum burada. */
 let channelsPanelOpen = false;
+/* Bölüm değişince de oynatıcı yeniden kurulur; pencere tam ekranda kaldığı için bu bilgi de taşınır. */
+let windowFullscreen = false;
 
 /** Art arda kendiliğinden geçilen bölüm sayısı; bir tuş ya da tıklama sıfırlar. Oturum boyunca. */
 let autoAdvanceStreak = 0;
@@ -220,7 +227,10 @@ export function Player({
   // Opens where the user left off last time (0 when new or already finished).
   // Random mode starts at a random point instead.
   const [resumeAt, setResumeAt] = useState(() => (randomStart ? 0 : resumePosition(historyItem, episode)));
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(() => windowFullscreen);
+  useEffect(() => {
+    if (isTauri()) windowFullscreen = isFullscreen;
+  }, [isFullscreen]);
 
   const variant = sources[Math.min(variantIndex, Math.max(sources.length - 1, 0))];
 
@@ -445,6 +455,7 @@ export function Player({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [discordImage]);
 
+  const prefetchedNext = useRef<string | null>(null);
   const onTimeUpdate = useCallback(
     (time: number, duration: number) => {
       const delta = time - lastPosition.current.time;
@@ -472,10 +483,15 @@ export function Player({
       setInIntro(Boolean(mark && time >= mark.start && time < mark.end - 1));
       const creditsAt = aniSkipRef.current?.creditsAt ?? duration - 30;
       setInCredits(Boolean(nextEpisode) && duration > 120 && time >= creditsAt && duration - time > 1);
+      if (series && nextEpisode && duration > 120 && duration - time <= PREFETCH_NEXT_S &&
+          prefetchedNext.current !== nextEpisode.url && getSleepTimer().mode !== 'end') {
+        prefetchedNext.current = nextEpisode.url;
+        prefetchEpisode(series, nextEpisode);
+      }
       if (Date.now() - lastPosition.current.savedAt >= SAVE_INTERVAL_MS) saveProgress();
       pushDiscord(true, time, duration);
     },
-    [saveProgress, pushDiscord, historyItem, episode, title, variant, intro, nextEpisode, isLive],
+    [saveProgress, pushDiscord, historyItem, episode, title, variant, intro, series, nextEpisode, isLive],
   );
   const onStateChange = useCallback(
     (playing: boolean, time: number) => {
@@ -490,7 +506,16 @@ export function Player({
     },
     [saveProgress, pushDiscord],
   );
-  useEffect(() => () => saveProgress(), [saveProgress]);
+  useEffect(() => {
+    const hidden = () => { if (document.visibilityState === 'hidden') saveProgress(); };
+    document.addEventListener('visibilitychange', hidden);
+    window.addEventListener('pagehide', saveProgress);
+    return () => {
+      document.removeEventListener('visibilitychange', hidden);
+      window.removeEventListener('pagehide', saveProgress);
+      saveProgress();
+    };
+  }, [saveProgress]);
 
   // A failed decoder may have reset currentTime to zero before the next source opens.
   const recoveryPosition = useCallback(() => {
@@ -986,6 +1011,7 @@ export function Player({
   const [isMiniPlayer, setIsMiniPlayer] = useState(false);
   const miniSnapshotRef = useRef<WindowSnapshot | null>(null);
   const miniBusyRef = useRef(false);
+  const mountedRef = useRef(true);
 
   const toggleMiniPlayer = useCallback(async () => {
     if (!canUseMiniPlayer || miniBusyRef.current) return;
@@ -999,7 +1025,10 @@ export function Player({
         if (snap.fullscreen) setIsFullscreen(true);
       } else {
         const snap = await enterMiniPlayer();
-        if (snap) {
+        if (snap && !mountedRef.current) {
+          // Pencere küçülürken oynatıcı kapandı: uygulama küçük ve üstte kalmasın.
+          await exitMiniPlayer(snap, false);
+        } else if (snap) {
           miniSnapshotRef.current = snap;
           setIsFullscreen(false);
           setIsMiniPlayer(true);
@@ -1016,7 +1045,9 @@ export function Player({
   }, [isMiniPlayer]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (miniSnapshotRef.current) {
         const snap = miniSnapshotRef.current;
         miniSnapshotRef.current = null;
@@ -1335,6 +1366,7 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
       await exitMiniPlayer(snap, false);
     }
     if (isFullscreen) {
+      windowFullscreen = false;
       try {
         await getCurrentWindow().setFullscreen(false);
       } catch {

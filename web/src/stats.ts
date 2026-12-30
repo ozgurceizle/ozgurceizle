@@ -5,7 +5,8 @@
  */
 import {useSyncExternalStore} from 'react';
 
-import {readStorage, writeStorage} from './player/playerUtils';
+import {readStorage} from './player/playerUtils';
+import {writeStorage} from './storage';
 
 const STORAGE_KEY = 'ozgurceizle.stats.v1';
 const FLUSH_MS = 10_000;

@@ -10,6 +10,8 @@ import {isLocal} from '../../local';
 import {checkFollowedSeries, useNewEpisodeSeries} from '../../follow';
 import {YOUTUBE_PROVIDER} from '../../youtube';
 import {isAgeBlocked} from '../../parental';
+import {backgroundTurn} from '../../background';
+import {normalize} from '../../tmdbMatch';
 import {settings, withoutHiddenProviders} from './settings';
 
 /** Tür bilgisi arka planda geldikçe artar; raflar odak altında sık sık kaymasın diye seyrek duyurulur. */
@@ -18,7 +20,12 @@ export {metaVersion};
 const META_EVERY_MS = 15_000;
 let metaTimer: number | undefined;
 onMetaChange(() => {
-  metaTimer ??= window.setTimeout(() => { metaTimer = undefined; bumpMeta(n => n + 1); }, META_EVERY_MS);
+  metaTimer ??= window.setTimeout(async () => {
+    // Bütün raflar yeniden hesaplanır; kumanda bırakılana dek beklenir.
+    await backgroundTurn();
+    metaTimer = undefined;
+    bumpMeta(n => n + 1);
+  }, META_EVERY_MS);
 });
 
 /** TV kutusu zayıf olabilir: yalnız öne çıkan içerikler, açılış yatıştıktan sonra taranır. */
@@ -68,23 +75,33 @@ function loadCatalog(force: boolean): Promise<MediaItem[]> {
     });
     shared = {items, at: Date.now()};
     stored = undefined;
-    window.setTimeout(() => saveCatalog(fresh), 5_000);
+    window.setTimeout(() => void backgroundTurn().then(() => saveCatalog(fresh)), 5_000);
     startBackground(items);
     return items;
   }).finally(() => { pending = undefined; });
 }
 
-export function shelves(items: MediaItem[], listsOnly: boolean) {
+export type MediaShelf = {id: string; title: string; items: MediaItem[]};
+
+/** Kataloğun kendi rafları. Bütün kataloğu tarar: yalnız katalog ya da tür bilgisi değişince çağrılır. */
+export function catalogShelves(items: MediaItem[]): MediaShelf[] {
+  return [
+    ...buildRails(items),
+    ...useGenreGroups(items).map(g => ({id: 'genre-' + g.genre, title: g.genre, items: g.items})),
+  ];
+}
+
+/** Kullanıcının izlediklerine ve listelerine göre raflar; ardından `rest`. */
+export function shelves(items: MediaItem[], rest: MediaShelf[] | null): MediaShelf[] {
   const lists = useLists().map(list => ({
     id: 'list-' + list.id, title: list.id === 'later' ? 'Listem' : list.name, items: visible(listItems(list, items)),
   })).filter(row => row.items.length);
-  if (listsOnly) return lists;
+  if (!rest) return lists;
   return [
     {id: 'resume', title: 'Devam et', items: visible(useContinueWatching(items).map(e => e.item))},
     {id: 'updates', title: 'Yeni bölümler', items: visible(useNewEpisodeSeries(items).map(e => e.item))},
     ...lists,
-    ...buildRails(items),
-    ...useGenreGroups(items).map(g => ({id: 'genre-' + g.genre, title: g.genre, items: g.items})),
+    ...rest,
   ].filter(row => row.items.length);
 }
 
@@ -152,33 +169,43 @@ function popularityScore(item: MediaItem, currentYear: number): number {
   return score;
 }
 
+/** Değer içerik başına bir kez okunur; karşılaştırıcıda okumak büyük katalogda n·log n kez metin çözüyordu. */
+export function descending(items: MediaItem[], value: (item: MediaItem) => number): MediaItem[] {
+  return items.map((item): [number, MediaItem] => [value(item), item]).sort((a, b) => b[0] - a[0]).map(pair => pair[1]);
+}
+
 export function byPopularity(items: MediaItem[]): MediaItem[] {
   const year = new Date().getFullYear();
-  const scores = new Map(items.map(i => [i, popularityScore(i, year)]));
-  return items.slice().sort((a, b) => scores.get(b)! - scores.get(a)!);
+  return descending(items, i => popularityScore(i, year));
 }
 
-/** Filmler/Diziler sayfasının sıralamaları. */
-export function sections(items: MediaItem[]): {id: string; title: string; items: MediaItem[]}[] {
-  if (!items.length) return [];
-  const popular = byPopularity(items);
+/** Filmler/Diziler sayfasının sıralamaları; `popular` sıralı gelir. Şeritte açılmayan sıralama hesaplanmaz. */
+export function sections(popular: MediaItem[]): {id: string; title: string; items: () => MediaItem[]}[] {
+  if (!popular.length) return [];
+  const dated = popular.filter(i => yearOf(i) > 0);
+  const rated = popular.filter(i => ratingOf(i) >= 6);
   return [
-    {id: 'popular', title: 'Popüler', items: popular},
-    {id: 'new', title: 'En yeni', items: popular.filter(i => yearOf(i) > 0).sort((a, b) => yearOf(b) - yearOf(a))},
-    {id: 'top', title: 'En iyi', items: popular.filter(i => ratingOf(i) >= 6).sort((a, b) => ratingOf(b) - ratingOf(a))},
-  ].filter(section => section.id === 'popular' || section.items.length >= 4);
+    {id: 'popular', title: 'Popüler', items: () => popular},
+    ...(dated.length >= 4 ? [{id: 'new', title: 'En yeni', items: () => descending(dated, yearOf)}] : []),
+    ...(rated.length >= 4 ? [{id: 'top', title: 'En iyi', items: () => descending(rated, ratingOf)}] : []),
+  ];
 }
 
-const titleKey = (text: string) => text.toLocaleLowerCase('tr-TR').replace(/[^\p{L}\p{N}]+/gu, '');
+// `normalize` sonucu saklar: her detay sayfasında bütün katalog baştan çözülmez. Latin olmayan harfleri attığı için onlara uymaz.
+const titleKey = (text: string) => /^[\0-\u024f\u2000-\u206f]*$/.test(text)
+  ? normalize(text).replaceAll(' ', '')
+  : text.toLocaleLowerCase('tr-TR').replace(/[^\p{L}\p{N}]+/gu, '');
 
 /** Katalogdaki benzerler: önce TMDB'nin önerdikleri, sonra en çok ortak türü olanlar. */
 export function similarTo(item: MediaItem, recommended: string[], genres: string[], limit = 14): MediaItem[] {
+  const own = titleKey(item.title);
   const pool = visible(fallbackCatalog()).filter(i => i.mediaType === item.mediaType && i.url !== item.url
-    && titleKey(i.title) !== titleKey(item.title));
+    && titleKey(i.title) !== own);
   const wanted = new Set(recommended.filter(Boolean).map(titleKey));
-  const first = pool.filter(i => wanted.has(titleKey(i.title)) || (i.originalTitle && wanted.has(titleKey(i.originalTitle))));
+  const first = new Set(!wanted.size ? [] : pool.filter(i =>
+    wanted.has(titleKey(i.title)) || (i.originalTitle && wanted.has(titleKey(i.originalTitle)))));
   const shared = (i: MediaItem) => (metaOf(i)?.genres ?? []).filter(g => genres.includes(g)).length;
-  const rest = byPopularity(pool.filter(i => !first.includes(i) && shared(i) > 0)).sort((a, b) => shared(b) - shared(a));
+  const rest = descending(byPopularity(pool.filter(i => !first.has(i) && shared(i) > 0)), shared);
   return [...first, ...rest].slice(0, limit);
 }
 
@@ -191,10 +218,7 @@ export function buildRails(items: MediaItem[]): Rail[] {
     const anime = items.filter(isAnime);
     // Puanlar bir kez hesaplanır: sıralama karşılaştırıcısında her çağrıda
     // yeniden hesaplamak büyük katalogda n·log n kez meta/puan okuyordu.
-    const scores = new Map(mainCatalog.map(i => [i, popularityScore(i, currentYear)]));
-    const popularSorted = mainCatalog
-      .slice()
-      .sort((a, b) => (scores.get(b) ?? 0) - (scores.get(a) ?? 0));
+    const popularSorted = descending(mainCatalog, i => popularityScore(i, currentYear));
     const movies = popularSorted.filter(i => i.mediaType === 'movie');
     const series = popularSorted.filter(i => i.mediaType === 'series');
     const list: Rail[] = [
@@ -222,7 +246,7 @@ export function buildRails(items: MediaItem[]): Rail[] {
         id: 'top',
         title: 'Yüksek puanlılar',
         subtitle: 'IMDb puanı 7 ve üzeri',
-        items: mainCatalog.filter(i => ratingOf(i) >= 7).sort((a, b) => ratingOf(b) - ratingOf(a)).slice(0, RAIL_SIZE),
+        items: descending(mainCatalog.filter(i => ratingOf(i) >= 7), ratingOf).slice(0, RAIL_SIZE),
       },
       {
         id: 'multi',
@@ -241,40 +265,28 @@ export function buildRails(items: MediaItem[]): Rail[] {
         id: 'masterpieces',
         title: 'Ödüllü & Başyapıtlar',
         subtitle: 'IMDb 8+ ve ödüllü seçkiler, en yüksekten',
-        items: items
-          .filter(isAwardedOrMasterpiece)
-          .sort((a, b) => ratingOf(b) - ratingOf(a))
-          .slice(0, RAIL_SIZE),
+        items: descending(items.filter(isAwardedOrMasterpiece), ratingOf).slice(0, RAIL_SIZE),
       },
       {
         id: 'classics',
         title: 'Klasikler',
         subtitle: '1990 öncesinin sevilen yapımları',
-        items: items
-          .filter(i => yearOf(i) > 0 && yearOf(i) < 1990 && ratingOf(i) >= 7)
-          .sort((a, b) => ratingOf(b) - ratingOf(a))
-          .slice(0, RAIL_SIZE),
+        items: descending(items.filter(i => yearOf(i) > 0 && yearOf(i) < 1990 && ratingOf(i) >= 7), ratingOf).slice(0, RAIL_SIZE),
       },
       {
         id: 'local',
         title: 'Türk sineması ve dizileri',
         subtitle: 'Yerli yapımlar, puanı en yüksekten',
-        items: items
-          .filter(i => isLocal(i) && ratingOf(i) >= 6)
-          .sort((a, b) => ratingOf(b) - ratingOf(a))
-          .slice(0, RAIL_SIZE),
+        items: descending(items.filter(i => isLocal(i) && ratingOf(i) >= 6), ratingOf).slice(0, RAIL_SIZE),
       },
       {
         id: 'short',
         title: 'Kısa filmler',
         subtitle: '90 dakikanın altında',
-        items: movies
-          .filter(i => {
-            const minutes = metaOf(i)?.durationMin ?? null;
-            return minutes !== null && minutes > 0 && minutes <= 90;
-          })
-          .sort((a, b) => ratingOf(b) - ratingOf(a))
-          .slice(0, RAIL_SIZE),
+        items: descending(movies.filter(i => {
+          const minutes = metaOf(i)?.durationMin ?? null;
+          return minutes !== null && minutes > 0 && minutes <= 90;
+        }), ratingOf).slice(0, RAIL_SIZE),
       },
     ];
     // Hazır listeler en az birkaç içerik bulunca gösterilir.

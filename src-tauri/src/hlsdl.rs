@@ -27,6 +27,7 @@ use url::Url;
 
 use crate::net;
 use crate::sites::SendSite;
+use crate::util::{read_capped, unless_cancelled};
 
 type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
 
@@ -37,6 +38,8 @@ type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
 /// without hammering the host (retries with back-off handle a 429).
 pub const PARALLEL: usize = 24;
 const RETRIES: u32 = 5;
+/// Çalma listesi ve altyazı metindir; adresi .m3u8 olan bir video belleğe alınmasın.
+const MAX_TEXT_BYTES: usize = 16 * 1024 * 1024;
 /// Bağlantı hatasında (istek gitmedi, gövde yarıda kaldı, 5xx / 429) bu kadar
 /// beklenir: VPN kapatılıp açılırken ya da ağ değişirken indirme düşmez.
 const WAIT_FOR_NETWORK: Duration = Duration::from_secs(5 * 60);
@@ -324,21 +327,35 @@ fn request(url: &Url, referer: &str) -> reqwest::RequestBuilder {
 /// (the network may be coming back); other answers (403 …) give up after
 /// `RETRIES` tries, since waiting will not change them.
 pub async fn get_bytes(url: &Url, referer: &str, cancelled: &AtomicBool) -> Result<Bytes, String> {
+    get_limited(url, referer, cancelled, usize::MAX).await
+}
+
+async fn get_limited(
+    url: &Url,
+    referer: &str,
+    cancelled: &AtomicBool,
+    max: usize,
+) -> Result<Bytes, String> {
+    // İptal, susan sunucuyu ya da deneme arasındaki beklemeyi de hemen keser.
+    unless_cancelled(cancelled, get_with_retries(url, referer, max))
+        .await
+        .unwrap_or_else(|| Err("iptal edildi".into()))
+}
+
+async fn get_with_retries(url: &Url, referer: &str, max: usize) -> Result<Bytes, String> {
     let mut last;
     let mut hard_failures = 0u32;
     let mut first_failure: Option<Instant> = None;
     let mut attempt = 0u32;
     loop {
-        if cancelled.load(Ordering::Relaxed) {
-            return Err("iptal edildi".into());
-        }
         if attempt > 0 {
             tokio::time::sleep(Duration::from_millis(400 * (1 << attempt.min(4)))).await;
         }
         attempt += 1;
         let transient = match request(url, referer).send_site().await {
-            Ok(resp) if resp.status().is_success() => match resp.bytes().await {
-                Ok(b) => return Ok(b),
+            Ok(resp) if resp.status().is_success() => match read_capped(resp, max).await {
+                Ok(Some(b)) => return Ok(b.into()),
+                Ok(None) => return Err("yanıt beklenenden çok büyük".into()),
                 Err(e) => {
                     last = format!("okunamadı: {e}");
                     true
@@ -371,7 +388,7 @@ pub async fn get_bytes(url: &Url, referer: &str, cancelled: &AtomicBool) -> Resu
 }
 
 pub async fn get_text(url: &Url, referer: &str, cancelled: &AtomicBool) -> Result<String, String> {
-    let bytes = get_bytes(url, referer, cancelled).await?;
+    let bytes = get_limited(url, referer, cancelled, MAX_TEXT_BYTES).await?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
@@ -774,6 +791,30 @@ mod tests {
         assert_eq!(progress.done.load(Ordering::Relaxed), SEGMENTS as u64);
         assert!(!resume_file(&out).exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Bağlantıyı kabul edip susan sunucu: iptal, 20 sn'lik sessizlik sınırını beklemez.
+    #[tokio::test]
+    async fn cancel_does_not_wait_for_a_silent_server() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/a.ts", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut open = Vec::new();
+            while let Ok((sock, _)) = listener.accept().await {
+                open.push(sock);
+            }
+        });
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancelled);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            flag.store(true, Ordering::SeqCst);
+        });
+        let started = Instant::now();
+        let got = get_bytes(&Url::parse(&url).unwrap(), "", &cancelled).await;
+        eprintln!("iptal: {} ms", started.elapsed().as_millis());
+        assert!(got.is_err());
+        assert!(started.elapsed() < Duration::from_secs(3));
     }
 
     #[tokio::test]

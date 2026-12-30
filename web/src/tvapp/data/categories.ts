@@ -4,7 +4,7 @@ import {tmdb, tmdbImage, tmdbKey, type TmdbType} from '../../artwork';
 import {isAnime} from './catalog';
 import {isLocal} from '../../local';
 import {metaOf} from '../../meta';
-import {readStorage} from '../../player/playerUtils';
+import {readStorage, writeStorage} from '../../player/playerUtils';
 import {discoverParams, findPlayable, hasLibrary, isUnresolved, titleOf, type Feed, type FeedState, type LibraryQuery} from '../../library';
 import {createResource} from '../core/resource';
 
@@ -87,7 +87,7 @@ export function loadCategoryArt(): Promise<void> {
       });
       setArt({...next});
     }
-    if (Object.keys(next).length) localStorage.setItem(ART_KEY, JSON.stringify({at: Date.now(), art: next}));
+    if (Object.keys(next).length) writeStorage(ART_KEY, JSON.stringify({at: Date.now(), art: next}));
     else artRequest = undefined;
   })();
 }

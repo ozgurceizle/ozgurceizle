@@ -1042,7 +1042,7 @@ fn cut_to_range(
         (None, Some(t)) => Some(t - 1),
         (None, None) => None,
     };
-    let length = last.map(|l| l - start + 1);
+    let length = last.map(|l| l.saturating_sub(start).saturating_add(1));
     let stream = upstream
         .bytes_stream()
         .scan((start, length), |(skip, left), chunk| {
@@ -1303,10 +1303,14 @@ async fn handle_image_proxy(
     if let Ok(hv) = HeaderValue::from_str(&content_type) {
         resp.headers_mut().insert(header::CONTENT_TYPE, hv);
     }
-    resp.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("public, max-age=86400"),
-    );
+    // Geçici hata saklanırsa afiş bir gün boyunca boş kalır.
+    let keep = if status.is_success() {
+        "public, max-age=86400"
+    } else {
+        "no-store"
+    };
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static(keep));
     resp
 }
 
@@ -1483,7 +1487,9 @@ pub fn ass_to_webvtt(raw: &str) -> Option<String> {
             parts.next()?.ok()?,
             parts.next()?.ok()?,
         );
-        let ms: u32 = format!("{frac:0<3}")[..3].parse().ok()?;
+        // Bayt yerine karakter: bozuk dosyada buraya Türkçe harf de gelebilir.
+        let ms: String = frac.chars().chain("000".chars()).take(3).collect();
+        let ms: u32 = ms.parse().ok()?;
         Some(format!("{h:02}:{m:02}:{sec:02}.{ms:03}"))
     }
 
@@ -2277,6 +2283,45 @@ mod memory_tests {
         cache.remember("https://cdn.example/vod49/index.m3u8", Vec::new(), "", None);
         assert!(cache.following("https://cdn.example/vod49/98.ts").is_none());
         assert_eq!(cache.index.len(), (MAX_PLAYLISTS - 1) * 100);
+    }
+
+    #[test]
+    fn broken_ass_time_is_skipped() {
+        let ass = "[Events]\nFormat: Start, End, Text\nDialogue: 0:00:01.5é,0:00:02.00,bozuk\nDialogue: 0:00:03.5,0:00:04.25,sağlam\n";
+        let vtt = ass_to_webvtt(ass).unwrap();
+        assert!(vtt.contains("00:00:03.500 --> 00:00:04.250"), "{vtt}");
+        assert!(!vtt.contains("bozuk"));
+    }
+
+    /// Bir anlık 503: tarayıcı bunu saklamaz, afiş sonraki istekte gelir.
+    #[tokio::test]
+    async fn failed_poster_is_not_cached() {
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let app = Router::new().route(
+            "/a.jpg",
+            get(move || {
+                let first = hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+                async move {
+                    let status = if first {
+                        StatusCode::SERVICE_UNAVAILABLE
+                    } else {
+                        StatusCode::OK
+                    };
+                    (status, [(header::CONTENT_TYPE, "image/jpeg")], "x")
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        allow_test_host(&listener);
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let proxy = StreamProxy::start().await.unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let url = proxy.proxy_image_url(&format!("{origin}/a.jpg"), None);
+        for keep in ["no-store", "public, max-age=86400"] {
+            let resp = client.get(&url).send().await.unwrap();
+            assert_eq!(resp.headers()["cache-control"], keep);
+        }
     }
 
     /// A URL that looks like a playlist but is a large video file is passed

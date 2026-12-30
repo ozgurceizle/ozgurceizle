@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useSyncExternalStore} from 'react';
+import {useCallback, useEffect, useMemo, useSyncExternalStore} from 'react';
 
 import type {Feed, FeedState} from './library';
 
@@ -12,5 +12,5 @@ export function useFeed(feed: Feed | null): FeedState & {more: () => void} {
     if (feed && !feed.state.items.length) void feed.more();
   }, [feed]);
   const more = useCallback(() => void feed?.more(), [feed]);
-  return {...state, more};
+  return useMemo(() => ({...state, more}), [state, more]);
 }

@@ -55,13 +55,14 @@ export default defineConfig({
     target: 'es2022',
     rollupOptions: {
       output: {
-        // React ve avatarlar kendi parçalarında. Astryx ve ikonlar zorla tek parçaya
+        // React ve avatarlar kendi parçalarında (`@phosphor-icons/react` React sayılmaz:
+        // yoksa bütün pencerelerin ikonları açılışta iner). Astryx ve ikonlar zorla tek parçaya
         // toplanmaz: her ekran yalnızca kullandığı bileşenleri indirir (web sürümünde
         // ilk açılış ~550 KB → ~380 KB gzip).
         manualChunks(id: string) {
           if (!id.includes('node_modules')) return undefined;
           if (id.includes('@dicebear')) return 'avatars';
-          if (id.includes('/react-dom/') || id.includes('/react/') || id.includes('/scheduler/')) return 'react';
+          if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'react';
           return undefined;
         },
       },

@@ -14,6 +14,7 @@ import {certAge} from './certAge';
 import {metaOf} from './meta';
 import {activeProfile} from './profiles';
 import {todaySeconds} from './stats';
+import {parseMap, writeCacheMap} from './storage';
 import {fetchDetails} from './tmdbData';
 
 const CERT_KEY = 'ozgurceizle.certs.v1';
@@ -29,8 +30,7 @@ type Store = Record<string, number>;
 
 function load(): Store {
   try {
-    const raw = window.localStorage.getItem(CERT_KEY);
-    return raw ? (JSON.parse(raw) as Store) : {};
+    return parseMap(window.localStorage.getItem(CERT_KEY));
   } catch {
     return {};
   }
@@ -56,13 +56,9 @@ function publish() {
   }
   window.clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
-    try {
-      const keys = Object.keys(store);
-      for (const key of keys.slice(0, Math.max(0, keys.length - MAX_ENTRIES))) delete store[key];
-      window.localStorage.setItem(CERT_KEY, JSON.stringify(store));
-    } catch {
-      /* depolama dolu ya da kapalı */
-    }
+    const keys = Object.keys(store);
+    for (const key of keys.slice(0, Math.max(0, keys.length - MAX_ENTRIES))) delete store[key];
+    writeCacheMap(CERT_KEY, store);
   }, 1500);
 }
 

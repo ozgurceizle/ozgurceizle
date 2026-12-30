@@ -73,7 +73,8 @@ import {useActiveProfile} from './profiles';
 import type {DownloadItem} from './downloads';
 import {isLocal} from './local';
 import {RandomDialog} from './RandomDialog';
-import {ensureTmdbLanguage} from './artwork';
+import {ensureTmdbLanguage, tmdbLanguage} from './artwork';
+import {ErrorBoundary} from './ErrorBoundary';
 import {useOzgurceizle} from './useOzgurceizle';
 import {hideSplash} from './splash';
 import {reloadSettings, useSettings} from './settings';
@@ -208,32 +209,6 @@ function readSortOrder(): string {
     return 'default';
   }
 }
-const TMDB_ARTWORK_CACHE_KEY = 'ozgurceizle:tmdb-artwork:v3';
-
-function normalizeArtworkKey(text: string): string {
-  return text
-    .toLocaleLowerCase('tr-TR')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/ı/g, 'i')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
-}
-
-function readOriginalLanguages(): Record<string, string> {
-  try {
-    const raw = window.localStorage.getItem(TMDB_ARTWORK_CACHE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, {o?: string}>;
-    const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(parsed)) {
-      if (v && typeof v.o === 'string' && v.o) out[k] = v.o.toLowerCase();
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
 /** Üst üste açılan sayfalar: içerik, kataloğda olmayan yapım, kişi. */
 type PageTarget =
   | {kind: 'item'; item: MediaItem; /** TMDB listesinden bulunduysa kimliği baştan bellidir. */ ref?: TmdbRef}
@@ -291,7 +266,6 @@ export function App() {
   const [durationFilter, setDurationFilter] = useState('all');
   const [originFilter, setOriginFilter] = useState<'all' | 'local' | 'foreign'>('all');
   const [languageFilter, setLanguageFilter] = useState('all');
-  const metaVersion = useMetaVersion();
   // "Yerli" veya orijinal dil seçilince TMDB'de dil bilgisi olmayan içeriklere bakılır; geldikçe liste yenilenir.
   const [langVersion, setLangVersion] = useState(0);
   useEffect(() => {
@@ -306,11 +280,6 @@ export function App() {
       window.clearTimeout(timer);
     };
   }, [originFilter, languageFilter, catalog]);
-  const originalLanguages = useMemo(
-    () => (languageFilter === 'all' ? {} : readOriginalLanguages()),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [languageFilter, langVersion],
-  );
   // Sade moda dönünce yalnız Gelişmiş modda görünen süzgeçler sıfırlanır; görünmeyen bir süzgeç listeyi daraltmasın.
   useEffect(() => {
     if (advanced) return;
@@ -322,6 +291,12 @@ export function App() {
     setDurationFilter('all');
     setLanguageFilter('all');
   }, [advanced]);
+  // Siteden okunan bilgi (tür, süre, ülke) birkaç saniyede bir gelir; liste yalnız ona bakan
+  // bir süzgeç ya da bölüm açıkken yeniden süzülür.
+  const metaVersion = useMetaVersion(
+    genreFilter !== 'all' || durationFilter !== 'all' || originFilter !== 'all' || languageFilter !== 'all'
+    || section === 'anime' || section === 'docs',
+  );
   const hasFilters =
     providerFilter !== 'all' ||
     sortOrder !== 'default' ||
@@ -353,15 +328,14 @@ export function App() {
       }
       if (originFilter !== 'all' && isLocal(item) !== (originFilter === 'local')) return false;
       if (languageFilter !== 'all') {
-        const key = `${item.mediaType}|${normalizeArtworkKey(item.originalTitle || item.title)}|${item.year ?? ''}`;
-        const lang = originalLanguages[key] ?? (isLocal(item) ? 'tr' : null);
+        const lang = tmdbLanguage(item) ?? (isLocal(item) ? 'tr' : null);
         if (lang !== languageFilter) return false;
       }
       return true;
     },
     // metaVersion / langVersion: re-filter as genres and TMDB languages arrive.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [yearFilter, ratingFilter, multiOnly, genreFilter, originFilter, durationFilter, languageFilter, originalLanguages, metaVersion, langVersion],
+    [yearFilter, ratingFilter, multiOnly, genreFilter, originFilter, durationFilter, languageFilter, metaVersion, langVersion],
   );
   const [query, setQuery] = useState('');
   const lists = useLists();
@@ -383,12 +357,18 @@ export function App() {
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let stop: (() => void) | undefined;
+    let isGone = false;
     void import('@tauri-apps/api/event').then(({listen}) =>
       listen('open-downloads', () => setIsDownloadsOpen(true)).then(un => {
-        stop = un;
+        // Dinleyici kurulana kadar ekran değiştiyse arkada kalmasın.
+        if (isGone) un();
+        else stop = un;
       }),
-    );
-    return () => stop?.();
+    ).catch(() => undefined);
+    return () => {
+      isGone = true;
+      stop?.();
+    };
   }, []);
   const [isRemoteOpen, setIsRemoteOpen] = useState(false);
   const showToast = useToast();
@@ -564,14 +544,14 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [player, series, openSearch]);
 
-  const goTo = (next: Section) => glide(() => {
+  const goTo = useCallback((next: Section) => glide(() => {
     document.getElementById('astryx-app-shell-main')?.scrollTo({top: 0, behavior: 'instant'});
     setIsSearchOpen(false);
     setFiltersOpen(false);
     setSection(next);
     setQuery('');
     clearSearch();
-  });
+  }), [clearSearch]);
 
   // Sites search descriptions too, so a result may not carry the query in its
   // title at all. Say so instead of presenting it as a match.
@@ -632,22 +612,42 @@ export function App() {
     openDetail(item);
   };
   /** Vitrindeki Oynat: film doğrudan oynatılır (ayar açıksa kaynak seçici), dizi kendi sayfasına. */
-  const playOrOpen = (item: MediaItem) => (item.mediaType === 'series' ? openDetail(item) : void openMovie(item));
+  const playOrOpen = useCallback(
+    (item: MediaItem) => (item.mediaType === 'series' ? openDetail(item) : void openMovie(item)),
+    [openDetail, openMovie],
+  );
   const topPage = pages[pages.length - 1] ?? null;
+  const tellBroken = (what: string) => showToast({body: `${what} beklenmeyen bir hata yüzünden kapandı.`, type: 'error', uniqueID: 'broken-screen'});
+  /** Çizilemeyen sayfa kapanır; altındaki ekran çalışmaya devam eder. */
+  const dropPage = (key: number) => {
+    setPages(stack => stack.filter(p => p.key !== key));
+    tellBroken('Sayfa');
+  };
+  const openWindows = [
+    isPanicOpen, isQualityOpen, isStatsOpen, isTransferOpen, isTmdbOpen, isTvPageOpen, isRandomOpen, isShortcutsOpen,
+    isSettingsOpen, isDownloadsOpen, isRemoteOpen, isWizardOpen, isCalendarOpen, isImportOpen,
+  ].join();
+  const closeWindows = () => {
+    for (const close of [
+      setIsPanicOpen, setIsQualityOpen, setIsStatsOpen, setIsTransferOpen, setIsTmdbOpen, setIsTvPageOpen, setIsRandomOpen, setIsShortcutsOpen,
+      setIsSettingsOpen, setIsDownloadsOpen, setIsRemoteOpen, setIsWizardOpen, setIsCalendarOpen, setIsImportOpen,
+    ]) close(false);
+    tellBroken('Pencere');
+  };
   /** İçerik sayfasındaki tür etiketi: o türün bütün içerikleri. */
-  const openGenre = (genre: string) => {
+  const openGenre = useCallback((genre: string) => {
     setPages([]);
     setQuery('');
     clearSearch();
     setSection('all');
     setGenreFilter(genre);
-  };
+  }, [clearSearch]);
   /** Arama penceresindeki ve ana sayfadaki tür karosu. */
-  const openCategory = (genre: string, tile?: HTMLElement | null) => glide(() => {
+  const openCategory = useCallback((genre: string, tile?: HTMLElement | null) => glide(() => {
     document.getElementById('astryx-app-shell-main')?.scrollTo({top: 0, behavior: 'instant'});
     setIsSearchOpen(false);
     openGenre(genre);
-  }, tile);
+  }, tile), [openGenre]);
   const people = usePeopleSearch(activeQuery);
 
   const showDiscover = section === 'discover' && !isSearchView;
@@ -674,7 +674,7 @@ export function App() {
       : sectionTitles[section as BrowseSection];
   const count = showDiscover ? discoverItems.length : showList ? activeListItems.length : Math.max(gridItems.length, library.total);
   const busy = isLoading || isSearching;
-  const refresh = () => (isSearchView ? void runSearch(activeQuery) : void loadPopular(true));
+  const refresh = useCallback(() => (isSearchView ? void runSearch(activeQuery) : void loadPopular(true)), [isSearchView, activeQuery, runSearch, loadPopular]);
 
   const isSearchVisible = isSearchOpen || query.length > 0;
   const recentSearches = useRecentSearches();
@@ -852,6 +852,7 @@ export function App() {
             <ProfileNavItem />
           </>} />
       )}>
+      <ErrorBoundary resetKey={`${section}|${activeQuery}`}>
       <VStack gap={6}>
         <CastBar />
         {error && <Banner status="error" title="İçerikler yüklenemedi" description={error} collapsible={false} />}
@@ -1058,7 +1059,7 @@ export function App() {
             onOpen={openDetail}
             onPlay={playOrOpen}
             onRetry={refresh}
-            onShowAll={target => goTo(target)}
+            onShowAll={goTo}
             onOpenGenre={openCategory}
           />
           </>
@@ -1083,7 +1084,6 @@ export function App() {
             )}
             <MediaGrid
               items={gridItems}
-              listId={listId}
               feed={feed ? library : undefined}
               isLoading={isSearchView ? isSearching : isLoading}
               busyUrl={busyUrl}
@@ -1094,6 +1094,7 @@ export function App() {
           </>
         )}
       </VStack>
+      </ErrorBoundary>
 
       {/* Arama popup'ı: yazarken katalogda anında eşleşme, Enter'da tüm sitelerde arama. */}
       {isSearchOpen && (
@@ -1189,18 +1190,22 @@ export function App() {
         </Dialog>
       )}
 
+      <ErrorBoundary onError={closeWindows} resetKey={openWindows}>
       <Suspense fallback={null}>
         {isPanicOpen && <PanicSettings onClose={() => setIsPanicOpen(false)} />}
         {isQualityOpen && <QualitySettings onClose={() => setIsQualityOpen(false)} />}
         {isStatsOpen && <StatsDialog onClose={() => setIsStatsOpen(false)} />}
         {isTransferOpen && <TransferDialog onClose={() => setIsTransferOpen(false)} />}
         {isTmdbOpen && <TmdbSettings onClose={() => setIsTmdbOpen(false)} />}
+        {isTvPageOpen && <TvPageDialog onClose={() => setIsTvPageOpen(false)} />}
       </Suspense>
+      </ErrorBoundary>
 
       {/* Oynatıcı açıkken sayfalar gizlenir, kapanınca kaldığı yerden döner. */}
       {/* Alttaki sayfalar yerinde kalır: geri dönünce üstteki sayfa açıldığı karta küçülür. */}
       {!player && pages.map((page, index) => page.kind !== 'person' ? (
-        <Suspense key={page.key} fallback={null}>
+        <ErrorBoundary key={page.key} onError={() => dropPage(page.key)}>
+        <Suspense fallback={null}>
           <DetailPage
           pageKey={page.key}
           isCovered={index < pages.length - 1}
@@ -1231,8 +1236,10 @@ export function App() {
           onOpenGenre={openGenre}
           />
         </Suspense>
+        </ErrorBoundary>
       ) : (
-        <Suspense key={page.key} fallback={null}>
+        <ErrorBoundary key={page.key} onError={() => dropPage(page.key)}>
+        <Suspense fallback={null}>
           <PersonPage
           pageKey={page.key}
           id={page.id}
@@ -1243,11 +1250,10 @@ export function App() {
           onOpenTitle={openTitle}
           />
         </Suspense>
+        </ErrorBoundary>
       ))}
-      <Suspense fallback={null}>
-        {isTvPageOpen && <TvPageDialog onClose={() => setIsTvPageOpen(false)} />}
-      </Suspense>
       {!player && <ListDropDrawer onNewList={item => setNaming({mode: 'new', withItem: item})} />}
+      <ErrorBoundary onError={closeWindows} resetKey={openWindows}>
       <Suspense fallback={null}>
         {isRandomOpen && (
         <RandomDialog
@@ -1290,6 +1296,7 @@ export function App() {
         {isImportOpen && <CsvImportDialog catalog={catalog} onClose={() => setIsImportOpen(false)} />}
         <WhatsNew />
       </Suspense>
+      </ErrorBoundary>
 
       {naming && (
         <ListNameDialog
@@ -1335,6 +1342,10 @@ export function App() {
       )}
 
       {player && (
+        <ErrorBoundary key={`${player.mediaUrl}|${player.stream.streamUrl}`} onError={() => {
+          setPlayer(null);
+          tellBroken('Oynatıcı');
+        }}>
         <Suspense fallback={null}>
         <Player
           key={`${player.episode?.url ?? player.title}|${player.stream.streamUrl}`}
@@ -1358,6 +1369,7 @@ export function App() {
           onClose={() => setPlayer(null)}
         />
         </Suspense>
+        </ErrorBoundary>
       )}
       {!player && isPhone && <Navigation mobile label={t('nav.menu')}>{phoneTabs}</Navigation>}
     </AppShell>

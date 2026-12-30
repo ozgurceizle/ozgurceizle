@@ -1,6 +1,6 @@
 /** @jsxImportSource solid-js */
-import {createEffect, For, onCleanup, onMount, Show, on} from 'solid-js';
-import {isFocused, popScreen, pushScreen, setFocus} from '../core/focus';
+import {createEffect, For, onMount, Show, on} from 'solid-js';
+import {isFocused, setFocus, useScreen} from '../core/focus';
 import {acknowledge, currentVersion, installUpdate, openPermission, snooze, startUpdate, update, type UpdatePhase} from '../data/update';
 import {Icon} from '../core/Icon';
 import './update.css';
@@ -35,15 +35,12 @@ export function Update(props: {close: () => void}) {
     installing: 'Kurulum ekranında “Güncelle”yi seç. Uygulama kendini yenileyip kapanabilir.',
     error: update()?.error ?? 'Güncelleme tamamlanamadı.',
   });
-  onMount(() => {
-    acknowledge();
-    pushScreen({
-      id: 'update', rows: () => [{id: 'update', size: () => actions().length}],
-      onSelect: (_, i) => actions()[i]?.[1](),
-      onBack: () => { later(); return true; },
-    });
+  onMount(acknowledge);
+  useScreen({
+    id: 'update', rows: () => [{id: 'update', size: () => actions().length}],
+    onSelect: (_, i) => actions()[i]?.[1](),
+    onBack: () => { later(); return true; },
   });
-  onCleanup(popScreen);
   createEffect(on(phase, (now, before) => {
     if (before === undefined || now === before) return;
     setFocus('update', 0);

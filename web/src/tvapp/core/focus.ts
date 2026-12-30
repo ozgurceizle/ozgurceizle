@@ -1,4 +1,4 @@
-import {createSelector, createSignal, untrack, type Accessor} from 'solid-js';
+import {createSelector, createSignal, onCleanup, onMount, untrack, type Accessor} from 'solid-js';
 
 export type Dir = 'up' | 'down' | 'left' | 'right';
 export interface RowSpec {
@@ -50,10 +50,25 @@ function restore(frame: Frame, initial?: number) {
   apply(frame, row, initial ?? frame.memory.get(row?.id ?? '') ?? 0);
 }
 
-export function pushScreen(s: Screen, initial?: {row?: string; index?: number}): void {
-  const frame = {screen: s, memory: new Map<string, number>(), row: initial?.row ?? ''};
+export function pushScreen(s: Screen, initial?: {row?: string; index?: number}): () => void {
+  const frame: Frame = {screen: s, memory: new Map<string, number>(), row: initial?.row ?? ''};
   stack.push(frame);
   untrack(() => restore(frame, initial?.index));
+  return () => {
+    if (top() === frame) return popScreen();
+    const at = stack.indexOf(frame);
+    if (at >= 0) stack.splice(at, 1);
+  };
+}
+
+/**
+ * Ekranın odağı bileşenle yaşar. Bileşen kurulurken çökerse hiç açılmamış ekran
+ * yüzünden alttaki ekranın odağı silinmez.
+ */
+export function useScreen(s: Screen): void {
+  let close: (() => void) | undefined;
+  onMount(() => { close = pushScreen(s); });
+  onCleanup(() => close?.());
 }
 
 export function popScreen(): void {
@@ -94,6 +109,11 @@ function move(frame: Frame, dir: Dir, stride: number) {
   apply(frame, current, current.wrap ? ((next % size) + size) % size : next);
 }
 
+/** Tuş basılı tutulup hızla geçilirken doğru: o sırada kurulan kart bir iki kare yaşar, görsel istemez. */
+const [hurried, hurry] = createSignal(false);
+export {hurried};
+const HURRY_END_MS = 200;
+
 const directions = new Map<string, Dir>([
   ['ArrowLeft', 'left'], ['ArrowRight', 'right'], ['ArrowUp', 'up'], ['ArrowDown', 'down'],
   ['MediaRewind', 'left'], ['MediaFastForward', 'right'],
@@ -106,6 +126,7 @@ export function installRemote(): () => void {
   let held: Dir | undefined;
   let start = 0;
   let pending: number | undefined;
+  let calm: number | undefined;
   function cancel() {
     if (pending !== undefined) cancelAnimationFrame(pending);
     pending = undefined;
@@ -124,7 +145,13 @@ export function installRemote(): () => void {
       pending = requestAnimationFrame(() => {
         pending = undefined;
         const duration = performance.now() - start;
-        if (top() === frame) move(frame, dir, duration > 900 ? 3 : duration > 400 ? 2 : 1);
+        const stride = duration > 900 ? 3 : duration > 400 ? 2 : 1;
+        if (stride > 1) {
+          clearTimeout(calm);
+          calm = window.setTimeout(hurry, HURRY_END_MS, false);
+          hurry(true);
+        }
+        if (top() === frame) move(frame, dir, stride);
       });
       return;
     }
@@ -144,12 +171,16 @@ export function installRemote(): () => void {
     document.documentElement.dataset.pressed = '';
     frame.screen.onSelect?.(row, index);
   }
-  const release = () => { delete document.documentElement.dataset.pressed; };
+  const release = () => {
+    delete document.documentElement.dataset.pressed;
+    cancel();
+    clearTimeout(calm);
+    hurry(false);
+  };
   window.addEventListener('keydown', keydown);
   window.addEventListener('keyup', release);
   window.addEventListener('blur', release);
   return () => {
-    cancel();
     release();
     window.removeEventListener('keydown', keydown);
     window.removeEventListener('keyup', release);

@@ -1,6 +1,6 @@
 /** @jsxImportSource solid-js */
 import {avatarFor} from './data/avatar';
-import {createEffect, createSignal, For, onCleanup, onMount, Show, untrack} from 'solid-js';
+import {createEffect, createSignal, For, ErrorBoundary, onCleanup, onMount, Show, untrack} from 'solid-js';
 import {createResource} from './core/resource';
 import {exit} from '@tauri-apps/api/app';
 import {focused, popScreen, pushScreen} from './core/focus';
@@ -9,6 +9,7 @@ import {Browse, Categories} from './screens/Library';
 import {Settings} from './screens/Settings';
 import {Update} from './screens/Update';
 import {Icon, type IconName} from './core/Icon';
+import {ScreenError} from './core/ScreenError';
 import {due, update, watchUpdates} from './data/update';
 import {preferences} from './data/settings';
 import {activeProfile, switchProfile} from '../profiles';
@@ -75,13 +76,15 @@ export default function App() {
     return true;
   }
   return <main class="shell" data-reduced={preferences().reduced}>
-    <Show when={page()} keyed>{name => name === 'Ayarlar'
+    <Show when={page()} keyed>{name => <ErrorBoundary fallback={(error, reset) => <ScreenError error={error} retry={reset} openNav={openNav}/>}>
+      {name === 'Ayarlar'
       ? <Settings openNav={openNav} exit={confirmExit} openUpdate={openUpdate}/>
       : name === 'Filmler' || name === 'Diziler'
       ? <Browse page={name} openNav={openNav} exit={confirmExit}/>
       : name === 'Kategoriler'
       ? <Categories openNav={openNav} exit={confirmExit}/>
-      : <Catalog page={name} openNav={openNav} exit={confirmExit}/>}</Show>
+      : <Catalog page={name} openNav={openNav} exit={confirmExit}/>}
+    </ErrorBoundary>}</Show>
     <time class="clock">{now().toLocaleTimeString('tr-TR', {hour:'2-digit', minute:'2-digit'})}</time>
     <nav class="drawer" data-open={overlay() === 'nav'}>
       <img src="/logo.svg" alt="Özgürce İzle" decoding="async"/>

@@ -36,7 +36,7 @@ import { ErrorOverlay, GestureFeedbackView, LoadingOverlay } from './PlayerOverl
 import { useAutoHide } from './useAutoHide.ts';
 import { usePlayerGestures } from './usePlayerGestures.ts';
 import {
-  ARROW_SEEK_STEP, PLAYBACK_RATES, SEEK_STEP, TIME_REPORT_INTERVAL, bufferProfile, bufferedUntil, gapTarget, clamp, cueAt, finiteOr, formatTime, watchMediaError,
+  ARROW_SEEK_STEP, PLAYBACK_RATES, SEEK_STEP, TIME_REPORT_INTERVAL, bufferProfile, bufferedUntil, gapTarget, clamp, cueAt, finiteOr, formatTime, networkRetryLimit, receivedBytes, watchFileStall, watchMediaError,
   isTypingTarget, languageLabel, needsVideoElementFullscreen, parseWebVTT, rateLabel, readStorage, writeStorage,
 } from './playerUtils.ts';
 import type { SubtitleCue } from './playerUtils.ts';
@@ -641,6 +641,9 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   /* Dışarıdan altyazı: bilgisayardaki .srt / .vtt dosyası bu oynatmaya eklenir. */
   const [localTracks, setLocalTracks] = useState<SubtitleTrack[]>([]);
   const subtitleFile = useRef<HTMLInputElement | null>(null);
+  /* Eklenen altyazıların blob adresleri; oynatıcı kapanınca bırakılır. */
+  const subtitleUrls = useRef<string[]>([]);
+  useEffect(() => () => { subtitleUrls.current.splice(0).forEach((url) => URL.revokeObjectURL(url)); }, []);
   const subtitleTracks = useMemo(() => [...(media.tracks || []), ...localTracks], [media.tracks, localTracks]);
   const syncTrack = subtitleTracks[selectedSubtitle >= 0 ? selectedSubtitle : lastSubtitleRef.current]?.file;
   useEffect(() => { setSubtitleDelay(0); }, [media.playbackUrl, syncTrack]);
@@ -650,6 +653,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       ? text
       : `WEBVTT\n\n${text.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2')}`;
     const url = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }));
+    subtitleUrls.current.push(url);
     setLocalTracks((list) => {
       const next = [...list, { file: url, label, language }];
       const index = (media.tracks?.length ?? 0) + next.length - 1;
@@ -976,9 +980,11 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       const onFileError = () => element.error && fail('Video dosyası açılamadı. Bağlantının herkese açık ve doğrudan bir video dosyası (.mp4, .webm) olduğundan emin olun.');
       element.addEventListener('loadedmetadata', ready, { once: true });
       element.addEventListener('error', onFileError);
+      const stopStallWatch = watchFileStall(element, () => fail('Video sunucusu yanıt vermiyor. Yeniden deneyin veya başka bir kaynak seçin.'));
       element.src = media.playbackUrl;
       return () => {
         cancelled = true;
+        stopStallWatch();
         element.removeEventListener('loadedmetadata', ready);
         element.removeEventListener('error', onFileError);
         if (durationRetry) element.removeEventListener('durationchange', durationRetry);
@@ -1010,6 +1016,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
           },
         };
         let lastMediaErrorAt = 0;
+        const initialTime = retryPosition.current?.time ?? startAtRef.current;
         const hls = new HlsClass({
           enableWorker: true,
           lowLatencyMode: false,
@@ -1017,6 +1024,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
           // Canlıda deneme segmenti yerine tahminle başla. Bir segment ek tampon bırak.
           ...(isLive ? {startLevel: -1, liveSyncDurationCount: 4} : {}),
           testBandwidth: !isLive,
+          // Kalınan yerden açılırken önce filmin başındaki parçalar boşuna inmesin.
+          startPosition: !isLive && initialTime > 1 ? initialTime : -1,
           backBufferLength: buffer.backSeconds,
           maxBufferLength: buffer.aheadSeconds,
           maxMaxBufferLength: buffer.maxAheadSeconds,
@@ -1041,6 +1050,15 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
               errorRetry: { maxNumRetry: 3, retryDelayMs: 300, maxRetryDelayMs: 1_200 },
             },
           } : loadPolicy,
+          // Yanıt vermeyen kaynakta uzun bekleme yok: sıradaki kaynağa geçilir.
+          manifestLoadPolicy: {
+            default: {
+              maxTimeToFirstByteMs: 20_000,
+              maxLoadTimeMs: 20_000,
+              timeoutRetry: { maxNumRetry: 0, retryDelayMs: 0, maxRetryDelayMs: 0 },
+              errorRetry: { maxNumRetry: 1, retryDelayMs: 1_000, maxRetryDelayMs: 8_000 },
+            },
+          },
           playlistLoadPolicy: loadPolicy,
           keyLoadPolicy: loadPolicy,
         });
@@ -1109,6 +1127,12 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
           if (tracks.length) setAvailableAudioTracks(tracks);
         });
         let liveStall = false;
+        /* Süren parçalar (görüntü ve ayrı ses): takılma bekçisi bayt akışını buradan görür. */
+        const loadingFrags = new Map<string, { stats: { loaded: number } }>();
+        hls.on(HlsClass.Events.FRAG_LOADING, (_event, data) => { loadingFrags.set(data.frag.type, data.frag); });
+        const bufferAhead = () => bufferedUntil(element.buffered, element.currentTime) - element.currentTime;
+        /* Tampon doluyken video oynamayı sürdürür; perde açılırsa onu kapatacak bir olay gelmez. */
+        const showBuffering = () => { if (element.readyState < 3) setStatus('buffering'); };
         hls.on(HlsClass.Events.ERROR, (_event, data) => {
           if (failed || cancelled) return;
           if (!data.fatal) {
@@ -1120,16 +1144,22 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
           /* Cihaz çevrimdışıyken deneme hakkı harcama: bağlantı gelince `online` sürdürür. */
           if (data.type === HlsClass.ErrorTypes.NETWORK_ERROR && !offlineWaitExpired && typeof navigator !== 'undefined' && navigator.onLine === false) {
             clearTimeout(recoveryTimerRef.current);
-            setStatus('buffering');
+            showBuffering();
             startOfflineWait();
             return;
           }
-          if (data.type === HlsClass.ErrorTypes.NETWORK_ERROR && recoveryRef.current.network < 5) {
+          if (data.type === HlsClass.ErrorTypes.NETWORK_ERROR && recoveryRef.current.network < networkRetryLimit(data.details, data.response?.code)) {
             recoveryRef.current.network += 1;
-            setStatus('buffering');
+            showBuffering();
             clearTimeout(recoveryTimerRef.current);
             const delay = Math.min(8_000, 500 * 2 ** (recoveryRef.current.network - 1));
             recoveryTimerRef.current = setTimeout(resumeLoad, delay);
+            return;
+          }
+          /* Hak bitti ama önde izlenecek görüntü var: filmi kesme, tampon azalana dek seyrek dene. */
+          if (data.type === HlsClass.ErrorTypes.NETWORK_ERROR && !isLive && bufferAhead() > 10) {
+            clearTimeout(recoveryTimerRef.current);
+            recoveryTimerRef.current = setTimeout(resumeLoad, element.paused ? 30_000 : 8_000);
             return;
           }
           if (data.type === HlsClass.ErrorTypes.MEDIA_ERROR && recoveryRef.current.media < 3) {
@@ -1149,13 +1179,15 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         /*
          * Takılma bekçisi: oynatılıyor görünüp 10 sn boyunca hiç ilerlemezse
          * önce tampondaki küçük boşluğu atla, olmazsa yüklemeyi o noktadan
-         * yeniden başlat. Kullanıcı durdurduysa ya da sarıyorsa karışmaz.
+         * yeniden başlat. Kullanıcı durdurduysa karışmaz. Yavaş bağlantıda parça hâlâ
+         * iniyorsa bekler: yeniden başlatmak inen kısmı çöpe atıp parçayı hiç bitirtmezdi.
          */
+        let lastReceived = 0;
         let lastTime = -1;
         let stuckFor = 0;
         let stalledReloads = 0;
         stallTimer = setInterval(() => {
-          if (failed || element.paused || element.seeking || element.ended || !element.currentSrc || statusRef.current === 'error' || navigator.onLine === false) {
+          if (failed || element.paused || (isLive && element.seeking) || element.ended || !element.currentSrc || statusRef.current === 'error' || navigator.onLine === false) {
             stuckFor = 0; lastTime = element.currentTime; liveStall = false; return;
           }
           // 2 sn'de en düşük hızda bile 1 sn ilerler. Tek nudge (≤0,4 sn) yetmez.
@@ -1164,6 +1196,10 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
             stalledReloads = 0; stuckFor = 0; lastTime = element.currentTime; liveStall = false; return;
           }
           lastTime = element.currentTime;
+          const received = receivedBytes(loadingFrags.values());
+          const downloading = received !== lastReceived;
+          lastReceived = received;
+          if (!isLive && downloading && element.readyState < 3) { stuckFor = 0; return; }
           stuckFor += STALL_TICK_MS;
           if (stuckFor < (liveStall ? 6_000 : 10_000)) return;
           stuckFor = 0;

@@ -26,6 +26,7 @@ pub mod transfer;
 #[cfg(desktop)]
 mod tray;
 pub mod tvpage;
+mod util;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -331,7 +332,7 @@ async fn transfer_receive_stop() {
 
 /// Writes a backup (lists, history, followed series) to the Downloads folder
 /// and returns the full path. `name` is a bare file name chosen by the page.
-#[tauri::command]
+#[tauri::command(async)]
 fn save_backup<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     name: String,
@@ -1955,7 +1956,7 @@ mod panic_key {
             // Pause first so the sound stops with the picture.
             let _ = window.emit("panic", true);
             let _ = window.hide();
-            app.state::<super::discord::DiscordPresenceState>().clear();
+            tauri::async_runtime::spawn(super::with_discord(app.clone(), |d| d.clear()));
         } else {
             let _ = window.show();
             let _ = window.unminimize();
@@ -1965,17 +1966,31 @@ mod panic_key {
     }
 }
 
-#[tauri::command]
-fn set_discord_presence(
-    state: State<'_, discord::DiscordPresenceState>,
-    payload: discord::PresencePayload,
-) -> bool {
-    state.set(payload)
+/// Discord kanalı eşzamanlı okunur ve Windows'ta zaman aşımı yoktur: yanıt
+/// vermeyen Discord pencereyi dondurmasın. Çağrılar sırayla, tek iş parçacığında.
+async fn with_discord<R: tauri::Runtime, T: Send + Default + 'static>(
+    app: tauri::AppHandle<R>,
+    call: impl FnOnce(&discord::DiscordPresenceState) -> T + Send + 'static,
+) -> T {
+    use tauri::Manager;
+    static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _turn = TURN.lock().await;
+    tokio::task::spawn_blocking(move || call(&app.state::<discord::DiscordPresenceState>()))
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
-fn clear_discord_presence(state: State<'_, discord::DiscordPresenceState>) {
-    state.clear();
+async fn set_discord_presence<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    payload: discord::PresencePayload,
+) -> bool {
+    with_discord(app, move |d| d.set(payload)).await
+}
+
+#[tauri::command]
+async fn clear_discord_presence<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
+    with_discord(app, |d| d.clear()).await
 }
 
 /// Offline HLS / MP4 downloader (downloads/) and live IPTV recorder (recordings/).

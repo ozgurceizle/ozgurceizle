@@ -448,7 +448,7 @@ pub fn save_if_due() {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = std::fs::write(path, text);
+    let _ = crate::util::write_atomic(&path, text.as_bytes());
 }
 
 #[cfg(test)]

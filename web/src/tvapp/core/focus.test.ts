@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
-import {focused, installRemote, popScreen, pushScreen, setFocus} from './focus';
+import {focused, hurried, installRemote, popScreen, pushScreen, setFocus} from './focus';
 
 let uninstall: () => void;
 let size: number;
@@ -87,4 +87,37 @@ it('enters an episode row at its requested column, then remembers navigation', (
   expect(focused().index).toBe(3);
   press('ArrowDown');
   expect(focused().index).toBe(1);
+});
+
+it('basılı tutup hızla geçerken görsel yüklemeyi durdurur, tuş bırakılınca açar', () => {
+  vi.useFakeTimers();
+  press('ArrowRight');
+  press('ArrowRight', true);
+  vi.advanceTimersByTime(20);
+  expect(hurried()).toBe(false);
+  vi.advanceTimersByTime(450);
+  press('ArrowRight', true);
+  vi.advanceTimersByTime(20);
+  expect(hurried()).toBe(true);
+  window.dispatchEvent(new KeyboardEvent('keyup', {key: 'ArrowRight'}));
+  expect(hurried()).toBe(false);
+  // Bırakma olayı hiç gelmese de kendiliğinden biter.
+  press('ArrowRight');
+  press('ArrowRight', true);
+  vi.advanceTimersByTime(450);
+  press('ArrowRight', true);
+  vi.advanceTimersByTime(20);
+  expect(hurried()).toBe(true);
+  vi.advanceTimersByTime(200);
+  expect(hurried()).toBe(false);
+});
+
+it('üstünde başka ekran varken kapanan ekran üsttekinin odağını almaz', () => {
+  const close = pushScreen({id: 'page', rows});
+  pushScreen({id: 'nav', rows});
+  close();
+  expect(focused().screen).toBe('nav');
+  close();
+  popScreen();
+  expect(focused().screen).toBe('root');
 });

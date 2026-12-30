@@ -1,5 +1,5 @@
 /** @jsxImportSource solid-js */
-import {createMemo, createSignal, Show, For, onCleanup, onMount} from 'solid-js';
+import {createMemo, createSignal, Show, For, onCleanup} from 'solid-js';
 import {createResource} from '../core/resource';
 import {checkForUpdate, currentVersion, update} from '../data/update';
 import {api} from '../../api';
@@ -8,7 +8,7 @@ import {switchProfile} from '../../profiles';
 import {SUBTITLE_BACKGROUNDS, SUBTITLE_COLORS, SUBTITLE_POSITIONS, SUBTITLE_SIZES, withCurrent, type SubtitleStyle} from '../../player/subtitleStyle';
 import {settings, saveSettings, preferences, change} from '../data/settings';
 import {Icon, type IconName} from '../core/Icon';
-import {focused, setFocus, pushScreen, popScreen} from '../core/focus';
+import {focused, setFocus, pushScreen, popScreen, useScreen} from '../core/focus';
 
 export function Settings(props: {openNav: () => boolean; exit: () => boolean; openUpdate: () => void}) {
   const [providers, {refetch}] = createResource(api.providers);
@@ -108,14 +108,13 @@ export function Settings(props: {openNav: () => boolean; exit: () => boolean; op
     try { rows()[i]?.run(); }
     catch { report('İşlem yapılamadı. Depolama alanını kontrol edin.'); }
   }
-  onMount(() => pushScreen({
+  useScreen({
     id:'settings', rows:() => (inside()?rows():groups).map((_,i) => ({id:String(i),size:()=>1,
       onEdge:d => d==='left' ? (inside()?pane(false):props.openNav()) : d==='right' && !inside() && pane(true)})),
     onSelect:id => inside()?select(Number(id)):pane(true),
     onBack:()=>inside()?pane(false):props.openNav(),
     onFocus:id => { if (inside()) scroll(Number(id)); else { section(Number(id)); scroll(0); report(''); } },
-  }));
-  onCleanup(popScreen);
+  });
   const active = (i:number,right:boolean) => focused().screen==='settings' && inside()===right && focused().row===String(i);
   return <section class="settings">
     <h1>Ayarlar</h1>

@@ -52,6 +52,53 @@ export function gapTarget(ranges: TimeRanges, time: number): number | null {
   return null;
 }
 
+/** Yükleme ağdan veri almayı sürdürüyor mu: süren parçaların şimdiye kadar inen baytı. */
+export function receivedBytes(frags: Iterable<{stats: {loaded: number}} | undefined>): number {
+  let total = 0;
+  for (const frag of frags) total += frag?.stats.loaded ?? 0;
+  return total;
+}
+
+/**
+ * Ağ hatası hls.js'in kendi denemelerini de tükettiyse kaç kez daha denenir.
+ * Ana liste hiç gelmediyse izlenen bir şey yoktur: beklemek yerine sıradaki
+ * kaynağa geçilir. Yalnız geçici olabilecek hata (5xx, kopan bağlantı) yinelenir.
+ */
+export function networkRetryLimit(details: string, httpStatus?: number): number {
+  if (!details.startsWith('manifest')) return 5;
+  if (details !== 'manifestLoadError') return 0;
+  const refused = httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500 && httpStatus !== 408 && httpStatus !== 429;
+  return refused ? 0 : 2;
+}
+
+/**
+ * Dosya (MP4/WebM) oynatmasında yanıt vermeyen sunucuyu yakalar: tarayıcı böyle bir
+ * bağlantıda hata olayı üretmez, oynatıcı sonsuza dek "yükleniyor"da kalırdı.
+ */
+export function watchFileStall(video: HTMLVideoElement, onStall: () => void, limitMs = 20_000) {
+  const tick = 2_000;
+  let stuckFor = 0;
+  let lastTime = video.currentTime;
+  const alive = () => { stuckFor = 0; };
+  const timer = setInterval(() => {
+    const starved = video.readyState < 3 && (!video.paused || video.readyState === 0);
+    if (!starved || video.error || video.ended || video.currentTime !== lastTime || navigator.onLine === false) {
+      lastTime = video.currentTime;
+      stuckFor = 0;
+      return;
+    }
+    stuckFor += tick;
+    if (stuckFor < limitMs) return;
+    clearInterval(timer);
+    onStall();
+  }, tick);
+  video.addEventListener('progress', alive);
+  return () => {
+    clearInterval(timer);
+    video.removeEventListener('progress', alive);
+  };
+}
+
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }

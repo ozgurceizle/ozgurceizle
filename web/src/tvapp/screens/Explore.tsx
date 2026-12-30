@@ -7,7 +7,7 @@ import {hasVoiceSearch, listenRemoteSearch, listenVoiceSearch, startVoiceSearch}
 import {followSearch, mergeResults} from '../../lateResults';
 import {createResource} from '../core/resource';
 import {Poster} from '../core/Poster';
-import {focused, isFocused, popScreen, pushScreen, setFocus, type Dir, type RowSpec} from '../core/focus';
+import {focused, isFocused, setFocus, useScreen, type Dir, type RowSpec} from '../core/focus';
 import {Icon} from '../core/Icon';
 import {Grid, gridRows} from '../core/Grid';
 import {byPopularity, createCatalog, fallbackCatalog, visible} from '../data/catalog';
@@ -43,8 +43,7 @@ function panes(props: Props, left: () => RowSpec[], right: () => RowSpec[],
     return dir === 'right' && !second() && enter();
   }
   const rows = createMemo(() => (second() ? right() : left()).map(row => ({...row,onEdge:edge})));
-  onMount(() => pushScreen({id:props.page,rows,onSelect:select,onFocus:highlight,onBack:back}));
-  onCleanup(popScreen);
+  useScreen({id:props.page,rows,onSelect:select,onFocus:highlight,onBack:back});
   createEffect(() => {
     const f = focused();
     if (f.screen !== props.page || rows().some(row => row.id === f.row)) return;

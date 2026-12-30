@@ -1,7 +1,8 @@
 /** Favori canlı kanallar (kanal kimlikleri), cihazda saklanır. */
 import {useSyncExternalStore} from 'react';
 
-import {readStorage, writeStorage} from './player/playerUtils';
+import {readStorage} from './player/playerUtils';
+import {writeStorage} from './storage';
 
 const STORAGE_KEY = 'ozgurceizle.liveFavorites';
 

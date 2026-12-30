@@ -4,7 +4,8 @@
  */
 import {useSyncExternalStore} from 'react';
 
-import {readStorage, writeStorage} from './player/playerUtils';
+import {readStorage} from './player/playerUtils';
+import {writeStorage} from './storage';
 
 function listStore<T>(key: string, isValid: (value: unknown) => value is T) {
   let items: T[] = readStorage<T[]>(

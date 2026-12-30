@@ -153,7 +153,9 @@ class MainActivity : TauriActivity() {
   inner class PlayerBridge {
     @JavascriptInterface
     fun play(payload: String): Boolean {
-      if (payload.length > 2_000_000) return false
+      // An Intent travels through a 1 MB binder buffer at two bytes per character; past that
+      // startActivity throws and takes the app down. The page falls back to its own player.
+      if (payload.length > MAX_PLAYER_PAYLOAD) return false
       runOnUiThread {
         startActivity(Intent(this@MainActivity, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_PAYLOAD, payload))
       }
@@ -244,6 +246,7 @@ class MainActivity : TauriActivity() {
       "https://github.com/zersjs/ozgurceizle/releases/download/",
     )
     private const val REQUEST_VOICE_SEARCH = 4107
+    private const val MAX_PLAYER_PAYLOAD = 300_000
 
     private var webViewRef: WeakReference<WebView>? = null
     @Volatile private var pendingProgress: String? = null

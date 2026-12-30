@@ -20,6 +20,7 @@ use tokio::sync::Mutex;
 use crate::live::LiveChannel;
 use crate::models::{EpisodeItem, MediaItem, MediaType, StreamResult, StreamVariant};
 use crate::net;
+use crate::util::{write_atomic, KeyLocks};
 
 /// En büyük M3U listesi (indirilen bayt).
 const MAX_M3U_BYTES: usize = 40 * 1024 * 1024;
@@ -334,58 +335,119 @@ pub struct IptvList {
     pub vod: Vec<IptvVodItem>,
 }
 
-type ListCache = HashMap<String, (Instant, IptvList)>;
-static LISTS: Lazy<Mutex<ListCache>> = Lazy::new(|| Mutex::new(HashMap::new()));
+/// Bellekte aynı anda tutulan liste sayısı: her biri on binlerce kanal olabilir.
+const LISTS_MAX: usize = 4;
 
-pub async fn load(source: IptvSource, force_refresh: bool) -> Result<IptvList, String> {
-    let key = source.cache_key();
-    if !force_refresh {
-        if let Some((at, list)) = LISTS.lock().await.get(&key) {
-            if at.elapsed() < LIST_TTL {
-                return Ok(list.clone());
-            }
+/// Bir saatlik bellek önbelleği. Aynı listeyi aynı anda isteyenler (kanallar ve
+/// filmler birlikte açılır) tek indirmeyi paylaşır.
+struct ListCache<T> {
+    kept: Mutex<HashMap<String, (Instant, Arc<T>)>>,
+    loading: KeyLocks,
+}
+
+impl<T> Default for ListCache<T> {
+    fn default() -> Self {
+        Self {
+            kept: Mutex::default(),
+            loading: KeyLocks::default(),
         }
     }
-    let list = match &source {
+}
+
+impl<T> ListCache<T> {
+    async fn get(
+        &self,
+        key: &str,
+        force_refresh: bool,
+        load: impl std::future::Future<Output = Result<T, String>>,
+    ) -> Result<Arc<T>, String> {
+        let asked = Instant::now();
+        let loading = self.loading.get(key);
+        let _turn = loading.lock().await;
+        if let Some((at, list)) = self.kept.lock().await.get(key) {
+            // Yenileme istendiyse yalnız beklerken inen liste sayılır.
+            if at.elapsed() < LIST_TTL && (!force_refresh || *at >= asked) {
+                return Ok(Arc::clone(list));
+            }
+        }
+        let list = Arc::new(load.await?);
+        let mut kept = self.kept.lock().await;
+        kept.retain(|k, (at, _)| k != key && at.elapsed() < LIST_TTL);
+        while kept.len() >= LISTS_MAX {
+            let Some(oldest) = kept.iter().min_by_key(|e| e.1 .0).map(|e| e.0.clone()) else {
+                break;
+            };
+            kept.remove(&oldest);
+        }
+        kept.insert(key.to_string(), (Instant::now(), Arc::clone(&list)));
+        Ok(list)
+    }
+}
+
+static LISTS: Lazy<ListCache<IptvList>> = Lazy::new(ListCache::default);
+
+/// Büyük listeyi ayrıştırmak yüzlerce ms sürer; video aktaran iş parçacıkları beklemesin.
+async fn in_background<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Channels of a list; its films and series are answered by [`vod`].
+pub async fn load(source: IptvSource, force_refresh: bool) -> Result<IptvList, String> {
+    let list = load_shared(source, force_refresh).await?;
+    Ok(IptvList {
+        channels: list.channels.clone(),
+        epg_url: list.epg_url.clone(),
+        account: list.account.clone(),
+        vod: Vec::new(),
+    })
+}
+
+async fn load_shared(source: IptvSource, force_refresh: bool) -> Result<Arc<IptvList>, String> {
+    let key = source.cache_key();
+    LISTS.get(&key, force_refresh, load_list(source)).await
+}
+
+async fn load_list(source: IptvSource) -> Result<IptvList, String> {
+    match &source {
         IptvSource::M3u { url, text } => {
             let body = match (
                 url.as_deref().map(str::trim).filter(|u| !u.is_empty()),
                 text,
             ) {
-                (Some(u), _) => {
-                    let bytes = fetch_limited(u, MAX_M3U_BYTES).await?;
-                    String::from_utf8_lossy(&bytes).into_owned()
-                }
-                (None, Some(t)) if !t.trim().is_empty() => t.clone(),
+                (Some(u), _) => fetch_limited(u, MAX_M3U_BYTES).await?,
+                (None, Some(t)) if !t.trim().is_empty() => t.clone().into_bytes(),
                 _ => return Err("liste adresi ya da metni boş".into()),
             };
-            if !body.trim_start().starts_with("#EXTM3U") && !body.contains("#EXTINF") {
-                return Err("bu bir M3U listesi değil".into());
-            }
-            let parsed = parse_m3u(&body);
-            if parsed.entries.is_empty() {
-                return Err("listede kanal bulunamadı".into());
-            }
-            let (vod, live): (Vec<M3uEntry>, Vec<M3uEntry>) =
-                parsed.entries.into_iter().partition(is_vod_entry);
-            IptvList {
-                channels: to_channels(live),
-                epg_url: parsed.epg_url,
-                account: None,
-                vod: m3u_vod_items(vod),
-            }
+            in_background(move || m3u_list(&String::from_utf8_lossy(&body))).await?
         }
         IptvSource::Xtream {
             server,
             username,
             password,
-        } => xtream_load(server, username, password).await?,
-    };
-    LISTS
-        .lock()
-        .await
-        .insert(key, (Instant::now(), list.clone()));
-    Ok(list)
+        } => xtream_load(server, username, password).await,
+    }
+}
+
+fn m3u_list(body: &str) -> Result<IptvList, String> {
+    if !body.trim_start().starts_with("#EXTM3U") && !body.contains("#EXTINF") {
+        return Err("bu bir M3U listesi değil".into());
+    }
+    let parsed = parse_m3u(body);
+    if parsed.entries.is_empty() {
+        return Err("listede kanal bulunamadı".into());
+    }
+    let (vod, live): (Vec<M3uEntry>, Vec<M3uEntry>) =
+        parsed.entries.into_iter().partition(is_vod_entry);
+    Ok(IptvList {
+        channels: to_channels(live),
+        epg_url: parsed.epg_url,
+        account: None,
+        vod: m3u_vod_items(vod),
+    })
 }
 
 fn check_http_url(raw: &str) -> Result<reqwest::Url, String> {
@@ -399,12 +461,16 @@ fn check_http_url(raw: &str) -> Result<reqwest::Url, String> {
 /// GET with a byte limit (big lists are cut off instead of filling memory).
 async fn fetch_limited(raw: &str, limit: usize) -> Result<Vec<u8>, String> {
     let url = check_http_url(raw)?;
-    let mut resp = net::client()
+    // Sayfa istemcisi 7 sn sessizlikte keser; büyük listeyi hazırlayan panel
+    // ilk baytı daha geç yollayabilir.
+    // Adreste kullanıcının şifresi var: hata iletisine geçmesin.
+    let failed = |e: reqwest::Error| format!("indirilemedi: {}", e.without_url());
+    let mut resp = net::stream_client()
         .get(url)
         .timeout(FETCH_TIMEOUT)
         .send()
         .await
-        .map_err(|e| format!("indirilemedi: {e}"))?;
+        .map_err(failed)?;
     if !resp.status().is_success() {
         return Err(format!("indirilemedi: HTTP {}", resp.status()));
     }
@@ -415,11 +481,7 @@ async fn fetch_limited(raw: &str, limit: usize) -> Result<Vec<u8>, String> {
         ));
     }
     let mut out = Vec::new();
-    while let Some(chunk) = resp
-        .chunk()
-        .await
-        .map_err(|e| format!("indirilemedi: {e}"))?
-    {
+    while let Some(chunk) = resp.chunk().await.map_err(failed)? {
         out.extend_from_slice(&chunk);
         if out.len() > limit {
             return Err(format!(
@@ -546,7 +608,8 @@ pub fn xtream_account(info: &Value) -> Result<XtreamAccount, String> {
 
 async fn get_json(url: &str) -> Result<Value, String> {
     let bytes = fetch_limited(url, MAX_M3U_BYTES).await?;
-    serde_json::from_slice(&bytes)
+    in_background(move || serde_json::from_slice(&bytes))
+        .await?
         .map_err(|_| "sunucu beklenen yanıtı vermedi (Xtream Codes değil mi?)".to_string())
 }
 
@@ -564,7 +627,14 @@ async fn xtream_load(server: &str, username: &str, password: &str) -> Result<Ipt
         format!("{api}&action=get_live_streams"),
     );
     let (categories, streams) = tokio::try_join!(get_json(&cat_url), get_json(&stream_url))?;
-    let channels = xtream_channels(&base, username.trim(), password, &categories, &streams);
+    let (panel, name, secret) = (
+        base.clone(),
+        username.trim().to_string(),
+        password.to_string(),
+    );
+    let channels =
+        in_background(move || xtream_channels(&panel, &name, &secret, &categories, &streams))
+            .await?;
     if channels.is_empty() {
         return Err("hesapta canlı kanal yok".into());
     }
@@ -717,8 +787,7 @@ pub fn xtream_vod_items(
     out
 }
 
-type VodCache = HashMap<String, (Instant, Vec<IptvVodItem>)>;
-static XTREAM_VOD: Lazy<Mutex<VodCache>> = Lazy::new(|| Mutex::new(HashMap::new()));
+static XTREAM_VOD: Lazy<ListCache<Vec<IptvVodItem>>> = Lazy::new(ListCache::default);
 
 /// Fetches VOD movies (`get_vod_streams`) and series (`get_series`) with their
 /// categories from an Xtream Codes server.
@@ -749,15 +818,19 @@ pub async fn xtream_vod(
     }
     let vods = vod_res.unwrap_or(Value::Array(Vec::new()));
     let series = series_res.unwrap_or(Value::Array(Vec::new()));
-    Ok(xtream_vod_items(
-        &base,
-        user_trimmed,
-        password,
-        &vods,
-        &series,
-        &vod_cats,
-        &series_cats,
-    ))
+    let (name, secret) = (user_trimmed.to_string(), password.to_string());
+    in_background(move || {
+        xtream_vod_items(
+            &base,
+            &name,
+            &secret,
+            &vods,
+            &series,
+            &vod_cats,
+            &series_cats,
+        )
+    })
+    .await
 }
 
 async fn get_json_or_empty(url: String) -> Value {
@@ -784,26 +857,17 @@ pub fn is_iptv_provider(id: &str) -> bool {
 /// from `get_vod_streams` / `get_series` (cached for an hour).
 pub async fn vod(source: IptvSource, force_refresh: bool) -> Result<Vec<IptvVodItem>, String> {
     match &source {
-        IptvSource::M3u { .. } => Ok(load(source, force_refresh).await?.vod),
+        IptvSource::M3u { .. } => Ok(load_shared(source, force_refresh).await?.vod.clone()),
         IptvSource::Xtream {
             server,
             username,
             password,
         } => {
-            let key = source.cache_key();
-            if !force_refresh {
-                if let Some((at, items)) = XTREAM_VOD.lock().await.get(&key) {
-                    if at.elapsed() < LIST_TTL {
-                        return Ok(items.clone());
-                    }
-                }
-            }
-            let items = xtream_vod(server, username, password).await?;
-            XTREAM_VOD
-                .lock()
-                .await
-                .insert(key, (Instant::now(), items.clone()));
-            Ok(items)
+            let fetch = xtream_vod(server, username, password);
+            let items = XTREAM_VOD
+                .get(&source.cache_key(), force_refresh, fetch)
+                .await?;
+            Ok(items.to_vec())
         }
     }
 }
@@ -1736,6 +1800,26 @@ struct CachedGuide {
 }
 
 static GUIDES: Lazy<Mutex<HashMap<String, CachedGuide>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+/// Aynı rehberi bir kez indirir; yavaş rehber başka listenin rehberini bekletmez.
+static GUIDE_LOADS: Lazy<KeyLocks> = Lazy::new(KeyLocks::default);
+/// Çözülmüş rehber bu kadar geçerli: tutulan pencere 36 saat ileriye uzanır.
+const GUIDE_TTL: Duration = Duration::from_secs(6 * 3600);
+
+/// Artık kullanılmayan listelerin rehber dosyalarını (her biri onlarca MB) siler.
+fn clean_guides(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let is_guide = entry.file_name().to_string_lossy().starts_with("epg-");
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|at| at.elapsed().ok())
+            .is_some_and(|age| age > EPG_TTL * 7);
+        if is_guide && old {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
 
 fn cache_file(dir: &Path, url: &str) -> PathBuf {
     dir.join(format!("epg-{}.bin", hash_hex(url.as_bytes())))
@@ -1755,13 +1839,12 @@ async fn guide_for(
     cache_dir: Option<PathBuf>,
     force_refresh: bool,
 ) -> Result<Arc<Guide>, String> {
-    let mut guides = GUIDES.lock().await;
-    if !force_refresh {
-        if let Some(c) = guides.get(url) {
-            // The kept window is 36 h ahead; parse again a few times a day.
-            if c.loaded.elapsed() < Duration::from_secs(6 * 3600) {
-                return Ok(Arc::clone(&c.guide));
-            }
+    let asked = Instant::now();
+    let loading = GUIDE_LOADS.get(url);
+    let _turn = loading.lock().await;
+    if let Some(c) = GUIDES.lock().await.get(url) {
+        if c.loaded.elapsed() < GUIDE_TTL && (!force_refresh || c.loaded >= asked) {
+            return Ok(Arc::clone(&c.guide));
         }
     }
     let file = cache_dir.as_deref().map(|d| cache_file(d, url));
@@ -1786,8 +1869,9 @@ async fn guide_for(
                 if let Some(path) = file.as_deref() {
                     if let Some(dir) = path.parent() {
                         let _ = std::fs::create_dir_all(dir);
+                        clean_guides(dir);
                     }
-                    let _ = std::fs::write(path, &bytes);
+                    let _ = write_atomic(path, &bytes);
                 }
                 Ok(guide)
             })
@@ -1796,6 +1880,8 @@ async fn guide_for(
         }
     };
     let guide = Arc::new(guide);
+    let mut guides = GUIDES.lock().await;
+    guides.retain(|_, c| c.loaded.elapsed() < GUIDE_TTL);
     guides.insert(
         url.to_string(),
         CachedGuide {
@@ -1862,6 +1948,92 @@ https://example.com/trt1b.m3u8
 #EXTINF:-1,Yerel dosya
 rtmp://example.com/live
 "#;
+
+    async fn serve(app: axum::Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        base
+    }
+
+    /// Kanallar ve filmler aynı anda istenir: liste bir kez iner. İlk baytı
+    /// 7 sn'den geç gelen panel de beklenir (sayfa istemcisi orada keserdi).
+    #[tokio::test]
+    async fn slow_list_is_waited_for_and_fetched_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&hits);
+        let app = axum::Router::new().route(
+            "/list.m3u",
+            axum::routing::get(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                async {
+                    tokio::time::sleep(Duration::from_millis(7300)).await;
+                    "#EXTM3U\n#EXTINF:-1,TRT\nhttp://e.example/1.m3u8\n#EXTINF:-1,Film\nhttp://e.example/movie/2.mp4\n"
+                }
+            }),
+        );
+        let base = serve(app).await;
+        let source = IptvSource::M3u {
+            url: Some(format!("{base}/list.m3u")),
+            text: None,
+        };
+        let (list, films) = tokio::join!(load(source.clone(), true), vod(source.clone(), true));
+        assert_eq!(list.unwrap().channels.len(), 1);
+        assert_eq!(films.unwrap().len(), 1);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn list_cache_keeps_a_few_and_refreshes_on_demand() {
+        let cache = ListCache::<usize>::default();
+        for i in 0..10 {
+            cache
+                .get(&format!("k{i}"), false, async { Ok(i) })
+                .await
+                .unwrap();
+        }
+        assert_eq!(cache.kept.lock().await.len(), LISTS_MAX);
+        assert_eq!(*cache.get("k9", false, async { Ok(99) }).await.unwrap(), 9);
+        assert_eq!(*cache.get("k9", true, async { Ok(99) }).await.unwrap(), 99);
+        // Başarısız yenileme eldekini silmez.
+        assert!(cache
+            .get("k9", true, async { Err("x".into()) })
+            .await
+            .is_err());
+        assert_eq!(*cache.get("k9", false, async { Ok(1) }).await.unwrap(), 99);
+    }
+
+    /// Yavaş bir rehber, başka listenin rehberini bekletmez.
+    #[tokio::test]
+    async fn slow_guide_does_not_block_another() {
+        let guide = "<tv><channel id=\"a\"><display-name>A</display-name></channel></tv>";
+        let app = axum::Router::new()
+            .route(
+                "/slow.xml",
+                axum::routing::get(move || async move {
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                    guide
+                }),
+            )
+            .route(
+                "/fast.xml",
+                axum::routing::get(move || async move { guide }),
+            );
+        let base = serve(app).await;
+        let slow = tokio::spawn({
+            let url = format!("{base}/slow.xml");
+            async move { guide_for(&url, None, false).await.is_ok() }
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let started = Instant::now();
+        assert!(guide_for(&format!("{base}/fast.xml"), None, false)
+            .await
+            .is_ok());
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(!slow.is_finished());
+        slow.abort();
+    }
 
     #[test]
     fn parses_m3u_attributes() {

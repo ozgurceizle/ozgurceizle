@@ -6,7 +6,8 @@
 import {useMemo, useSyncExternalStore} from 'react';
 
 import type {EpisodeItem, MediaItem} from './api';
-import {readStorage, writeStorage} from './player/playerUtils';
+import {readStorage} from './player/playerUtils';
+import {writeStorage} from './storage';
 import {scopedKey} from './profiles';
 import {proxySession, toSession} from './proxyUrl';
 
