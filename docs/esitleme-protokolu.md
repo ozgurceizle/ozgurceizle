@@ -40,7 +40,7 @@ Kurallar:
 - Öteki girişleri o anda etkin bir cihaz imzalar. `ekle` girişini kurtarma anahtarı da imzalayabilir; `cikar` ve `kurtarma` girişini imzalayamaz.
 - Aynı `cihazId` ikinci kez eklenemez; çıkarılan cihaz da geri eklenemez (yeni anahtar üretir). Cihaz kendini çıkarabilir, ama son cihaz çıkarılamaz.
 - Dönem 1'den başlar; her `cikar` ve `kurtarma` dönemi 1 artırır.
-- En çok 10 etkin cihaz, 500 giriş; `govde` en çok 1024 karakter.
+- En çok 10 etkin cihaz (kurtarma anahtarının imzaladığı `ekle` 20'ye kadar geçer: on cihazın hepsi kaybolmuş olabilir), 500 giriş; `govde` en çok 1024 karakter.
 - İstemci gördüğü son `sira` ve özeti saklar; daha kısa ya da ayrılan zinciri reddeder.
 
 ## 3. Anahtarlar
@@ -74,7 +74,7 @@ Gövdeler JSON. Hata: `{"hata": kod}`, gerekirse ek alanlarla. İmzalı uçlar �
 |---|---|---|
 | `GET /v1/saat` | | `{simdi}` |
 | `POST /v1/hesap` 🔒 (`ilk` girişteki anahtarla) | `{giris, sarmalar:{ad:sarma}, kurtarma:{yer,kutu}}` | 201 `{hesap}` |
-| `DELETE /v1/hesap` 🔒 | | `{tamam:true}`; her şey silinir |
+| `DELETE /v1/hesap` 🔒 (yalnız cihaz) | | `{tamam:true}`; her şey silinir |
 | `GET /v1/zincir?sonra=N` 🔒 | `sira > N` olanlar; hepsi için `-1` | `{girisler, bas}` (`bas`: son `sira`) |
 | `POST /v1/zincir` 🔒 | `{giris, sarmalar, eski?, kurtarma?}` | 201 `{bas}` |
 | `GET /v1/anahtar` 🔒 | | `{donem, sarma, eskiler:{"2":…}}`; `sarma` imzalayan içindir |
@@ -114,6 +114,12 @@ CORS: `Access-Control-Allow-Origin: *`, kimlik bilgisi yok; `X-Oz-*` ve `Content
 
 ## 8. Birleştirme
 
-Kayıt durumu `{d?: damga, a: {alan: [damga, değer]}}`. Damga: `ms(9 hane, 36 tabanı) + sayaç(4 hane, 36 tabanı) + cihazId`; metin sırasıyla karşılaştırılır. Birleşim: `d` büyüğü; her alanda damgası büyük olan (eşitse JSON'u büyük olan); damgası `d`'den büyük olmayan alanlar düşer. Alan silme, değeri `null` olan alandır.
+Kayıt durumu `{d?: damga, a: {alan: [damga, değer]}}`. Damga: `ms(9 hane, 36 tabanı) + sayaç(4 hane, 36 tabanı) + cihazId`; metin sırasıyla karşılaştırılır. Birleşim: `d` büyüğü; her alanda damgası büyük olan (eşitse JSON'u büyük olan); damgası `d`'den büyük olmayan alanlar düşer. Alan silme, değeri `null` olan alandır. 2100'den ileri damga reddedilir. Damga saati, cihaz ile sunucu saatinin geride olanıdır.
 
-Bilinen sınırlar: çıkarılmış bir cihaz, sunucuyla iş birliği yaparsa eski dönemin anahtarıyla eski tarihli kayıt ekletebilir. Sunucu yeni kayıtları saklayıp göstermeyebilir. İkisi de içerik okutmaz.
+İstemci bir dönemi bütünüyle okuduktan sonra daha eski dönemle gelen kaydı almaz: dürüst sunucuda böyle kayıt oluşmaz.
+
+Bilinen sınırlar:
+
+- Çıkarılmış bir cihaz sunucuyla iş birliği yaparsa, eski dönemin anahtarıyla uydurduğu kaydı yalnız **sonradan eklenen** cihaza gösterebilir.
+- Aynı iş birliğiyle, adını tahmin ettiği bir içeriğin kaydının değiştiğini görebilir (`kayitId` dönemle değişmez). Kaydın içini okuyamaz.
+- Sunucu yeni kayıtları saklayıp göstermeyebilir.

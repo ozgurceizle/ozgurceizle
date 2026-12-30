@@ -2,9 +2,9 @@
  * Yeni cihaz ekleme (docs/esitleme-protokolu.md §7). Araya giren biri iki ekrandaki
  * sayıyı tutturamaz: yeni cihaz anahtarlarını, karşı tarafınkini görmeden taahhüt eder.
  */
-import type {Sunucu} from './ag';
+import {yanitSart, type Sunucu} from './ag';
 import {Hesap} from './hesap';
-import {b32coz, b64, rastgele} from './kod';
+import {b32coz, b64, b64coz, rastgele} from './kod';
 import {cihazAdi, cihazUret, esleSayisi, esleTaahhudu, type EsleTarafi} from './sifre';
 
 export class EslemeHatasi extends Error {
@@ -44,7 +44,10 @@ const uyu = (ms: number, iptal?: AbortSignal) => new Promise<void>((tamam, hata)
 function tarafOku(veri: string): EsleTarafi & {hesap?: string} {
   try {
     const t = JSON.parse(veri);
-    if ([t.imza, t.degisim, t.r].every(x => typeof x === 'string')) return t;
+    b64coz(t.imza, 65);
+    b64coz(t.degisim, 65);
+    b64coz(t.r, 32);
+    return t;
   } catch { /* aşağıda */ }
   throw new EslemeHatasi('uyusmuyor');
 }
@@ -54,6 +57,7 @@ async function bekle(sunucu: Sunucu, oda: Oda, taraf: Mesaj['taraf'], iptal?: Ab
   const son = Date.now() + ODA_OMRU;
   while (Date.now() < son) {
     const {mesajlar} = await sunucu.istek<{mesajlar: Mesaj[]}>('POST', '/v1/oda/oku', oda, undefined, iptal);
+    yanitSart(Array.isArray(mesajlar));
     const mesaj = mesajlar.find(m => m.taraf === taraf);
     if (mesaj) return mesaj.veri;
     await uyu(ara, iptal);
@@ -77,8 +81,8 @@ export async function kodGoster(sunucu: Sunucu, ayar: {iptal?: AbortSignal; ara?
     async katilim(): Promise<Onay<Hesap>> {
       const {hesap, ...o} = tarafOku(await bekle(sunucu, oda, 'katilan', ayar.iptal, ayar.ara));
       if (typeof hesap !== 'string') throw new EslemeHatasi('uyusmuyor');
-      await yaz(sunucu, oda, ben);
       const ekleyen = await cihazAdi(o);
+      await yaz(sunucu, oda, ben);
       return {
         sayi: await esleSayisi(taahhut, hesap, o, ben),
         // Öteki ekranda da onaylanana dek hesap bu cihazı tanımaz.

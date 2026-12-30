@@ -7,6 +7,8 @@ import {cihazAdi, imzala, imzaTutuyor, ozet, type AcikAnahtarlar, type Kimlik} f
 
 export const KURTARMA = 'kurtarma';
 export const EN_COK_CIHAZ = 10;
+/** On cihazın hepsi kaybolduysa kurtarma kodu yine işe yarasın. */
+const KURTARMADA_CIHAZ = 20;
 const EN_COK_GIRIS = 500;
 const EN_UZUN_GOVDE = 1024;
 
@@ -69,7 +71,7 @@ const girisOzeti = async (govde: string) => b64(await ozet(utf8(govde)));
 
 /** Zincire bir giriş ekler; kurala uymayan giriş hata verir, eldeki zincir değişmez. */
 export async function girisIsle(z: Zincir | null, giris: Giris): Promise<Zincir> {
-  const {govde, imza} = giris;
+  const {govde, imza} = giris ?? {};
   sart(typeof govde === 'string' && govde.length <= EN_UZUN_GOVDE && !govde.includes('\n'), 'giriş biçimi');
   let g: Record<string, any>;
   try {
@@ -110,7 +112,7 @@ export async function girisIsle(z: Zincir | null, giris: Giris): Promise<Zincir>
   if (g.tur === 'ekle') {
     const cihaz = await yeniCihaz();
     sart(!Object.hasOwn(z.cihazlar, g.cihaz.id), 'cihaz zaten eklenmiş');
-    sart(etkin.length < EN_COK_CIHAZ, 'cihaz sınırı');
+    sart(etkin.length < (g.kim === KURTARMA ? KURTARMADA_CIHAZ : EN_COK_CIHAZ), 'cihaz sınırı');
     return {...sonuc, cihazlar: {...z.cihazlar, [g.cihaz.id]: cihaz}};
   }
   sonuc.donem = z.donem + 1;
@@ -122,6 +124,7 @@ export async function girisIsle(z: Zincir | null, giris: Giris): Promise<Zincir>
 
 /** Eldeki zinciri sunucudan gelen girişlerle ilerletir. */
 export async function zinciriIsle(z: Zincir | null, girisler: Giris[]): Promise<Zincir> {
+  sart(Array.isArray(girisler) && girisler.length <= EN_COK_GIRIS, 'giriş listesi');
   let sonuc = z;
   for (const giris of girisler) sonuc = await girisIsle(sonuc, giris);
   sart(sonuc, 'zincir boş');

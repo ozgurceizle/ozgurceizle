@@ -1,4 +1,5 @@
 /** Eşitleme sunucusuna imzalı istekler (docs/esitleme-protokolu.md §5, §6). */
+import {EN_GEC} from './birlesim';
 import {b64, etiket, rastgele, utf8} from './kod';
 import {imzala, ozet, type Kimlik} from './sifre';
 
@@ -10,8 +11,14 @@ export class SunucuHatasi extends Error {
 }
 
 const ZAMAN_ASIMI = 20_000;
-/** Kayıtların sırası bu saate dayanır: sunucu saati uydurup onları kalıcı bozamasın (2025–2100). */
-const saatOlabilir = (ms: unknown): ms is number => Number.isSafeInteger(ms) && Number(ms) > 1.735e12 && Number(ms) < 4.102e12;
+const saatOlabilir = (ms: unknown): ms is number => tamSayi(ms) && ms > 1.735e12 && ms < EN_GEC;
+
+export const tamSayi = (x: unknown): x is number => Number.isSafeInteger(x) && Number(x) >= 0;
+
+/** Sunucunun yanıtı beklenen biçimde değilse kullanılmaz. */
+export function yanitSart(dogru: boolean): asserts dogru {
+  if (!dogru) throw new SunucuHatasi('yanit');
+}
 
 export class Sunucu {
   readonly adres: string;
@@ -27,8 +34,14 @@ export class Sunucu {
     this.alan = alan ?? url.host;
   }
 
-  /** Sunucu saatine göre şimdi: TV'nin saati yanlış olabilir. */
+  /** İstek imzasındaki saat sunucununkine uyar: TV'nin saati yanlış olabilir. */
   simdi = () => Date.now() + this.#fark;
+
+  /**
+   * Kayıt damgalarının saati. İkisinin gerisi alınır: ne sunucu ne de ileri kalmış cihaz
+   * kayıtları geleceğe yazabilir. Cihazın saati hiç olmayacak bir tarihse sunucununki geçer.
+   */
+  saat = () => (saatOlabilir(Date.now()) ? Math.min(Date.now(), this.simdi()) : this.simdi());
 
   async istek<T>(yontem: string, yol: string, veri?: unknown, imza?: {kim: Kimlik; hesap: string}, iptal?: AbortSignal): Promise<T> {
     try {
@@ -63,7 +76,8 @@ export class Sunucu {
         credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
       });
       const sonuc = await yanit.json();
-      if (!yanit.ok) throw new SunucuHatasi(String(sonuc?.hata ?? 'ic'), yanit.status, sonuc ?? {});
+      yanitSart(!!sonuc && typeof sonuc === 'object');
+      if (!yanit.ok) throw new SunucuHatasi(String(sonuc.hata ?? 'ic'), yanit.status, sonuc);
       return sonuc as T;
     } catch (hata) {
       throw hata instanceof SunucuHatasi ? hata : new SunucuHatasi('ag');

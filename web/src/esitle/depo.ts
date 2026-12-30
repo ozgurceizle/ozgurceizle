@@ -1,10 +1,10 @@
 /** Eşitleme verisinin cihazdaki yeri: IndexedDB. Gizli anahtarlar dışarı verilemez halde durur. */
-import type {Depo, Satir} from './defter';
+import type {Depo, Konum, Satir} from './defter';
 import type {HesapKaydi} from './hesap';
 
 const AD = 'ozgurceizle.esitleme';
 const HESAP = 'hesap';
-const IMLEC = 'imlec';
+const KONUM = 'konum';
 
 const bekle = <T>(istek: IDBRequest<T>) => new Promise<T>((tamam, hata) => {
   istek.onsuccess = () => tamam(istek.result);
@@ -38,17 +38,17 @@ export class CihazDeposu implements Depo {
 
   async oku() {
     const islem = this.db.transaction(['ayar', 'kayitlar']);
-    const [satirlar, imlec] = await Promise.all([
+    const [satirlar, konum] = await Promise.all([
       bekle<Satir[]>(islem.objectStore('kayitlar').getAll()),
-      bekle<number | undefined>(islem.objectStore('ayar').get(IMLEC)),
+      bekle<Konum | undefined>(islem.objectStore('ayar').get(KONUM)),
     ]);
-    return {satirlar, imlec: imlec ?? 0};
+    return {satirlar, konum};
   }
 
-  yaz(satirlar: Satir[], imlec: number) {
+  yaz(satirlar: Satir[], konum: Konum) {
     return this.#islem((ayar, kayitlar) => {
       for (const satir of satirlar) kayitlar.put(satir, JSON.stringify([satir.tur, satir.profil, satir.anahtar]));
-      ayar.put(imlec, IMLEC);
+      ayar.put(konum, KONUM);
     });
   }
 
