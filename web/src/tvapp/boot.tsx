@@ -6,7 +6,6 @@ import {render} from 'solid-js/web';
 import {createSignal, lazy, Show, For, Suspense, ErrorBoundary} from 'solid-js';
 import {onBackButtonPress, exit} from '@tauri-apps/api/app';
 import {installErrorLog} from '../errorLog';
-import {isLight} from '../hafif';
 import {hideSplash} from '../splash';
 import {installPhoneRemoteKeys} from '../remoteControl';
 import {deferBackgroundWork} from '../background';
@@ -33,7 +32,7 @@ const [profile, setProfile] = createSignal(activeProfile());
 
 function Picker() {
   const profiles = getProfiles();
-  let reduced = isLight();
+  let reduced = false;
   try {
     const saved = JSON.parse(localStorage.getItem('ozgurceizle.tvPreferences.v1') || '{}').reduced;
     if (typeof saved === 'boolean') reduced = saved;

@@ -59,6 +59,18 @@ export function fallbackCatalog(): MediaItem[] {
   return shared?.items ?? (stored ??= unique(cachedCatalog()?.items ?? []));
 }
 
+/** Açılışta ağ henüz hazır olmayabilir: boş cevap başarı sayılmaz, aralıklarla yeniden sorulur. */
+const RETRY_MS = [1_500, 3_000, 6_000];
+
+export async function untilFilled<T>(ask: () => Promise<T[]>, waits: readonly number[] = RETRY_MS): Promise<T[]> {
+  for (const wait of waits) {
+    const got = await ask().catch(() => []);
+    if (got.length) return got;
+    await new Promise(done => setTimeout(done, wait));
+  }
+  return ask();
+}
+
 const unique = (items: MediaItem[]) => [...new Map(items.map(i => [i.url, i])).values()];
 
 /**
@@ -67,7 +79,9 @@ const unique = (items: MediaItem[]) => [...new Map(items.map(i => [i.url, i])).v
  */
 function loadCatalog(force: boolean): Promise<MediaItem[]> {
   if (!force && shared && Date.now() - shared.at < FRESH_MS) return Promise.resolve(shared.items);
-  return pending ??= api.popular().then(fresh => {
+  return pending ??= untilFilled(() => api.popular()).then(fresh => {
+    // Yine boşsa eldeki katalog kalır; boş liste ne bellekte tutulur ne de kayıtlının üstüne yazılır.
+    if (!fresh.length) return fallbackCatalog();
     const known = new Map(fallbackCatalog().map(i => [i.url, i]));
     const items = unique(fresh).map(item => {
       const old = known.get(item.url);
