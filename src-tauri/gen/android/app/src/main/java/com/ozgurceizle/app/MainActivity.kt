@@ -46,7 +46,7 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     // Döndürme ve geri yükleme eski niyeti yeniden verir; bağlantı bir kez kullanılır.
-    if (savedInstanceState == null) takePairingLink(intent)
+    if (savedInstanceState == null) takeLink(intent)
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     window.decorView.setBackgroundColor(Color.parseColor("#101010"))
     requestedOrientation =
@@ -80,18 +80,41 @@ class MainActivity : TauriActivity() {
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
-    if (takePairingLink(intent)) {
-      webViewRef?.get()?.let { it.post { it.evaluateJavascript("window.dispatchEvent(new Event('ozgurceizle:esle'))", null) } }
-    }
+    val event = takeLink(intent) ?: return
+    webViewRef?.get()?.let { it.post { it.evaluateJavascript("window.dispatchEvent(new Event('$event'))", null) } }
   }
 
   @Volatile private var pairingLink = ""
 
-  private fun takePairingLink(intent: Intent?): Boolean {
-    val link = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.dataString ?: return false
-    if (!link.startsWith("ozgurceizle://esle?") || link.length > 200) return false
-    pairingLink = link
-    return true
+  /** The title picked on the TV's home screen: `ozgurceizle://izle?profil=…&anahtar=…`. */
+  @Volatile private var titleLink = ""
+
+  /** Keeps the link this app was opened with and returns the page event that announces it. */
+  private fun takeLink(intent: Intent?): String? {
+    val link = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.dataString ?: return null
+    // "Son uygulamalar"dan dönüş eski niyeti yeniden verir; bağlantı bir kez kullanılır.
+    if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+    return when {
+      link.startsWith("ozgurceizle://esle?") && link.length <= 200 -> {
+        pairingLink = link
+        "ozgurceizle:esle"
+      }
+      link.startsWith(HomeScreen.LINK_PREFIX) && link.length <= 2_000 -> {
+        titleLink = link
+        "ozgurceizle:izle"
+      }
+      else -> null
+    }
+  }
+
+  /** `window.OzgurceizleHome`: the "Devam et" row of the Android TV home screen. */
+  inner class HomeBridge(private val home: HomeScreen) {
+    @JavascriptInterface
+    fun sync(json: String) = home.sync(json)
+
+    /** The title the home screen opened the app with, handed over once. */
+    @JavascriptInterface
+    fun take(): String = titleLink.also { titleLink = "" }
   }
 
   /** `window.OzgurceizleLink`: the pairing link a camera app opened this app with, handed over once. */
@@ -108,6 +131,9 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(PlayerBridge(), "OzgurceizlePlayer")
     webView.addJavascriptInterface(VoiceBridge(), "OzgurceizleVoice")
     webView.addJavascriptInterface(LinkBridge(), "OzgurceizleLink")
+    if (isTv && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      webView.addJavascriptInterface(HomeBridge(HomeScreen(applicationContext)), "OzgurceizleHome")
+    }
     webViewRef = WeakReference(webView)
     if (BuildConfig.WEB_DEBUG) WebView.setWebContentsDebuggingEnabled(true)
     if (isTv) {
