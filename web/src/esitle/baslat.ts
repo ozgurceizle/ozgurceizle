@@ -35,6 +35,7 @@ let bekleyen = '';
  * cihaz, iki ekrandaki sayı kullanıcıya onaylatılmadan eklenmez.
  */
 export function baglantiDinle(gelince: () => void): () => void {
+  if (!esitlemeVar) return () => undefined;
   const bak = () => {
     const yeni = kopru()?.take();
     if (!yeni) return;
