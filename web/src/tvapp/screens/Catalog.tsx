@@ -3,7 +3,7 @@ import {createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, u
 import {api, type LiveChannel, type MediaItem} from '../../api';
 import {isDarkLogo, resolveArtwork, resolveTmdbRef} from '../../artwork';
 import {fetchDetails} from '../../tmdbData';
-import {continueEpisode, historyEntryFor, progressRatio, remainingLabel} from '../../history';
+import {continueEpisode, historyEntryFor, progressRatio, remainingLabel, useContinueWatching} from '../../history';
 import {useListIdsFor, toggleInList, WATCH_LATER_ID} from '../../lists';
 import {metaOf} from '../../meta';
 import {createResource} from '../core/resource';
@@ -23,7 +23,11 @@ import {Explore, loadChannels} from './Explore';
 import {CategoryPage} from './Library';
 import './catalog.css';
 
-type Props = {page: string; openNav: () => boolean; exit: () => boolean};
+type Props = {
+  page: string; openNav: () => boolean; exit: () => boolean;
+  /** Android TV ana ekranından seçilen içeriğin geçmiş anahtarı; açılınca `onLinked` çağrılır. */
+  linked?: string; onLinked?: () => void;
+};
 const HERO_EVERY_MS = 9_000;
 
 /** Tam ekran sahne. Raflarda gezerken aynı katman kısılır ve odaktaki içeriğin renklerini verir. */
@@ -101,6 +105,14 @@ export function Catalog(props: Props) {
   const media = createMemo(() => {
     revision();
     return shelves(items(),general());
+  });
+  createEffect(() => {
+    if (!props.linked || page!=='Ana sayfa' || !items().length) return;
+    untrack(() => {
+      const item = visible(useContinueWatching(items()).filter(e=>e.key===props.linked).map(e=>e.item))[0];
+      props.onLinked?.();
+      if (item) open(item);
+    });
   });
   // Defer IPTV parsing until the viewer browses beyond the first two shelves.
   const [browse, requestChannels] = createSignal(false);

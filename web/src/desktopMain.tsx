@@ -23,6 +23,8 @@ import {installPhoneRemoteKeys} from './remoteControl';
 import {esitlemeyiBaslat} from './esitle/baslat';
 
 installErrorLog();
+// Klasik TV arayüzü Android TV ana ekranına yazmaz; yeni arayüzden kalan "Devam et" kartları kaldırılır.
+(window as {OzgurceizleHome?: {sync(json: string): void}}).OzgurceizleHome?.sync('[]');
 
 // Uygulama modülleri (geçmiş, listeler…) yüklenirken localStorage'dan okur.
 // Bu yüzden profil seçilmeden içe aktarılmazlar: önce "Kim izliyor?".

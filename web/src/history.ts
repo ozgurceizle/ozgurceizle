@@ -98,7 +98,7 @@ function commit(next: Store) {
   listeners.forEach(fn => fn());
 }
 
-function subscribe(fn: () => void) {
+export function subscribeHistory(fn: () => void) {
   listeners.add(fn);
   return () => {
     listeners.delete(fn);
@@ -234,7 +234,7 @@ export function historyEntries(): HistoryEntry[] {
 
 /** İzlenip bitmiş içerikler, en son izlenen önce ("İzlediklerin" şeridi). */
 export function useFinishedEntries(limit = 24): HistoryEntry[] {
-  const all = useSyncExternalStore(subscribe, () => store);
+  const all = useSyncExternalStore(subscribeHistory, () => store);
   return useMemo(
     () =>
       Object.values(all)
@@ -262,7 +262,7 @@ export function historyEntryFor(item: MediaItem): HistoryEntry | null {
 
 export function useHistoryEntry(item: MediaItem | null): HistoryEntry | null {
   const key = item ? historyKey(item) : '';
-  return useSyncExternalStore(subscribe, () => (key ? store[key] ?? null : null));
+  return useSyncExternalStore(subscribeHistory, () => (key ? store[key] ?? null : null));
 }
 
 /** Kalınan bölüm (bitmediyse) ya da sıradaki bölüm. Dizi değilse null. */
@@ -290,7 +290,7 @@ export function isUnfinished(entry: HistoryEntry): boolean {
  * değişir; kayıtlı afiş adresini bu oturumunkine taşır (bkz. proxyUrl.ts).
  */
 export function useContinueWatching(catalog: MediaItem[]): HistoryEntry[] {
-  const snapshot = useSyncExternalStore(subscribe, () => store);
+  const snapshot = useSyncExternalStore(subscribeHistory, () => store);
   const session = useMemo(() => proxySession(catalog), [catalog]);
 
   return useMemo(

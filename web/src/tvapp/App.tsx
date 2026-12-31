@@ -12,6 +12,8 @@ import {Icon, type IconName} from './core/Icon';
 import {ScreenError} from './core/ScreenError';
 import {due, update, watchUpdates} from './data/update';
 import {preferences} from './data/settings';
+import {onHomeLink} from './data/homeLink';
+import {watchHomeScreen} from './data/homeScreen';
 import {activeProfile, switchProfile} from '../profiles';
 import {ESITLENDI, esitlemeyiBaslat} from '../esitle/baslat';
 
@@ -61,6 +63,18 @@ export default function App() {
     if (due() && !overlay() && (pages.includes(screen) || screen === 'settings')) untrack(openUpdate);
   });
   onMount(() => onCleanup(watchUpdates()));
+  onMount(() => onCleanup(watchHomeScreen()));
+  /** TV'nin ana ekranından seçilen içeriğin geçmiş anahtarı; sayfasını ana sayfa açar. */
+  const [linked, link] = createSignal('');
+  onMount(() => onCleanup(onHomeLink(({profile: owner, key}) => {
+    if (owner !== activeProfile()?.id) return true;
+    if (overlay() === 'update') show('');
+    else if (overlay()) close();
+    // Üstte açık sayfa ya da oynatıcı varsa ana sayfa baştan kurulur, onlar da kapanır.
+    if (focused().screen !== pages[0]) { go(''); go(pages[0]); }
+    link(key);
+    return true;
+  })));
   const [now, tick] = createSignal(new Date());
   const clock = setInterval(() => tick(new Date()), 10_000);
   onCleanup(() => clearInterval(clock));
@@ -85,7 +99,7 @@ export default function App() {
       ? <Browse page={name} openNav={openNav} exit={confirmExit}/>
       : name === 'Kategoriler'
       ? <Categories openNav={openNav} exit={confirmExit}/>
-      : <Catalog page={name} openNav={openNav} exit={confirmExit}/>}
+      : <Catalog page={name} openNav={openNav} exit={confirmExit} linked={linked()} onLinked={() => link('')}/>}
     </ErrorBoundary>}</Show>
     <time class="clock">{now().toLocaleTimeString('tr-TR', {hour:'2-digit', minute:'2-digit'})}</time>
     <nav class="drawer" data-open={overlay() === 'nav'}>

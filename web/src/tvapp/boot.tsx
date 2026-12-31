@@ -3,7 +3,7 @@ import logo from '../../../brand/logo/lockup-horizontal-on-dark.svg';
 import {avatarFor} from './data/avatar';
 import {createResource} from './core/resource';
 import {render} from 'solid-js/web';
-import {createSignal, lazy, onMount, Show, For, Suspense, ErrorBoundary} from 'solid-js';
+import {createSignal, lazy, onCleanup, onMount, Show, For, Suspense, ErrorBoundary} from 'solid-js';
 import {onBackButtonPress, exit} from '@tauri-apps/api/app';
 import {installErrorLog} from '../errorLog';
 import {hideSplash} from '../splash';
@@ -11,6 +11,7 @@ import {installPhoneRemoteKeys} from '../remoteControl';
 import {deferBackgroundWork} from '../background';
 import {activeProfile, getProfiles, hashPin, MAX_PROFILES, selectProfile, startsManaging, startupPinProfile, type Profile} from '../profiles';
 import {isAndroid} from '../tv';
+import {hideLockedProfile, onHomeLink} from './data/homeLink';
 import {installRemote, focused, setFocus, useScreen} from './core/focus';
 import {Skeleton} from './core/Skeleton';
 import './tv.css';
@@ -75,6 +76,7 @@ function Picker() {
   function closeEditor() {
     edit(undefined);
     setProfiles(getProfiles());
+    hideLockedProfile();
     setFocus('profiles', Math.min(focused().index, labels().length - 1));
   }
   function unlock() {
@@ -118,6 +120,13 @@ function Picker() {
       return true;
     },
   });
+  hideLockedProfile();
+  // TV'nin ana ekranından gelindiyse o profil sorulmadan açılır; içeriği ana sayfa açar.
+  onMount(() => onCleanup(onHomeLink(link => {
+    const p = getProfiles().find(p => p.id === link.profile);
+    if (p && !p.pin && !locked() && !managing() && editing() === undefined) enter(p);
+    return false;
+  })));
   // Ayarlar'dan "Profilleri düzenle" ile gelindiyse.
   if (startsManaging()) onMount(toggleManage);
   return <main class="picker" data-reduced={reduced}>
