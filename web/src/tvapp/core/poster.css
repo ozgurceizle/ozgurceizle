@@ -29,7 +29,7 @@
 .tv-card>small {
   display:block;margin-top:1rem;font-size:1.25rem;line-height:1.6rem;font-weight:480;color:var(--dim);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left;
-  transition:transform 340ms var(--spring),color 200ms;
+  transition:transform 340ms var(--spring);
 }
 .tv-card[data-focused=true]>small {
   /* Aynı serinin filmleri odaklanınca adının tamamıyla ayrılır. */

@@ -2,20 +2,26 @@
   position:fixed;inset:1.75rem auto 1.75rem 1.5rem;width:5.5rem;z-index:9;border-radius:1.75rem;
   padding:1.5rem .75rem 0;
 }
+/* Panel, karartma ve adlar kapalıyken de hazır birer katmandır: açılışta yalnız konum ve saydamlık
+   oynar, zayıf TV kutusu hiçbir kareyi yeniden boyamaz. */
 .drawer::before {
   content:'';position:absolute;z-index:-1;inset:0 auto 0 0;width:23rem;border-radius:1.75rem;background:#1e2431;
-  clip-path:inset(0 17.5rem 0 0 round 1.75rem);opacity:0;
-  transition:clip-path 360ms var(--spring),opacity 200ms ease-out;
+  opacity:0;transform:translate3d(-6rem,0,0);will-change:transform,opacity;
+  transition:transform 200ms var(--spring),opacity 120ms ease-out;
 }
 /* Menü açılınca sayfa geri çekilir; gözün gideceği tek yer menüdür. */
 .drawer::after {
-  content:'';position:fixed;inset:0;z-index:-2;pointer-events:none;opacity:0;
-  background:linear-gradient(90deg,rgba(6,8,12,.92) 20%,rgba(6,8,12,.45));transition:opacity 280ms ease-out;
+  content:'';position:fixed;inset:0;z-index:-2;pointer-events:none;opacity:0;will-change:opacity;
+  background:linear-gradient(90deg,rgba(6,8,12,.92) 20%,rgba(6,8,12,.45));transition:opacity 160ms ease-out;
 }
 .drawer[data-open=true] {width:23rem}
-.drawer[data-open=true]::before {opacity:1;clip-path:inset(0 0 0 0 round 1.75rem)}
+.drawer[data-open=true]::before {opacity:1;transform:none}
 .drawer[data-open=true]::after {opacity:1}
-.drawer button span,.nav-user strong {animation:tv-label 340ms var(--spring) backwards}
+.drawer button span,.nav-user strong {
+  opacity:0;transform:translate3d(-1rem,0,0);will-change:transform,opacity;pointer-events:none;
+  transition:transform 200ms var(--spring),opacity 120ms ease-out;
+}
+.drawer[data-open=true] button span,.drawer[data-open=true] .nav-user strong {opacity:1;transform:none}
 .drawer>img {display:block;margin:0 0 1.25rem .6rem;width:2.8rem;height:2.8rem}
 .drawer button {
   display:flex;align-items:center;gap:1.35rem;white-space:nowrap;position:relative;

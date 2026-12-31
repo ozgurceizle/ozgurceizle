@@ -109,18 +109,18 @@ export default function App() {
         <figure><Show when={!avatar.error && avatar()} fallback={profile()?.name.slice(0,1).toLocaleUpperCase('tr') || 'Ö'}>
           {uri=><img decoding="async" src={uri()} alt=""/>}
         </Show></figure>
-        {overlay() === 'nav' && <strong>{profile()?.name}<small>Profil değiştir</small></strong>}
+        <strong>{profile()?.name}<small>Profil değiştir</small></strong>
       </button>
       <For each={pages}>{(name,i) => <button aria-label={name}
         aria-current={name === page() ? 'page' : undefined}
         data-focused={navFocused(name)}
         onClick={() => overlay() === 'nav' ? choose(i()) : openNav()}>
-        <Icon name={icons[i()]!} filled={name === page()}/>{overlay() === 'nav' && <span style={{'animation-delay':25*i()+'ms'}}>{name}</span>}
+        <Icon name={icons[i()]!} filled={name === page()}/><span>{name}</span>
       </button>}</For>
       <Show when={update()}>{state => <button class="nav-update" aria-label="Güncelleme" data-focused={navFocused('update')}
         onClick={() => overlay() === 'nav' ? pick('update') : openNav()}>
         <Icon name="download"/>
-        {overlay() === 'nav' && <span>{state().phase === 'downloading' ? 'İndiriliyor %' + state().progress : 'Güncelle'}</span>}
+        <span>{state().phase === 'downloading' ? 'İndiriliyor %' + state().progress : 'Güncelle'}</span>
       </button>}</Show>
     </nav>
     <Show when={overlay() === 'update'}><Update close={() => show('')}/></Show>
