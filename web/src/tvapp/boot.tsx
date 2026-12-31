@@ -3,13 +3,13 @@ import logo from '../../../brand/logo/lockup-horizontal-on-dark.svg';
 import {avatarFor} from './data/avatar';
 import {createResource} from './core/resource';
 import {render} from 'solid-js/web';
-import {createSignal, lazy, Show, For, Suspense, ErrorBoundary} from 'solid-js';
+import {createSignal, lazy, onMount, Show, For, Suspense, ErrorBoundary} from 'solid-js';
 import {onBackButtonPress, exit} from '@tauri-apps/api/app';
 import {installErrorLog} from '../errorLog';
 import {hideSplash} from '../splash';
 import {installPhoneRemoteKeys} from '../remoteControl';
 import {deferBackgroundWork} from '../background';
-import {activeProfile, getProfiles, hashPin, selectProfile, startupPinProfile, type Profile} from '../profiles';
+import {activeProfile, getProfiles, hashPin, MAX_PROFILES, selectProfile, startsManaging, startupPinProfile, type Profile} from '../profiles';
 import {isAndroid} from '../tv';
 import {installRemote, focused, setFocus, useScreen} from './core/focus';
 import {Skeleton} from './core/Skeleton';
@@ -28,67 +28,105 @@ if (isAndroid && '__TAURI_INTERNALS__' in window) {
 }
 
 const Shell = lazy(() => import('./App'));
+const ProfileEditor = lazy(() => import('./screens/ProfileEditor').then(m => ({default: m.ProfileEditor})));
 const [profile, setProfile] = createSignal(activeProfile());
 
 function Picker() {
-  const profiles = getProfiles();
+  const [profiles, setProfiles] = createSignal(getProfiles());
   let reduced = false;
   try {
     const saved = JSON.parse(localStorage.getItem('ozgurceizle.tvPreferences.v1') || '{}').reduced;
     if (typeof saved === 'boolean') reduced = saved;
   }
   catch { /* Invalid preferences use the system default. */ }
-  const [avatars] = createResource(async () => {
-    return Promise.all(profiles.map(profile => avatarFor(profile)));
-  });
-  // Tek profil PIN'liyse "Kim izliyor?" atlanır, doğrudan PIN tuşları açılır; Geri seçim ekranına döner.
-  const [locked, lock] = createSignal<Profile | undefined>(startupPinProfile() ?? undefined);
+  const [avatars] = createResource(profiles, list => Promise.all(list.map(profile => avatarFor(profile))));
+  // PIN sorulan profil ve doğruysa yapılacak iş. Tek profil PIN'liyse "Kim izliyor?" atlanır, doğrudan
+  // PIN tuşları açılır; Geri seçim ekranına döner.
+  interface Lock { profile: Profile; reason: string; then: () => void }
+  const entry = (profile: Profile): Lock => ({profile, reason: profile.name + ' · PIN', then: () => enter(profile)});
+  const startup = startupPinProfile();
+  const [locked, lock] = createSignal<Lock | undefined>(startup ? entry(startup) : undefined);
+  const [managing, manage] = createSignal(false);
+  /** Düzenlenen profil; yeni eklenirken null. */
+  const [editing, edit] = createSignal<Profile | null>();
   const [pin, type] = createSignal('');
   const [error, report] = createSignal('');
   const keys = ['1','2','3','4','5','6','7','8','9','0','Sil','Devam'];
-  const labels = () => locked() ? keys : profiles.map(p => p.name);
+  const labels = () => locked() ? keys : [...profiles().map(p => p.name), ...(profiles().length < MAX_PROFILES ? ['Profil ekle'] : [])];
   function enter(p: Profile) {
     selectProfile(p.id);
     setProfile(p);
   }
+  function ask(next: Lock) {
+    lock(next);
+    type('');
+    setFocus('profiles', 0);
+  }
+  /** Profil eklemek ve düzenlemek, varsa PIN'li ilk profilin PIN'ini ister: çocuk kendi sınırını kaldıramasın. */
+  function guarded(then: () => void) {
+    const guardian = profiles().find(p => p.pin);
+    if (guardian) ask({profile: guardian, reason: 'Yönetmek için PIN gir (' + guardian.name + ')', then});
+    else then();
+  }
+  function toggleManage() {
+    if (managing()) manage(false);
+    else guarded(() => { manage(true); setFocus('profiles', 0); });
+  }
+  function closeEditor() {
+    edit(undefined);
+    setProfiles(getProfiles());
+    setFocus('profiles', Math.min(focused().index, labels().length - 1));
+  }
+  function unlock() {
+    const next = locked();
+    lock(undefined);
+    type('');
+    return next;
+  }
   async function choose(i: number) {
     report('');
-    const p = locked();
-    if (!p) {
-      if (profiles[i].pin) { lock(profiles[i]); setFocus('profiles',0); }
-      else enter(profiles[i]);
+    const now = locked();
+    if (!now) {
+      const p = profiles()[i];
+      if (!p) {
+        if (managing()) edit(null);
+        else guarded(() => edit(null));
+      } else if (managing()) edit(p);
+      else if (p.pin) ask(entry(p));
+      else enter(p);
     } else if (i === 10) type(pin().slice(0, -1));
     else if (i === 11) {
       try {
         const hash = await hashPin(pin());
-        if (locked() !== p) return;
-        if (hash === p.pin) enter(p);
+        if (locked() !== now) return;
+        if (hash === now.profile.pin) unlock()!.then();
         else { type(''); report('PIN yanlış'); }
       } catch { report('PIN denetlenemedi'); }
     } else type((pin() + keys[i]).slice(0, 8));
   }
   useScreen({
-    id: 'picker', rows: () => [{id: 'profiles', size: () => labels().length, wrap: true}],
-    onSelect: (_, i) => void choose(i),
+    id: 'picker',
+    rows: () => [{id: 'profiles', size: () => labels().length, wrap: true}, {id: 'manage', size: () => locked() ? 0 : 1}],
+    onSelect: (row, i) => row === 'manage' ? toggleManage() : void choose(i),
     onBack() {
-      if (!locked()) {
-        if (isAndroid) void exit(0).catch(console.error);
-        return true;
-      }
-      lock(undefined);
-      setFocus('profiles', 0);
-      type('');
-      report('');
+      if (locked()) {
+        unlock();
+        setFocus('profiles', 0);
+        report('');
+      } else if (managing()) manage(false);
+      else if (isAndroid) void exit(0).catch(console.error);
       return true;
     },
   });
+  // Ayarlar'dan "Profilleri düzenle" ile gelindiyse.
+  if (startsManaging()) onMount(toggleManage);
   return <main class="picker" data-reduced={reduced}>
     <img class="signature" src={logo} alt="Özgürce İzle"/>
-    <h1>{locked() ? locked()!.name + ' · PIN ' + '•'.repeat(pin().length) : 'Kim izliyor?'}</h1>
+    <h1>{locked() ? locked()!.reason + ' ' + '•'.repeat(pin().length) : managing() ? 'Hangi profili düzenleyeceksin?' : 'Kim izliyor?'}</h1>
     <For each={labels()}>{(name, i) =>
-      <button classList={{person:!locked()}} data-focused={focused().index === i()} onClick={() => void choose(i())}>
+      <button classList={{person:!locked()}} data-focused={focused().row === 'profiles' && focused().index === i()} onClick={() => void choose(i())}>
         <Show when={!locked()}>
-          <figure><Show when={!avatars.error && avatars()?.[i()]} fallback={name[0]}>
+          <figure><Show when={!avatars.error && avatars()?.[i()]} fallback={profiles()[i()] ? name[0] : '+'}>
             {uri => <img decoding="async" src={uri()} alt=""/>}
           </Show></figure>
         </Show>
@@ -96,6 +134,9 @@ function Picker() {
       </button>}
     </For>
     <p role="alert">{error()}</p>
+    <Show when={!locked()}><button class="picker-manage" data-focused={focused().screen === 'picker' && focused().row === 'manage'} onClick={toggleManage}>
+      {managing() ? 'Bitti' : 'Profilleri yönet'}</button></Show>
+    <Show when={editing() !== undefined}><Suspense><ProfileEditor profile={editing() ?? undefined} close={closeEditor}/></Suspense></Show>
   </main>;
 }
 

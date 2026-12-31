@@ -136,11 +136,17 @@ export function setAlwaysAskProfile(on: boolean) {
 /** Açılışta seçim ekranı atlanıp doğrudan PIN'i sorulacak profil (tek ve PIN'li profil). */
 let startupPin: Profile | null = null;
 
+/** Seçim ekranı doğrudan profil düzenlemeyle açılsın (TV Ayarları'ndan gelindi). */
+let managing = false;
+export const startsManaging = () => managing;
+
 let activeId: string | null = (() => {
   const id = read<string>(session, ACTIVE_KEY);
   if (id && profiles.some(p => p.id === id)) return id;
   // "Profil değiştir" seçim ekranını bir kez açar; böylece tek profilde de ikinci profil eklenebilir.
-  const switching = read<boolean>(session, `${PICKER_KEY}.now`) === true;
+  const asked = read<boolean | 'manage'>(session, `${PICKER_KEY}.now`);
+  const switching = !!asked;
+  managing = asked === 'manage';
   write(session, `${PICKER_KEY}.now`, null);
   if (profiles.length !== 1 || switching || alwaysAskProfile()) return null;
   const only = profiles[0]!;
@@ -221,8 +227,17 @@ export function selectProfile(id: string) {
  * başlangıç gerekir: sayfa yeniden yüklenir ve "Kim izliyor?" açılır.
  */
 export function switchProfile() {
+  openPicker(true);
+}
+
+/** "Kim izliyor?" ekranını düzenleme halinde açar. */
+export function manageProfiles() {
+  openPicker('manage');
+}
+
+function openPicker(how: true | 'manage') {
   write(session, ACTIVE_KEY, null);
-  write(session, `${PICKER_KEY}.now`, true);
+  write(session, `${PICKER_KEY}.now`, how);
   window.location.reload();
 }
 

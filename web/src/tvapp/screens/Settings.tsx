@@ -4,7 +4,7 @@ import {createResource} from '../core/resource';
 import {checkForUpdate, currentVersion, update} from '../data/update';
 import {api} from '../../api';
 import {qualityLabel, QUALITY_OPTIONS} from '../../quality';
-import {switchProfile} from '../../profiles';
+import {manageProfiles, switchProfile} from '../../profiles';
 import {SUBTITLE_BACKGROUNDS, SUBTITLE_COLORS, SUBTITLE_POSITIONS, SUBTITLE_SIZES, withCurrent, type SubtitleStyle} from '../../player/subtitleStyle';
 import {settings, saveSettings, preferences, change} from '../data/settings';
 import {esitlemeVar} from '../../esitle/baslat';
@@ -122,6 +122,7 @@ export function Settings(props: {openNav: () => boolean; exit: () => boolean; op
         item('Güncelleme','Yüklü sürüm '+currentVersion,check,update() ? update()!.version+' hazır' : 'Denetle'),
         item('Önbelleği temizle','Kayıtlı katalog, içerik bilgisi ve avatarları sil.',clearCache),
         item('Profil değiştir','Profil seçimine dön.',switchProfile),
+        item('Profilleri düzenle','Ad, resim, yaş sınırı ve PIN. Profil ekle ya da sil.',manageProfiles),
         item('Klasik TV arayüzü','Uygulamayı klasik görünümde yeniden başlat.',classic),
       ];
     }
