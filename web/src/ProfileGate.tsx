@@ -17,6 +17,7 @@ import {avatarChoices, useAvatarUri} from './avatars';
 import {hideSplash} from './splash';
 import {isTvForced} from './tv';
 import {useT} from './i18n';
+import {AGE_LIMITS, BEDTIMES, DAILY_LIMITS} from './profileOptions';
 import styles from './avatarPicker.module.css';
 
 /** Profil resmi; hazır olana kadar boş kutu görünür. `size`: ekrandaki genişliği. */
@@ -207,36 +208,21 @@ function ProfileEditor({profile, onDone}: {profile: Profile | null; onDone: () =
             <Selector
               label="Yaş sınırı"
               description="Sınırı aşan içerik bu profilde gizlenir."
-              options={[
-                {value: '0', label: 'Yok'},
-                {value: '7', label: '7 yaş ve altı'},
-                {value: '13', label: '13 yaş ve altı'},
-                {value: '16', label: '16 yaş ve altı'},
-              ]}
+              options={AGE_LIMITS.map(o => ({...o, value: String(o.value)}))}
               value={maxAge}
               onChange={v => changeMaxAge(v ?? '0')}
             />
             <Selector
               label="Günlük süre"
               description="Dolunca oynatma durur."
-              options={[
-                {value: '0', label: 'Sınırsız'},
-                {value: '30', label: '30 dakika'},
-                {value: '60', label: '1 saat'},
-                {value: '90', label: '1,5 saat'},
-                {value: '120', label: '2 saat'},
-                {value: '180', label: '3 saat'},
-              ]}
+              options={DAILY_LIMITS.map(o => ({...o, value: String(o.value)}))}
               value={dailyMinutes}
               onChange={v => setDailyMinutes(v ?? '0')}
             />
             <Selector
               label="Yatma saati"
               description="Bu saatten sabah 06:00’ya kadar izlenemez."
-              options={[
-                {value: '', label: 'Yok'},
-                ...['19:30', '20:00', '20:30', '21:00', '21:30', '22:00', '22:30', '23:00'].map(t => ({value: t, label: t})),
-              ]}
+              options={BEDTIMES}
               value={bedtime}
               onChange={v => setBedtime(v ?? '')}
             />

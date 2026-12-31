@@ -44,6 +44,8 @@ button[data-focused=true] { color: var(--surface); background: white }
 .signature {width:15rem;position:absolute;top:4rem;left:6rem}
 .picker h1 { margin:0 0 4rem }
 .picker button,.confirm button {margin:0 .5rem}
+.picker > .picker-manage {display:block;margin:3rem auto 0}
+.picker > p {min-height:2.125rem;margin:2rem 0 0}
 .person, .person[data-focused=true] {
   width:14rem; background:none; color:var(--dim); white-space:nowrap;
   text-overflow:ellipsis; overflow:hidden; padding:1.5rem 0;

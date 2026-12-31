@@ -1,0 +1,15 @@
+.profile-editor {position:fixed;inset:0;z-index:50;background:var(--surface);text-align:left;overflow:hidden}
+.profile-editor aside figure {margin:0 0 2rem;width:16rem;height:16rem;line-height:16rem;text-align:center;font-size:6rem;background:var(--panel);border-radius:1.75rem;overflow:hidden}
+.profile-editor figure img {display:block;width:100%;height:100%;object-fit:cover;object-position:center 20%;border-radius:inherit}
+.profile-editor aside h2 {margin:0;overflow:hidden;text-overflow:ellipsis}
+.profile-editor .settings button,.profile-editor .tv-account button {margin-left:0;margin-right:0}
+.profile-letters button:nth-last-child(-n+3) {grid-column:span 2;font-size:1.5rem}
+.profile-pad {flex-basis:27rem;grid-template-columns:repeat(3,1fr)}
+.profile-pad button:nth-last-child(-n+3) {grid-column:auto}
+.profile-pad button:nth-last-child(1),.profile-pad button:nth-last-child(3) {font-size:1.5rem}
+.profile-pictures > section {max-width:none}
+.profile-pictures h1 {margin-bottom:1.5rem}
+.profile-pictures h2 {font-size:1.75rem;line-height:2.25rem;margin:0 0 1rem}
+.profile-faces {display:flex;gap:1rem;flex-wrap:wrap;width:89rem;margin-bottom:1rem}
+.profile-faces .person {padding:.75rem 0;width:12rem;overflow:visible}
+.profile-faces .person figure {margin:0 auto}
