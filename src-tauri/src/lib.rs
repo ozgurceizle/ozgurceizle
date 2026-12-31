@@ -2436,5 +2436,16 @@ pub fn run() {
             if let tauri::RunEvent::Reopen { .. } = _event {
                 tray::show_main(_app);
             }
+            // Android: etkinlik kapanınca tao `exit()` çağırır. O da sistem kitaplıklarının genel
+            // nesnelerini yıkar; çizim iş parçacığı aynı anda WebView'i bırakırken yıkılmış listeye
+            // dokunup çöker (libhwui, WebViewFunctorManager::destroyFunctor). `_exit` süreci onları
+            // yıkmadan bitirir.
+            #[cfg(target_os = "android")]
+            if let tauri::RunEvent::Exit = _event {
+                extern "C" {
+                    fn _exit(code: i32) -> !;
+                }
+                unsafe { _exit(0) }
+            }
         });
 }
