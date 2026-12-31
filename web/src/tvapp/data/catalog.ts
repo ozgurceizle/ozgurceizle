@@ -11,6 +11,7 @@ import {checkFollowedSeries, useNewEpisodeSeries} from '../../follow';
 import {YOUTUBE_PROVIDER} from '../../youtube';
 import {isAgeBlocked} from '../../parental';
 import {backgroundTurn} from '../../background';
+import {ESITLENDI} from '../../esitle/baslat';
 import {normalize} from '../../tmdbMatch';
 import {settings, withoutHiddenProviders} from './settings';
 
@@ -27,6 +28,9 @@ onMetaChange(() => {
     bumpMeta(n => n + 1);
   }, META_EVERY_MS);
 });
+
+// Başka cihazdan gelen ilerleme ve listeler de rafları değiştirir.
+window.addEventListener(ESITLENDI, () => void backgroundTurn().then(() => bumpMeta(n => n + 1)));
 
 /** TV kutusu zayıf olabilir: yalnız öne çıkan içerikler, açılış yatıştıktan sonra taranır. */
 const CRAWL_LIMIT = 240;

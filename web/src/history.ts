@@ -6,9 +6,10 @@
 import {useMemo, useSyncExternalStore} from 'react';
 
 import type {EpisodeItem, MediaItem} from './api';
+import {silindi} from './esitle/silinen';
 import {readStorage} from './player/playerUtils';
 import {writeStorage} from './storage';
-import {scopedKey} from './profiles';
+import {activeProfile, MAIN_PROFILE_ID, scopedKey} from './profiles';
 import {proxySession, toSession} from './proxyUrl';
 
 const STORAGE_KEY = 'ozgurceizle.history.v1';
@@ -211,12 +212,14 @@ export function unmarkEpisodes(item: MediaItem, only: EpisodeItem[]) {
   if (!previous) return;
   const episodes = {...(previous.episodes ?? {})};
   for (const ep of only) delete episodes[episodeKey(ep)];
+  silindi({tur: 'gecmis', profil: activeProfile()?.id ?? MAIN_PROFILE_ID, anahtar: key, alanlar: only.map(ep => `b:${episodeKey(ep)}`)});
   commit({...store, [key]: {...previous, episodes}});
 }
 
 /** Kaydı tamamen siler ("Devam et" listesinden kaldırır). */
 export function forgetEntry(key: string) {
   if (!store[key]) return;
+  silindi({tur: 'gecmis', profil: activeProfile()?.id ?? MAIN_PROFILE_ID, anahtar: key});
   const updated = {...store};
   delete updated[key];
   commit(updated);

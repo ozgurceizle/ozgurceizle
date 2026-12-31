@@ -1,5 +1,5 @@
 /** @jsxImportSource solid-js */
-import {createMemo, createSignal, Show, For, onCleanup} from 'solid-js';
+import {createMemo, createSignal, lazy, Show, For, onCleanup, Suspense} from 'solid-js';
 import {createResource} from '../core/resource';
 import {checkForUpdate, currentVersion, update} from '../data/update';
 import {api} from '../../api';
@@ -7,8 +7,13 @@ import {qualityLabel, QUALITY_OPTIONS} from '../../quality';
 import {switchProfile} from '../../profiles';
 import {SUBTITLE_BACKGROUNDS, SUBTITLE_COLORS, SUBTITLE_POSITIONS, SUBTITLE_SIZES, withCurrent, type SubtitleStyle} from '../../player/subtitleStyle';
 import {settings, saveSettings, preferences, change} from '../data/settings';
+import {esitlemeVar} from '../../esitle/baslat';
+import {account, loadAccount, sync} from '../data/account';
+import type {AccountTask} from './Account';
 import {Icon, type IconName} from '../core/Icon';
 import {focused, setFocus, pushScreen, popScreen, useScreen} from '../core/focus';
+
+const Account = lazy(() => import('./Account').then(m => ({default: m.Account})));
 
 export function Settings(props: {openNav: () => boolean; exit: () => boolean; openUpdate: () => void}) {
   const [providers, {refetch}] = createResource(api.providers);
@@ -38,10 +43,12 @@ export function Settings(props: {openNav: () => boolean; exit: () => boolean; op
     saveSettings({hiddenProviders:[...hidden]});
   }
 
-  const groupIcons: IconName[] = ['playback','subtitles','sources','app'];
-  const groups = ['Oynatma','Altyazılar','Kaynaklar','Uygulama'];
+  const groupIcons: IconName[] = ['playback','subtitles','sources','app','account'];
+  const groups = ['Oynatma','Altyazılar','Kaynaklar','Uygulama', ...(esitlemeVar ? ['Hesap'] : [])];
   const [group, section] = createSignal(0);
   const [inside, enter] = createSignal(false);
+  const [task, open] = createSignal<AccountTask>();
+  const openAccount = () => void loadAccount().catch(() => report('Hesap açılamadı. Uygulamayı yeniden başlat.'));
   type Choice = {label:string; run:()=>void; checked:boolean};
   const [sheet, show] = createSignal<{title:string; options:Choice[]}>();
   function dismiss() {
@@ -90,6 +97,27 @@ export function Settings(props: {openNav: () => boolean; exit: () => boolean; op
         return list.length ? list.map(o=>item(o.name,'Bu kaynağı katalogda göster.',()=>toggle(o.id),!settings().hiddenProviders.includes(o.id)))
           : [item(providers.loading?'Yükleniyor…':'Tekrar dene','Kaynak listesini yenile.',()=>void refetch())];
       }
+      case 4: {
+        const now = account();
+        const api = sync();
+        if (!now || !api || now.durum === 'yukleniyor') return [item('Hesap açılıyor…','',openAccount)];
+        switch (now.durum) {
+          case 'mesgul': return [item('Uygulama başka bir pencerede de açık','Hesap için öteki pencereyi kapat.',openAccount)];
+          case 'cikarildi': return [item('Bu cihaz artık hesapta değil','İzlediklerin burada duruyor.',()=>void api.kapat().catch(e=>report(api.hataMetni(e))),'Tamam')];
+          case 'kapali': return now.hata != null ? [item('Tekrar dene','Hesap bilgisi bu cihazdan okunamadı.',()=>void api.basla())] : [
+            item('Yeni hesap aç','İlk cihazın buysa. Kaldığın yer ve listelerin cihazların arasında eşitlenir.',()=>open('create')),
+            item('Hesabıma bağlan','Hesabın telefonunda ya da bilgisayarındaysa.',()=>open('join')),
+            item('Kurtarma koduyla gir','Öteki cihazlara ulaşamıyorsan.',()=>open('recover')),
+          ];
+          case 'acik': return [
+            item('Şimdi eşitle',now.hata != null ? api.hataMetni(now.hata) : now.son ? 'Eşitlendi: '+api.neZaman(now.son) : 'Eşitleniyor…',()=>void api.esitle(),now.calisiyor ? 'Eşitleniyor' : ''),
+            ...now.cihazlar.map(c=>c.buCihaz ? item(c.isim,'Bu cihaz',()=>open('leave'),'Kapat') : item(c.isim,api.gunMetni(c.gun),()=>open(c),'Çıkar')),
+            item('Cihaz ekle','Telefonunu, bilgisayarını ya da başka bir TV’yi bağla.',()=>open('add')),
+            item('Yeni kurtarma kodu al','Eskisini kaybettiysen ya da biri gördüyse.',()=>open('renew')),
+            item('Hesabı sil','Sunucudaki bütün kayıtlar silinir.',()=>open('delete')),
+          ];
+        }
+      }
       default: return [
         item('Güncelleme','Yüklü sürüm '+currentVersion,check,update() ? update()!.version+' hazır' : 'Denetle'),
         item('Önbelleği temizle','Kayıtlı katalog, içerik bilgisi ve avatarları sil.',clearCache),
@@ -113,10 +141,10 @@ export function Settings(props: {openNav: () => boolean; exit: () => boolean; op
       onEdge:d => d==='left' ? (inside()?pane(false):props.openNav()) : d==='right' && !inside() && pane(true)})),
     onSelect:id => inside()?select(Number(id)):pane(true),
     onBack:()=>inside()?pane(false):props.openNav(),
-    onFocus:id => { if (inside()) scroll(Number(id)); else { section(Number(id)); scroll(0); report(''); } },
+    onFocus:id => { if (inside()) scroll(Number(id)); else { section(Number(id)); scroll(0); report(''); if (Number(id) === 4) openAccount(); } },
   });
   const active = (i:number,right:boolean) => focused().screen==='settings' && inside()===right && focused().row===String(i);
-  return <section class="settings">
+  return <><section class="settings">
     <h1>Ayarlar</h1>
     <aside>
       <For each={groups}>{(name,i)=>
@@ -141,5 +169,6 @@ export function Settings(props: {openNav: () => boolean; exit: () => boolean; op
       <For each={data().options}>{(o,i)=><button data-focused={focused().row===String(i())}
         onClick={()=>{dismiss();o.run();}}>{o.label}<Show when={o.checked}><Icon name="check"/></Show></button>}</For>
     </section>}</Show>
-  </section>;
+  </section>
+  <Show when={task()} keyed>{next=><Suspense><Account task={next} close={()=>open()}/></Suspense>}</Show></>;
 }

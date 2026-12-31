@@ -1,8 +1,8 @@
-import {useEffect, useRef, useState} from 'react';
+import {Suspense, lazy, useEffect, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
 import styles from './settings.module.css';
 import type {Icon as PhosphorIcon} from '@phosphor-icons/react';
-import {Bell, CaretRight, GearSix, GlobeSimple, Info, LinkSimple, Palette, PlayCircle, UsersThree, Wrench, X} from '@phosphor-icons/react';
+import {Bell, CaretRight, GearSix, GlobeSimple, Info, LinkSimple, Palette, PlayCircle, UserCircle, UsersThree, Wrench, X} from '@phosphor-icons/react';
 import {Icon} from '@astryxdesign/core/Icon';
 import {IconButton} from '@astryxdesign/core/IconButton';
 import {Dialog} from '@astryxdesign/core/Dialog';
@@ -16,6 +16,7 @@ import {CheckboxList, CheckboxListItem} from '@astryxdesign/core/CheckboxList';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {Link} from '@astryxdesign/core/Link';
 import {Banner} from '@astryxdesign/core/Banner';
+import {Spinner} from '@astryxdesign/core/Spinner';
 import {Divider} from '@astryxdesign/core/Divider';
 import {List, ListItem} from '@astryxdesign/core/List';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
@@ -28,6 +29,8 @@ import type {TranslationKey} from './i18n';
 import {isTauriRuntime} from './webApi';
 import {alwaysAskProfile, setAlwaysAskProfile} from './profiles';
 import {PartyIntro} from './party/PartyIntro';
+import {esitlemeVar} from './esitle/baslat';
+import {HESAP_BOLUMU, LAST_TAB_KEY} from './settingsTab';
 import {BOTTOM_NAV_ITEMS, updateSettings, useSettings} from './settings';
 import {isLight, type Performance} from './hafif';
 import {BRAND_LOOKS, BRAND_LOOK_NAMES, DEFAULT_BRAND_LOOK} from './brandLooks';
@@ -45,8 +48,7 @@ import {
 import type {TraktDeviceCode} from './trakt';
 import {providerDisplayName} from './sourceNames';
 
-// Ayarlar yeniden açıldığında son bakılan kategoriden devam edilsin.
-const LAST_TAB_KEY = 'ozgurceizle:settings-tab';
+const HesapBolumu = lazy(() => import('./HesapBolumu').then(m => ({default: m.HesapBolumu})));
 
 function readLastTab(): string {
   try {
@@ -572,6 +574,7 @@ export function SettingsDialog({
   const sections: Array<{id: string; label: string; icon: PhosphorIcon; description?: string; node: ReactNode}> = [
     {id: 'appearance', label: t('settings.appearance'), icon: Palette, node: section_appearance},
     {id: 'playback', label: t('settings.playback'), icon: PlayCircle, node: section_playback},
+    ...(esitlemeVar ? [{id: HESAP_BOLUMU, label: 'Hesap', icon: UserCircle, node: <Suspense fallback={<Spinner label="Hesap açılıyor" />}><HesapBolumu /></Suspense>}] : []),
     ...(onOpenParty
       ? [
           {

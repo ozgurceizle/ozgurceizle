@@ -6,10 +6,12 @@
  * İlk profil ("main") eski anahtarları ekisiz kullanır: profiller gelmeden
  * önceki geçmiş ve listeler kaybolmadan ona ait olur.
  *
- * Bu dosya bilerek hiçbir uygulama modülünü içe aktarmaz: profil seçilmeden
+ * Bu dosya bilerek (`silinen` dışında) hiçbir uygulama modülünü içe aktarmaz: profil seçilmeden
  * önce mağazalar (history, lists…) yüklenmemeli (bkz. main.tsx).
  */
 import {useSyncExternalStore} from 'react';
+
+import {silindi} from './esitle/silinen';
 
 const PROFILES_KEY = 'ozgurceizle.profiles.v1';
 /** Seçili profil yalnızca bu oturumda hatırlanır: birden çok profil varsa her açılışta "Kim izliyor?" sorulur. */
@@ -159,7 +161,7 @@ const listeners = new Set<() => void>();
 function emit() {
   listeners.forEach(fn => fn());
 }
-function subscribe(fn: () => void) {
+export function subscribeProfiles(fn: () => void) {
   listeners.add(fn);
   return () => {
     listeners.delete(fn);
@@ -176,7 +178,10 @@ function commit(next: Profile[]) {
 /** Kişisel veri anahtarını seçili profile göre döndürür. */
 export function scopedKey(key: string): string {
   if (!SCOPED_KEYS.has(key)) return key;
-  const id = activeId ?? MAIN_PROFILE_ID;
+  return profileKey(key, activeId ?? MAIN_PROFILE_ID);
+}
+
+export function profileKey(key: string, id: string): string {
   return id === MAIN_PROFILE_ID ? key : `${key}@${id}`;
 }
 
@@ -192,11 +197,11 @@ export function activeProfile(): Profile | null {
 }
 
 export function useProfiles(): Profile[] {
-  return useSyncExternalStore(subscribe, () => profiles);
+  return useSyncExternalStore(subscribeProfiles, () => profiles);
 }
 
 export function useActiveProfile(): Profile | null {
-  const id = useSyncExternalStore(subscribe, () => activeId);
+  const id = useSyncExternalStore(subscribeProfiles, () => activeId);
   const all = useProfiles();
   return all.find(p => p.id === id) ?? null;
 }
@@ -266,15 +271,66 @@ export function updateProfile(id: string, patch: Partial<Pick<Profile, 'name' | 
   );
 }
 
-/** Profili ve ona ait tüm kişisel verileri siler. Ana profil silinemez. */
-export function deleteProfile(id: string) {
-  if (id === MAIN_PROFILE_ID) return;
+function dropData(id: string) {
   for (const key of SCOPED_KEYS) {
     try {
-      local?.removeItem(`${key}@${id}`);
+      local?.removeItem(profileKey(key, id));
     } catch {
       /* noop */
     }
   }
+}
+
+/** Profili ve ona ait tüm kişisel verileri siler. Ana profil silinemez. */
+export function deleteProfile(id: string) {
+  if (id === MAIN_PROFILE_ID) return;
+  silindi({tur: 'profil', profil: '', anahtar: id});
+  dropData(id);
   commit(profiles.filter(p => p.id !== id));
+}
+
+/* ------------------------------------------------------------ eşitleme */
+
+/** Öteki cihazlardan gelen profil listesi; listede kalmayanların verisi silinir. */
+export function replaceProfiles(next: Profile[]) {
+  for (const {id} of profiles) if (id !== MAIN_PROFILE_ID && !next.some(p => p.id === id)) dropData(id);
+  commit(next);
+}
+
+/** Kişisel verileri bir profilden ötekine taşır. */
+function moveData(from: string, to: string) {
+  for (const key of SCOPED_KEYS) {
+    const value = local?.getItem(profileKey(key, from)) ?? null;
+    if (value === null) continue;
+    // Yer iki katına çıkmasın diye önce silinir. Depo ağzına kadar doluysa yeniden indirilen bilgi feda edilir.
+    local?.removeItem(profileKey(key, from));
+    try {
+      local?.setItem(profileKey(key, to), value);
+    } catch {
+      local?.removeItem('ozgurceizle.meta.v2');
+      local?.setItem(profileKey(key, to), value);
+    }
+  }
+}
+
+/** Profil aynı kalır, kimliği hesaptakiyle değişir. */
+export function renameProfileId(from: string, to: string) {
+  moveData(from, to);
+  followProfile(from, to);
+  commit(profiles.map(p => (p.id === from ? {...p, id: to} : p)));
+}
+
+function followProfile(from: string, to: string) {
+  if (activeId !== from) return;
+  activeId = to;
+  write(session, ACTIVE_KEY, to);
+}
+
+/** İlk profili, verisiyle birlikte ayrı bir profile taşır; ilk profil boş kalır. Adı konmamışsa `name` verilir. */
+export function splitMainProfile(name: string) {
+  const main = profiles.find(p => p.id === MAIN_PROFILE_ID)!;
+  const id = `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  moveData(MAIN_PROFILE_ID, id);
+  followProfile(MAIN_PROFILE_ID, id);
+  commit([...defaults(), ...profiles.filter(p => p !== main), {...main, id, createdAt: Date.now(), name: main.name === 'Ben' ? name : main.name}]);
 }

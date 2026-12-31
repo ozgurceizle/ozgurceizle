@@ -13,16 +13,18 @@ import {ScreenError} from './core/ScreenError';
 import {due, update, watchUpdates} from './data/update';
 import {preferences} from './data/settings';
 import {activeProfile, switchProfile} from '../profiles';
+import {ESITLENDI, esitlemeyiBaslat} from '../esitle/baslat';
 
 const icons: IconName[] = ['home', 'film', 'series', 'grid', 'live', 'search', 'saved', 'settings'];
 const pages = ['Ana sayfa', 'Filmler', 'Diziler', 'Kategoriler', 'Canlı TV', 'Arama', 'Listem', 'Ayarlar'];
 
 export default function App() {
-  const profile = activeProfile();
-  const [avatar] = createResource(async()=>{
-    if (!profile) return;
-    return avatarFor(profile);
-  });
+  const [profile, setProfile] = createSignal(activeProfile());
+  const [avatar] = createResource(profile, p => avatarFor(p));
+  const refreshProfile = () => setProfile(activeProfile());
+  window.addEventListener(ESITLENDI, refreshProfile);
+  onCleanup(() => window.removeEventListener(ESITLENDI, refreshProfile));
+  onMount(() => onCleanup(esitlemeyiBaslat()));
   const [page, go] = createSignal(pages[0]);
   const [overlay, show] = createSignal('');
   function close() {
@@ -90,10 +92,10 @@ export default function App() {
       <img src="/logo.svg" alt="Özgürce İzle" decoding="async"/>
       <button class="nav-user" aria-label="Profil değiştir" data-focused={navFocused('profile')}
         onClick={() => overlay() === 'nav' ? pick('profile') : openNav()}>
-        <figure><Show when={!avatar.error && avatar()} fallback={profile?.name.slice(0,1).toLocaleUpperCase('tr') || 'Ö'}>
+        <figure><Show when={!avatar.error && avatar()} fallback={profile()?.name.slice(0,1).toLocaleUpperCase('tr') || 'Ö'}>
           {uri=><img decoding="async" src={uri()} alt=""/>}
         </Show></figure>
-        {overlay() === 'nav' && <strong>{profile?.name}<small>Profil değiştir</small></strong>}
+        {overlay() === 'nav' && <strong>{profile()?.name}<small>Profil değiştir</small></strong>}
       </button>
       <For each={pages}>{(name,i) => <button aria-label={name}
         aria-current={name === page() ? 'page' : undefined}
