@@ -20,6 +20,7 @@ import {LIGHT_EVENT, watchFrames} from './hafif';
 import {getSettings, reloadSettings, useSettings, useThemeMode} from './settings';
 import {installErrorLog} from './errorLog';
 import {installPhoneRemoteKeys} from './remoteControl';
+import {esitlemeyiBaslat} from './esitle/baslat';
 
 installErrorLog();
 
@@ -80,6 +81,7 @@ function ThemedRoot({children}: {children: ReactNode}) {
 /** TV düzeni ya da olağan düzen; ayar değişince anında geçer. */
 function Screen() {
   const {tvLayout} = useSettings();
+  useEffect(esitlemeyiBaslat, []);
   return isTvForced || tvLayout ? <TvApp /> : <App />;
 }
 

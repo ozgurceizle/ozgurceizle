@@ -13,9 +13,21 @@ const CACHES = [
   'ozgurceizle.certs.v1',
 ];
 
+let onWrite: ((key: string) => void) | undefined;
+/** Kişisel veri her yazıldığında çağrılır (eşitleme). */
+export function watchWrites(listener: ((key: string) => void) | undefined) {
+  onWrite = listener;
+}
+
 /** Yazabildiyse true. */
 export function writeStorage(key: string, value: string): boolean {
-  const target = scopedKey(key);
+  const written = writeRaw(scopedKey(key), value);
+  onWrite?.(key);
+  return written;
+}
+
+/** Profil eki verilmiş hazır anahtara yazar. */
+export function writeRaw(target: string, value: string): boolean {
   for (const cache of [null, ...CACHES]) {
     try {
       if (cache) window.localStorage.removeItem(cache);

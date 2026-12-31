@@ -9,6 +9,7 @@ import {api} from './api';
 import type {EpisodeItem, MediaItem} from './api';
 import {historyEntries, historyKey} from './history';
 import {readStorage} from './player/playerUtils';
+import {scopedKey} from './profiles';
 import {writeStorage} from './storage';
 import {proxySession, toSession} from './proxyUrl';
 
@@ -33,7 +34,7 @@ export interface FollowState {
 
 type Store = Record<string, FollowState>;
 
-let store: Store = readStorage<Store>(
+const load = () => readStorage<Store>(
   STORAGE_KEY,
   raw => {
     const v: unknown = JSON.parse(raw);
@@ -43,7 +44,17 @@ let store: Store = readStorage<Store>(
   },
   {},
 );
+let store: Store = load();
 const listeners = new Set<() => void>();
+
+// Başka pencere ya da eşitleme yazdı.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', e => {
+    if (e.key !== scopedKey(STORAGE_KEY)) return;
+    store = load();
+    listeners.forEach(fn => fn());
+  });
+}
 function commit(next: Store) {
   store = next;
   writeStorage(STORAGE_KEY, JSON.stringify(next));

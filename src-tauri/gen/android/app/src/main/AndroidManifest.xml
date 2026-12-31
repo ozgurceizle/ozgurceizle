@@ -38,6 +38,13 @@
                 <!-- AndroidTV support -->
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <!-- Hesaba cihaz ekleme karekodu telefonun kamerasıyla okutulunca (web/src/esitle/baslat.ts). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="ozgurceizle" android:host="esle" />
+            </intent-filter>
         </activity>
 
         <activity

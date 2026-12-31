@@ -2,11 +2,13 @@
 import {useSyncExternalStore} from 'react';
 
 import {readStorage} from './player/playerUtils';
+import {silindi} from './esitle/silinen';
+import {activeProfile, MAIN_PROFILE_ID, scopedKey} from './profiles';
 import {writeStorage} from './storage';
 
 const STORAGE_KEY = 'ozgurceizle.liveFavorites';
 
-let ids: string[] = readStorage<string[]>(
+const load = () => readStorage<string[]>(
   STORAGE_KEY,
   raw => {
     const v: unknown = JSON.parse(raw);
@@ -14,9 +16,20 @@ let ids: string[] = readStorage<string[]>(
   },
   [],
 );
+let ids: string[] = load();
 const listeners = new Set<() => void>();
 
+// Başka pencere ya da eşitleme yazdı.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', e => {
+    if (e.key !== scopedKey(STORAGE_KEY)) return;
+    ids = load();
+    listeners.forEach(fn => fn());
+  });
+}
+
 export function toggleFavorite(id: string) {
+  if (ids.includes(id)) silindi({tur: 'kanal', profil: activeProfile()?.id ?? MAIN_PROFILE_ID, anahtar: id});
   ids = ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id];
   writeStorage(STORAGE_KEY, JSON.stringify(ids));
   listeners.forEach(fn => fn());

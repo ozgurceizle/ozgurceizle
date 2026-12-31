@@ -6,10 +6,11 @@
 import {useMemo, useSyncExternalStore} from 'react';
 
 import type {MediaItem} from './api';
+import {silindi} from './esitle/silinen';
 import {historyKey} from './history';
 import {readStorage} from './player/playerUtils';
 import {writeStorage} from './storage';
-import {scopedKey} from './profiles';
+import {activeProfile, MAIN_PROFILE_ID, scopedKey} from './profiles';
 import {proxySession, toSession} from './proxyUrl';
 
 const STORAGE_KEY = 'ozgurceizle.lists.v1';
@@ -111,6 +112,7 @@ export function renameList(id: string, name: string) {
 
 export function deleteList(id: string) {
   if (BUILT_IN.has(id)) return;
+  silindi({tur: 'liste', profil: activeProfile()?.id ?? MAIN_PROFILE_ID, anahtar: id});
   commit(lists.filter(l => l.id !== id));
 }
 
@@ -127,6 +129,7 @@ export function addToList(id: string, item: MediaItem) {
 
 export function removeFromList(id: string, item: MediaItem) {
   const key = historyKey(item);
+  silindi({tur: 'oge', profil: activeProfile()?.id ?? MAIN_PROFILE_ID, anahtar: JSON.stringify([id, key])});
   commit(lists.map(l => (l.id === id ? {...l, entries: l.entries.filter(e => e.key !== key)} : l)));
 }
 

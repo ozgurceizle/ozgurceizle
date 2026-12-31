@@ -70,6 +70,8 @@ import {useIptvConfig} from './iptvStore';
 import {playDownload} from './downloads';
 import {openWatchTogether} from './watchTogether';
 import {useActiveProfile} from './profiles';
+import {baglantiDinle} from './esitle/baslat';
+import {HESAP_BOLUMU, LAST_TAB_KEY} from './settingsTab';
 import type {DownloadItem} from './downloads';
 import {isLocal} from './local';
 import {RandomDialog} from './RandomDialog';
@@ -347,6 +349,13 @@ export function App() {
   const [isTvPageOpen, setIsTvPageOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const activeProfile = useActiveProfile();
+  const [linkCount, setLinkCount] = useState(0);
+  // Başka cihazın karekodu telefonun kamerasıyla okutuldu: kod, hesap ayarında hazır gelir.
+  useEffect(() => baglantiDinle(() => {
+    localStorage.setItem(LAST_TAB_KEY, HESAP_BOLUMU);
+    setLinkCount(n => n + 1);
+    setIsSettingsOpen(true);
+  }), []);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
   const [isRandomOpen, setIsRandomOpen] = useState(false);
   const [isWizardOpen, setIsWizardOpen] = useState(false);
@@ -1270,6 +1279,7 @@ export function App() {
         <AppContextMenu onSearch={player ? undefined : openSearch} onSettings={openSettings} />
         {isSettingsOpen && (
           <SettingsDialog
+            key={linkCount}
             providers={zs.providers}
             catalog={catalog}
             tools={settingsTools}
