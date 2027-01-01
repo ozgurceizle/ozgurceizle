@@ -109,7 +109,7 @@ export function Settings(props: {openNav: () => boolean; exit: () => boolean; op
             item('Hesabıma bağlan','Hesabın telefonunda ya da bilgisayarındaysa.',()=>open('join')),
             item('Kurtarma koduyla gir','Öteki cihazlara ulaşamıyorsan.',()=>open('recover')),
           ];
-          case 'acik': return [
+          case 'acik': return now.bekleyenKod ? [item('Kurtarma kodunu yaz ve sakla','Kodu yazdığını henüz onaylamadın. Hesap ayarları ondan sonra açılır.',()=>open('code'),'Göster')] : [
             item('Şimdi eşitle',now.hata != null ? api.hataMetni(now.hata) : now.son ? 'Eşitlendi: '+api.neZaman(now.son) : 'Eşitleniyor…',()=>void api.esitle(),now.calisiyor ? 'Eşitleniyor' : ''),
             ...now.cihazlar.map(c=>c.buCihaz ? item(c.isim,'Bu cihaz',()=>open('leave'),'Kapat') : item(c.isim,api.gunMetni(c.gun),()=>open(c),'Çıkar')),
             item('Cihaz ekle','Telefonunu, bilgisayarını ya da başka bir TV’yi bağla.',()=>open('add')),

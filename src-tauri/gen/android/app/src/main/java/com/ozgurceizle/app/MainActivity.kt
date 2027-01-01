@@ -11,6 +11,8 @@ import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.os.Bundle
 import android.speech.RecognizerIntent
@@ -80,31 +82,21 @@ class MainActivity : TauriActivity() {
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
-    val event = takeLink(intent) ?: return
-    webViewRef?.get()?.let { it.post { it.evaluateJavascript("window.dispatchEvent(new Event('$event'))", null) } }
+    if (!takeLink(intent)) return
+    webViewRef?.get()?.let { it.post { it.evaluateJavascript("window.dispatchEvent(new Event('ozgurceizle:izle'))", null) } }
   }
-
-  @Volatile private var pairingLink = ""
 
   /** The title picked on the TV's home screen: `ozgurceizle://izle?profil=…&anahtar=…`. */
   @Volatile private var titleLink = ""
 
-  /** Keeps the link this app was opened with and returns the page event that announces it. */
-  private fun takeLink(intent: Intent?): String? {
-    val link = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.dataString ?: return null
+  /** Keeps the title link this app was opened with; true when there is a new one. */
+  private fun takeLink(intent: Intent?): Boolean {
+    val link = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.dataString ?: return false
     // "Son uygulamalar"dan dönüş eski niyeti yeniden verir; bağlantı bir kez kullanılır.
-    if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
-    return when {
-      link.startsWith("ozgurceizle://esle?") && link.length <= 200 -> {
-        pairingLink = link
-        "ozgurceizle:esle"
-      }
-      link.startsWith(HomeScreen.LINK_PREFIX) && link.length <= 2_000 -> {
-        titleLink = link
-        "ozgurceizle:izle"
-      }
-      else -> null
-    }
+    if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return false
+    if (!link.startsWith(HomeScreen.LINK_PREFIX) || link.length > 2_000) return false
+    titleLink = link
+    return true
   }
 
   /** `window.OzgurceizleHome`: the "Devam et" row of the Android TV home screen. */
@@ -117,12 +109,6 @@ class MainActivity : TauriActivity() {
     fun take(): String = titleLink.also { titleLink = "" }
   }
 
-  /** `window.OzgurceizleLink`: the pairing link a camera app opened this app with, handed over once. */
-  inner class LinkBridge {
-    @JavascriptInterface
-    fun take(): String = pairingLink.also { pairingLink = "" }
-  }
-
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     val marker = if (isTv) " OzgurceizleTV" else " OzgurceizleMobile"
@@ -130,7 +116,12 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(UpdateBridge(), "OzgurceizleAndroid")
     webView.addJavascriptInterface(PlayerBridge(), "OzgurceizlePlayer")
     webView.addJavascriptInterface(VoiceBridge(), "OzgurceizleVoice")
-    webView.addJavascriptInterface(LinkBridge(), "OzgurceizleLink")
+    val kameraIzni = KameraIzni()
+    if (!isTv) webView.addJavascriptInterface(kameraIzni, "OzgurceizleKamera")
+    // wry kendi istemcisini bu çağrıdan sonra, sayfa daha çalışmadan takar; sıradaki iş onu kapıyla sarar.
+    Handler(Looper.getMainLooper()).post {
+      webView.webChromeClient = KameraKapisi(RustWebChromeClient(this, (webView as RustWebView).id), kameraIzni)
+    }
     if (isTv && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       webView.addJavascriptInterface(HomeBridge(HomeScreen(applicationContext)), "OzgurceizleHome")
     }

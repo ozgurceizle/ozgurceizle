@@ -56,22 +56,19 @@ class Cihaz {
     if (esitle === 'ilk') {
       await defter.esitle(this.hesap);
       kopru.adlariEsle();
-      kopru.yakala(true);
-    } else {
-      kopru.tabanKur();
-      kopru.yakala(false);
     }
+    kopru.yakala();
     if (yap !== (bak as unknown)) yap(m);
-    kopru.silinenler();
-    kopru.yakala(false);
+    kopru.yakala();
     await defter.esitle(this.hesap);
-    kopru.silinenler();
-    kopru.yakala(false);
+    kopru.yakala();
     expect(kopru.uygula()).toBe(true);
     // Yazılan, yeni bir değişiklik gibi görünüp geri gönderilmez.
-    expect(kopru.yakala(false)).toBe(false);
+    expect(kopru.yakala()).toBe(false);
+    expect(kopru.farkli).toBe(false);
     const sonuc = yap === (bak as unknown) ? yap(m) : undefined;
     await defter.kaydet();
+    m.silinen.islemleriOnayla(kopru.islenen);
     this.#kapan();
     return sonuc as T;
   }
@@ -199,8 +196,7 @@ it('başka cihazda silineni kullanıcı aynı oturumda yeniden ekleyebilir', asy
   m.profil.selectProfile('main');
   const defter = await Defter.ac(pc.depo, pc.hesap.kim.ad, pc.hesap.sunucu.saat);
   const kopru = new m.Kopru(defter);
-  kopru.tabanKur();
-  kopru.yakala(false);
+  kopru.yakala();
   const kayitlar = [['kanal', 'trt'], ['oge', JSON.stringify(['later', 'movie|x'])], ['gecmis', 'movie|f']] as const;
   for (const [tur, anahtar] of kayitlar) defter.sil(tur, 'main', anahtar);
   expect(kopru.uygula()).toBe(true);
@@ -208,7 +204,7 @@ it('başka cihazda silineni kullanıcı aynı oturumda yeniden ekleyebilir', asy
   m.kanal.toggleFavorite('trt');
   m.liste.addToList('later', film('X'));
   m.gecmis.recordProgress(film('F'), null, 200, 9000);
-  kopru.yakala(false);
+  kopru.yakala();
   expect(kopru.uygula()).toBe(true);
   expect(bak(m)).toMatchObject({gecmis: [['F', 200, '']], kanal: ['trt']});
   expect(bak(m).liste[0][1]).toEqual(['X']);

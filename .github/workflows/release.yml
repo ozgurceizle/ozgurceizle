@@ -183,6 +183,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # Kartlardaki arka plan görselleri ve logolar (TMDB). Yoksa afiş gösterilir.
           VITE_TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          # Hesap eşitleme sunucusu. Yoksa hesap özelliği uygulamada hiç görünmez.
+          VITE_ESITLEME_SUNUCU: ${{ secrets.ESITLEME_SUNUCU }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         with:
           # latest.json in the release is what installed apps poll for updates.
@@ -259,6 +261,8 @@ jobs:
       - name: Build APK
         env:
           VITE_TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          # Hesap eşitleme sunucusu. Yoksa hesap özelliği uygulamada hiç görünmez.
+          VITE_ESITLEME_SUNUCU: ${{ secrets.ESITLEME_SUNUCU }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -338,6 +342,8 @@ jobs:
       - name: Build APK
         env:
           VITE_TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          # Hesap eşitleme sunucusu. Yoksa hesap özelliği uygulamada hiç görünmez.
+          VITE_ESITLEME_SUNUCU: ${{ secrets.ESITLEME_SUNUCU }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

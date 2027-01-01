@@ -31,7 +31,7 @@ export class CihazDeposu implements Depo {
     return new Promise((tamam, hata) => {
       const islem = this.db.transaction(['ayar', 'kayitlar'], 'readwrite');
       islem.oncomplete = () => tamam();
-      islem.onerror = islem.onabort = () => hata(islem.error);
+      islem.onerror = islem.onabort = () => hata(islem.error ?? new Error('depo başka hesabın'));
       yap(islem.objectStore('ayar'), islem.objectStore('kayitlar'));
     });
   }
@@ -45,10 +45,15 @@ export class CihazDeposu implements Depo {
     return {satirlar, konum};
   }
 
-  yaz(satirlar: Satir[], konum: Konum) {
+  /** Hesap bu arada kapanmış ya da değişmişse yazmaz: cihaz adı her hesapta başkadır. */
+  yaz(satirlar: Satir[], konum: Konum, cihaz: string) {
     return this.#islem((ayar, kayitlar) => {
-      for (const satir of satirlar) kayitlar.put(satir, JSON.stringify([satir.tur, satir.profil, satir.anahtar]));
-      ayar.put(konum, KONUM);
+      const hesap: IDBRequest<HesapKaydi | undefined> = ayar.get(HESAP);
+      hesap.onsuccess = () => {
+        if (hesap.result?.kim.ad !== cihaz) return ayar.transaction.abort();
+        for (const satir of satirlar) kayitlar.put(satir, JSON.stringify([satir.tur, satir.profil, satir.anahtar]));
+        ayar.put(konum, KONUM);
+      };
     });
   }
 

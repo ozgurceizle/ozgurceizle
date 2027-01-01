@@ -1,33 +1,31 @@
 import {useEffect, useState, useSyncExternalStore} from 'react';
 import type {ReactNode} from 'react';
-import {CaretRight, Desktop, DeviceMobile, Key, Plus, QrCode, Television, UserPlus} from '@phosphor-icons/react';
+import {CaretRight, Desktop, DeviceMobile, Key, Plus, Television, UserPlus} from '@phosphor-icons/react';
 import {AlertDialog} from '@astryxdesign/core/AlertDialog';
 import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
 import {Icon} from '@astryxdesign/core/Icon';
 import {List, ListItem} from '@astryxdesign/core/List';
-import {RadioList, RadioListItem} from '@astryxdesign/core/RadioList';
 import {Spinner} from '@astryxdesign/core/Spinner';
 import {HStack, VStack} from '@astryxdesign/core/Stack';
 import {Heading, Text} from '@astryxdesign/core/Text';
-import {TextInput} from '@astryxdesign/core/TextInput';
 
-import {bekleyenKod, kodKullanildi} from './esitle/baslat';
+import {SunucuHatasi} from './esitle/ag';
 import {
-  anlik, baglantiKodu, basla, cihazCikar, cihazEkle, dinle, esitle, gunMetni, hataMetni, hesabiSil, hesapAc,
-  kapat, kurtar, neZaman, yeniKurtarmaKodu, type CihazBilgisi,
+  anlik, basla, cihazCikar, dinle, esitle, gunMetni, hataMetni, hesabiSil, hesapAc, kapat, neZaman, yeniKurtarmaKodu,
+  type CihazBilgisi,
 } from './esitle/esitleme';
-import {yerelVeriVar} from './esitle/kopru';
-import {QrCodeSvg} from './TransferDialog';
+import {CihazEkle} from './CihazEkle';
+import {Adim, BulutKodu, EKLEME_YOLU, Eslesme, Kurtar, KurtarmaKodu, Sahne, useBaglanti, useIslem, useOdakGelsin} from './HesapAkisi';
+import styles from './hesap.module.css';
 
 /** Ayarlar > Hesap: hesap açma, cihaz bağlama ve hesaptaki cihazlar. */
 export function HesapBolumu() {
-  const {durum, hata} = useSyncExternalStore(dinle, anlik);
-  // Yalnız bir kez gösterilir; hesap açılmış olsa da kullanıcı "Yazdım" diyene dek ekranda kalır.
-  const [kurtarmaKodu, setKurtarmaKodu] = useState('');
+  const {durum, hata, bekleyenKod} = useSyncExternalStore(dinle, anlik);
+  const [oneri, setOneri] = useState<Oneri>();
+  const [sonra, setSonra] = useState(false);
   useEffect(() => void basla(), []);
 
-  if (kurtarmaKodu) return <KurtarmaKodu kod={kurtarmaKodu} onDone={() => setKurtarmaKodu('')} />;
   switch (durum) {
     case 'yukleniyor': return <Spinner label="Hesap açılıyor" />;
     case 'mesgul': return (
@@ -35,52 +33,29 @@ export function HesapBolumu() {
     );
     case 'kapali': return hata != null ? (
       <Banner status="error" title="Hesap bilgisi bu cihazdan okunamadı" endContent={<Button label="Tekrar dene" size="sm" onClick={() => void basla()} />} />
-    ) : <Baslangic onCode={setKurtarmaKodu} />;
+    ) : <Baslangic onKurtarildi={() => setOneri('kurtarildi')} />;
     case 'cikarildi': return <Cikarilmis />;
-    case 'acik': return <Hesap onCode={setKurtarmaKodu} />;
+    // Kod burada değil durumda durur: ayarlar ya da uygulama kapansa da "Yazdım" denene dek gösterilir.
+    case 'acik': return bekleyenKod && !sonra
+      ? <KurtarmaKodu kod={bekleyenKod} onSonra={() => setSonra(true)} />
+      : <Hesap oneri={oneri} onOneri={setOneri} onKod={() => setSonra(false)} />;
   }
 }
 
-/** Bir işlemin sürme ve hata hali; aynı anda ikinci kez başlamaz. */
-function useIslem() {
-  const [suruyor, setSuruyor] = useState(false);
-  const [hata, setHata] = useState<unknown>(null);
-  const calistir = async (yap: () => Promise<unknown>) => {
-    if (suruyor) return;
-    setSuruyor(true);
-    setHata(null);
-    try {
-      await yap();
-    } catch (e) {
-      setHata(e);
-    } finally {
-      setSuruyor(false);
-    }
-  };
-  return {suruyor, calistir, hataKutusu: hata != null && <Banner status="error" title={hataMetni(hata)} />};
-}
-
-function Adim({baslik, aciklama, onBack, children}: {baslik: string; aciklama?: string; onBack?: () => void; children: ReactNode}) {
-  return (
-    <VStack gap={4} hAlign="start">
-      <VStack gap={1}>
-        <Heading level={3}>{baslik}</Heading>
-        {aciklama && <Text color="secondary">{aciklama}</Text>}
-      </VStack>
-      {children}
-      {onBack && <Button label="Vazgeç" variant="ghost" onClick={onBack} />}
-    </VStack>
-  );
-}
+/** Listenin üstündeki güvenlik önerisi. */
+type Oneri = 'kurtarildi' | 'cikarildi' | undefined;
+const ONERILER = {
+  kurtarildi: {title: 'Tanımadığın cihaz var mı?', description: 'Aşağıdaki listede tanımadığın ya da artık kullanmadığın bir cihaz varsa çıkar, ardından yeni kurtarma kodu al.'},
+  cikarildi: {title: 'Çıkardığın cihaz kurtarma kodunu biliyor olabilir', description: 'Kod o cihazda gösterildiyse ya da cihaz başkasının elindeyse yeni kod al. Eskisi geçersiz olur.'},
+};
 
 /* ------------------------------------------------------ hesap yokken */
 
-function Baslangic({onCode}: {onCode: (kod: string) => void}) {
+function Baslangic({onKurtarildi}: {onKurtarildi: () => void}) {
   const [adim, setAdim] = useState<'' | 'bagla' | 'kurtar'>('');
-  // Karekod okutulup gelinmişse kullanıcı öteki cihazı bağlamak istiyor; hesap burada açılmalı.
-  const bekleyen = !!bekleyenKod();
   const {suruyor, calistir, hataKutusu} = useIslem();
-  if (adim) return <Katil kurtarma={adim === 'kurtar'} onBack={() => setAdim('')} />;
+  if (adim === 'bagla') return <Bagla onBack={() => setAdim('')} />;
+  if (adim === 'kurtar') return <Kurtar onBack={() => setAdim('')} onDone={onKurtarildi} />;
   return (
     <VStack gap={5}>
       <VStack gap={1}>
@@ -90,9 +65,6 @@ function Baslangic({onCode}: {onCode: (kod: string) => void}) {
           istenmez. Kayıtların cihazından çıkmadan şifrelenir, sunucu içeriğini göremez.
         </Text>
       </VStack>
-      {bekleyen && (
-        <Banner status="info" title="Okuttuğun cihazı bağlamak için önce hesap aç" description="Kod hazır bekliyor. Hesabın başka bir cihazdaysa karekodu o cihazla okut." />
-      )}
       {hataKutusu}
       <List hasDividers>
         <ListItem
@@ -101,12 +73,12 @@ function Baslangic({onCode}: {onCode: (kod: string) => void}) {
           startContent={<Icon icon={UserPlus} />}
           endContent={suruyor ? <Spinner size="sm" /> : <Icon icon={CaretRight} color="secondary" />}
           isDisabled={suruyor}
-          onClick={() => void calistir(async () => onCode(await hesapAc()))}
+          onClick={() => void calistir(() => hesapAc())}
         />
         <ListItem
           label="Hesabıma bağlan"
           description="Öteki cihazın yanındaysa"
-          startContent={<Icon icon={QrCode} />}
+          startContent={<Icon icon={DeviceMobile} />}
           endContent={<Icon icon={CaretRight} color="secondary" />}
           isDisabled={suruyor}
           onClick={() => setAdim('bagla')}
@@ -124,151 +96,56 @@ function Baslangic({onCode}: {onCode: (kod: string) => void}) {
   );
 }
 
-function Katil({kurtarma, onBack}: {kurtarma: boolean; onBack: () => void}) {
-  const [secim, setSecim] = useState('birlestir');
-  const [hazir, setHazir] = useState(() => !yerelVeriVar());
-  if (hazir) return kurtarma ? <Kurtar ayri={secim === 'ayri'} onBack={onBack} /> : <Bagla ayri={secim === 'ayri'} onBack={onBack} />;
+/** Bulut koyu zemin ister: ayarların teması ne olursa olsun kendi panelinde durur. */
+function Bagla({onBack}: {onBack: () => void}) {
+  const baglanti = useBaglanti();
   return (
-    <Adim baslik="Bu cihazda izlediklerin ne olsun?" onBack={onBack}>
-      <RadioList label="Bu cihazdaki kayıtlar" isLabelHidden value={secim} onChange={setSecim}>
-        <RadioListItem value="birlestir" label="Hesapla birleştir" description="Bu cihazı da sen kullanıyorsan" />
-        <RadioListItem value="ayri" label="Ayrı profil olarak ekle" description="Bu cihazı başkası kullanıyorsa kayıtlar karışmaz" />
-      </RadioList>
-      <Button label="Devam" variant="primary" onClick={() => setHazir(true)} />
-    </Adim>
-  );
-}
-
-function Bagla({ayri, onBack}: {ayri: boolean; onBack: () => void}) {
-  const [deneme, setDeneme] = useState(0);
-  const [oda, setOda] = useState<{kod: string; karekod: string}>();
-  const [katilan, setKatilan] = useState<{sayi: string; onayla(ayri: boolean): Promise<void>}>();
-  const [hata, setHata] = useState<unknown>(null);
-  const {suruyor, calistir, hataKutusu} = useIslem();
-  useEffect(() => {
-    const iptal = new AbortController();
-    setHata(null);
-    setOda(undefined);
-    setKatilan(undefined);
-    void (async () => {
-      try {
-        const yeni = await baglantiKodu(iptal.signal);
-        if (iptal.signal.aborted) return;
-        setOda(yeni);
-        const gelen = await yeni.katilim();
-        if (!iptal.signal.aborted) setKatilan(gelen);
-      } catch (e) {
-        if (!iptal.signal.aborted) setHata(e);
-      }
-    })();
-    return () => iptal.abort();
-  }, [deneme]);
-
-  if (hata != null) return (
-    <Adim baslik="Bağlanamadı" onBack={onBack}>
-      <Banner status="error" title={hataMetni(hata)} />
-      <Button label="Yeni kod al" variant="primary" onClick={() => setDeneme(n => n + 1)} />
-    </Adim>
-  );
-  if (katilan) return (
-    <Adim baslik="İki ekranda da aynı sayı mı?" aciklama="Farklıysa vazgeç: araya başka bir cihaz girmiş olabilir." onBack={onBack}>
-      <Sayi>{katilan.sayi}</Sayi>
-      {hataKutusu}
-      {suruyor && <Text color="secondary">Öteki cihazda da onayla.</Text>}
-      <Button label="Sayılar aynı" variant="primary" isLoading={suruyor} onClick={() => void calistir(() => katilan.onayla(ayri))} />
-    </Adim>
-  );
-  return (
-    <Adim
-      baslik="Hesabının olduğu cihazda aç"
-      aciklama="Orada Ayarlar > Hesap > Cihaz ekle bölümüne bu kodu yaz. Telefonsa kamerasıyla karekodu da okutabilirsin."
-      onBack={onBack}>
-      {oda ? (
-        <HStack gap={6} vAlign="center" wrap="wrap">
-          <QrCodeSvg value={oda.karekod} label="Bağlantı karekodu" />
-          <VStack gap={2}>
-            <Sayi>{oda.kod}</Sayi>
-            <HStack gap={2} vAlign="center">
-              <Spinner size="sm" />
-              <Text type="supporting" color="secondary">Öteki cihaz bekleniyor. Kod 5 dakika geçerli.</Text>
-            </HStack>
-          </VStack>
-        </HStack>
-      ) : <Spinner label="Kod hazırlanıyor" />}
-    </Adim>
-  );
-}
-
-/** Başka bir ekrandakiyle karşılaştırılacak ya da oraya yazılacak metin. */
-function Sayi({children}: {children: string}) {
-  return <Text type="display-3" hasTabularNumbers>{children}</Text>;
-}
-
-function Kurtar({ayri, onBack}: {ayri: boolean; onBack: () => void}) {
-  const [kod, setKod] = useState('');
-  const [yanlis, setYanlis] = useState(false);
-  const {suruyor, calistir, hataKutusu} = useIslem();
-  const gonder = () => void calistir(async () => setYanlis(!await kurtar(kod, ayri)));
-  return (
-    <Adim baslik="Kurtarma kodunu yaz" aciklama="Hesabı açarken not aldığın 28 karakterlik kod." onBack={onBack}>
-      <TextInput
-        label="Kurtarma kodu"
-        value={kod}
-        onChange={yeni => {
-          setKod(yeni.toLocaleUpperCase('en'));
-          setYanlis(false);
-        }}
-        onEnter={gonder}
-        placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
-        status={yanlis ? {type: 'error', message: 'Bu kodla bir hesap bulunamadı. Harfleri tek tek karşılaştır.'} : undefined}
-        width="100%"
-      />
-      {hataKutusu}
-      <Button label="Hesaba gir" variant="primary" isLoading={suruyor} isDisabled={!kod.trim()} onClick={gonder} />
-    </Adim>
+    <VStack gap={5}>
+      {baglanti.hata == null && (
+        <VStack gap={2} hAlign="center" className={`${styles.koyu} ${styles.panel}`}>
+          <Sahne bulut={baglanti.oda?.bulut} bitti={!!baglanti.katilan} />
+          <BulutKodu baglanti={baglanti} />
+        </VStack>
+      )}
+      {baglanti.katilan || baglanti.hata != null ? <Eslesme key={baglanti.tur} baglanti={baglanti} onBack={onBack} /> : (
+        <Adim
+          baslik="Hesabına bağlan"
+          aciklama={`Hesabının açık olduğu cihazda ${EKLEME_YOLU} aç. Kamerasını buluta tut ya da kodu yaz.`}
+          onBack={onBack}
+        />
+      )}
+    </VStack>
   );
 }
 
 /* ------------------------------------------------------- hesap açıkken */
 
-function KurtarmaKodu({kod, onDone}: {kod: string; onDone: () => void}) {
-  const [kopyalandi, setKopyalandi] = useState(false);
-  return (
-    <Adim
-      baslik="Kurtarma kodunu yaz ve sakla"
-      aciklama="Bütün cihazlarını kaybedersen hesaba yalnız bu kodla girebilirsin. Bir daha gösterilmez, bizde de kopyası yok.">
-      <Heading level={2}>{kod}</Heading>
-      <Banner status="warning" title="Bu kodu gören herkes hesabına girebilir" description="Kimseye gönderme. Destek adına isteyen olursa verme." />
-      <HStack gap={2}>
-        <Button label="Yazdım, devam et" variant="primary" onClick={onDone} />
-        <Button
-          label={kopyalandi ? 'Kopyalandı' : 'Kopyala'}
-          onClick={() => void navigator.clipboard?.writeText(kod).then(() => setKopyalandi(true), () => undefined)}
-        />
-      </HStack>
-    </Adim>
-  );
-}
-
 const cihazSimgesi = (isim: string) => (isim.startsWith('TV') ? Television : isim.startsWith('Telefon') ? DeviceMobile : Desktop);
 
 type Onay = 'yenile' | 'kapat' | 'sil' | CihazBilgisi;
 
-function Hesap({onCode}: {onCode: (kod: string) => void}) {
-  const {cihazlar, son, hata, calisiyor} = useSyncExternalStore(dinle, anlik);
-  const [ekliyor, setEkliyor] = useState(() => !!bekleyenKod());
+function Hesap({oneri, onOneri, onKod}: {oneri: Oneri; onOneri: (yeni: Oneri) => void; onKod: () => void}) {
+  const {cihazlar, son, hata, calisiyor, bekleyenKod} = useSyncExternalStore(dinle, anlik);
+  const [ekliyor, setEkliyor] = useState(false);
   const [onay, setOnay] = useState<Onay>();
   const {suruyor, calistir, hataKutusu} = useIslem();
-  if (ekliyor) return <Ekle onDone={() => setEkliyor(false)} />;
+  if (ekliyor) return <CihazEkle onDone={() => setEkliyor(false)} />;
 
   const sor = onay && (typeof onay === 'object' ? {
     title: `${onay.isim} çıkarılsın mı?`,
-    description: 'Bu cihaz artık yeni kayıtları göremez. Üzerinde daha önce eşitlenmiş olanlar kalır. Kurtarma kodunu da görmüş olabilecek birinin elindeyse ardından yeni kod al.',
-    actionLabel: 'Çıkar', yap: () => cihazCikar(onay.ad),
+    description: 'Bu cihaz artık yeni kayıtları göremez. Üzerinde daha önce eşitlenmiş olanlar kalır.',
+    actionLabel: 'Çıkar', yap: async () => {
+      await cihazCikar(onay.ad);
+      onOneri('cikarildi');
+    },
   } : {
     yenile: {
       title: 'Yeni kurtarma kodu alınsın mı?', description: 'Eski kod hemen geçersiz olur.',
-      actionLabel: 'Yeni kod al', yap: async () => onCode(await yeniKurtarmaKodu()),
+      actionLabel: 'Yeni kod al', yap: async () => {
+        onKod();
+        await yeniKurtarmaKodu();
+        onOneri(undefined);
+      },
     },
     kapat: {
       title: 'Hesap bu cihazda kapatılsın mı?',
@@ -287,7 +164,7 @@ function Hesap({onCode}: {onCode: (kod: string) => void}) {
   return (
     <VStack gap={6}>
       {hata != null && !calisiyor ? (
-        <Banner status="warning" title={hataMetni(hata)} description="Değişikliklerin bu cihazda duruyor, bağlantı gelince gönderilir." endContent={<Button label="Yeniden dene" size="sm" onClick={() => void esitle()} />} />
+        <Banner status="warning" title={hataMetni(hata)} description={hata instanceof SunucuHatasi && hata.kod === 'ag' ? 'Değişikliklerin bu cihazda duruyor, bağlantı gelince gönderilir.' : undefined} endContent={<Button label="Yeniden dene" size="sm" onClick={() => void esitle()} />} />
       ) : (
         <HStack gap={3} vAlign="center" justify="between" wrap="wrap">
           <Text color="secondary" role="status">
@@ -297,7 +174,26 @@ function Hesap({onCode}: {onCode: (kod: string) => void}) {
         </HStack>
       )}
       {hataKutusu}
-      <VStack gap={2}>
+      {bekleyenKod && (
+        <Banner
+          status="warning"
+          title="Kurtarma kodunu henüz yazmadın"
+          endContent={<Button label="Kodu göster" size="sm" onClick={onKod} />}
+        />
+      )}
+      {oneri && (
+        <Banner
+          key={oneri}
+          status="warning"
+          title={ONERILER[oneri].title}
+          description={ONERILER[oneri].description}
+          endContent={<Button label="Yeni kod al" size="sm" isDisabled={suruyor} onClick={() => setOnay('yenile')} />}
+          isDismissable
+          dismissLabel="Kapat"
+          onDismiss={() => onOneri(undefined)}
+        />
+      )}
+      <Cihazlar>
         <Heading level={3}>Cihazların</Heading>
         <List hasDividers>
           {cihazlar.map(c => (
@@ -313,7 +209,7 @@ function Hesap({onCode}: {onCode: (kod: string) => void}) {
           ))}
           <ListItem label="Cihaz ekle" startContent={<Icon icon={Plus} />} onClick={() => setEkliyor(true)} />
         </List>
-      </VStack>
+      </Cihazlar>
       <VStack gap={2}>
         <Heading level={3}>Hesap</Heading>
         <List hasDividers>
@@ -339,43 +235,9 @@ function Hesap({onCode}: {onCode: (kod: string) => void}) {
   );
 }
 
-function Ekle({onDone}: {onDone: () => void}) {
-  const [kod, setKod] = useState(bekleyenKod);
-  const [katilan, setKatilan] = useState<{sayi: string; onayla(): Promise<void>}>();
-  const [iptal] = useState(() => ({simdiki: new AbortController()}));
-  const {suruyor, calistir, hataKutusu} = useIslem();
-  useEffect(() => {
-    // Geliştirme modunda etki iki kez çalışır; iptal edilmiş olan yeniden kullanılmasın.
-    if (iptal.simdiki.signal.aborted) iptal.simdiki = new AbortController();
-    kodKullanildi();
-    return () => iptal.simdiki.abort();
-  }, [iptal]);
-  const gonder = () => void calistir(async () => setKatilan(await cihazEkle(kod, iptal.simdiki.signal)));
-
-  if (katilan) return (
-    <Adim baslik="İki ekranda da aynı sayı mı?" aciklama="Farklıysa vazgeç: araya başka bir cihaz girmiş olabilir." onBack={onDone}>
-      <Sayi>{katilan.sayi}</Sayi>
-      {hataKutusu}
-      <Button label="Sayılar aynı, cihazı ekle" variant="primary" isLoading={suruyor} onClick={() => void calistir(async () => {
-        await katilan.onayla();
-        onDone();
-      })} />
-    </Adim>
-  );
-  return (
-    <Adim
-      baslik="Cihaz ekle"
-      aciklama="Eklenecek cihazda Ayarlar > Hesap > Hesabıma bağlan’ı seç, ekrandaki kodu buraya yaz. Yalnız yanındaki cihazı ekle: eklenen cihaz bütün kayıtlarını görür."
-      onBack={onDone}>
-      {kod.includes(':') ? (
-        <Text>Karekod okundu.</Text>
-      ) : (
-        <TextInput label="8 karakterlik kod" value={kod} onChange={yeni => setKod(yeni.toLocaleUpperCase('en'))} onEnter={gonder} placeholder="XXXX-XXXX" hasAutoFocus />
-      )}
-      {hataKutusu}
-      <Button label="Devam" variant="primary" isLoading={suruyor} isDisabled={!kod.trim()} onClick={gonder} />
-    </Adim>
-  );
+/** Cihaz ekleme ekranından dönünce odak buraya gelir. */
+function Cihazlar({children}: {children: ReactNode}) {
+  return <VStack {...useOdakGelsin()} gap={2}>{children}</VStack>;
 }
 
 function Cikarilmis() {

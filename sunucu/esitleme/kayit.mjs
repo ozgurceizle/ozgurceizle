@@ -1,14 +1,25 @@
 import { coz, denetle, dogru, kutu, ozet, sayi, sekil } from './bicim.mjs';
 
+/** Bir sayfadaki kutuların toplamı; 200 büyük kayıt tek yanıta sığdırılmaz. */
+const SAYFA = 1024 ** 2;
+
 const alanlar = 'id,surum,donem,cihaz,kutu,imza,sira';
 
 /** @param {ReturnType<import('./depo.mjs').depoAc>['sql']} sql
  * @param {import('./uclar.mjs').Oturum} oturum @param {number} sonra @param {number} adet */
 export function oku(sql, { id, hesap }, sonra, adet) {
   denetle(adet >= 1 && adet <= 200);
-  const kayitlar = sql('SELECT ' + alanlar + ' FROM kayit WHERE hesap=? AND sira>? ORDER BY sira LIMIT ?')
-    .all(id, sonra, adet);
-  return { kayitlar, bas: hesap.bas, devam: kayitlar.length === adet && kayitlar.at(-1).sira < hesap.bas };
+  let boy = 0, son = sonra;
+  for (const k of sql('SELECT sira,length(kutu) AS boy FROM kayit WHERE hesap=? AND sira>? ORDER BY sira LIMIT ?')
+    .all(id, sonra, adet)) {
+    if (boy && boy + k.boy > SAYFA) break;
+    boy += k.boy;
+    son = k.sira;
+  }
+  const kayitlar = sql('SELECT ' + alanlar + ' FROM kayit WHERE hesap=? AND sira>? AND sira<=? ORDER BY sira')
+    .all(id, sonra, son);
+  // Hesabın son sırası her zaman duran bir kayda aittir.
+  return { kayitlar, bas: hesap.bas, devam: kayitlar.length > 0 && son < hesap.bas };
 }
 
 /** @param {ReturnType<import('./depo.mjs').depoAc>['sql']} sql

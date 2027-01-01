@@ -6,7 +6,8 @@
 import {useMemo, useSyncExternalStore} from 'react';
 
 import type {MediaItem} from './api';
-import {silindi} from './esitle/silinen';
+import {paylasilir} from './esitle/birlesim';
+import {degistirildi, silindi} from './esitle/silinen';
 import {historyKey} from './history';
 import {readStorage} from './player/playerUtils';
 import {writeStorage} from './storage';
@@ -98,6 +99,10 @@ if (typeof window !== 'undefined') {
 
 /* -------------------------------------------------------------- yazma */
 
+const islem = (id: string, key?: string) => ({
+  tur: key === undefined ? 'liste' : 'oge', profil: activeProfile()?.id ?? MAIN_PROFILE_ID, anahtar: key === undefined ? id : JSON.stringify([id, key]),
+} as const);
+
 export function createList(name: string): string {
   const id = `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   commit([...lists, {id, name: name.trim() || 'Yeni liste', createdAt: Date.now(), entries: []}]);
@@ -107,20 +112,23 @@ export function createList(name: string): string {
 export function renameList(id: string, name: string) {
   const trimmed = name.trim();
   if (!trimmed) return;
+  degistirildi({...islem(id), alanlar: ['ad']});
   commit(lists.map(l => (l.id === id ? {...l, name: trimmed} : l)));
 }
 
 export function deleteList(id: string) {
   if (BUILT_IN.has(id)) return;
-  silindi({tur: 'liste', profil: activeProfile()?.id ?? MAIN_PROFILE_ID, anahtar: id});
+  silindi(islem(id));
   commit(lists.filter(l => l.id !== id));
 }
 
 export function addToList(id: string, item: MediaItem) {
   const key = historyKey(item);
+  if (!lists.some(l => l.id === id && !l.entries.some(e => e.key === key))) return;
+  degistirildi(islem(id, key));
   commit(
     lists.map(l =>
-      l.id !== id || l.entries.some(e => e.key === key)
+      l.id !== id
         ? l
         : {...l, entries: [{key, item: {...item, episodes: []}, addedAt: Date.now()}, ...l.entries]},
     ),
@@ -129,7 +137,9 @@ export function addToList(id: string, item: MediaItem) {
 
 export function removeFromList(id: string, item: MediaItem) {
   const key = historyKey(item);
-  silindi({tur: 'oge', profil: activeProfile()?.id ?? MAIN_PROFILE_ID, anahtar: JSON.stringify([id, key])});
+  const entry = lists.find(l => l.id === id)?.entries.find(e => e.key === key);
+  if (!entry) return;
+  silindi({...islem(id, key), paylasilir: paylasilir(entry.item)});
   commit(lists.map(l => (l.id === id ? {...l, entries: l.entries.filter(e => e.key !== key)} : l)));
 }
 

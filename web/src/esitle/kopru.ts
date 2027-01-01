@@ -8,13 +8,14 @@ import type {FollowState} from '../follow';
 import type {HistoryEntry, Progress} from '../history';
 import type {UserList} from '../lists';
 import {
-  activeProfile, getProfiles, isDefaultAvatar, MAIN_PROFILE_ID, profileKey, renameProfileId, replaceProfiles,
+  activeProfile, getProfiles, guardian, isDefaultAvatar, MAIN_PROFILE_ID, newProfileId, profileKey, reloadProfiles, renameProfileId,
+  replaceProfiles, updateProfile,
   type AvatarStyle, type Profile,
 } from '../profiles';
-import {writeRaw} from '../storage';
-import {alanlar, duzYaz, type Deger} from './birlesim';
+import {writeRaw} from '../rawStorage';
+import {alanlar, damgaAni, duzYaz, enYeniDamga, ogeAnahtari, paylasilir, uzakMi, type Damga, type Deger, type Durum} from './birlesim';
 import type {Defter, Satir} from './defter';
-import {silinenleriAl} from './silinen';
+import {degistirildi, goruldu, islemler, islemleriTasi, profilIslemleriTasi, type Islem} from './silinen';
 
 export const ANAHTARLAR = {
   gecmis: 'ozgurceizle.history.v1',
@@ -24,11 +25,17 @@ export const ANAHTARLAR = {
 } as const;
 
 const EN_COK_GECMIS = 80;
-/** Bundan eski izleme, değişiklik şimdi fark edilse de kendi tarihiyle girer. */
-const TAZE = 60_000;
 /** İçerik bilgisi siteye göre az çok değişir: kayıtta bir kez yazılır, cihazlar birbirininkini ezmez. */
 const SABIT = new Set(['takip.o', 'oge.o', 'oge.t', 'liste.t', 'profil.t']);
+/** Silinemeyen listeler (bkz. lists.ts). */
+const YERLESIK: Record<string, string> = {later: 'İzlemek istediklerim', favorites: 'Favorilerim'};
 const RESIMLER: readonly unknown[] = ['adventurer', 'bottts', 'funEmoji', 'lorelei', 'thumbs', 'bigSmile', 'title'] satisfies AvatarStyle[];
+
+/** Bu cihazın deposunda yer kalmadı. */
+export class YerHatasi extends Error {}
+function yerSart(yazildi: boolean) {
+  if (!yazildi) throw new YerHatasi('cihazda yer yok');
+}
 
 /** Bir kaydın eşitlenen alanları: değer ve o değerin kendi tarihi. */
 type Alanlar = Record<string, [deger: Deger, tarih: number]>;
@@ -36,14 +43,18 @@ interface Kayit {
   tur: string;
   anahtar: string;
   /** Değişmediyse alanlara bakılmaz; oynatırken bütün geçmiş yeniden yazıya dökülmesin. */
-  iz?: string;
-  alanlar(): Alanlar;
+  iz: string;
+  /** Yalnız bu cihazda açılan içerikse null: gönderilmez. */
+  alanlar(): Alanlar | null;
 }
 
 const adi = (tur: string, profil: string, anahtar: string) => JSON.stringify([tur, profil, anahtar]);
 const nesneMi = (x: unknown): x is Record<string, any> => !!x && typeof x === 'object' && !Array.isArray(x);
 const sayiMi = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 const metinMi = (x: unknown): x is string => typeof x === 'string';
+const ayniAd = (a: unknown, b: string) => String(a).trim().toLocaleLowerCase('tr-TR') === b.trim().toLocaleLowerCase('tr-TR');
+/** Silindiği yazılı kayıt. Boş ama silme damgasız kayıt bozuktur, silme sayılmaz. */
+const silik = (d: Durum | undefined) => !!d?.d && !alanlar(d).size;
 
 function oku(anahtar: string): unknown {
   try {
@@ -63,67 +74,114 @@ function yaz(anahtar: string, deger: unknown): boolean {
 
 /* -------------------------------------------------- kayıt biçimleri */
 
-const VEKIL = /^http:\/\/127\.0\.0\.1:\d+\/([a-z]+)\?(?:k=[0-9a-f]*&)?/;
-/** Yalnız bu cihazda açılan içerik: dosya, yerel sunucu. */
-const YEREL = /^(?:file|blob|data|content):|^https?:\/\/(?:127\.|localhost)|^[\\/]|^[a-z]:[\\/]/i;
+const VEKIL = /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/[a-z]+\?(.*)/i;
+/** Vekilin portu ve anahtarı bu oturuma özeldir: afişin yalnız asıl adresi çıkar. */
+function afis(poster: unknown): string {
+  const sorgu = VEKIL.exec(String(poster))?.[1];
+  const asil = sorgu === undefined ? poster : new URLSearchParams(sorgu).get('u');
+  return uzakMi(asil) ? asil : '';
+}
 
-/** Vekilin portu ve anahtarı bu oturuma özeldir, dışarı çıkmaz; alan cihaz kendi vekilini koyar. */
-const paketle = (item: MediaItem): Deger => JSON.parse(JSON.stringify({
-  ...item, episodes: [], poster: item.poster.replace(VEKIL, 'http://127.0.0.1:0/$1?'),
-}));
-const icerikMi = (x: unknown): x is MediaItem =>
-  nesneMi(x) && metinMi(x.title) && metinMi(x.url) && metinMi(x.poster) && metinMi(x.mediaType) && metinMi(x.providerId);
-const icerik = (x: MediaItem): MediaItem => ({
-  ...x, providerName: x.providerName ?? '', episodes: [], alternateMatches: Array.isArray(x.alternateMatches) ? x.alternateMatches : [],
-});
+/** İçeriğin cihazlar arasında taşınan hali; gidene de gelene de uygulanır. Başka cihazda açılmayacaksa null. */
+function paketle(x: unknown): (MediaItem & Record<string, Deger>) | null {
+  if (!nesneMi(x) || !paylasilir(x)) return null;
+  const ekler = ['originalTitle', 'year', 'rating', 'description'].filter(ad => metinMi(x[ad])).map(ad => [ad, x[ad]]);
+  const digerleri = (Array.isArray(x.alternateMatches) ? x.alternateMatches : [])
+    .filter(m => nesneMi(m) && uzakMi(m.url) && metinMi(m.title) && metinMi(m.providerId) && ['movie', 'series'].includes(m.mediaType))
+    .map(m => ({providerId: m.providerId, providerName: String(m.providerName ?? ''), url: m.url, title: m.title, mediaType: m.mediaType}));
+  return {
+    title: x.title, url: x.url, poster: afis(x.poster), mediaType: x.mediaType, providerId: x.providerId,
+    providerName: metinMi(x.providerName) ? x.providerName : '', episodes: [], alternateMatches: digerleri, ...Object.fromEntries(ekler),
+  };
+}
+/** Gelen içerik. Afişi, açan cihazın vekilinden geçecek biçimde saklanır (bkz. proxyUrl.ts). */
+function icerik(x: unknown): MediaItem | null {
+  const p = paketle(x);
+  return p && {...p, poster: p.poster && `http://127.0.0.1:0/img?u=${encodeURIComponent(p.poster)}&r=${encodeURIComponent(p.url)}`};
+}
 
 const ilerleme = (p: Progress): Deger => [Math.round(p.position), Math.round(p.duration), p.finished ? 1 : 0, p.updatedAt];
 function ilerlemeOku(x: unknown): Progress | null {
   if (!Array.isArray(x) || !x.slice(0, 4).every(sayiMi) || x.length < 4) return null;
   return {position: Math.max(0, x[0]), duration: Math.max(0, x[1]), finished: x[2] === 1, updatedAt: x[3]};
 }
-const bolum = (x: unknown): EpisodeItem | null =>
-  nesneMi(x) && metinMi(x.url) && metinMi(x.title) && sayiMi(x.season) && sayiMi(x.episode) ? (x as EpisodeItem) : null;
+const bolum = (x: unknown): (EpisodeItem & Record<string, Deger>) | null =>
+  nesneMi(x) && uzakMi(x.url) && metinMi(x.title) && sayiMi(x.season) && sayiMi(x.episode)
+    ? {title: x.title, url: x.url, season: x.season, episode: x.episode} : null;
 
 const BOLUM = 'b:';
+/** Numarasız bölümün anahtarı adresidir (bkz. history.ts `episodeKey`). */
+const bolumAdi = (ad: string) => /^s-?\d+e-?\d+$/.test(ad) || uzakMi(ad);
+const bolumAlani = (alan: string) => alan.startsWith(BOLUM) && bolumAdi(alan.slice(BOLUM.length));
+const sonHal = (e: HistoryEntry): Deger => [...(ilerleme(e) as Deger[]), bolum(e.episode), bolum(e.next)];
 
-function gecmisAlanlari(e: HistoryEntry): Alanlar {
-  const sonuc: Alanlar = {
-    o: [paketle(e.item), e.updatedAt],
+function gecmisAlanlari(e: HistoryEntry): Alanlar | null {
+  const o = paketle(e.item);
+  if (!o) return null;
+  return Object.fromEntries([
+    ['o', [o, e.updatedAt]],
     // Kalınan yer ile hangi bölüm olduğu birbirinden ayrılamaz: tek alan.
-    s: [[...(ilerleme(e) as Deger[]), e.episode as Deger, e.next as Deger], e.updatedAt],
-  };
-  for (const [ad, p] of Object.entries(e.episodes ?? {})) {
-    if (ilerlemeOku(ilerleme(p))) sonuc[BOLUM + ad] = [ilerleme(p), p.updatedAt];
-  }
-  return sonuc;
+    ['s', [sonHal(e), e.updatedAt]],
+    ...Object.entries(e.episodes ?? {}).filter(([ad, p]) => bolumAdi(ad) && nesneMi(p) && ilerlemeOku(ilerleme(p)))
+      .map(([ad, p]) => [BOLUM + ad, [ilerleme(p), p.updatedAt]]),
+  ]);
 }
 
-function gecmisKur(anahtar: string, a: Map<string, Deger>): HistoryEntry | null {
-  const [s, o] = [a.get('s'), a.get('o')];
+function gecmisKur(anahtar: string, a: Map<string, Deger>, yerel?: HistoryEntry): HistoryEntry | null {
+  const s = a.get('s');
   const son = ilerlemeOku(s);
-  if (!son || !icerikMi(o)) return null;
+  const item = icerik(a.get('o'));
+  if (!son || !item) return null;
   const bolumler = [...a].filter(([ad]) => ad.startsWith(BOLUM))
     .map(([ad, p]): [string, Progress | null] => [ad.slice(BOLUM.length), ilerlemeOku(p)])
-    .filter((x): x is [string, Progress] => !!x[1]);
+    .filter((x): x is [string, Progress] => bolumAdi(x[0]) && !!x[1]);
+  // Yalnız bu cihazda açılan bölümler defterde yoktur, burada durur.
+  const buradakiler = Object.entries(yerel?.episodes ?? {}).filter(([ad]) => !bolumAdi(ad));
+  const kurulan = {...son, key: anahtar, episode: bolum((s as Deger[])[4]), next: bolum((s as Deger[])[5])};
   return {
-    ...son, key: anahtar, item: icerik(o), episode: bolum((s as Deger[])[4]), next: bolum((s as Deger[])[5]),
-    episodes: Object.fromEntries(bolumler),
+    ...(yerel && duzYaz(sonHal(yerel)) === duzYaz(s) ? yerel : kurulan),
+    item: yerel && duzYaz(paketle(yerel.item)) === duzYaz(paketle(item)) ? yerel.item : item,
+    episodes: Object.fromEntries([...buradakiler, ...bolumler]),
   };
 }
 
-const takipAlanlari = (s: FollowState): Alanlar => ({
-  o: [paketle(s.item), s.checkedAt],
-  g: [s.seenCount, s.checkedAt],
-});
+function takipAlanlari(s: FollowState): Alanlar | null {
+  const o = paketle(s.item);
+  // Ne zaman görüldüğü bilinmez; iki cihaz ilk birleşirken çok görülen kalsın diye tarih yerine sayısı yazılır.
+  return o && {o: [o, s.checkedAt], g: [s.seenCount, s.seenCount]};
+}
 
 function takipKur(a: Map<string, Deger>, yerel?: FollowState): FollowState | null {
-  const [g, o] = [a.get('g'), a.get('o')];
-  if (!sayiMi(g) || !icerikMi(o)) return null;
+  const g = a.get('g');
+  const item = icerik(a.get('o'));
+  if (!sayiMi(g) || !item) return null;
   // Yeni bölüm var mı, her cihaz kendi denetler; ortak olan nereye kadar görüldüğüdür.
   return yerel ? {...yerel, seenCount: g, latestCount: Math.max(g, yerel.latestCount)}
-    : {seenCount: g, latestCount: g, latest: null, checkedAt: 0, item: icerik(o)};
+    : {seenCount: g, latestCount: g, latest: null, checkedAt: 0, item};
 }
+
+/* ---------------------------------------------- ebeveyn sınırları */
+
+type Sinirlar = Pick<Profile, 'maxAge' | 'dailyMinutes' | 'bedtime'>;
+/** Alan → profildeki adı. Üçünde de küçük olan sıkıdır. */
+const SINIRLAR = {y: 'maxAge', s: 'dailyMinutes', u: 'bedtime'} as const;
+type SinirAlani = keyof typeof SINIRLAR;
+const SINIR_ALANLARI = Object.keys(SINIRLAR) as SinirAlani[];
+
+const SINIR_BICIMI: Record<SinirAlani, (x: unknown) => boolean> = {
+  y: x => sayiMi(x) && Number.isInteger(x) && x > 0 && x <= 18,
+  s: x => sayiMi(x) && x > 0 && x <= 1440,
+  // 06:00'dan erken yatma saati profili bütün gün kilitler.
+  u: x => metinMi(x) && /^(?:0[6-9]|1\d|2[0-3]):[0-5]\d$/.test(x),
+};
+const siki = <T extends string | number>(a: T | undefined, b: T | undefined) => (a === undefined ? b : b === undefined || a < b ? a : b);
+const ikisindenSiki = (a: Sinirlar, b: Sinirlar): Sinirlar => ({
+  maxAge: siki(a.maxAge, b.maxAge), dailyMinutes: siki(a.dailyMinutes, b.dailyMinutes), bedtime: siki(a.bedtime, b.bedtime),
+});
+/** Hesaptaki sınırlar; biçimi bozuk olanın yerine yereldeki kalır. */
+const sinirlarOku = (a: Map<string, Deger>, yerel?: Sinirlar): Sinirlar => Object.fromEntries(
+  SINIR_ALANLARI.map(alan => [SINIRLAR[alan], !a.has(alan) ? undefined : SINIR_BICIMI[alan](a.get(alan)) ? a.get(alan) : yerel?.[SINIRLAR[alan]]]),
+);
 
 function profilAlanlari(p: Profile): Alanlar {
   // İlk profil her cihazda vardır: adı ya da resmi seçilmemişse seçilmiş olanı ezmesin.
@@ -138,23 +196,22 @@ function profilAlanlari(p: Profile): Alanlar {
   };
 }
 
-function profilKur(id: string, a: Map<string, Deger>, yerel?: Profile): Profile | null {
+/** `sinirlar` verilmezse hesaptakiler geçer. */
+function profilKur(id: string, a: Map<string, Deger>, yerel?: Profile, sinirlar = sinirlarOku(a, yerel)): Profile | null {
   const [ad, r] = [a.get('ad'), a.get('r')];
-  if (!metinMi(ad) || !Array.isArray(r) || !RESIMLER.includes(r[0]) || !metinMi(r[1])) return null;
+  if (!metinMi(ad) || !ad.trim() || !Array.isArray(r) || !RESIMLER.includes(r[0]) || !metinMi(r[1])) return null;
   const {maxAge: _y, dailyMinutes: _s, bedtime: _u, ...kalan} = yerel ?? {createdAt: Number(a.get('t')) || 0};
-  const [y, s, u] = [a.get('y'), a.get('s'), a.get('u')];
   return {
     ...kalan, id, name: ad.slice(0, 24), avatarStyle: r[0] as AvatarStyle, avatarSeed: r[1],
-    ...(sayiMi(y) && {maxAge: y}), ...(sayiMi(s) && {dailyMinutes: s}), ...(metinMi(u) && {bedtime: u}),
+    ...Object.fromEntries(Object.entries(sinirlar).filter(([, x]) => x !== undefined)),
   };
 }
 
-const harita = <T>(ham: unknown, gecerli: (x: any) => boolean) =>
-  new Map(Object.entries(nesneMi(ham) ? ham : {}).filter(([, x]) => nesneMi(x) && gecerli(x))) as Map<string, T>;
-const gecmisOku = (profil: string) =>
-  harita<HistoryEntry>(oku(profileKey(ANAHTARLAR.gecmis, profil)), e => icerikMi(e.item) && !!ilerlemeOku(ilerleme(e as Progress)));
-const takipOku = (profil: string) =>
-  harita<FollowState>(oku(profileKey(ANAHTARLAR.takip, profil)), s => icerikMi(s.item) && sayiMi(s.seenCount) && sayiMi(s.latestCount));
+/* ------------------------------------------------- cihazdaki kayıtlar */
+
+const harita = <T>(ham: unknown) => new Map(Object.entries(nesneMi(ham) ? ham : {}).filter(([, x]) => nesneMi(x))) as Map<string, T>;
+const gecmisOku = (profil: string) => harita<HistoryEntry>(oku(profileKey(ANAHTARLAR.gecmis, profil)));
+const takipOku = (profil: string) => harita<FollowState>(oku(profileKey(ANAHTARLAR.takip, profil)));
 function listeOku(profil: string): UserList[] {
   const ham = oku(profileKey(ANAHTARLAR.liste, profil));
   return (Array.isArray(ham) ? ham : []).filter(l => nesneMi(l) && metinMi(l.id) && metinMi(l.name) && Array.isArray(l.entries));
@@ -164,223 +221,369 @@ function kanalOku(profil: string): string[] {
   return Array.isArray(ham) ? [...new Set(ham.filter(metinMi))] : [];
 }
 
+/** Kanallar dışındaki yerel kayıtlar (onların sırası deftere de bağlıdır). */
+function* yerelKayitlar(profil: string): Generator<Kayit> {
+  for (const [anahtar, e] of gecmisOku(profil)) {
+    if (ilerlemeOku(ilerleme(e))) yield {
+      tur: 'gecmis', anahtar, iz: `${e.updatedAt}|${Object.keys(e.episodes ?? {}).length}`, alanlar: () => gecmisAlanlari(e),
+    };
+  }
+  for (const [anahtar, s] of takipOku(profil)) {
+    if (sayiMi(s.seenCount) && sayiMi(s.latestCount)) yield {tur: 'takip', anahtar, iz: String(s.seenCount), alanlar: () => takipAlanlari(s)};
+  }
+  for (const l of listeOku(profil)) {
+    const acilis = Number(l.createdAt) || 0;
+    yield {tur: 'liste', anahtar: l.id, iz: l.name, alanlar: () => ({ad: [l.name, acilis], t: [acilis, acilis]})};
+    for (const e of l.entries) {
+      if (metinMi(e?.key)) yield {
+        tur: 'oge', anahtar: JSON.stringify([l.id, e.key]), iz: 'var',
+        alanlar: () => {
+          const o = paketle(e.item);
+          const eklenme = Number(e.addedAt) || 0;
+          return o && {o: [o, eklenme], t: [eklenme, eklenme]};
+        },
+      };
+    }
+  }
+}
+
 /** Bu cihazda eşitlenecek bir şey var mı? Hesaba bağlanırken ne yapılacağı ancak o zaman sorulur. */
-export const yerelVeriVar = () => getProfiles().length > 1 ||
-  getProfiles().some(({id}) => gecmisOku(id).size || kanalOku(id).length || listeOku(id).some(l => l.entries.length));
+export const yerelVeriVar = () => getProfiles().some(p => {
+  if (p.id !== MAIN_PROFILE_ID || p.name !== 'Ben' || !isDefaultAvatar(p) || p.maxAge || p.dailyMinutes || p.bedtime || kanalOku(p.id).length) return true;
+  for (const {tur, anahtar, iz, alanlar: ver} of yerelKayitlar(p.id)) if (!(tur === 'liste' && YERLESIK[anahtar] === iz) && ver()) return true;
+  return false;
+});
 
 const sira = (a: Map<string, Deger>) => Number(a.get('s')) || 0;
+const yeniOlan = (a: Damga, b: Damga | undefined) => (b && b > a ? b : a);
 
 /* ------------------------------------------------------------- köprü */
 
 export class Kopru {
-  /** Yerel kayıtların son görülen hali. Değişiklik defterle değil bununla bulunur: gelip henüz yazılmamış kayıt geri alınmasın. */
-  readonly #taban = new Map<string, {iz?: string; alanlar: Record<string, string>}>();
-  /** Defterde yerelden yenisi var. */
+  /** Son bakılan hal: ne yerel ne defter değiştiyse kayda yeniden bakılmaz. */
+  readonly #bakilan = new Map<string, {iz: string; durum: Durum | undefined}>();
+  /** Deftere geçen son işlemin sırası. Defter diske yazılınca `islemleriOnayla`ya verilir. */
+  islenen = 0;
+  /** Bu cihazdaki işlemlerin son damgası. */
+  #sonDamga: Damga = '';
+  /** Yerelde olan, defterdekinden eski. */
   #farkli = false;
 
   constructor(readonly defter: Defter) {}
-
-  /** Açılışta: geçen sefer eşitlenmiş hali taban alınır, aradaki değişiklik `yakala` ile bulunur. */
-  tabanKur() {
-    for (const satir of this.defter.satirlar()) {
-      const a = alanlar(satir.durum);
-      if (a.size) this.#taban.set(adi(satir.tur, satir.profil, satir.anahtar), {
-        alanlar: Object.fromEntries([...a].map(([ad, deger]) => [ad, duzYaz(deger)])),
-      });
-    }
-  }
-
-  #alanlar = (tur: string, profil: string, anahtar: string) => {
-    const durum = this.defter.al(tur, profil, anahtar);
-    return durum && alanlar(durum);
-  };
-
-  #canli(tur: string, profil: string): [string, Map<string, Deger>][] {
-    return this.#satirlar(tur, profil).map(({anahtar, durum}): [string, Map<string, Deger>] => [anahtar, alanlar(durum)]).filter(([, a]) => a.size);
-  }
-
-  #satirlar = (tur: string, profil: string): Satir[] => this.defter.satirlar().filter(s => s.tur === tur && s.profil === profil);
-
-  *#yerel(profil: string): Generator<Kayit> {
-    for (const [anahtar, e] of gecmisOku(profil)) {
-      if (!YEREL.test(e.item.url)) yield {
-        tur: 'gecmis', anahtar, iz: `${e.updatedAt}|${Object.keys(e.episodes ?? {}).length}`, alanlar: () => gecmisAlanlari(e),
-      };
-    }
-    for (const [anahtar, s] of takipOku(profil)) yield {tur: 'takip', anahtar, alanlar: () => takipAlanlari(s)};
-    for (const l of listeOku(profil)) {
-      const acilis = Number(l.createdAt) || 0;
-      yield {tur: 'liste', anahtar: l.id, alanlar: () => ({ad: [l.name, acilis], t: [acilis, acilis]})};
-      for (const e of l.entries) {
-        if (metinMi(e?.key) && icerikMi(e.item) && !YEREL.test(e.item.url)) yield {
-          tur: 'oge', anahtar: JSON.stringify([l.id, e.key]), iz: 'var',
-          alanlar: () => ({o: [paketle(e.item), e.addedAt], t: [Number(e.addedAt) || 0, e.addedAt]}),
-        };
-      }
-    }
-    // Sıra numarası ancak kullanıcı yer değiştirdiyse yeniden verilir; aradan silinen ötekileri kaydırmaz.
-    const kanallar = kanalOku(profil);
-    const bilinen = kanallar.map(k => this.#alanlar('kanal', profil, k)).map(a => (a?.size ? sira(a) : null));
-    const eskiler = bilinen.filter((n): n is number => n !== null);
-    const duzgun = eskiler.every((n, i) => !i || n > eskiler[i - 1]!) && bilinen.slice(0, eskiler.length).every(n => n !== null);
-    const son = eskiler.at(-1) ?? 0;
-    for (const [i, k] of kanallar.entries()) {
-      const s = duzgun ? bilinen[i] ?? son + i - eskiler.length + 1 : i + 1;
-      yield {tur: 'kanal', anahtar: k, alanlar: () => ({s: [s, 1]})};
-    }
-  }
-
-  /** Kullanıcının sildiklerini deftere geçirir. */
-  silinenler() {
-    for (const {tur, profil, anahtar, alanlar: yalniz} of silinenleriAl()) {
-      if (yalniz) {
-        if (this.defter.al(tur, profil, anahtar)) this.defter.koy(tur, profil, anahtar, Object.fromEntries(yalniz.map(ad => [ad, null])));
-        const taban = this.#taban.get(adi(tur, profil, anahtar));
-        for (const ad of yalniz) delete taban?.alanlar[ad];
-        continue;
-      }
-      this.#sil(tur, profil, anahtar);
-      if (tur === 'liste') {
-        for (const s of this.#satirlar('oge', profil)) if (JSON.parse(s.anahtar)[0] === anahtar) this.#sil('oge', profil, s.anahtar);
-      } else if (tur === 'profil') {
-        for (const s of this.defter.satirlar()) if (s.profil === anahtar) this.#sil(s.tur, anahtar, s.anahtar);
-      }
-    }
-  }
-
-  #sil(tur: string, profil: string, anahtar: string) {
-    this.defter.sil(tur, profil, anahtar);
-    this.#taban.delete(adi(tur, profil, anahtar));
-  }
-
-  /**
-   * Cihazdaki değişiklikleri deftere geçirir; değişen varsa true. `temkinli`: yerelin mi defterin mi
-   * yeni olduğu bilinmiyor (ilk bağlanma, yarıda kalmış yazma), her kayıt kendi tarihiyle girer.
-   */
-  yakala(temkinli: boolean, profiller = getProfiles().map(p => p.id)): boolean {
-    let degisti = false;
-    const isle = (profil: string, kayit: Kayit) => { degisti = this.#isle(profil, kayit, temkinli) || degisti; };
-    for (const p of getProfiles()) {
-      if (!this.#silinmis(p.id)) isle('', {tur: 'profil', anahtar: p.id, alanlar: () => profilAlanlari(p)});
-    }
-    for (const profil of profiller) if (!this.#silinmis(profil)) for (const kayit of this.#yerel(profil)) isle(profil, kayit);
-    return degisti;
-  }
-
-  /** Başka cihazda silinmiş ama burada açık olduğu için henüz kaldırılmamış profil. */
-  #silinmis = (id: string) => id !== MAIN_PROFILE_ID && this.#alanlar('profil', '', id)?.size === 0;
-
-  #isle(profil: string, {tur, anahtar, iz, alanlar: ver}: Kayit, temkinli: boolean): boolean {
-    const ad = adi(tur, profil, anahtar);
-    const taban = this.#taban.get(ad);
-    if (iz && taban?.iz === iz) return false;
-    const satir = this.#alanlar(tur, profil, anahtar);
-    const simdi: Record<string, string> = {};
-    const yeni: Record<string, Deger> = {};
-    let degisti = false;
-    for (const [alan, [deger, tarih]] of Object.entries(ver())) {
-      const metin = simdi[alan] = duzYaz(deger);
-      const defterde = duzYaz(satir?.get(alan) ?? null);
-      if (taban?.alanlar[alan] === metin || defterde === metin) continue;
-      if (defterde !== 'null' && SABIT.has(`${tur}.${alan}`)) continue;
-      degisti = true;
-      if (!temkinli && (tur !== 'gecmis' || Date.now() - tarih < TAZE)) yeni[alan] = deger;
-      else {
-        this.defter.koy(tur, profil, anahtar, {[alan]: deger}, tarih);
-        if (duzYaz(this.#alanlar(tur, profil, anahtar)?.get(alan) ?? null) !== metin) this.#farkli = true;
-      }
-    }
-    if (Object.keys(yeni).length) this.defter.koy(tur, profil, anahtar, yeni);
-    this.#taban.set(ad, {iz, alanlar: simdi});
-    return degisti;
-  }
-
-  /**
-   * İlk bağlanmada: bu cihazın aynı adlı profil ve listeleri hesaptakilerin yerine geçer, yoksa
-   * "Çocuklar" iki tane olurdu.
-   */
-  adlariEsle() {
-    const ayni = (a: string, b: string) => a.trim().toLocaleLowerCase('tr-TR') === b.trim().toLocaleLowerCase('tr-TR');
-    const bul = (tur: string, profil: string, ad: string, dolu: Set<string>) =>
-      this.#canli(tur, profil).find(([id, a]) => !dolu.has(id) && ayni(String(a.get('ad')), ad))?.[0];
-    for (const p of getProfiles()) {
-      if (p.id === MAIN_PROFILE_ID || this.defter.al('profil', '', p.id)) continue;
-      const hedef = bul('profil', '', p.name, new Set(getProfiles().map(x => x.id)));
-      if (!hedef) continue;
-      renameProfileId(p.id, hedef);
-      // Hesaptaki profilin yaş ve süre sınırı geçerlidir, buradaki ayarlar onu gevşetemez.
-      this.#gorulmus('profil', '', hedef, profilAlanlari(p));
-    }
-    for (const {id: profil} of getProfiles()) {
-      const listeler = listeOku(profil);
-      const kimlikler = new Set(listeler.map(l => l.id));
-      let degisti = false;
-      for (const l of listeler) {
-        if (this.defter.al('liste', profil, l.id)) continue;
-        const hedef = bul('liste', profil, l.name, kimlikler);
-        if (!hedef) continue;
-        kimlikler.add(l.id = hedef);
-        this.#gorulmus('liste', profil, hedef, {ad: [l.name, 0]});
-        degisti = true;
-      }
-      if (degisti) yaz(profileKey(ANAHTARLAR.liste, profil), listeler);
-    }
-  }
-
-  /** Yereldeki değer değişiklik sayılmaz; `uygula` hesaptakini yazar. */
-  #gorulmus(tur: string, profil: string, anahtar: string, a: Alanlar) {
-    this.#taban.set(adi(tur, profil, anahtar), {alanlar: Object.fromEntries(Object.entries(a).map(([alan, [d]]) => [alan, duzYaz(d)]))});
-  }
 
   get farkli() {
     return this.#farkli;
   }
 
+  #satirlar = (tur: string, profil: string): Satir[] => this.defter.satirlar().filter(s => s.tur === tur && s.profil === profil);
+
+  #canli(tur: string, profil: string): [string, Map<string, Deger>][] {
+    return this.#satirlar(tur, profil).map(({anahtar, durum}): [string, Map<string, Deger>] => [anahtar, alanlar(durum)]).filter(([, a]) => a.size);
+  }
+
+  /** Başka cihazda silinmiş ama buradan henüz kaldırılmamış profilin silinme damgası. */
+  #silinme(id: string): Damga | undefined {
+    const durum = id === MAIN_PROFILE_ID ? undefined : this.defter.al('profil', '', id);
+    return silik(durum) ? durum!.d : undefined;
+  }
+
+  /** Silinmiş profilde sonradan bu cihazda bir şey izlendi ya da eklendi: sorulmadan yok edilmez. */
+  #sonradanKullanildi = (id: string, silinme: Damga) => this.defter.satirlar().some(s => s.profil === id &&
+    Object.values(s.durum.a).some(([damga, deger]) => deger !== null && damga > silinme && damga.endsWith(this.defter.saat.cihaz)));
+
+  /** İşlemin yapıldığı an, sunucu saatiyle. */
+  #an = (islem: Islem) => islem.an - Date.now() + this.defter.saat.simdi();
+
+  /**
+   * İşlem yapıldığı anın damgasını alır: geç işlense de sonradan yapılanı ezmez. Yapılırken ekranda olan
+   * değer saat farkı yüzünden daha ileri tarihliyse şimdiki damgayla o da geçilir; o zaman true.
+   */
+  #gecmeli = (islem: Islem, eski: Damga | undefined): boolean =>
+    !!eski && damgaAni(eski) >= Math.floor(this.#an(islem)) && eski <= yeniOlan(islem.gorulen, this.#sonDamga);
+
+  #sonraMi = (islem: Islem, damga: Damga) => this.#an(islem) > damgaAni(damga) || this.#gecmeli(islem, damga);
+
+  #damgalandi(tur: string, profil: string, anahtar: string) {
+    const durum = this.defter.al(tur, profil, anahtar);
+    if (durum) this.#sonDamga = yeniOlan(this.#sonDamga, enYeniDamga(durum));
+  }
+
+  #sil(islem: Islem) {
+    const {tur, profil, anahtar, alanlar: yalniz} = islem;
+    if (yalniz) {
+      const durum = this.defter.al(tur, profil, anahtar);
+      this.defter.koyTarihli(tur, profil, anahtar, yalniz.filter(ad => durum?.a[ad] || bolumAlani(ad))
+        .map(ad => [ad, null, this.#gecmeli(islem, durum?.a[ad]?.[0]) ? undefined : this.#an(islem)]));
+      return this.#damgalandi(tur, profil, anahtar);
+    }
+    const sil = (t: string, p: string, k: string) => {
+      const durum = this.defter.al(t, p, k);
+      // Başka cihazda olabilir, daha buraya gelmemiştir. Yalnız bu cihazda açılan dosyanın adı ise silme kaydıyla da çıkmaz.
+      if (!durum && !islem.paylasilir && t !== 'kanal') return;
+      this.defter.sil(t, p, k, this.#gecmeli(islem, durum && enYeniDamga(durum)) ? undefined : islem.an);
+      this.#damgalandi(t, p, k);
+    };
+    sil(tur, profil, anahtar);
+    for (const s of this.defter.satirlar()) {
+      if (tur === 'profil' ? s.profil === anahtar
+        : tur === 'liste' && s.tur === 'oge' && s.profil === profil && ogeAnahtari(s.anahtar)?.[0] === anahtar) sil(s.tur, s.profil, s.anahtar);
+    }
+  }
+
+  /**
+   * Kullanıcının bu cihazda yaptıklarını deftere geçirir; defter değiştiyse true. İşlemi yazılı olmayan
+   * fark kullanıcının değişikliği değildir: kendi eski tarihiyle girer, defterde yenisi varsa o kalır.
+   */
+  yakala(profiller?: string[]): boolean {
+    reloadProfiles();
+    const bekleyen = new Map<string, Islem[]>();
+    const bakilacak = new Set(profiller ?? getProfiles().map(p => p.id));
+    /** Kaydı deftere daha girmemiş bölümlerin silinmesi: kayıttan sonra yazılır. */
+    const sonraSil: Islem[] = [];
+    let degisti = false;
+    for (const islem of islemler()) {
+      if (islem.sira <= this.islenen) continue;
+      if (islem.degisti) {
+        const ad = adi(islem.tur, islem.profil, islem.anahtar);
+        bekleyen.set(ad, [...(bekleyen.get(ad) ?? []), islem]);
+        bakilacak.add(islem.tur === 'profil' ? islem.anahtar : islem.profil);
+      } else if (islem.alanlar && !this.defter.al(islem.tur, islem.profil, islem.anahtar)) {
+        sonraSil.push(islem);
+        bakilacak.add(islem.profil);
+      } else {
+        this.#sil(islem);
+        degisti = true;
+      }
+      this.islenen = islem.sira;
+    }
+    const isle = (profil: string, kayit: Kayit, dirilis?: number[]) => {
+      const onceki = this.defter.al(kayit.tur, profil, kayit.anahtar);
+      this.#isle(profil, kayit, bekleyen.get(adi(kayit.tur, profil, kayit.anahtar)) ?? [], dirilis);
+      degisti = this.defter.al(kayit.tur, profil, kayit.anahtar) !== onceki || degisti;
+    };
+    for (const p of getProfiles()) {
+      const silinme = this.#silinme(p.id);
+      if (silinme && !bekleyen.get(adi('profil', '', p.id))?.some(i => this.#sonraMi(i, silinme))) {
+        // Profil silik kalır ama burada yapılanlar deftere girer: `uygula` onları görünce kullanıcıya sordurur.
+        for (const k of [...yerelKayitlar(p.id), ...this.#kanalKayitlari(p.id, bekleyen)]) {
+          if (bekleyen.has(adi(k.tur, p.id, k.anahtar))) isle(p.id, k);
+        }
+        continue;
+      }
+      isle('', {tur: 'profil', anahtar: p.id, iz: duzYaz(profilAlanlari(p)), alanlar: () => profilAlanlari(p)}, silinme ? [damgaAni(silinme)] : []);
+      if (this.#silinme(p.id) || !bakilacak.has(p.id)) continue;
+      // Başka cihaz sildi ama kullanıcı sonradan burada değiştirdi: profille ya da listeyle silinen kayıtlar da geri yazılır.
+      const dirilis = (tur: string, profil: string, anahtar: string) => {
+        const durum = this.defter.al(tur, profil, anahtar);
+        return durum?.d && !silik(durum) ? [damgaAni(durum.d)] : [];
+      };
+      const profilin = dirilis('profil', '', p.id);
+      let listenin: number[] = [];
+      for (const k of yerelKayitlar(p.id)) {
+        isle(p.id, k, k.tur === 'oge' ? [...profilin, ...listenin] : profilin);
+        // Listenin öğeleri hemen ardından gelir.
+        if (k.tur === 'liste') listenin = dirilis('liste', p.id, k.anahtar);
+      }
+      for (const k of this.#kanalKayitlari(p.id, bekleyen)) isle(p.id, k, profilin);
+    }
+    for (const islem of sonraSil) {
+      this.defter.koyTarihli(islem.tur, islem.profil, islem.anahtar, islem.alanlar!.filter(bolumAlani).map(ad => [ad, null, this.#an(islem)]));
+      degisti = true;
+    }
+    if (this.#sonDamga) goruldu(this.#sonDamga);
+    return degisti;
+  }
+
+  /**
+   * Sıra numarası yalnız kullanıcının eklediği ya da yerini değiştirdiği kanala verilir: komşularının
+   * arasına girer. Ötekilerinki defterdekidir; aradan silinen ya da başka cihazda taşınan burada değişiklik sayılmaz.
+   */
+  #kanalKayitlari(profil: string, bekleyen: Map<string, Islem[]>): Kayit[] {
+    const kanallar = kanalOku(profil);
+    const defterde = new Map(this.#canli('kanal', profil).map(([k, a]) => [k, sira(a)]));
+    const son = Math.max(0, ...defterde.values());
+    const secilen = kanallar.map(k => bekleyen.has(adi('kanal', profil, k)));
+    let siralar: (number | undefined)[] = kanallar.map((k, i) => (secilen[i] ? undefined : defterde.get(k)));
+    for (const [i, s] of siralar.entries()) {
+      if (s !== undefined) continue;
+      const once = siralar[i - 1];
+      const sonraki = secilen[i] ? siralar.slice(i + 1).find(x => x !== undefined) : undefined;
+      const yeni = sonraki === undefined ? Math.max(son, once ?? 0) + 1 : once === undefined ? sonraki - 1 : (once + sonraki) / 2;
+      if (once !== undefined && sonraki !== undefined && !(once < yeni && yeni < sonraki)) {
+        // Araya girecek yer kalmamış: hepsi buradaki sırayla yeniden numaralanır.
+        siralar = kanallar.map((_, n) => n + 1);
+        const islem = bekleyen.get(adi('kanal', profil, kanallar[i]!))!;
+        for (const k of kanallar) bekleyen.set(adi('kanal', profil, k), islem);
+        break;
+      }
+      siralar[i] = yeni;
+    }
+    return kanallar.map((anahtar, i) => ({tur: 'kanal', anahtar, iz: 'var', alanlar: () => ({s: [siralar[i]!, 1]})}));
+  }
+
+  /** `dirilis`: kaydın içinde durduğu, silindikten sonra geri gelen profilin ve listenin silinme anları. */
+  #isle(profil: string, {tur, anahtar, iz: hamIz, alanlar: ver}: Kayit, bekleyen: Islem[], dirilis: number[] = []) {
+    const ad = adi(tur, profil, anahtar);
+    const iz = `${hamIz}|${dirilis}`;
+    const durum = this.defter.al(tur, profil, anahtar);
+    const bakilan = this.#bakilan.get(ad);
+    if (!bekleyen.length && bakilan?.iz === iz && bakilan.durum === durum) return;
+    const defterde = durum ? alanlar(durum) : new Map<string, Deger>();
+    // Profil ya da liste silinirken içindekiler de art arda damgalanmıştır.
+    const birlikte = !!durum?.d && dirilis.some(an => Math.abs(damgaAni(durum.d!) - an) < 1000);
+    let dirildi = false;
+    const yerel = Object.entries(ver() ?? {});
+    const yazilan: [string, Deger, number | undefined][] = [];
+    const islemi = new Map(bekleyen.flatMap(i => (i.alanlar ?? yerel.map(([alan]) => alan)).map((alan): [string, Islem] => [alan, i])));
+    // Kaldırılan sınır boş alandır, silinmiş profili tek başına yaşatmaz; hiç değişmeyen açılış tarihi yaşatır.
+    if (tur === 'profil' && bekleyen.length) islemi.set('t', bekleyen.at(-1)!);
+    for (const [alan, [deger, tarih]] of yerel) {
+      const eski = duzYaz(defterde.get(alan) ?? null);
+      const islem = islemi.get(alan);
+      // Değiştirilip eski haline getirilen de kullanıcının son kararıdır: yeni damgasını alır.
+      if ((!islem && eski === duzYaz(deger)) || (eski !== 'null' && SABIT.has(`${tur}.${alan}`) && !(islem && tur === 'profil'))) continue;
+      const yeniden = birlikte && !durum!.a[alan];
+      dirildi ||= yeniden;
+      const enSon = [durum?.d, durum?.a[alan]?.[0]].reduce<Damga>(yeniOlan, '');
+      // Kayıt yaşıyor ama alanı eksik: araya giren silme onu düşürmüş; onsuz başka cihazda kurulamaz.
+      const eksik = defterde.size > 0 && !durum?.a[alan] && !alan.startsWith(BOLUM);
+      const geri = !islem && (yeniden || eksik);
+      // Ebeveyn sınırını yalnız kullanıcının işlemi değiştirir.
+      if (!islem && !geri && tur === 'profil' && eski !== 'null' && Object.hasOwn(SINIRLAR, alan)) continue;
+      // Tarihsiz olan şimdi değişmiştir.
+      yazilan.push([alan, deger, islem ? (this.#gecmeli(islem, enSon) ? undefined : this.#an(islem))
+        : !geri ? tarih : durum?.d ? this.defter.saat.ardi(durum.d) : undefined]);
+    }
+    if (yazilan.length) this.defter.koyTarihli(tur, profil, anahtar, yazilan);
+    if (bekleyen.length || dirildi) this.#damgalandi(tur, profil, anahtar);
+    const yeni = this.defter.al(tur, profil, anahtar);
+    const kalan = yeni ? alanlar(yeni) : new Map<string, Deger>();
+    this.#farkli ||= yerel.some(([alan, [deger]]) => !SABIT.has(`${tur}.${alan}`) && duzYaz(kalan.get(alan) ?? null) !== duzYaz(deger));
+    this.#bakilan.set(ad, {iz, durum: yeni});
+  }
+
+  /**
+   * İlk bağlanmada: bu cihazın aynı adlı profil ve listeleri hesaptakilerin yerine geçer, yoksa
+   * "Çocuklar" iki tane olurdu. `ayri`: kullanıcı karışmasın dedi, ada göre hiçbir şey eşlenmez.
+   * Sonuç hemen depoya yazılır; yarıda kalsa da yeniden karar verilmez. Yazılamazsa hata verir.
+   */
+  adlariEsle(ayri = false) {
+    reloadProfiles();
+    for (const {id} of getProfiles()) {
+      let p = getProfiles().find(x => x.id === id)!;
+      if (this.#silinme(id)) {
+        // Hesaptan ayrıyken başka cihazda silinmiş. Buradaki kayıtlar bağlanırken yok olmaz, yeni profil sayılır.
+        p = {...p, id: newProfileId(), deletedElsewhere: undefined};
+        yerSart(renameProfileId(id, p));
+        profilIslemleriTasi(id, p.id);
+      }
+      const hesapta = this.#canli('profil', '');
+      const yerelde = (id: string) => getProfiles().some(x => x.id === id);
+      const kendisi = hesapta.find(([id]) => id === p.id);
+      if (ayri && !kendisi && hesapta.some(([, a]) => ayniAd(a.get('ad'), p.name))) {
+        const dolu = (ad: string) => hesapta.some(([, a]) => ayniAd(a.get('ad'), ad)) || getProfiles().some(x => ayniAd(x.name, ad));
+        let n = 2;
+        while (dolu(`${p.name.slice(0, 21)} ${n}`)) n++;
+        updateProfile(p.id, {name: `${p.name.slice(0, 21)} ${n}`});
+      }
+      const [hedef, a] = kendisi ?? (ayri || p.id === MAIN_PROFILE_ID ? undefined
+        : hesapta.find(([id, x]) => !yerelde(id) && ayniAd(x.get('ad'), p.name))) ?? [];
+      if (!hedef || !a) continue;
+      // Birleşen iki profilin sınırlarından sıkı olan kalır: bağlanmak ne buradakini ne hesaptakini gevşetir.
+      const hesaptaki = sinirlarOku(a);
+      const sinirlar = ikisindenSiki(p, hesaptaki);
+      const yeni = kendisi ? {...p, ...sinirlar} : profilKur(hedef, a, {...p, createdAt: Number(a.get('t')) || 0}, sinirlar);
+      if (!yeni) continue;
+      if (!kendisi) {
+        yerSart(renameProfileId(p.id, yeni));
+        profilIslemleriTasi(p.id, hedef);
+      } else if (duzYaz(yeni) !== duzYaz(p)) yerSart(replaceProfiles(getProfiles().map(x => (x.id === p.id ? yeni : x))));
+      const sikilasan = SINIR_ALANLARI.filter(alan => sinirlar[SINIRLAR[alan]] !== hesaptaki[SINIRLAR[alan]]);
+      if (sikilasan.length) degistirildi({tur: 'profil', profil: '', anahtar: hedef, alanlar: sikilasan});
+    }
+    if (ayri) return;
+    for (const {id: profil} of getProfiles()) {
+      const listeler = listeOku(profil);
+      const kimlikler = new Set(listeler.map(l => l.id));
+      const yeniler = new Map<string, string>();
+      for (const l of listeler) {
+        if (this.defter.al('liste', profil, l.id)) continue;
+        const hedef = this.#canli('liste', profil).find(([id, a]) => !kimlikler.has(id) && ayniAd(a.get('ad'), l.name));
+        if (!hedef) continue;
+        kimlikler.add(hedef[0]);
+        yeniler.set(l.id, hedef[0]);
+        Object.assign(l, {id: hedef[0], name: String(hedef[1].get('ad')), createdAt: Number(hedef[1].get('t')) || 0});
+      }
+      if (!yeniler.size) continue;
+      islemleriTasi(i => {
+        if (i.profil !== profil || (i.tur !== 'liste' && i.tur !== 'oge')) return i;
+        const [liste, icerikAnahtari] = (i.tur === 'oge' && ogeAnahtari(i.anahtar)) || [i.anahtar];
+        const yeni = yeniler.get(liste);
+        return yeni === undefined ? i : {...i, anahtar: icerikAnahtari === undefined ? yeni : JSON.stringify([yeni, icerikAnahtari])};
+      });
+      yerSart(yaz(profileKey(ANAHTARLAR.liste, profil), listeler));
+    }
+  }
+
   /** Defterdekini cihaza yazar; hepsi yazılabildiyse true. Hemen öncesinde `yakala` çağrılmış olmalı. */
   uygula(): boolean {
-    this.#profiller();
-    let tamam = true;
+    reloadProfiles();
+    let tamam = this.#profiller();
     for (const {id} of getProfiles()) {
-      if (this.#silinmis(id)) continue;
+      if (this.#silinme(id)) continue;
       const yazildi = [this.#gecmis(id), this.#takip(id), this.#listeler(id), this.#kanallar(id)].every(Boolean);
       tamam &&= yazildi;
     }
     this.#farkli = !tamam;
-    // Yeni hal taban olur; defterle aynı olduğu için burada yeni değişiklik çıkmaz.
-    if (tamam) {
-      // Silinmiş olan artık burada yok; kullanıcı yeniden eklerse yeni kayıt sayılsın.
-      for (const s of this.defter.satirlar()) if (!alanlar(s.durum).size) this.#taban.delete(adi(s.tur, s.profil, s.anahtar));
-      this.yakala(false);
-    }
+    this.#sonDamga = '';
+    if (tamam) goruldu(this.defter.satirlar().reduce<Damga>((x, s) => yeniOlan(x, enYeniDamga(s.durum)), ''));
     return tamam;
   }
 
-  #profiller() {
+  #profiller(): boolean {
     const eskiler = getProfiles();
     const acik = activeProfile()?.id;
-    const satirlar = new Map(this.#satirlar('profil', '').map(s => [s.anahtar, alanlar(s.durum)]));
-    const kalan = eskiler.filter(p => p.id === MAIN_PROFILE_ID || p.id === acik || satirlar.get(p.id)?.size !== 0);
-    const yeni = kalan.map(p => (satirlar.get(p.id)?.size ? profilKur(p.id, satirlar.get(p.id)!, p) ?? p : p));
+    const satirlar = this.#canli('profil', '');
+    // PIN burada konmuştur; onu bilmeyen cihaz sınırı gevşetemez, yalnız sıkılaştırabilir.
+    const korumali = !!guardian();
+    // Silinen profil açıksa, PIN'liyse ya da sonradan kullanıldıysa kullanıcı burada onaylayana dek verisiyle durur.
+    const kalan = eskiler.flatMap((p): Profile[] => {
+      const silinme = this.#silinme(p.id);
+      const {deletedElsewhere, ...kendisi} = p;
+      if (!silinme) return [deletedElsewhere ? kendisi : p];
+      return p.id === acik || p.pin || this.#sonradanKullanildi(p.id, silinme) ? [{...kendisi, deletedElsewhere: true}] : [];
+    });
+    const yeni = kalan.map(p => {
+      const a = satirlar.find(([id]) => id === p.id)?.[1];
+      if (!a) return p;
+      const gelen = sinirlarOku(a, p);
+      return profilKur(p.id, a, p, korumali ? ikisindenSiki(p, gelen) : gelen) ?? p;
+    });
     for (const [id, a] of satirlar) {
-      const kurulan = a.size && !yeni.some(p => p.id === id) ? profilKur(id, a) : null;
-      if (kurulan) yeni.push(kurulan);
+      const kurulan = yeni.some(p => p.id === id) ? null : profilKur(id, a);
+      // Ebeveyn görmeden açılmasın: çocuk başka cihazda sınırsız profil açmış olabilir.
+      if (kurulan) yeni.push(korumali ? {...kurulan, arrived: true} : kurulan);
     }
-    if (duzYaz(yeni) !== duzYaz(eskiler)) replaceProfiles(yeni);
+    return duzYaz(yeni) === duzYaz(eskiler) || replaceProfiles(yeni);
   }
 
   /** Geçmiş ve takip: anahtarı içerik olan haritalar. */
-  #harita<T>(tur: 'gecmis' | 'takip', profil: string, eski: Map<string, T>, kur: (anahtar: string, a: Map<string, Deger>, yerel?: T) => T | null, ver: (x: T) => Alanlar) {
+  #harita<T extends {item: MediaItem}>(
+    tur: 'gecmis' | 'takip', profil: string, eski: Map<string, T>,
+    kur: (anahtar: string, a: Map<string, Deger>, yerel?: T) => T | null, ver: (x: T) => Alanlar | null,
+  ) {
     const yeni = new Map(eski);
-    const govde = (x: T) => duzYaz(Object.entries(ver(x)).filter(([alan]) => !SABIT.has(`${tur}.${alan}`)).map(([alan, [d]]) => [alan, d]));
+    const govde = (x: T) => duzYaz(Object.entries(ver(x) ?? {}).filter(([alan]) => !SABIT.has(`${tur}.${alan}`)).map(([alan, [d]]) => [alan, d]).sort(([x], [y]) => (x! < y! ? -1 : 1)));
     let degisti = false;
     for (const {anahtar, durum} of this.#satirlar(tur, profil)) {
-      const a = alanlar(durum);
       const yerel = eski.get(anahtar);
-      if (!a.size) {
+      // Yalnız bu cihazda açılan içerik, aynı adlı kayıt gelse de durur.
+      if (yerel && !paketle(yerel.item)) continue;
+      if (silik(durum)) {
         degisti = yeni.delete(anahtar) || degisti;
         continue;
       }
-      const kurulan = kur(anahtar, a, yerel);
+      const kurulan = kur(anahtar, alanlar(durum), yerel);
       if (!kurulan || (yerel && govde(yerel) === govde(kurulan))) continue;
       yeni.set(anahtar, kurulan);
       degisti = true;
@@ -407,21 +610,22 @@ export class Kopru {
     const eski = listeOku(profil);
     const listeler = new Map(eski.map(l => [l.id, {...l, entries: [...l.entries]}]));
     for (const {anahtar, durum} of this.#satirlar('liste', profil)) {
-      const a = alanlar(durum);
-      const ad = a.get('ad');
-      if (!a.size) listeler.delete(anahtar);
-      else if (metinMi(ad)) listeler.set(anahtar, {id: anahtar, createdAt: Number(a.get('t')) || 0, entries: [], ...listeler.get(anahtar), name: ad});
+      const ad = alanlar(durum).get('ad');
+      if (metinMi(ad)) listeler.set(anahtar, {id: anahtar, createdAt: Number(alanlar(durum).get('t')) || 0, entries: [], ...listeler.get(anahtar), name: ad});
+      else if (silik(durum) && !Object.hasOwn(YERLESIK, anahtar)) listeler.delete(anahtar);
     }
     for (const {anahtar, durum} of this.#satirlar('oge', profil)) {
-      const [liste, icerikAnahtari] = JSON.parse(anahtar) as [string, string];
+      const [liste, icerikAnahtari] = ogeAnahtari(anahtar) ?? [];
+      if (liste === undefined || icerikAnahtari === undefined) continue;
+      const a = alanlar(durum);
+      const item = icerik(a.get('o'));
+      if (item && !listeler.has(liste) && Object.hasOwn(YERLESIK, liste)) listeler.set(liste, {id: liste, name: YERLESIK[liste]!, createdAt: 0, entries: []});
       const hedef = listeler.get(liste);
       if (!hedef) continue;
-      const a = alanlar(durum);
-      const o = a.get('o');
       const i = hedef.entries.findIndex(e => e.key === icerikAnahtari);
-      if (!a.size && i >= 0) hedef.entries.splice(i, 1);
-      else if (i < 0 && icerikMi(o)) {
-        hedef.entries.push({key: icerikAnahtari, item: icerik(o), addedAt: Number(a.get('t')) || 0});
+      if (i >= 0 && silik(durum) && paketle(hedef.entries[i]!.item)) hedef.entries.splice(i, 1);
+      else if (i < 0 && item) {
+        hedef.entries.push({key: icerikAnahtari, item, addedAt: Number(a.get('t')) || 0});
         hedef.entries.sort((x, y) => y.addedAt - x.addedAt);
       }
     }

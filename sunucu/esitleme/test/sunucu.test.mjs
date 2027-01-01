@@ -6,6 +6,8 @@ import { copyFileSync, mkdtempSync, readdirSync, rmSync, renameSync } from 'node
 import { join } from 'node:path';
 import { ortam, rast, cihaz, zincir, sar, kurtar } from './istemci.mjs';
 import { yedekle } from '../yedekle.mjs';
+import { sinirla } from '../sinir.mjs';
+import { ozet } from '../bicim.mjs';
 
 test('İstek, alan, ham hedef, saat ve tekrar', async t => {
   const { a, id, x, ac, hazirla, gonder, iste, simdi, ilerle } = await ortam(t);
@@ -140,9 +142,9 @@ test('Vekil, CORS ve bozuk gövde', async t => {
 
 test('Yavaş ve büyük gövde', async t => {
   const { port } = await ortam(t, { sinirlar: { bekle: 100 } });
-  function dene(boy, veri) {
+  function dene(boy, veri, path = '/v1/oda') {
     return new Promise((resolve, reject) => {
-      const req = request({ host: '127.0.0.1', port, path: '/v1/oda', method: 'POST',
+      const req = request({ host: '127.0.0.1', port, path, method: 'POST',
         headers: boy ? { 'Content-Length': boy } : {}, agent: false }, res => {
         res.resume();
         resolve(res.statusCode);
@@ -154,7 +156,8 @@ test('Yavaş ve büyük gövde', async t => {
   }
   assert.equal(await dene(30, '{'), 400);
   assert.equal(await dene(3000000, '{'), 413);
-  assert.equal(await dene(0, Buffer.alloc(2097153)), 413);
+  assert.equal(await dene(0, Buffer.alloc(2097153), '/v1/hesap'), 413);
+  assert.equal(await dene(0, Buffer.alloc(16385)), 413);
 });
 
 test('Oda tek katılımlı, süreli ve iki taraflı', async t => {
@@ -322,4 +325,85 @@ test('En büyük dolgulu kayıtlarla toplam kutu kotası', async t => {
   await iste(a, 'kayitlar', { kayitlar: grup(9) });
   await iste(a, 'kayitlar', { kayitlar: grup(1) }, 507);
   assert.equal((await iste(a, 'kayitlar?sonra=119&adet=1')).bas, 119);
+});
+
+test('Dolan sayaç yeni ağları dışarıda bırakmaz, boş istek hesap hakkı yemez', () => {
+  const sinir = sinirla({ ip: 1e6, ac: 1e6 }, true);
+  const gir = (ip, an = 0) => sinir.gir({ headers: { 'cf-connecting-ip': ip }, method: 'POST', url: '/v1/hesap' }, an);
+  for (let i = 0; i < 40000; i++) gir('2001:db8:' + (i >> 8).toString(16) + ':' + (i & 255).toString(16) + '::1').birak();
+  gir('192.0.2.1', 1).birak();
+  for (let i = 0; i < 40; i++) gir('192.0.2.2', 2).birak();
+});
+
+test('Bir /48 ağı sınırsız /64 ile çoğalamaz', () => {
+  const sinir = sinirla({ ip: 2 }, true);
+  const gir = i => sinir.gir({ headers: { 'cf-connecting-ip': '2001:db8:1:' + i.toString(16) + '::1' }, method: 'GET', url: '/v1/saat' }, 0);
+  for (let i = 0; i < 16; i++) gir(i).birak();
+  assert.throws(() => gir(99), /yavas/);
+});
+
+test('Bir adresin açık istekleri ve okumadığı yanıtlar yalnız onu durdurur', () => {
+  const sinir = sinirla({ acik: 2, kuyruk: 100 }, true);
+  const gir = ip => sinir.gir({ headers: { 'cf-connecting-ip': ip }, method: 'GET', url: '/v1/saat' }, 0);
+  const a = gir('192.0.2.1'), b = gir('192.0.2.1');
+  assert.throws(() => gir('192.0.2.1'), /yavas/);
+  a.yanit(100);
+  assert.throws(() => b.sayfa(), /yavas/);
+  gir('192.0.2.2').sayfa();
+  a.birak();
+  b.sayfa();
+  gir('192.0.2.1');
+});
+
+test('Yarım gövdeler başka adresi durdurmaz', async t => {
+  const { port, gonder } = await ortam(t, { vekil: true });
+  const ac = ip => request({ host: '127.0.0.1', port, path: '/v1/oda/oku', method: 'POST', agent: false,
+    headers: { 'Content-Length': 10, 'CF-Connecting-IP': ip } }).on('error', () => {});
+  const acik = Array.from({ length: 64 }, () => ac('192.0.2.1'));
+  acik.forEach(q => q.write('{'));
+  await new Promise(r => setTimeout(r, 200));
+  assert.equal((await gonder('saat', { headers: { 'CF-Connecting-IP': '192.0.2.2' } })).durum, 200);
+  acik.forEach(q => q.destroy());
+});
+
+test('Sayfa bayt ile de sınırlıdır ve hiçbir kaydı atlamaz', async t => {
+  const { a, ac, iste, kayit } = await ortam(t);
+  await ac();
+  const hepsi = Array.from({ length: 20 }, () => kayit(a, rast(), 1, 1, 131072));
+  for (let i = 0; i < 20; i += 5) await iste(a, 'kayitlar', { kayitlar: hepsi.slice(i, i + 5) });
+  const gelen = [];
+  let sonra = 0, sayfa = 0, r;
+  do {
+    r = await iste(a, 'kayitlar?sonra=' + sonra + '&adet=200');
+    gelen.push(...r.kayitlar.map(k => k.id));
+    sonra = r.kayitlar.at(-1).sira;
+    sayfa++;
+  } while (r.devam);
+  assert.ok(sayfa > 1);
+  assert.deepEqual(gelen, hepsi.map(k => k.id));
+  assert.equal((await iste(a, 'kayitlar?sonra=' + sonra + '&adet=200')).devam, false);
+});
+
+test('Silinen hesabın yeri yeniden kullanılır', async t => {
+  const { a, ac, iste, kayit } = await ortam(t, { sinirlar: { disk: 1000000 } });
+  await ac();
+  let durum;
+  for (let i = 0; i < 100 && durum !== 507; i++)
+    durum = await iste(a, 'kayitlar', { kayitlar: [kayit(a, undefined, 1, 1, 32768)] }).then(() => 200, () => 507);
+  assert.equal(durum, 507);
+  await iste(a, 'hesap', undefined, 200, { method: 'DELETE' });
+  const b = cihaz(), k = cihaz(true);
+  const giris = zincir(b, null, 'ilk', { cihaz: b.acik, kurtarma: k.acik, tuz: rast(16) });
+  await iste(b, 'hesap', { giris, sarmalar: sar(b, k), kurtarma: kurtar() }, 201, { id: ozet(giris.govde) });
+});
+
+test('Anahtar yenileme yalnız dönemi değiştirir', async t => {
+  const { a, k, ilk, ac, iste } = await ortam(t);
+  await ac();
+  const g = zincir(a, ilk, 'anahtar');
+  const don = { giris: g, eski: rast(60), sarmalar: sar(a, k) };
+  await iste(k, 'zincir', { ...don, giris: zincir(k, ilk, 'anahtar') }, 403);
+  await iste(a, 'zincir', { ...don, sarmalar: sar(a) }, 'sarma-eksik');
+  await iste(a, 'zincir', don, 201);
+  assert.deepEqual(await iste(a, 'anahtar'), { donem: 2, sarma: don.sarmalar[a.id], eskiler: { 2: don.eski } });
 });
