@@ -3,7 +3,7 @@ import {iptalSart, Sunucu, SunucuHatasi, tamSayi, yanitSart} from './ag';
 import {rastgele, type Baytlar} from './kod';
 import {
   Anahtarlik, cihazUret, eskiyiAc, eskiyiKapat, kurtarmaAc, kurtarmaUret, kurtarmaYeriBul, sar, sarmaAc, taahhut,
-  type AcikAnahtarlar, type Kimlik,
+  type AcikAnahtarlar, type Kimlik, type KurtarmaKutusu,
 } from './sifre';
 import {
   etkinCihazlar, girisIsle, girisOzeti, girisYaz, ilkGiris, KURTARMA, zinciriIsle, ZincirHatasi, type Giris, type Zincir,
@@ -13,24 +13,40 @@ import {
 export interface HesapKaydi {
   kim: Kimlik;
   zincir: Zincir;
-  /** Kullanıcının henüz "yazdım" demediği kurtarma kodu. */
+  /** Kullanıcının henüz "yazdım" demediği ya da yenilemesi yarıda kalan kurtarma kodu. */
   bekleyenKod?: BekleyenKod;
 }
 
 /** Kod ve ait olduğu açık anahtarlar: geçerli olup olmadığını zincir söyler. */
 export interface BekleyenKod extends AcikAnahtarlar {
   kod: string;
+  /** Yarıda kalan yenileme aynı kodla yeniden denenir. */
+  kutu: KurtarmaKutusu;
+}
+
+/** Vazgeçildi ama `ad` cihazı hesaba eklenmiş olabilir. */
+export class VazgecmeHatasi extends Error {
+  override name = 'VazgecmeHatasi';
+  constructor(readonly ad: string) {
+    super('iptal edildi, cihaz hesapta kalmış olabilir');
+  }
 }
 
 type Paket = {giris: Giris} & Record<string, unknown>;
 
 const DENEME = 4;
+/** Vazgeçen cihazın hesaptan çıkmayı yeniden deneme aralıkları: imzalı istek beş dakika daha geçebilir. */
+const CIKMA_ARASI = [5_000, 30_000, 120_000, 300_000];
+const CIKMA_BEKLEME = 3_000;
+const uyu = (ms: number) => new Promise<false>(tamam => setTimeout(tamam, ms, false));
 
 export class Hesap {
   #anahtarlik: Anahtarlik | undefined;
   /** Sunucudan alınan girişlerin özetleri. */
   readonly #alinan = new Set<string>();
   #sira: Promise<unknown> = Promise.resolve();
+  /** Son ekleme sunucuya gönderildi: yanıtı ne olursa olsun geçmiş olabilir. */
+  #gonderildi = false;
 
   private constructor(readonly sunucu: Sunucu, readonly kim: Kimlik, public zincir: Zincir, public bekleyenKod?: BekleyenKod) {}
 
@@ -46,7 +62,10 @@ export class Hesap {
     return {kim: this.kim, zincir: this.zincir, bekleyenKod: this.bekleyenKod};
   }
 
-  /** Bekleyen kod hesabın güncel kurtarma kodu mu? Yenileme yarıda kaldıysa `guncelle`den sonra kesinleşir. */
+  /**
+   * Bekleyen kod hesabın güncel kurtarma kodu mu? Zincirde görünmemesi hiç geçmeyeceğini göstermez:
+   * yolda kalan yenileme sonradan ulaşabilir, o yüzden kod durur.
+   */
   get bekleyenGecerli(): boolean {
     const {kurtarma} = this.zincir;
     return this.bekleyenKod?.imza === kurtarma.imza && this.bekleyenKod.degisim === kurtarma.degisim;
@@ -67,10 +86,9 @@ export class Hesap {
     const icerik = rastgele(32);
     const giris = await ilkGiris(kim, kurtarma.acik, await taahhut(icerik, 1));
     const zincir = await girisIsle(null, giris);
-    const hesap = new Hesap(sunucu, kim, zincir, {kod: kurtarma.kod, ...kurtarma.acik});
-    await hesap.istek('POST', '/v1/hesap', {
-      giris, sarmalar: await herkeseSar(zincir, icerik), kurtarma: await kurtarma.kutula(zincir.hesap),
-    });
+    const kutu = await kurtarma.kutula(zincir.hesap);
+    const hesap = new Hesap(sunucu, kim, zincir, {kod: kurtarma.kod, ...kurtarma.acik, kutu});
+    await hesap.istek('POST', '/v1/hesap', {giris, sarmalar: await herkeseSar(zincir, icerik), kurtarma: kutu});
     return {hesap, kod: kurtarma.kod};
   }
 
@@ -105,9 +123,38 @@ export class Hesap {
     const gecici = await Hesap.baglan(sunucu, {ad: KURTARMA, imza: '', degisim: '', ...acilan}, acilan.hesap, undefined, iptal);
     const kurtarma = new Hesap(sunucu, {...gecici.kim, ...gecici.zincir.kurtarma}, gecici.zincir);
     const kim = await cihazUret();
-    await kurtarma.ekle(kim, iptal);
-    iptalSart(iptal);
+    try {
+      await kurtarma.ekle(kim, iptal);
+    } catch (hata) {
+      // Eklenmiş olabilir; anahtarı atılmadan hesaptan çıkar.
+      if (kurtarma.#gonderildi) await Hesap.vazgec(sunucu, kim, acilan.hesap);
+      throw hata;
+    }
     return new Hesap(sunucu, kim, kurtarma.zincir);
+  }
+
+  /**
+   * Bağlanmaktan vazgeçen cihaz kendini çıkarır ki hesapta adsız durmasın. İlk deneme (sınırlı süre)
+   * beklenir, olmazsa arkada yinelenir: eklenmesi sonradan kesinleşebilir. Hata vermez.
+   */
+  static async vazgec(sunucu: Sunucu, kim: Kimlik, no: string): Promise<void> {
+    const dene = async () => {
+      try {
+        await (await Hesap.baglan(sunucu, kim, no)).cikar(kim.ad);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const ilk = dene();
+    void ilk.then(async cikti => {
+      for (const ara of CIKMA_ARASI) {
+        if (cikti) return;
+        await uyu(ara);
+        cikti = await dene();
+      }
+    });
+    await Promise.race([ilk, uyu(CIKMA_BEKLEME)]);
   }
 
   /** Öteki cihazların yaptığı ekleme ve çıkarmaları alır. */
@@ -131,7 +178,11 @@ export class Hesap {
 
   /** Aynı anda süren iki işlemden geride kalanı zinciri geri götüremez. */
   #gec(yeni: Zincir) {
-    if (yeni.sira > this.zincir.sira) this.zincir = yeni;
+    if (yeni.sira <= this.zincir.sira) return;
+    const gecerliydi = this.bekleyenGecerli;
+    this.zincir = yeni;
+    // Kod başka cihazda yenilendi: bu artık hiçbir yerde geçmez, yeniden de kullanılmaz.
+    if (gecerliydi && !this.bekleyenGecerli) this.koduUnut();
   }
 
   /** Bütün dönemlerin anahtarları; her biri zincirdeki taahhütle denetlenir. */
@@ -175,6 +226,7 @@ export class Hesap {
       if (!paket) return;
       const yeni = await girisIsle(z, paket.giris);
       iptalSart(iptal);
+      this.#gonderildi = true;
       try {
         await this.istek('POST', '/v1/zincir', paket);
         return this.#gec(yeni);
@@ -188,12 +240,42 @@ export class Hesap {
     }
   }
 
+  /** Giriş gönderildikten sonra vazgeçilirse geri alınır; alınamazsa `VazgecmeHatasi`. */
   ekle(yeni: AcikAnahtarlar & {ad: string}, iptal?: AbortSignal): Promise<void> {
     const cihaz = {id: yeni.ad, imza: yeni.imza, degisim: yeni.degisim};
-    return this.#sirayla(() => this.#ilerlet(async (z, icerik) => ({
-      giris: await girisYaz(z, this.kim, {tur: 'ekle', cihaz}),
-      sarmalar: {[yeni.ad]: await sar(icerik, z.donem, yeni.ad, yeni.degisim)},
-    }), iptal));
+    return this.#sirayla(async () => {
+      this.#gonderildi = false;
+      try {
+        await this.#ilerlet(async (z, icerik) => {
+          // Kopmuş görünen önceki deneme sonradan ulaşmış olabilir.
+          const eklendi = z.cihazlar[yeni.ad];
+          return eklendi && eklendi.cikti === undefined ? null : {
+            giris: await girisYaz(z, this.kim, {tur: 'ekle', cihaz}),
+            sarmalar: {[yeni.ad]: await sar(icerik, z.donem, yeni.ad, yeni.degisim)},
+          };
+        }, iptal);
+        iptalSart(iptal);
+      } catch (hata) {
+        if (!this.#gonderildi || !iptal?.aborted) throw hata;
+        await this.#ekleneniGeriAl(yeni.ad);
+        iptalSart(iptal);
+      }
+    });
+  }
+
+  async #ekleneniGeriAl(ad: string) {
+    // Kurtarma anahtarı çıkarma imzalayamaz; eklenen cihaz kendisi çıkar.
+    if (this.kim.ad === KURTARMA) throw new VazgecmeHatasi(ad);
+    try {
+      await this.#ilerlet(async (z, icerik) => {
+        const eklenen = z.cihazlar[ad];
+        // Ekleme hâlâ yolda olabilir: zincir ilerleyince artık geçmez.
+        if (!eklenen) return this.#donemAc(z, icerik, {tur: 'anahtar'});
+        return eklenen.cikti === undefined ? this.#donemAc(z, icerik, {tur: 'cikar', cikan: ad}) : null;
+      });
+    } catch {
+      throw new VazgecmeHatasi(ad);
+    }
   }
 
   /** Cihazı çıkarır ve içerik anahtarını yeniler: çıkan cihaz sonraki kayıtları okuyamaz. */
@@ -215,27 +297,34 @@ export class Hesap {
 
   /**
    * Yeni kurtarma kodu; eskisi geçersiz olur. Kod sunucuya gitmeden önce `sakla`nır: yanıt kaybolursa
-   * eski kod ölmüş, yenisi görülmemiş kalmaz. Geçerli ama yazıldığı söylenmemiş kod varsa o döner.
+   * eski kod ölmüş, yenisi görülmemiş kalmaz. Yarıda kalan yenileme hep aynı kodla sürer; böylece geciken
+   * istek ne zaman ulaşırsa ulaşsın geçerli olan kod eldekidir.
    */
   kurtarmayiYenile(sakla: (k: HesapKaydi) => Promise<void>): Promise<string> {
     return this.#sirayla(async () => {
+      if (this.bekleyenKod) await this.guncelle();
       const onceki = this.bekleyenKod;
-      if (onceki) {
-        await this.guncelle();
-        if (this.bekleyenGecerli) return onceki.kod;
-      }
-      const {kod, acik, kutula} = await kurtarmaUret();
-      this.bekleyenKod = {kod, ...acik};
+      if (onceki && this.bekleyenGecerli) return onceki.kod;
+      const bekleyen = onceki ?? await this.#kodUret();
+      this.bekleyenKod = bekleyen;
       try {
         await sakla(this.kayit());
       } catch (hata) {
         this.bekleyenKod = onceki;
         throw hata;
       }
-      const kurtarma = await kutula(this.no);
-      await this.#ilerlet(async (z, icerik) => ({...await this.#donemAc(z, icerik, {tur: 'kurtarma', kurtarma: acik}), kurtarma}));
+      const {kod, imza, degisim, kutu} = bekleyen;
+      await this.#ilerlet(async (z, icerik) => (this.bekleyenKod !== bekleyen || z.kurtarma.imza === imza ? null
+        : {...await this.#donemAc(z, icerik, {tur: 'kurtarma', kurtarma: {imza, degisim}}), kurtarma: kutu}));
+      // Ardından başka cihaz da yenilediyse geçerli kod onun gösterdiğidir.
+      if (!this.bekleyenGecerli) throw new SunucuHatasi('zincir-eski');
       return kod;
     });
+  }
+
+  async #kodUret(): Promise<BekleyenKod> {
+    const {kod, acik, kutula} = await kurtarmaUret();
+    return {kod, ...acik, kutu: await kutula(this.no)};
   }
 
   /** Dönemi ilerleten giriş ve yeni anahtarın sarmaları. */

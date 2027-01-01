@@ -1,5 +1,5 @@
 /** Cihaz zinciri ve anahtarların yarış, kopma ve iptal halleri; gerçek sunucu 127.0.0.1'de çalışır. */
-import {afterAll, beforeAll, describe, expect, it} from 'vitest';
+import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
 import {Sunucu} from './ag';
 import {koduGir, kodGoster, kodOku} from './esle';
 import {Hesap, type HesapKaydi} from './hesap';
@@ -37,6 +37,19 @@ async function kur(adet: number) {
   await Promise.all(digerleri.map(h => h.guncelle()));
   return {cihazlar: [hesap, ...digerleri], kod};
 }
+/** İlk zincir girişi yolda kalır: istemci bağlantı koptu sanır, istek `ulas` denince sunucuya varır. */
+function geciken() {
+  let gec: (() => Promise<Response>) | undefined;
+  return {
+    ulas: async () => (await gec!()).status,
+    ag: (async (uc, gonder) => {
+      if (uc !== 'POST /v1/zincir' || gec) return gonder();
+      gec = gonder;
+      return kopuk();
+    }) as Ag,
+  };
+}
+const etkinler = async (h: Hesap) => (await h.guncelle(), etkinCihazlar(h.zincir));
 /** Uygulama kapanıp açılmış gibi: anahtarlık yeniden sunucudan açılır. */
 const yenidenAc = (h: Hesap, s = sunucu()) => Hesap.ac(s, h.kayit());
 async function saglam(...hesaplar: Hesap[]) {
@@ -142,6 +155,22 @@ describe('eşzamanlı işlem ve kopma', () => {
   });
 });
 
+it('geciken ilk ekleme, yenisi kurulduktan sonra ulaşırsa ekleme yine başarılıdır (K4)', async () => {
+  const {cihazlar: [ilk]} = await kur(1);
+  const {ag, ulas} = geciken();
+  let sayi = 0;
+  const a = yenidenAc(ilk!, sunucu(async (uc, gonder) => {
+    if (uc === 'POST /v1/zincir' && ++sayi === 2) expect(await ulas()).toBe(201);
+    return ag(uc, gonder);
+  }));
+  const kim = await cihazUret();
+  await a.ekle(kim);
+  expect([sayi, etkinCihazlar(a.zincir)]).toEqual([2, [a.kim.ad, kim.ad]]);
+  // Çıkarılmış cihaz ise eklenmiş sayılmaz.
+  await a.cikar(kim.ad);
+  await expect(a.ekle(kim)).rejects.toThrow('zaten eklenmiş');
+});
+
 describe('kendini çıkaran cihaz', () => {
   it('seçtiği anahtarla yeni kayıt yazılmaz, dönem bir kez yenilenir', async () => {
     const {cihazlar: [a, b, c]} = await kur(3);
@@ -233,6 +262,59 @@ describe('kurtarma kodu', () => {
     expect(await Hesap.kurtar(sunucu(), kod)).toBeNull();
   });
 
+  it('geciken yenileme hangi sırada ulaşırsa ulaşsın geçerli kod elde olur (K1)', async () => {
+    const {cihazlar: [ilk]} = await kur(1);
+    const {ag, ulas} = geciken();
+    let koptu = false;
+    const a = yenidenAc(ilk!, sunucu((uc, gonder) => {
+      if (koptu) return kopuk();
+      koptu = uc === 'POST /v1/zincir';
+      return ag(uc, gonder);
+    }));
+    await expect(a.kurtarmayiYenile(bosver)).rejects.toMatchObject({kod: 'ag'});
+    koptu = false;
+    await a.guncelle();
+    expect([a.bekleyenGecerli, a.bekleyenKod]).toEqual([false, expect.anything()]);
+    // Yeniden denenirken eskisi ulaşır, yeni isteğin yanıtı kaybolur: elde olan kod yine geçerlidir.
+    let saklanan: HesapKaydi | undefined;
+    const b = Hesap.ac(sunucu(async (uc, gonder) => {
+      if (uc === 'POST /v1/zincir') expect(await ulas()).toBe(201);
+      return uc === 'POST /v1/zincir' || koptu ? (koptu = true, kopuk()) : gonder();
+    }), structuredClone(a.kayit()));
+    await expect(b.kurtarmayiYenile(async k => { saklanan = structuredClone(k); })).rejects.toMatchObject({kod: 'ag'});
+    const c = Hesap.ac(sunucu(), saklanan!);
+    await c.guncelle();
+    expect(c.bekleyenGecerli).toBe(true);
+    expect((await Hesap.kurtar(sunucu(), c.bekleyenKod!.kod))!.no).toBe(c.no);
+  });
+
+  it('başka cihazın yenilediği kod unutulur, yerine yenisi üretilir', async () => {
+    const {cihazlar: [a, b]} = await kur(2);
+    const kod = await a!.kurtarmayiYenile(bosver);
+    await b!.kurtarmayiYenile(bosver);
+    await a!.guncelle();
+    expect(a!.bekleyenKod).toBeUndefined();
+    const yeni = await a!.kurtarmayiYenile(bosver);
+    expect(yeni).not.toBe(kod);
+    expect(await Hesap.kurtar(sunucu(), kod)).toBeNull();
+    expect((await Hesap.kurtar(sunucu(), yeni))!.no).toBe(a!.no);
+  });
+
+  it('yanıtı kaybolan yenilemenin ardından başka cihaz da yenilediyse ölü kod verilmez', async () => {
+    const {cihazlar: [ilk, b]} = await kur(2);
+    let dus = true;
+    const a = yenidenAc(ilk!, sunucu(async (uc, gonder) => {
+      const yanit = await gonder();
+      if (uc !== 'POST /v1/zincir' || !dus) return yanit;
+      dus = false;
+      await b!.kurtarmayiYenile(bosver);
+      return kopuk();
+    }));
+    const kod = await a.kurtarmayiYenile(bosver).catch(() => null);
+    if (kod) expect((await Hesap.kurtar(sunucu(), kod))!.no).toBe(a.no);
+    else expect((await Hesap.kurtar(sunucu(), b!.bekleyenKod!.kod))!.no).toBe(a.no);
+  });
+
   it('hesap açılışındaki kod da yazıldı denene dek saklanır', async () => {
     const {hesap, kod} = await Hesap.olustur(sunucu());
     expect([hesap.kayit().bekleyenKod!.kod, hesap.bekleyenGecerli]).toEqual([kod, true]);
@@ -293,6 +375,150 @@ describe('iptal', () => {
     }
     await a!.guncelle();
     expect(a!.zincir.sira).toBe(0);
+  });
+});
+
+describe('cihaz zincire girdikten sonra vazgeçilirse', () => {
+  it('ekleyen cihaz onu geri çıkarır (K2)', async () => {
+    const {cihazlar: [ilk]} = await kur(1);
+    const iptal = new AbortController();
+    const a = yenidenAc(ilk!, sunucu(async (uc, gonder) => {
+      const yanit = await gonder();
+      if (uc === 'POST /v1/zincir') iptal.abort();
+      return yanit;
+    }));
+    const kim = await cihazUret();
+    await expect(a.ekle(kim, iptal.signal)).rejects.toThrow('iptal');
+    expect(await etkinler(ilk!)).toEqual([ilk!.kim.ad]);
+    expect([ilk!.zincir.donem, ilk!.zincir.kendiCikti]).toEqual([2, false]);
+    await saglam(a);
+  });
+
+  it('yolda kalan ekleme sonradan da geçmez (K2)', async () => {
+    const {cihazlar: [ilk]} = await kur(1);
+    const iptal = new AbortController();
+    const {ag, ulas} = geciken();
+    const a = yenidenAc(ilk!, sunucu((uc, gonder) => {
+      if (uc === 'POST /v1/zincir') iptal.abort();
+      return ag(uc, gonder);
+    }));
+    await expect(a.ekle(await cihazUret(), iptal.signal)).rejects.toThrow('iptal');
+    expect(await ulas()).toBe(409);
+    expect(await etkinler(ilk!)).toHaveLength(1);
+  });
+
+  it('geri çıkarılamıyorsa bu söylenir (K2)', async () => {
+    const {cihazlar: [ilk]} = await kur(1);
+    const iptal = new AbortController();
+    const a = yenidenAc(ilk!, sunucu(async (uc, gonder) => {
+      if (iptal.signal.aborted) return kopuk();
+      const yanit = await gonder();
+      if (uc === 'POST /v1/zincir') iptal.abort();
+      return yanit;
+    }));
+    const kim = await cihazUret();
+    await expect(a.ekle(kim, iptal.signal)).rejects.toMatchObject({name: 'VazgecmeHatasi', ad: kim.ad});
+  });
+
+  it.each(['iptal', 'kopma'])('kurtarma hesapta adsız cihaz bırakmaz: %s (K3, Y2)', async nasil => {
+    const {cihazlar: [a], kod} = await kur(1);
+    for (let i = 0; i < 2; i++) {
+      const iptal = new AbortController();
+      let koptu = 0;
+      const s = sunucu(async (uc, gonder) => {
+        // Yanıt da ardından gelen okuma da kaybolur.
+        if (koptu === 1) return koptu++, kopuk();
+        const yanit = await gonder();
+        if (uc !== 'POST /v1/zincir' || koptu || iptal.signal.aborted) return yanit;
+        if (nasil === 'iptal') return iptal.abort(), yanit;
+        return koptu++, kopuk();
+      });
+      await expect(Hesap.kurtar(s, kod, iptal.signal)).rejects.toThrow(nasil === 'iptal' ? 'iptal' : 'ag');
+      await vi.waitFor(async () => expect(await etkinler(a!)).toEqual([a!.kim.ad]));
+    }
+    expect(a!.zincir.sira).toBe(4);
+  });
+
+  it.each(['iptal', 'kopma'])('eşleştirme hesapta adsız cihaz bırakmaz: %s (K3)', async nasil => {
+    const {cihazlar: [a]} = await kur(1);
+    const iptal = new AbortController();
+    let bir = true;
+    const y = await kodGoster(sunucu(async (uc, gonder) => {
+      if (uc !== 'GET /v1/anahtar' || !bir) return gonder();
+      bir = false;
+      if (nasil === 'kopma') return kopuk();
+      iptal.abort();
+      return gonder();
+    }), {iptal: iptal.signal, ara: 20});
+    const [onayE, onayY] = await Promise.all([koduGir(a!, kodOku(y.karekod)!, {ara: 20}), y.katilim()]);
+    await onayE.onayla();
+    await expect(onayY.onayla()).rejects.toThrow(nasil === 'iptal' ? 'iptal' : 'ag');
+    await vi.waitFor(async () => expect(await etkinler(a!)).toEqual([a!.kim.ad]));
+  });
+
+  /** Hesaptan çıkma denemelerinin araları kısalır. */
+  const araKisa = () => {
+    const {setTimeout: kur} = globalThis;
+    vi.stubGlobal('setTimeout', (is: () => void, ms: number, ...x: unknown[]) => kur(is, ms === 5000 ? 200 : ms, ...x));
+  };
+  const eslesme = async (ag?: Ag) => {
+    const {cihazlar: [a]} = await kur(1);
+    const iptal = new AbortController();
+    const y = await kodGoster(sunucu(ag), {iptal: iptal.signal, ara: 20});
+    const [onayE, onayY] = await Promise.all([koduGir(a!, kodOku(y.karekod)!, {ara: 20}), y.katilim()]);
+    return {a: a!, iptal, onayE, onayY};
+  };
+
+  it('öteki cihaz beklenirken bağlantının bir an kopması eşleştirmeyi düşürmez', async () => {
+    let kopma = 2;
+    const {a, onayE, onayY} = await eslesme((uc, gonder) => (uc.startsWith('GET /v1/zincir') && kopma-- > 0 ? kopuk() : gonder()));
+    const baglanma = onayY.onayla();
+    await bekle(100);
+    await onayE.onayla();
+    expect((await baglanma).no).toBe(a.no);
+  });
+
+  it('vazgeçilen kimlikle yeniden bağlanılmaz: arkadaki temizlik bağlı cihazı hesaptan çıkarırdı', async () => {
+    araKisa();
+    try {
+      let bozuk = true;
+      const {a, onayE, onayY} = await eslesme((uc, gonder) =>
+        (uc.startsWith('GET /v1/zincir') && bozuk ? Promise.resolve(new Response('{"hata":"ic"}', {status: 500})) : gonder()));
+      await expect(onayY.onayla()).rejects.toMatchObject({kod: 'ic'});
+      bozuk = false;
+      await expect(Promise.all([onayY.onayla(), onayE.onayla()])).rejects.toMatchObject({kod: 'uyusmuyor'});
+      await vi.waitFor(async () => {
+        await a.guncelle();
+        expect([Object.keys(a.zincir.cihazlar).length, etkinCihazlar(a.zincir).length]).toEqual([2, 1]);
+      }, 3000);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('sayı ekranında vazgeçen cihaz, ötekinde sonradan onaylansa da hesapta kalmaz', async () => {
+    araKisa();
+    try {
+      const {a, iptal, onayE} = await eslesme();
+      iptal.abort();
+      await onayE.onayla();
+      expect(Object.keys(a.zincir.cihazlar)).toHaveLength(2);
+      await vi.waitFor(async () => expect(await etkinler(a)).toEqual([a.kim.ad]), 3000);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('kurtarmada yanıt kaybolup sunucu da hata verirse adsız cihaz kalmaz', async () => {
+    const {cihazlar: [a], kod} = await kur(1);
+    let hal = 0;
+    const s = sunucu(async (uc, gonder) => {
+      if (hal === 1) return hal++, new Response('{"hata":"yavas"}', {status: 429});
+      const yanit = await gonder();
+      return uc === 'POST /v1/zincir' && !hal ? (hal++, kopuk()) : yanit;
+    });
+    await expect(Hesap.kurtar(s, kod)).rejects.toMatchObject({kod: 'yavas'});
+    await vi.waitFor(async () => expect(await etkinler(a!)).toEqual([a!.kim.ad]));
   });
 });
 

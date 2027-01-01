@@ -70,6 +70,15 @@ export class Saat {
     return damgala(this.#ms, this.#sayac, this.cihaz);
   }
 
+  /**
+   * Silinmeyi aşıp yaşayan kaydın düşen alanları silmenin hemen ardıyla tarihlenir: şimdiki an, sonradan
+   * yapılmış ama daha gelmemiş bir işi ezerdi. Silme ileri tarihliyse undefined; onu yalnız `yeni` geçer.
+   */
+  ardi(silme: Damga): number | undefined {
+    const an = damgaAni(silme) + 1;
+    return an <= this.simdi() ? an : undefined;
+  }
+
   /** Eşitleme açılmadan önceki kayıt kendi tarihiyle girer; gelecekteki tarih şimdiye çekilir. */
   gecmis(ms: number): Damga {
     const damga = damgala(Math.min(Math.max(0, ms || 0), this.simdi()), 0, this.cihaz);
@@ -152,6 +161,23 @@ const alanDenetimi = (tur: string, alan: string) =>
 export const alanUygun = (tur: string, alan: string, deger: unknown) => alanDenetimi(tur, alan)?.(deger) ?? true;
 
 const KIMLIK = /^[A-Za-z0-9_-]{1,40}$/;
+
+const YEREL_AD = /^(?:(?:.*\.)?localhost|127\..*|0\.0\.0\.0|\[::1?\]|\[::ffff:7f.*)\.?$/;
+/** Başka cihazda da açılan adres: dosya, yerel sunucu ya da cihazın kendi vekili değil. */
+export function uzakMi(x: unknown): x is string {
+  try {
+    const url = new URL(String(x));
+    return metin(x) && /^https?:$/.test(url.protocol) && !YEREL_AD.test(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Başka cihaza gönderilebilen içerik. Ötekilerin adı bile cihazdan çıkmaz. */
+export function paylasilir(x: unknown): boolean {
+  const {title, url, mediaType, providerId} = (nesne(x) ? x : {}) as Record<string, unknown>;
+  return metin(title) && !!title && uzakMi(url) && (mediaType === 'movie' || mediaType === 'series') && metin(providerId);
+}
 
 /** `oge` anahtarı: [liste, içerik]. */
 export function ogeAnahtari(anahtar: string): [string, string] | null {

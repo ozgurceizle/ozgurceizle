@@ -16,6 +16,8 @@ export interface Silinen {
   anahtar: string;
   /** Verilirse yalnız bu alanlar; yoksa kaydın tamamı. */
   alanlar?: string[];
+  /** Silinen içerik başka cihazda da açılabiliyordu: defterde olmasa da silindiği yazılır. */
+  paylasilir?: boolean;
 }
 
 export interface Islem extends Silinen {

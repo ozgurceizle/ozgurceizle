@@ -6,6 +6,7 @@
 import {useMemo, useSyncExternalStore} from 'react';
 
 import type {MediaItem} from './api';
+import {paylasilir} from './esitle/birlesim';
 import {degistirildi, silindi} from './esitle/silinen';
 import {historyKey} from './history';
 import {readStorage} from './player/playerUtils';
@@ -136,7 +137,9 @@ export function addToList(id: string, item: MediaItem) {
 
 export function removeFromList(id: string, item: MediaItem) {
   const key = historyKey(item);
-  silindi(islem(id, key));
+  const entry = lists.find(l => l.id === id)?.entries.find(e => e.key === key);
+  if (!entry) return;
+  silindi({...islem(id, key), paylasilir: paylasilir(entry.item)});
   commit(lists.map(l => (l.id === id ? {...l, entries: l.entries.filter(e => e.key !== key)} : l)));
 }
 
