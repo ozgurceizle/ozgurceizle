@@ -131,7 +131,7 @@ export function Catalog(props: Props) {
     if (page!=='Ana sayfa' || !out.length) return out;
     // Kategoriler hep üst sıralarda: popüler film ve dizilerin hemen altında.
     const at = out.findIndex(r=>r.id==='series');
-    out.splice(at<0 ? 1 : at+1,0,{id:'categories',title:'Kategoriler',items:CATEGORIES,kind:'category'});
+    if (!import.meta.env.VITE_TV_PAKET) out.splice(at<0 ? 1 : at+1,0,{id:'categories',title:'Kategoriler',items:CATEGORIES,kind:'category'});
     const live = channels.error ? [] : channels();
     if (live?.length) out.push({id:'channels',title:'Canlı TV',items:live,kind:'live'});
     return out;
@@ -252,7 +252,7 @@ export function Catalog(props: Props) {
     void select(row,index);
   }
   const heightOf = (row:Shelf) => row.kind==='category' ? 19.5 : row.kind==='live' ? 18 : row.id==='resume' ? 22.5 : 33.5;
-  onMount(()=>{ if (page==='Ana sayfa') window.setTimeout(()=>void loadCategoryArt(),3000); });
+  onMount(()=>{ if (!import.meta.env.VITE_TV_PAKET && page==='Ana sayfa') window.setTimeout(()=>void loadCategoryArt(),3000); });
   return <section class="catalog" classList={{compact:compact(),plain:!withHero}} onClick={activate}>
     <Show when={lists().length} fallback={
       <Show when={!catalog.loading} fallback={<Skeleton plain={!withHero}/>}>

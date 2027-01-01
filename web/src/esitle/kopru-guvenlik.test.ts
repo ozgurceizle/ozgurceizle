@@ -247,12 +247,18 @@ describe('cihazdan çıkan ve cihaza giren içerik (Astra, Neon)', () => {
       });
       m.gecmis.recordProgress(dizi, {title: 'B', url: yerel[0]!, season: 0, episode: 0}, 200, 1000);
       m.liste.addToList('later', film('afis', {poster: vekil('http://localhost/a.jpg')}));
+      // TV paketinde afiş ev köprüsünün imzalı adresidir.
+      const kopru = (u: string) => `http://192.168.77.5:47330/img?k=0a1b.gizli99&u=${encodeURIComponent(u)}&r=x`;
+      m.liste.addToList('later', film('tv', {poster: kopru('https://resim.example/tv.jpg')}));
+      m.liste.addToList('later', film('tv2', {poster: kopru('http://10.0.0.4/a.jpg')}));
+      m.liste.addToList('later', film('tv3', {poster: 'http://192.168.77.9/logo.png'}));
     }});
     const hepsi = JSON.stringify(o.defter.satirlar()) + JSON.stringify((await o.hepsi('gecmis')).concat(await o.hepsi('oge')));
-    expect(hepsi).not.toMatch(/127\.|localhost|gizli99|file:|Users|\[::1|0\.0\.0\.0|yerel/);
+    expect(hepsi).not.toMatch(/127\.|localhost|gizli99|file:|Users|\[::1|0\.0\.0\.0|yerel|192\.168|10\.0\.0|47330/);
+    expect(hepsi).toContain('https://resim.example/tv.jpg');
     expect(await o.al('gecmis', 'main', 'series|dizi')).toMatchObject({o: {poster: 'https://resim.example/d.jpg', alternateMatches: [{url: 'https://baska.example/d'}]}});
     expect(gecmis(m)).toHaveLength(7);
-    expect(oku('ozgurceizle.lists.v1')[0].entries).toHaveLength(2);
+    expect(oku('ozgurceizle.lists.v1')[0].entries).toHaveLength(5);
     // Aynı adlı kayıt başka cihazdan gelirse yerel dosyanınki ezilmez.
     await o.koy('gecmis', 'main', 'movie|yerel0', {o: film('yerel0') as never, s: [900, 1000, 0, Date.now(), null, null]});
     await esitlensin(m);

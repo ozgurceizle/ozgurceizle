@@ -179,6 +179,14 @@ impl Aggregator {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_providers(providers: Vec<Provider>) -> Self {
+        Self {
+            providers,
+            ..Self::new()
+        }
+    }
+
     pub fn provider_infos(&self) -> Vec<ProviderInfo> {
         self.providers
             .iter()
@@ -200,6 +208,23 @@ impl Aggregator {
 
     fn provider_for(&self, provider_id: &str, provider_name: &str) -> Option<Provider> {
         self.find(provider_id).or_else(|| self.find(provider_name))
+    }
+
+    /// For an item that came back from a TV (kopru.rs): every address must be a
+    /// page of the provider it names. One that is not is dropped, so playback
+    /// goes on with the other sites or a title search instead of opening it.
+    pub fn keep_own_pages(&self, item: &mut MediaItem) {
+        let own = |id: &str, name: &str, url: &str| {
+            self.provider_for(id, name)
+                .is_some_and(|p| crate::sites::belongs(p.id(), url))
+        };
+        if !own(&item.provider_id, &item.provider_name, &item.url) {
+            item.provider_id.clear();
+            item.provider_name.clear();
+            item.url.clear();
+        }
+        item.alternate_matches
+            .retain(|a| own(&a.provider_id, &a.provider_name, &a.url));
     }
 
     // ---------------------------------------------------------------- listing
@@ -249,7 +274,7 @@ impl Aggregator {
             let providers = self.providers.clone();
             let cache = self.listings.clone();
             let mut deadline = tokio::time::Instant::now() + self.soft_limit;
-            tokio::spawn(async move {
+            tokio::spawn(health::inherit(async move {
                 let norm = query.as_deref().map(net::normalize_title);
                 let mut lists = vec![Vec::new(); providers.len()];
                 let mut pending = FuturesUnordered::new();
@@ -378,7 +403,7 @@ impl Aggregator {
                     }
                 }
                 health::save_if_due();
-            });
+            }));
             rx
         };
         drop(state);
@@ -545,7 +570,7 @@ impl Aggregator {
         if item.media_type == MediaType::Series {
             return None;
         }
-        let key = matching::stream_key(item, None);
+        let key = cache_key(item, None);
         let lock = self.stream_lock(&key).await;
         let _guard = lock.lock().await;
         if !fresh {
@@ -564,7 +589,7 @@ impl Aggregator {
         episode: &EpisodeItem,
         fresh: bool,
     ) -> Option<StreamResult> {
-        let key = matching::stream_key(series, Some(episode));
+        let key = cache_key(series, Some(episode));
         let lock = self.stream_lock(&key).await;
         let _guard = lock.lock().await;
         if !fresh {
@@ -1193,6 +1218,17 @@ fn own_page(wanted: &[Identity], mut page: MediaItem, provider: &str) -> Option<
     Some(page)
 }
 
+/// A paired TV can name other pages for a title (kopru.rs), so what it resolved
+/// is not what the app plays.
+fn cache_key(item: &MediaItem, episode: Option<&EpisodeItem>) -> String {
+    let key = matching::stream_key(item, episode);
+    if health::is_unrecorded() {
+        format!("tv|{key}")
+    } else {
+        key
+    }
+}
+
 fn tag_one(mut item: MediaItem, p: &Provider) -> MediaItem {
     item.provider_id = p.id().into();
     item.provider_name = p.name().into();
@@ -1200,6 +1236,9 @@ fn tag_one(mut item: MediaItem, p: &Provider) -> MediaItem {
 }
 
 fn tag(items: Vec<MediaItem>, p: &Provider) -> Vec<MediaItem> {
+    for i in &items {
+        crate::sites::learn(p.id(), &i.url);
+    }
     items.into_iter().map(|i| tag_one(i, p)).collect()
 }
 
@@ -1609,6 +1648,10 @@ fn with_referer(req: reqwest::RequestBuilder, referer: &str) -> reqwest::Request
 }
 
 async fn read_limited(url: &Url, referer: &str, limit: usize) -> Option<(Url, Vec<u8>)> {
+    // The site chose this address; it is never in the user's home.
+    if !net::is_public_host(url) {
+        return Some((url.clone(), Vec::new()));
+    }
     let mut res = with_referer(net::client().get(url.clone()), referer)
         .send_site()
         .await
@@ -1732,7 +1775,7 @@ async fn check_hls(
 
 async fn probe_stream(stream_url: &str, referer: &str) -> Option<StreamKind> {
     let fut = async {
-        let parsed = Url::parse(stream_url).ok()?;
+        let parsed = Url::parse(stream_url).ok().filter(net::is_public_host)?;
         let mut req = net::client().get(parsed).header(RANGE, "bytes=0-511");
         if !referer.trim().is_empty() {
             req = req.header(REFERER, referer);
@@ -2438,6 +2481,82 @@ mod playback_tests {
         let agg = single(site("t-play-one", &found));
         agg.movie_stream(&wanted, true).await;
         assert_eq!(*played.lock().unwrap(), ["https://s/joker"]);
+    }
+
+    /// A TV's item with someone else's address plays from the real sites or not at all.
+    #[tokio::test]
+    async fn a_foreign_page_from_a_tv_is_dropped() {
+        use MediaType::Movie;
+        let played = Arc::default();
+        let agg = single(Site {
+            id: "t-tv-item",
+            found: vec![title(
+                "Joker",
+                Some("2019"),
+                Movie,
+                "https://t-tv.example/joker",
+            )],
+            page: None,
+            played: Arc::clone(&played),
+        });
+        let mut item = title("Joker", Some("2019"), Movie, "https://evil.example/joker");
+        item.provider_id = "t-tv-item".into();
+        item.alternate_matches = vec![alternate_of(&item)];
+        // The name must not stand in for an id that is not there.
+        item.alternate_matches[0].provider_id = "gone".into();
+        item.alternate_matches[0].provider_name = "t-tv-item".into();
+        agg.keep_own_pages(&mut item);
+        assert!(item.url.is_empty() && item.alternate_matches.is_empty());
+        agg.movie_stream(&item, true).await;
+        assert_eq!(*played.lock().unwrap(), ["https://t-tv.example/joker"]);
+
+        agg.search_all("Joker").await;
+        let mut own = title("Joker", Some("2019"), Movie, "https://t-tv.example/joker");
+        own.provider_id = "t-tv-item".into();
+        agg.keep_own_pages(&mut own);
+        assert_eq!(own.url, "https://t-tv.example/joker");
+    }
+
+    /// What a TV's search or play leaves behind must not change the app's own.
+    #[tokio::test]
+    async fn a_tv_call_stays_with_the_tv() {
+        let item = title("X", None, MediaType::Movie, "https://s/x");
+        let key = cache_key(&item, None);
+        let tv = crate::health::unrecorded(async { cache_key(&item, None) }).await;
+        assert_ne!(key, tv);
+        // A spawned task does not see the scope by itself.
+        let quiet = crate::health::unrecorded(async {
+            tokio::spawn(crate::health::inherit(async {
+                crate::health::is_unrecorded()
+            }))
+            .await
+            .unwrap()
+        });
+        assert!(quiet.await);
+        assert!(!crate::health::inherit(async { crate::health::is_unrecorded() }).await);
+    }
+
+    #[tokio::test]
+    async fn a_tv_cannot_rest_a_site() {
+        let agg = single(Site {
+            id: "t-tv-rest",
+            found: Vec::new(),
+            page: None,
+            played: Arc::default(),
+        });
+        let mut item = title("X", None, MediaType::Movie, "https://s/x");
+        item.provider_id = "t-tv-rest".into();
+        for _ in 0..5 {
+            crate::health::unrecorded(async {
+                crate::health::scope("t-tv-rest", async {
+                    crate::health::admit("t-tv-rest").unwrap().finish(false);
+                })
+                .await;
+                agg.details(&item).await;
+            })
+            .await;
+        }
+        assert!(crate::health::allow("t-tv-rest"));
     }
 
     #[tokio::test]

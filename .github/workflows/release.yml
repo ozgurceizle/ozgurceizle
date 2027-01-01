@@ -355,3 +355,35 @@ jobs:
           cp "$apk" "Ozgurceizle-Android-universal-$tag.apk"
           ls -la "Ozgurceizle-Android-universal-$tag.apk"
           gh release upload "$tag" "Ozgurceizle-Android-universal-$tag.apk" --clobber
+
+  # Samsung (Tizen) ve LG (webOS) paketleri. Başarısız olursa öbür dosyaları etkilemez.
+  # Samsung paketi imzasızdır: imza, kullanıcının kendi TV'sine bağlı sertifikasıyla atılır.
+  tv:
+    needs: [create-release, publish]
+    name: tv (tizen, webos)
+    continue-on-error: true
+    environment:
+      name: release
+      url: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ needs.create-release.outputs.tag }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build TV packages
+        env:
+          # Hesap eşitleme sunucusu. Yoksa hesap özelliği uygulamada hiç görünmez.
+          VITE_ESITLEME_SUNUCU: ${{ secrets.ESITLEME_SUNUCU }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          npm run tv:tizen
+          npm run tv:webos
+          unzip -tq release/tv/*.wgt
+          ar t release/tv/*.ipk
+          gh release upload "${{ needs.create-release.outputs.tag }}" release/tv/*.wgt release/tv/*.ipk --clobber

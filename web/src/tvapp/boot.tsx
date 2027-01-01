@@ -16,11 +16,19 @@ import {
 import {hesapSoruldu, hesapSorulsun} from '../hesapSor';
 import {isAndroid} from '../tv';
 import {hideLockedProfile, onHomeLink} from './data/homeLink';
+import {kopruDurumu, kopruKaydi, kopruyuBaslat, kopruyuDinle} from '../evKoprusu';
+import {agAdresleri, dinleyiciSinyali, sifrelemeVar, tuslariIste, uygulamadanCik} from './paket/cihaz';
 import {installRemote, focused, setFocus, useScreen} from './core/focus';
 import {Skeleton} from './core/Skeleton';
 import './tv.css';
 
 installErrorLog();
+if (import.meta.env.VITE_TV_PAKET) {
+  dinleyiciSinyali();
+  tuslariIste();
+  // Kayıtlı afiş adreslerini taşır: geçmişi ve listeleri okuyan App'ten önce.
+  kopruyuBaslat(agAdresleri);
+}
 document.documentElement.dataset.tv = '';
 installPhoneRemoteKeys();
 installRemote();
@@ -44,7 +52,7 @@ try {
 catch { /* Invalid preferences use the system default. */ }
 
 /** Hesap, “Kim izliyor?”dan önce bir kez sorulur. */
-const [asking, ask] = createSignal(hesapSorulsun());
+const [asking, ask] = createSignal((!import.meta.env.VITE_TV_PAKET || sifrelemeVar()) && hesapSorulsun());
 /**
  * Ebeveyn PIN'i olan TV'de soru PIN'den ve profilden sonra gelir, yaş sınırlı profile hiç gelmez: PIN'i
  * bilmeyen, TV'deki kayıtları kendi hesabına bağlayamasın.
@@ -187,6 +195,7 @@ function Picker() {
         report('');
       } else if (deciding()) decided(deciding()!, 2);
       else if (managing()) manage(false);
+      else if (import.meta.env.VITE_TV_PAKET) uygulamadanCik();
       else if (isAndroid) void exit(0).catch(console.error);
       return true;
     },
@@ -232,7 +241,7 @@ function StartupError() {
 const [offline, setOffline] = createSignal(!navigator.onLine);
 window.addEventListener('offline', () => setOffline(true));
 window.addEventListener('online', () => setOffline(false));
-render(() => <>
+const Root = () => <>
   <Show when={offline()}><aside class="offline" role="status">İnternet bağlantısı yok</aside></Show>
   <ErrorBoundary fallback={<StartupError/>}>
   <Show when={!questioned()} fallback={<ErrorBoundary fallback={error => <SkipAccount error={error}/>}>
@@ -242,5 +251,28 @@ render(() => <>
       <Show when={profile()} fallback={<Picker/>}><Shell/></Show>
     </Suspense>
   </Show>
-</ErrorBoundary></>, document.getElementById('root')!);
-hideSplash();
+</ErrorBoundary></>;
+
+if (import.meta.env.VITE_TV_PAKET) {
+  // Samsung ve LG: uygulama ilk eşlemeden sonra açılır; sonradan kopan bağlantıyı üstteki ekran anlatır.
+  const Kopru = lazy(() => import('./paket/Kopru').then(m => ({default: m.Kopru})));
+  const [paired, pair] = createSignal(!!kopruKaydi());
+  const kimlik = () => kopruKaydi() && kopruKaydi()!.ip + ' ' + kopruKaydi()!.tvId;
+  let bagli = kimlik();
+  kopruyuDinle(() => {
+    if (kopruDurumu() !== 'bagli') return;
+    const now = kimlik();
+    // Açık sayfalardaki afişler eski adreste ya da eski eşlemenin imzasındadır.
+    if (paired() && now !== bagli) return location.reload();
+    bagli = now;
+    pair(true);
+    // Kopunca kapanan yayın kendiliğinden sürer (Player).
+    window.dispatchEvent(new Event('online'));
+    setOffline(!navigator.onLine);
+  });
+  render(() => <><Suspense><Kopru/></Suspense><Show when={paired()}><Root/></Show></>, document.getElementById('root')!);
+  if (paired()) hideSplash();
+} else {
+  render(Root, document.getElementById('root')!);
+  hideSplash();
+}

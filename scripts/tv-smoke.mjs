@@ -27,6 +27,8 @@ async function navigate(delta) {
   await key('Enter');
 }
 try {
+  // İlk açılıştaki hesap sorusu ana ekranı örtmesin.
+  await page.addInitScript(() => localStorage.setItem('ozgurceizle.hesapSoruldu','1'));
   // Use the existing development catalogue. Optional local artwork only for screenshots.
   if (process.env.TV_ART) {
     const folder = process.env.TV_ART;
@@ -37,7 +39,6 @@ try {
     });
     await page.addInitScript(count => {
       window.__DEV_ART__ = count;
-      localStorage.setItem('ozgurceizle.hesapSoruldu','1');
       localStorage.setItem('ozgurceizle:tmdb-key','dev');
     },files.length);
   }

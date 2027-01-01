@@ -7,7 +7,7 @@ import {hasVoiceSearch, listenRemoteSearch, listenVoiceSearch, startVoiceSearch}
 import {followSearch, mergeResults} from '../../lateResults';
 import {createResource} from '../core/resource';
 import {Poster} from '../core/Poster';
-import {focused, isFocused, setFocus, useScreen, type Dir, type RowSpec} from '../core/focus';
+import {clickedAt, focused, isFocused, setFocus, useScreen, type Dir, type RowSpec} from '../core/focus';
 import {Icon} from '../core/Icon';
 import {Grid, gridRows} from '../core/Grid';
 import {byPopularity, createCatalog, fallbackCatalog, visible} from '../data/catalog';
@@ -43,6 +43,19 @@ function panes(props: Props, left: () => RowSpec[], right: () => RowSpec[],
     return dir === 'right' && !second() && enter();
   }
   const rows = createMemo(() => (second() ? right() : left()).map(row => ({...row,onEdge:edge})));
+  /** İşaretçi iki bölmeye de basabilir: önce tıklanan bölmeye geçilir. */
+  function click(event: MouseEvent) {
+    const at = clickedAt(event);
+    if (!at || focused().screen !== props.page) return;
+    const has = (list: RowSpec[]) => list.some(row => row.id === at.row && row.size() > at.index);
+    if (!has(rows())) {
+      if (!has(second() ? left() : right())) return;
+      if (!second()) previous = focused();
+      change(!second());
+    }
+    setFocus(at.row, at.index);
+    select(at.row, at.index);
+  }
   useScreen({id:props.page,rows,onSelect:select,onFocus:highlight,onBack:back});
   createEffect(() => {
     const f = focused();
@@ -52,7 +65,7 @@ function panes(props: Props, left: () => RowSpec[], right: () => RowSpec[],
       else if (rows().length) setFocus(rows()[0].id,0);
     });
   });
-  return {enter,back};
+  return {enter,back,click};
 }
 
 function Loading() {
@@ -61,7 +74,7 @@ function Loading() {
 
 function Retry(props:{message:string}) {
   return <section class="tv-again"><p>{props.message}</p>
-    <button data-focused={isFocused('exploreRetry',0)()}>Tekrar dene</button></section>;
+    <button data-at="exploreRetry:0" data-focused={isFocused('exploreRetry',0)()}>Tekrar dene</button></section>;
 }
 const retry = {id:'exploreRetry',size:()=>1};
 
@@ -121,15 +134,15 @@ function Search(props: Props) {
     }
   });
   return <>
-    <section class="tv-explore tv-search">
+    <section class="tv-explore tv-search" onClick={pane.click}>
       <section>
         <h1>Arama</h1>
         <p class="tv-query" dir="rtl"><bdi>{input() || 'Film veya dizi ara'}</bdi></p>
-        <Show when={voice}><button class="tv-voice" data-focused={isFocused('voice',0)()}>
+        <Show when={voice}><button class="tv-voice" data-at="voice:0" data-focused={isFocused('voice',0)()}>
           <Icon name="mic"/>Sesle ara</button></Show>
         <section class="tv-keyboard">
           <For each={keys}>{(line,n) => <For each={line}>{(key,i) =>
-            <button data-focused={isFocused('key'+n(),i())()}>{key}</button>
+            <button data-at={'key'+n()+':'+i()} data-focused={isFocused('key'+n(),i())()}>{key}</button>
           }</For>}</For>
         </section>
       </section>
@@ -137,7 +150,7 @@ function Search(props: Props) {
         <Show when={!term() && recent().length}>
           <h2>Son aramalar</h2>
           <section class="tv-recents"><For each={recent().slice(0,4)}>{(q,i) =>
-            <button data-focused={isFocused('recent',i())()}>{q}</button>}</For></section>
+            <button data-at={'recent:'+i()} data-focused={isFocused('recent',i())()}>{q}</button>}</For></section>
         </Show>
         <h2>{term() ? 'Sonuçlar' : 'Popüler'}</h2>
         <Show when={pending()}><Loading/></Show>
@@ -146,7 +159,7 @@ function Search(props: Props) {
         </Show>
         <Show when={!pending() && shown().length}>
           <Grid items={shown()} prefix="hit" visibleRows={1} columns={COLUMNS} rowHeight={28}>
-            {(item,i) => <Poster item={item} index={i} caption focused={isFocused('hit'+Math.floor(i/COLUMNS),i%COLUMNS)()}/>}
+            {(item,i) => <Poster item={item} index={i} caption at={'hit'+Math.floor(i/COLUMNS)+':'+i%COLUMNS} focused={isFocused('hit'+Math.floor(i/COLUMNS),i%COLUMNS)()}/>}
           </Grid>
         </Show>
       </section>
@@ -157,7 +170,8 @@ function Search(props: Props) {
 }
 
 export async function loadChannels(force:boolean) {
-  const config = getIptvConfig();
+  // Ev köprüsü kişisel listeyi ve yayın rehberini açmaz; Samsung ve LG paketinde yalnız herkese açık kanallar vardır.
+  const config = import.meta.env.VITE_TV_PAKET ? {...getIptvConfig(),lists:[],showPublic:true,publicEpgUrl:''} : getIptvConfig();
   const sources = config.lists.map(async list => {
     const data = await api.iptvLoad(toSource(list),force);
     return {channels:data.channels.map(channel => ({...channel,id:list.id+':'+channel.id,source:list.id} as LiveChannel)),
@@ -195,11 +209,11 @@ function Live(props:Props) {
       else play({channel:current()[Number(row.slice(7))]});
     },row => { if (row.startsWith('group')) choose(Number(row.slice(5))); });
   return <>
-    <section class="tv-explore tv-live">
+    <section class="tv-explore tv-live" onClick={pane.click}>
       <section>
         <h1>Canlı TV</h1>
         <Grid items={groups()} columns={1} rowHeight={4.5} prefix="group" visibleRows={11}>
-          {(group,i) => <button class="tv-group" aria-pressed={i === index()} data-focused={isFocused('group'+i,0)()}>{group || 'Diğer'}</button>}
+          {(group,i) => <button class="tv-group" data-at={'group'+i+':0'} aria-pressed={i === index()} data-focused={isFocused('group'+i,0)()}>{group || 'Diğer'}</button>}
         </Grid>
       </section>
       <section>
@@ -208,7 +222,7 @@ function Live(props:Props) {
         <Show when={!parts.loading && !channels().length}><Retry message={parts.error ? 'Kanallar yüklenemedi.' : 'Kanal bulunamadı.'}/></Show>
         <Show when={current().length ? current() : undefined} keyed>{list =>
           <Grid items={list} columns={1} rowHeight={7} prefix="channel" visibleRows={7}>
-            {(channel,i) => <button class="tv-channel" data-focused={isFocused('channel'+i,0)()}>
+            {(channel,i) => <button class="tv-channel" data-at={'channel'+i+':0'} data-focused={isFocused('channel'+i,0)()}>
               <small>{channel.chno ?? i+1}</small>
               <figure><Show when={channel.logo} fallback={channel.name.split(/\s+/).map(s => s[0]).join('').slice(0,3).toLocaleUpperCase('tr')}><img src={channel.logo} decoding="async" loading="lazy" alt=""/></Show></figure>
               <strong>{channel.name}<Show when={programme(channel.id)}>{title => <small>Şimdi · {title()}</small>}</Show></strong>

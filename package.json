@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "tv:smoke": "node scripts/tv-smoke.mjs",
+    "tv:tizen": "node scripts/tv-paket.mjs tizen",
+    "tv:webos": "node scripts/tv-paket.mjs webos",
     "build": "tsc && vite build",
     "typecheck": "tsc",
     "tauri": "tauri",

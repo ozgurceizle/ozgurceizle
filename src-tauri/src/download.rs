@@ -294,7 +294,7 @@ pub fn srt_to_vtt(raw: &str) -> String {
 }
 
 async fn fetch_text(url: &Url, referer: &str) -> Result<(Url, String), String> {
-    let resp = with_referer(net::client().get(url.clone()), referer)
+    let resp = with_referer(net::home_client().get(url.clone()), referer)
         .timeout(DOWNLOAD_TIMEOUT)
         .send_site()
         .await
@@ -1119,7 +1119,7 @@ async fn run_iptv_recording(
                 }
             }
 
-            if let Ok(resp) = with_referer(net::client().get(seg_url), referer)
+            if let Ok(resp) = with_referer(net::home_client().get(seg_url), referer)
                 .timeout(DOWNLOAD_TIMEOUT)
                 .send_site()
                 .await
