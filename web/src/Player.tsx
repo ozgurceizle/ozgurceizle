@@ -144,7 +144,7 @@ function episodeLine(ep: EpisodeItem): string {
 }
 
 /**
- * Özgürce İzle' player shell: birlikteizle's HlsPlayer inside a fullscreen
+ * Özgürce İzle' player shell: HlsPlayer inside a fullscreen
  * Astryx dialog. Adds source/dub switching and automatic fallback
  * (HLS ↔ file, then the next source) on top of the original player.
  */

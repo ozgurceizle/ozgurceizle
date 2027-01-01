@@ -1,6 +1,6 @@
 # Eşitleme protokolü, sürüm 1
 
-İstemci (`web/src/esitle/`) ile sunucu (`sunucu/esitleme/`) arasındaki tek doğru kaynak. Genel anlatım: [esitleme-plani.md](esitleme-plani.md).
+İstemci (`web/src/esitle/`) ile sunucu (`sunucu/esitleme/`) arasındaki tek doğru kaynak.
 
 Tehdit modeli: sunucu ve ağ düşmandır. Sunucu hizmeti durdurabilir, veri silebilir ya da saklayabilir; ama içerik okuyamaz, kayıt uyduramaz, cihaz ekleyemez.
 

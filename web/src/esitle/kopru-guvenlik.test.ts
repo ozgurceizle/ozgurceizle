@@ -536,7 +536,8 @@ it('iki yakalama arasında eklenip silinen, başka cihazdakini de siler; yerel d
   await o.koy('gecmis', 'main', 'movie|f', {o: film('F') as never, s});
   await o.koy('gecmis', 'main', 'series|d', {o: film('D', {mediaType: 'series'}) as never, s, 'b:s1e1': [1, 1, 1, Date.now()]});
   await o.koy('kanal', 'main', 'trt', {s: 1});
-  await bekle();
+  // Sunucu saati tahmini yük altında onlarca ms kayar; iki cihazın işi bundan ayrık olsun.
+  await bekle(200);
   const yerel = film('gizli', {url: 'file:///C:/gizli.mkv'});
   for (const x of [film('F'), yerel]) {
     m.gecmis.recordProgress(x, null, 200, 1000);

@@ -8,6 +8,7 @@ import {manageProfiles, switchProfile} from '../../profiles';
 import {SUBTITLE_BACKGROUNDS, SUBTITLE_COLORS, SUBTITLE_POSITIONS, SUBTITLE_SIZES, withCurrent, type SubtitleStyle} from '../../player/subtitleStyle';
 import {settings, saveSettings, preferences, change} from '../data/settings';
 import {esitlemeVar} from '../../esitle/baslat';
+import {YASAL_ADRES} from '../../yasal';
 import {account, loadAccount, sync} from '../data/account';
 import type {AccountTask} from './Account';
 import {Icon, type IconName} from '../core/Icon';
@@ -123,6 +124,7 @@ export function Settings(props: {openNav: () => boolean; exit: () => boolean; op
         item('Önbelleği temizle','Kayıtlı katalog, içerik bilgisi ve avatarları sil.',clearCache),
         item('Profil değiştir','Profil seçimine dön.',switchProfile),
         item('Profilleri düzenle','Ad, resim, yaş sınırı ve PIN. Profil ekle ya da sil.',manageProfiles),
+        item('Yasal metinler','Kullanım koşulları, gizlilik ve telif bildirimi: '+YASAL_ADRES.replace('https://',''),()=>report('Metinlerin tamamı bu adreste ve telefon uygulamasında Ayarlar > Hakkında bölümünde.')),
         item('Klasik TV arayüzü','Uygulamayı klasik görünümde yeniden başlat.',classic),
       ];
     }

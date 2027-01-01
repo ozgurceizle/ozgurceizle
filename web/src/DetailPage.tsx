@@ -38,7 +38,6 @@ import {
   Stack as StackIcon,
   Star,
   Television,
-  UsersThree,
   X,
   YoutubeLogo,
 } from '@phosphor-icons/react';
@@ -73,7 +72,6 @@ import styles from './detail.module.css';
 import {findPlayable} from './library';
 import {prefetchEpisode, prefetchMovie} from './streamPrefetch';
 import {youtubeVideoOf} from './youtube';
-import {openWatchTogether} from './watchTogether';
 
 export interface DetailPageProps {
   /** Uygulamadaki içerik; oyuncu sayfasından gelen ve kataloğda olmayan yapımda null. */
@@ -192,7 +190,7 @@ function DetailBody({
   isSettled,
 }: DetailPageProps & {isSettled: boolean; tmdb: TmdbDetails | null; isTmdbLoading: boolean; title: string}) {
   const showToast = useToast();
-  // Sade modda yalnız izlemek için gerekenler; eşleşme düzeltme, birlikte izle, izleme durumu ve favori Gelişmiş modda.
+  // Sade modda yalnız izlemek için gerekenler; eşleşme düzeltme, izleme durumu ve favori Gelişmiş modda.
   const {advancedMode: advanced} = useSettings();
   const t = useT();
   const isSeries = item ? item.mediaType === 'series' : tmdb?.ref.type === 'tv';
@@ -563,16 +561,6 @@ function DetailBody({
                   />
                 )}
               </HStack>
-            )}
-            {advanced && title && (
-              <Button
-                label={t('detail.watchTogether')}
-                aria-label={`${t('detail.watchTogether')}: ${title}`}
-                variant="secondary"
-                size="lg"
-                icon={<Icon icon={UsersThree} />}
-                onClick={() => openWatchTogether(title)}
-              />
             )}
             {tmdb && tmdb.videos.length > 0 && (
               <Button

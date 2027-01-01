@@ -30,7 +30,6 @@ import {Layout, LayoutContent} from '@astryxdesign/core/Layout';
 import {List, ListItem} from '@astryxdesign/core/List';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
 import {
-  UsersThree,
   ArrowsClockwise,
   ArrowsLeftRight,
   CalendarBlank,
@@ -68,7 +67,6 @@ import type {MediaItem} from './api';
 import {errorText} from './api';
 import {useIptvConfig} from './iptvStore';
 import {playDownload} from './downloads';
-import {openWatchTogether} from './watchTogether';
 import {useActiveProfile} from './profiles';
 import type {DownloadItem} from './downloads';
 import {isLocal} from './local';
@@ -799,7 +797,6 @@ export function App() {
             ...(hasIptv && navShown('iptv') ? [sidebarSection('iptv', FilmReel)] : []),
             ...(navShown('all') ? [sidebarSection('all', SquaresFour)] : []),
             ...(navShown('random') ? [{id: 'random', label: t('action.random'), icon: Shuffle, isDisabled: catalog.length === 0, onClick: () => setIsRandomOpen(true)}] : []),
-            ...(navShown('party') ? [{id: 'party', label: t('nav.party'), icon: UsersThree, onClick: () => openWatchTogether()}] : []),
             ...(navShown('downloads') ? [{id: 'downloads', label: 'İndirilenler', icon: DownloadSimple, isSelected: isDownloadsOpen, onClick: () => setIsDownloadsOpen(true)}] : []),
           ] : [],
         },
@@ -828,7 +825,6 @@ export function App() {
     {id: 'all', label: t('nav.allTitles'), icon: <Icon icon={SquaresFour} />, onClick: () => goTo('all')},
     {type: 'divider'},
     {id: 'random', label: t('action.random'), icon: <Icon icon={Shuffle} />, isDisabled: catalog.length === 0, onClick: () => setIsRandomOpen(true)},
-    {id: 'party', label: t('nav.party'), icon: <Icon icon={UsersThree} />, onClick: () => openWatchTogether()},
   ];
   const more = advanced && (
     <DropdownMenu items={moreItems} alignment="end" menuWidth={248} menuMaxHeight={440}
@@ -1273,7 +1269,6 @@ export function App() {
             providers={zs.providers}
             catalog={catalog}
             tools={settingsTools}
-            onOpenParty={() => openWatchTogether()}
             onClose={() => setIsSettingsOpen(false)}
           />
         )}

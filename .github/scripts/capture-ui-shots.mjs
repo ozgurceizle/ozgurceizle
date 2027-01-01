@@ -227,11 +227,6 @@ async function navigateScene(cdp, baseUrl, spot) {
       await clickByTextOrAria(cdp, ['oynatma', 'playback']);
     }
     await sleep(600);
-  } else if (spot.scene === 'settings-party') {
-    await clickByTextOrAria(cdp, ['ayarlar', 'settings']);
-    await sleep(700);
-    await clickByTextOrAria(cdp, ['birlikte izle']);
-    await sleep(600);
   } else if (spot.scene === 'transfer') {
     await clickByTextOrAria(cdp, ['ayarlar', 'settings']);
     await sleep(600);
