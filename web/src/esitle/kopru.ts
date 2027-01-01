@@ -8,13 +8,13 @@ import type {FollowState} from '../follow';
 import type {HistoryEntry, Progress} from '../history';
 import type {UserList} from '../lists';
 import {
-  activeProfile, getProfiles, isDefaultAvatar, MAIN_PROFILE_ID, profileKey, renameProfileId, replaceProfiles, updateProfile,
+  activeProfile, getProfiles, isDefaultAvatar, MAIN_PROFILE_ID, newProfileId, profileKey, renameProfileId, replaceProfiles, updateProfile,
   type AvatarStyle, type Profile,
 } from '../profiles';
 import {writeRaw} from '../rawStorage';
 import {alanlar, damgaAni, duzYaz, enYeniDamga, ogeAnahtari, type Damga, type Deger, type Durum} from './birlesim';
 import type {Defter, Satir} from './defter';
-import {degistirildi, goruldu, islemler, islemleriTasi, type Islem} from './silinen';
+import {degistirildi, goruldu, islemler, islemleriTasi, profilIslemleriTasi, type Islem} from './silinen';
 
 export const ANAHTARLAR = {
   gecmis: 'ozgurceizle.history.v1',
@@ -311,10 +311,9 @@ export class Kopru {
   #sil(islem: Islem) {
     const {tur, profil, anahtar, alanlar: yalniz} = islem;
     if (yalniz) {
-      for (const ad of yalniz) {
-        const durum = this.defter.al(tur, profil, anahtar);
-        if (durum?.a[ad]) this.defter.koy(tur, profil, anahtar, {[ad]: null}, this.#gecmeli(islem, durum.a[ad][0]) ? undefined : this.#an(islem));
-      }
+      const durum = this.defter.al(tur, profil, anahtar);
+      this.defter.koyTarihli(tur, profil, anahtar, yalniz.filter(ad => durum?.a[ad])
+        .map(ad => [ad, null, this.#gecmeli(islem, durum!.a[ad]![0]) ? undefined : this.#an(islem)]));
       return this.#damgalandi(tur, profil, anahtar);
     }
     const sil = (t: string, p: string, k: string) => {
@@ -405,23 +404,23 @@ export class Kopru {
     const defterde = durum ? alanlar(durum) : new Map<string, Deger>();
     // Profil silinirken kayıtları da art arda damgalanmıştır.
     const yeniden = dirilis !== undefined && silik(durum) && Math.abs(damgaAni(durum!.d!) - dirilis) < 1000;
-    // Aynı tarihli alanlar tek seferde yazılır; tarihsiz olan şimdi değişmiştir.
-    const yazilan = new Map<number | undefined, Record<string, Deger>>();
     const yerel = Object.entries(ver() ?? {});
+    const yazilan: [string, Deger, number | undefined][] = [];
+    const islemi = new Map(bekleyen.flatMap(i => (i.alanlar ?? yerel.map(([alan]) => alan)).map((alan): [string, Islem] => [alan, i])));
     for (const [alan, [deger, tarih]] of yerel) {
       const eski = duzYaz(defterde.get(alan) ?? null);
       if (eski === duzYaz(deger) || (eski !== 'null' && SABIT.has(`${tur}.${alan}`))) continue;
-      const islem = bekleyen.filter(i => !i.alanlar || i.alanlar.includes(alan)).at(-1);
+      const islem = islemi.get(alan);
       const enSon = [durum?.d, durum?.a[alan]?.[0]].reduce<Damga>(yeniOlan, '');
       // Kayıt yaşıyor ama alanı eksik: araya giren silme onu düşürmüş; onsuz başka cihazda kurulamaz.
       const eksik = defterde.size > 0 && !durum?.a[alan] && !alan.startsWith(BOLUM);
       const simdi = islem ? this.#gecmeli(islem, enSon) : yeniden || eksik;
       // Ebeveyn sınırını yalnız kullanıcının işlemi değiştirir.
       if (!islem && !simdi && tur === 'profil' && eski !== 'null' && Object.hasOwn(SINIRLAR, alan)) continue;
-      const an = simdi ? undefined : islem ? this.#an(islem) : tarih;
-      yazilan.set(an, {...yazilan.get(an), [alan]: deger});
+      // Tarihsiz olan şimdi değişmiştir.
+      yazilan.push([alan, deger, simdi ? undefined : islem ? this.#an(islem) : tarih]);
     }
-    for (const [an, degerler] of yazilan) this.defter.koy(tur, profil, anahtar, degerler, an);
+    if (yazilan.length) this.defter.koyTarihli(tur, profil, anahtar, yazilan);
     if (bekleyen.length || yeniden) this.#damgalandi(tur, profil, anahtar);
     const yeni = this.defter.al(tur, profil, anahtar);
     const kalan = yeni ? alanlar(yeni) : new Map<string, Deger>();
@@ -435,7 +434,14 @@ export class Kopru {
    * Sonuç hemen depoya yazılır; yarıda kalsa da yeniden karar verilmez. Yazılamazsa hata verir.
    */
   adlariEsle(ayri = false) {
-    for (const p of getProfiles()) {
+    for (const {id} of getProfiles()) {
+      let p = getProfiles().find(x => x.id === id)!;
+      if (this.#silinmis(id)) {
+        // Hesaptan ayrıyken başka cihazda silinmiş. Buradaki kayıtlar bağlanırken yok olmaz, yeni profil sayılır.
+        p = {...p, id: newProfileId()};
+        yerSart(renameProfileId(id, p));
+        profilIslemleriTasi(id, p.id);
+      }
       const hesapta = this.#canli('profil', '');
       const yerelde = (id: string) => getProfiles().some(x => x.id === id);
       const kendisi = hesapta.find(([id]) => id === p.id);
@@ -453,11 +459,12 @@ export class Kopru {
       const sinirlar = ikisindenSiki(p, hesaptaki);
       const yeni = kendisi ? {...p, ...sinirlar} : profilKur(hedef, a, {...p, createdAt: Number(a.get('t')) || 0}, sinirlar);
       if (!yeni) continue;
-      if (!kendisi) islemleriTasi(i => (i.profil === p.id ? {...i, profil: hedef} : i.tur === 'profil' && i.anahtar === p.id ? {...i, anahtar: hedef} : i));
+      if (!kendisi) {
+        yerSart(renameProfileId(p.id, yeni));
+        profilIslemleriTasi(p.id, hedef);
+      } else if (duzYaz(yeni) !== duzYaz(p)) yerSart(replaceProfiles(getProfiles().map(x => (x.id === p.id ? yeni : x))));
       const sikilasan = SINIR_ALANLARI.filter(alan => sinirlar[SINIRLAR[alan]] !== hesaptaki[SINIRLAR[alan]]);
       if (sikilasan.length) degistirildi({tur: 'profil', profil: '', anahtar: hedef, alanlar: sikilasan});
-      if (!kendisi) yerSart(renameProfileId(p.id, yeni));
-      else if (duzYaz(yeni) !== duzYaz(p)) yerSart(replaceProfiles(getProfiles().map(x => (x.id === p.id ? yeni : x))));
     }
     if (ayri) return;
     for (const {id: profil} of getProfiles()) {

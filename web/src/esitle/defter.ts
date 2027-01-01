@@ -99,10 +99,16 @@ export class Defter {
 
   /** Verilen alanları yazar; `null` alanı siler. `tarih`, eşitlemeden önceki kaydın kendi zamanıdır. */
   koy(tur: string, profil: string, anahtar: string, alanlar: Record<string, Deger>, tarih?: number) {
-    const damga = tarih === undefined ? this.saat.yeni() : this.saat.gecmis(tarih);
+    this.koyTarihli(tur, profil, anahtar, Object.entries(alanlar).map(([ad, deger]) => [ad, deger, tarih]));
+  }
+
+  /** Her alan kendi tarihiyle, tarihsizler şimdiki anla. Kayıt bir kez birleştirilir: uzun dizide binlerce bölüm vardır. */
+  koyTarihli(tur: string, profil: string, anahtar: string, alanlar: [ad: string, deger: Deger, tarih: number | undefined][]) {
+    let simdi: Damga | undefined;
     // Bozuk tek alan, öteki cihazların bütün kaydı atmasına yol açmasın.
-    const uygun = Object.entries(alanlar).filter(([ad, deger]) => alanUygun(tur, ad, deger));
-    this.#isle(tur, profil, anahtar, {a: Object.fromEntries(uygun.map(([ad, deger]) => [ad, [damga, deger]]))});
+    const uygun = alanlar.filter(([ad, deger]) => alanUygun(tur, ad, deger)).map(([ad, deger, tarih]): [string, [Damga, Deger]] =>
+      [ad, [tarih === undefined ? simdi ??= this.saat.yeni() : this.saat.gecmis(tarih), deger]]);
+    this.#isle(tur, profil, anahtar, {a: Object.fromEntries(uygun)});
   }
 
   /**

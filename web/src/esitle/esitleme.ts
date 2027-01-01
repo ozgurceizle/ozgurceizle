@@ -2,7 +2,7 @@
  * Hesap ve eşitlemenin çalışan hali: açılış, zamanlama ve ekranların kullandığı işlemler.
  * Arayüz çerçevesi içermez; React `useSyncExternalStore` ile, TV sürümü kendi sinyaliyle dinler.
  */
-import {activeProfile, MAIN_PROFILE_ID, newProfileId, splitMainProfile, subscribeProfiles} from '../profiles';
+import {activeProfile, getProfiles, MAIN_PROFILE_ID, newProfileId, renameProfileId, splitMainProfile, subscribeProfiles} from '../profiles';
 import {writeRaw} from '../rawStorage';
 import {watchWrites} from '../storage';
 import {iptalSart, Sunucu, SunucuHatasi} from './ag';
@@ -13,12 +13,14 @@ import {CihazDeposu} from './depo';
 import {EslemeHatasi, kodGoster, kodOku, koduGir, type Onay} from './esle';
 import {Hesap, type HesapKaydi} from './hesap';
 import {ANAHTARLAR, Kopru, YerHatasi} from './kopru';
-import {ACIK_ANAHTARI, islemleriOnayla, kuyruguBagla, kuyruguSil} from './silinen';
+import {ACIK_ANAHTARI, islemleriOnayla, kuyruguBagla, kuyruguSil, profilIslemleriTasi} from './silinen';
 import {etkinCihazlar, ZincirHatasi} from './zincir';
 
 /** "Ayrı profil olarak ekle" denmiş: yeni profilin kimliği, taşınınca AYRILDI. İlk birleşme bitene dek durur. */
 const AYRI = 'ozgurceizle.esitleme.ayri';
 const AYRILDI = 'tamam';
+/** Ölçülmüş sunucu saati farkı: saati yanlış cihaz, sunucuya ulaşmadan da doğru damga atar. */
+const FARK = 'ozgurceizle.esitleme.fark';
 
 const YAKALAMA = 5_000;
 const GONDERME = 20_000;
@@ -133,7 +135,7 @@ export function basla(): Promise<void> {
       izleriSil();
       return guncelle({durum: 'kapali', hata: undefined});
     }
-    if (!bayrak()) localStorage.setItem(ACIK_ANAHTARI, 'ilk');
+    if (!bayrak() && !writeRaw(ACIK_ANAHTARI, 'ilk')) throw new YerHatasi();
     await kur(kayit);
   })().catch(hata => {
     baslangic = undefined;
@@ -145,11 +147,12 @@ export function basla(): Promise<void> {
 function izleriSil() {
   localStorage.removeItem(ACIK_ANAHTARI);
   localStorage.removeItem(AYRI);
+  localStorage.removeItem(FARK);
   kuyruguSil();
 }
 
 async function kur(kayit: HesapKaydi, iptal?: AbortSignal) {
-  const hesap = Hesap.ac(new Sunucu(ADRES), kayit);
+  const hesap = Hesap.ac(new Sunucu(ADRES, undefined, undefined, Number(localStorage.getItem(FARK)) || undefined), kayit);
   const defter = await Defter.ac(depo!, hesap.kim.ad, hesap.sunucu.saat);
   iptalSart(iptal);
   kuyruguBagla(hesap.no);
@@ -165,12 +168,25 @@ async function kur(kayit: HesapKaydi, iptal?: AbortSignal) {
   void esitle();
 }
 
-/** Ayrı eklenecek veriyi kendi profiline taşır; taşındıysa (ya da istenmediyse) true. */
+/**
+ * Ayrı eklenecek veriyi kendi profiline taşır; taşındıysa (ya da istenmediyse) true. Öteki profiller de
+ * yeni kimlik alır: bu hesaptan kalmış olabilirler, eski kimlikleriyle hesaptakine karışırlardı.
+ */
 function ayir(): boolean {
   const id = localStorage.getItem(AYRI);
   if (!id || id === AYRILDI) return true;
   const ad = buCihazinIsmi().replace(/ \(.*|^\S+ (?=bilgisayar)/, '').replace('bilgisayar', 'Bilgisayar');
-  return splitMainProfile(ad, id) && writeRaw(AYRI, AYRILDI);
+  const tasinmis = (x: string) => x === MAIN_PROFILE_ID || x.startsWith(id);
+  if (!getProfiles().some(p => p.id === id)) {
+    if (!splitMainProfile(ad, id)) return false;
+    profilIslemleriTasi(MAIN_PROFILE_ID, id);
+  }
+  for (const p of getProfiles().filter(x => !tasinmis(x.id))) {
+    const yeni = `${id}-${newProfileId().slice(-6)}`;
+    if (!renameProfileId(p.id, {...p, id: yeni})) return false;
+    profilIslemleriTasi(p.id, yeni);
+  }
+  return writeRaw(AYRI, AYRILDI);
 }
 
 const hesapHali = (a: Acik) => ({cihazlar: cihazlar(), bekleyenKod: a.hesap.bekleyenGecerli ? a.hesap.bekleyenKod?.kod : undefined});
@@ -279,6 +295,8 @@ async function tur(a: Acik) {
     a.bekliyor = true;
   }
   if (a.kapandi) return;
+  const {fark} = hesap.sunucu;
+  if (fark !== undefined && Math.abs(fark - Number(localStorage.getItem(FARK))) > 1000) writeRaw(FARK, String(fark));
   try {
     if (bayrak() !== 'ilk') {
       await deftere(a).catch(e => { hata ??= e; });
@@ -458,7 +476,8 @@ export async function kapat() {
 /** Hesabı sunucudan siler; her cihazdaki geçmiş ve listeler o cihazda kalır. */
 export async function hesabiSil() {
   const a = acikOlan();
-  await a.hesap.sil();
+  // Önceki denemede sunucudan silinmiş ama cihaz temizlenememiş olabilir.
+  if (!a.kapandi) await a.hesap.sil();
   await birak(a);
 }
 
@@ -481,7 +500,8 @@ export function hataMetni(hata: unknown): string {
         : 'Bağlantı doğrulanamadı, cihaz eklenmedi. Yeni kodla yeniden dene.';
   }
   if (hata instanceof ZincirHatasi) {
-    return hata.message.includes('zincir dolu') ? 'Bu hesapta çok fazla cihaz değişikliği yapılmış, yenisi eklenemiyor.'
+    return hata.kod === 'geri' ? 'Sunucudaki cihaz listesi eskiye dönmüş, eşitleme durdu. Bu cihazda kapatıp yeniden bağlan; cihazdaki kayıtlar silinmez.'
+      : hata.message.includes('zincir dolu') ? 'Bu hesapta çok fazla cihaz değişikliği yapılmış, yenisi eklenemiyor.'
       : hata.message.includes('sınır') ? 'Hesapta en çok 10 cihaz olabilir. Önce kullanmadığın birini çıkar.'
       : 'Sunucudan gelen cihaz listesi doğrulanamadı. Güvenlik için eşitleme durdu.';
   }
