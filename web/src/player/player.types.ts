@@ -1,7 +1,5 @@
 /**
- * Oynatıcı sözleşmesi — birlikteizle'nin `player.types.ts` dosyasından,
- * Özgürce İzle için izleme odası (soket, YouTube, ekran paylaşımı) kısımları
- * çıkarılarak sadeleştirildi.
+ * Oynatıcı sözleşmesi — HlsPlayer ile çevresindeki ekranlar arasında.
  */
 import type { ReactNode } from 'react';
 import type { SettingsSection } from './PlayerSettings.tsx';

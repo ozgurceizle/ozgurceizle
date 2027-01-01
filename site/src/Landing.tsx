@@ -16,7 +16,6 @@ import css from './landing.module.css';
 
 const BASE = import.meta.env.BASE_URL;
 const PAGE_WIDTH = 1216;
-const BIRLIKTE_URL = 'https://birlikteizlee.com/';
 const IMG = 'https://image.tmdb.org/t/p';
 
 const PLATFORM_ICON: Record<Platform, IconType> = {
@@ -66,14 +65,13 @@ const STEPS: {no: string; title: string; text: string}[] = [
 ];
 
 const EXTRAS: {title: string; text: string}[] = [
-  {title: 'Birlikte İzle', text: 'Uzaktaki arkadaşınla aynı filmi aynı saniyede izle. Sunucusuz, hesapsız, uçtan uca şifreli.'},
   {title: 'Telefon kumanda olur', text: 'TV’deki QR kodu okut: telefonun kumanda, fare ve klavyeye dönüşür.'},
   {title: 'Kendini günceller', text: 'Yeni sürüm arka planda iner; geçmişin ve listelerin yerinde kalır.'},
-  {title: 'Her şey cihazında', text: 'Reklam, hesap, takip yok. Kodun tamamı GitHub’da, MIT lisansıyla.'},
+  {title: 'Her şey cihazında', text: 'Reklam ve takip yok; hesap isteğe bağlı, kayıtların şifreli eşitlenir. Kodun tamamı GitHub’da, MIT lisansıyla.'},
 ];
 
 const FAQ: {q: string; a: string}[] = [
-  {q: 'Ücretli mi, hesap gerekiyor mu?', a: 'Hayır. Ücretsizdir, hesap istemez, reklam göstermez. Kodun tamamı açık kaynaktır.'},
+  {q: 'Ücretli mi, hesap gerekiyor mu?', a: 'Hayır. Ücretsizdir ve reklam göstermez. Hesap isteğe bağlıdır: yalnız cihazların arasında eşitleme içindir, e-posta ve şifre istemez. Kodun tamamı açık kaynaktır.'},
   {
     q: 'Güncellerken izlediklerim gider mi?',
     a: 'Gitmez. Yeni sürümü mevcut uygulamanın üstüne kur, kaldırma. v2’den sonra güncellemeler zaten uygulama içinden gelir.',
@@ -359,10 +357,11 @@ export default function Landing() {
             <StackItem size="fill">
               <Text weight="bold">Özgürce İzle</Text>
             </StackItem>
+            <Link href="yasal.html">Yasal metinler</Link>
+            <Link href="yasal.html#gizlilik">Gizlilik</Link>
             <Link href={REPO_URL}>GitHub</Link>
             <Link href={`${REPO_URL}/blob/main/CONTRIBUTING.md`}>Katkı</Link>
             <Link href={`${REPO_URL}/issues/new/choose`}>Hata bildir</Link>
-            <Link href={BIRLIKTE_URL}>Birlikte İzle (web)</Link>
           </HStack>
           <Text type="supporting" color="secondary">
             Özgürce İzle hiçbir içerik barındırmaz ve yayınlamaz; herkese açık sayfaları cihazında okuyan bir istemcidir.

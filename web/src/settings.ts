@@ -46,7 +46,7 @@ export interface Settings {
   /**
    * Gelişmiş mod. Kapalıyken (varsayılan) arayüz sade: üst menüde yalnız Ana sayfa,
    * Diziler, Filmler ve listeler; vitrinde Oynat ve Daha fazla bilgi. Açıkken
-   * bütün araçlar (canlı TV, robot, rastgele, birlikte izle, ayrıntılı süzgeçler…) görünür.
+   * bütün araçlar (canlı TV, robot, rastgele, ayrıntılı süzgeçler…) görünür.
    */
   advancedMode: boolean;
   /** Takip edilen diziye yeni bölüm gelince sistem bildirimi. */
@@ -76,7 +76,7 @@ export interface Settings {
 }
 
 /** Yan menüde açılıp kapatılabilen düğmeler, çubuktaki sırasıyla. */
-export const BOTTOM_NAV_ITEMS = ['anime', 'docs', 'downloads', 'live', 'iptv', 'all', 'random', 'party'] as const;
+export const BOTTOM_NAV_ITEMS = ['anime', 'docs', 'downloads', 'live', 'iptv', 'all', 'random'] as const;
 export type BottomNavItemId = (typeof BOTTOM_NAV_ITEMS)[number];
 
 export interface PictureSettings {
