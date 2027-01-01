@@ -10,3 +10,12 @@
     --size-element-lg: 48px;
   }
 }
+
+/* iPhone ve iPad (yalnız onların tanıdığı özellik): 16px'ten küçük yazı alanına dokununca Safari sayfayı yakınlaştırır. */
+@supports (-webkit-touch-callout: none) {
+  input,
+  textarea,
+  select {
+    font-size: max(1em, 16px) !important;
+  }
+}

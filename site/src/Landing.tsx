@@ -8,9 +8,9 @@ import {Icon} from '@astryxdesign/core/Icon';
 import {Section} from '@astryxdesign/core/Section';
 import {Link} from '@astryxdesign/core/Link';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
-import {AndroidLogo, AppleLogo, ArrowRight, DownloadSimple, GithubLogo, LinuxLogo, WindowsLogo} from '@phosphor-icons/react';
+import {AndroidLogo, AppleLogo, ArrowRight, DeviceMobile, DownloadSimple, GithubLogo, LinuxLogo, WindowsLogo} from '@phosphor-icons/react';
 
-import {REPO_URL, RELEASES_URL, detectPlatform, useLatestRelease} from './release';
+import {REPO_URL, RELEASES_URL, detectPlatform, useIsArm, useLatestRelease} from './release';
 import type {DownloadLink, Platform} from './release';
 import css from './landing.module.css';
 
@@ -70,11 +70,17 @@ const EXTRAS: {title: string; text: string}[] = [
   {title: 'Her şey cihazında', text: 'Reklam ve takip yok; hesap isteğe bağlı, kayıtların şifreli eşitlenir. Kodun tamamı GitHub’da, MIT lisansıyla.'},
 ];
 
+const DEVICES_URL = `${REPO_URL}/blob/main/docs/her-cihaz.md`;
+
 const FAQ: {q: string; a: string}[] = [
   {q: 'Ücretli mi, hesap gerekiyor mu?', a: 'Hayır. Ücretsizdir ve reklam göstermez. Hesap isteğe bağlıdır: yalnız cihazların arasında eşitleme içindir, e-posta ve şifre istemez. Kodun tamamı açık kaynaktır.'},
   {
     q: 'Güncellerken izlediklerim gider mi?',
     a: 'Gitmez. Yeni sürümü mevcut uygulamanın üstüne kur, kaldırma. v2’den sonra güncellemeler zaten uygulama içinden gelir.',
+  },
+  {
+    q: 'iPhone’da, iPad’de ya da oyun konsolunda çalışır mı?',
+    a: 'Uygulaması yok, tarayıcıdan açılır. Evdeki Android telefonda ya da bilgisayarda Özgürce İzle açık olur; öbür cihaz aynı ağda onun adresini açar ve 6 haneli kodla bağlanır. Açık cihaz kapanırsa izleme durur. Yeni geldi, bu cihazlarda henüz denenmedi.',
   },
   {
     q: 'Debrid nedir, gerekli mi?',
@@ -133,7 +139,9 @@ export default function Landing() {
   const release = useLatestRelease();
   const platform = detectPlatform();
   const platformLinks = release.downloads.find(d => d.platform === platform)?.links ?? [];
-  const primary = platformLinks[0];
+  const isArm = useIsArm();
+  // ARM'lı Linux x64 dosyayı açamaz. ARM'lı Windows açar: ARM paketi denenene dek orada x64 önde kalır.
+  const primary = (platform === 'linux' && isArm && platformLinks.find(l => l.isArm)) || platformLinks[0];
   // Tarayıcı, Mac'in işlemcisini güvenilir biçimde söylemez: iki dosya da vitrinde durur.
   const secondary = platform === 'mac' ? platformLinks[1] : undefined;
   /** Sayfadaki sürümden eski bir dosya veriliyorsa düğme bunu söyler. */
@@ -208,13 +216,15 @@ export default function Landing() {
                 <Button
                   label={
                     primary
-                      ? withVersion(`${primary.platformName} için indir${secondary ? ' (Apple Silicon)' : ''}`, primary)
-                      : 'Ücretsiz indir'
+                      ? withVersion(`${primary.platformName} için indir${secondary ? ' (Apple Silicon)' : primary.isArm ? ' (ARM)' : ''}`, primary)
+                      : platform
+                        ? 'Ücretsiz indir'
+                        : 'Bu cihazda nasıl açılır?'
                   }
                   variant="primary"
                   size="lg"
-                  href={primary?.url ?? '#indir'}
-                  icon={<Icon icon={DownloadSimple} />}
+                  href={primary?.url ?? (platform ? '#indir' : '#cihazlar')}
+                  icon={platform ? <Icon icon={DownloadSimple} /> : undefined}
                 />
                 {secondary && (
                   <Button label={withVersion('Intel Mac', secondary)} variant="secondary" size="lg" href={secondary.url} />
@@ -327,7 +337,25 @@ export default function Landing() {
                 </HStack>
               </section>
             ))}
+            <section id="cihazlar" className={css.row}>
+              <HStack gap={3} vAlign="center">
+                <Icon icon={DeviceMobile} size="lg" />
+                <VStack gap={0.5}>
+                  <Heading level={3}>Öbür cihazlar</Heading>
+                  <Text type="supporting" color="secondary">
+                    iPhone, iPad, Xbox, PlayStation 4, Chromebook, yeni Fire TV Stick
+                  </Text>
+                </VStack>
+              </HStack>
+              <HStack>
+                <Button label="Tarayıcıdan nasıl açılır?" variant="secondary" href={DEVICES_URL} />
+              </HStack>
+            </section>
           </VStack>
+          <Text type="supporting" color="secondary">
+            Öbür cihazlarda kurulum yok. Evdeki Android telefonda ya da bilgisayarda Özgürce İzle açık kalır, öbür cihaz aynı
+            ağda onun adresini tarayıcıda açar. Bu yol ve ARM paketleri yeni, gerçek cihazlarda henüz denenmedi.
+          </Text>
           <Text type="supporting" color="secondary">
             Televizyona kurmak için APK’yı USB bellekle ya da “Send Files to TV” ile aktar, dosya yöneticisinden aç. Eski
             sürümden geçiyorsan üstüne kur, kaldırma.{' '}

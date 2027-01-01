@@ -1,4 +1,6 @@
 import {Suspense, lazy, memo, useCallback, useDeferredValue, useEffect, useMemo, useState} from 'react';
+import {hasNoHover} from './tv';
+import {ozellikVar} from './kopruModu';
 import {channelLogo, MATCH_GROUP, isMatchChannel} from './liveMatches';
 import {Grid} from '@astryxdesign/core/Grid';
 import {ClickableCard} from '@astryxdesign/core/ClickableCard';
@@ -40,6 +42,9 @@ export type PlayChannel = (channel: LiveChannel, list: LiveChannel[]) => void;
 
 /** Order of the public list's categories; the user's own groups follow alphabetically. */
 const GROUP_ORDER = [MATCH_GROUP, 'Genel', 'Haber', 'Spor', 'Film ve dizi', 'Çocuk', 'Belgesel', 'Müzik', 'Ekonomi', 'Dini', 'Eğitim', 'Meclis'];
+const BOS_ACIKLAMA = ozellikVar('iptv')
+  ? 'Kendi IPTV listeni ekleyebilir ya da herkese açık kanalları açabilirsin.'
+  : 'Şu an yayında olan kanal bulunamadı. Biraz sonra yeniden dene.';
 /** Cards drawn at once; big subscription lists have thousands of channels. */
 const PAGE = 120;
 
@@ -324,11 +329,11 @@ export function LiveTv({onPlay, matches, onMatchesChange}: {onPlay: PlayChannel;
         <EmptyState
           icon={<Icon icon={error ? WarningCircle : Broadcast} size="lg" />}
           title={error ? 'Kanal listesi alınamadı' : 'Henüz kanal yok'}
-          description={error ?? 'Kendi IPTV listeni ekleyebilir ya da herkese açık kanalları açabilirsin.'}
+          description={error ?? BOS_ACIKLAMA}
           actions={
             <HStack gap={2}>
-              <Button label="Listeleri yönet" variant="primary" onClick={() => setIsSettingsOpen(true)} />
-              {error && <Button label="Tekrar dene" onClick={reload} />}
+              {ozellikVar('iptv') && <Button label="Listeleri yönet" variant="primary" onClick={() => setIsSettingsOpen(true)} />}
+              {(error || !ozellikVar('iptv')) && <Button label="Tekrar dene" onClick={reload} />}
             </HStack>
           }
         />
@@ -381,7 +386,8 @@ export function LiveTv({onPlay, matches, onMatchesChange}: {onPlay: PlayChannel;
             setShown(PAGE);
           }}
         />}
-        {activeGroup !== 'all' && activeGroup !== MATCH_GROUP && (
+        {/* Gizlenen grup yalnız “Listeler”den geri açılır. */}
+        {ozellikVar('iptv') && activeGroup !== 'all' && activeGroup !== MATCH_GROUP && (
           <Button
             label="Bu grubu gizle"
             variant="ghost"
@@ -411,12 +417,9 @@ export function LiveTv({onPlay, matches, onMatchesChange}: {onPlay: PlayChannel;
         {channels.length >= 2 && (
           <Button label="Çoklu ekran" variant="ghost" icon={<Icon icon={SquaresFour} />} onClick={() => setIsMultiOpen(true)} />
         )}
-        <Button
-          label="Listeler"
-          variant="secondary"
-          icon={<Icon icon={ListPlus} />}
-          onClick={() => setIsSettingsOpen(true)}
-        />
+        {ozellikVar('iptv') && (
+          <Button label="Listeler" variant="secondary" icon={<Icon icon={ListPlus} />} onClick={() => setIsSettingsOpen(true)} />
+        )}
         <Suspense fallback={null}>
           {isGuideOpen && (
             <GuideDialog
@@ -506,8 +509,8 @@ export function LiveTv({onPlay, matches, onMatchesChange}: {onPlay: PlayChannel;
       )}
       <Text type="supporting" color="secondary">
         Herkese açık kanallar iptv-org listesinden gelir; yalnızca şifresiz yayın yapan ve şu an açılabilenler gösterilir.
-        Kendi listen ancak senin aboneliğinle açılır. Oynatıcıda rakamlarla kanal numarasına, Backspace ile son kanala
-        geçebilirsin.
+        {ozellikVar('iptv') && ' Kendi listen ancak senin aboneliğinle açılır.'}
+        {!hasNoHover && ' Oynatıcıda rakamlarla kanal numarasına, Backspace ile son kanala geçebilirsin.'}
       </Text>
       {settings}
     </VStack>
@@ -580,11 +583,11 @@ export function LiveTvRows({onPlay, cardWidth}: {onPlay: PlayChannel; cardWidth:
         <EmptyState
           icon={<Icon icon={error ? WarningCircle : Broadcast} size="lg" />}
           title={error ? 'Kanal listesi alınamadı' : 'Henüz kanal yok'}
-          description={error ?? 'Kendi IPTV listeni ekleyebilir ya da herkese açık kanalları açabilirsin.'}
+          description={error ?? BOS_ACIKLAMA}
           actions={
             <HStack gap={2}>
-              <Button label="Listeleri yönet" variant="primary" onClick={() => setIsSettingsOpen(true)} />
-              {error && <Button label="Tekrar dene" onClick={reload} />}
+              {ozellikVar('iptv') && <Button label="Listeleri yönet" variant="primary" onClick={() => setIsSettingsOpen(true)} />}
+              {(error || !ozellikVar('iptv')) && <Button label="Tekrar dene" onClick={reload} />}
             </HStack>
           }
         />
@@ -613,7 +616,7 @@ export function LiveTvRows({onPlay, cardWidth}: {onPlay: PlayChannel; cardWidth:
             hasClear
           />
         </StackItem>
-        <Button label="IPTV listeleri" variant="secondary" icon={<Icon icon={ListPlus} />} onClick={() => setIsSettingsOpen(true)} />
+        {ozellikVar('iptv') && <Button label="IPTV listeleri" variant="secondary" icon={<Icon icon={ListPlus} />} onClick={() => setIsSettingsOpen(true)} />}
         <Button label="Yenile" variant="ghost" isLoading={isLoading} onClick={reload} />
       </HStack>
       <ListErrors />

@@ -1,5 +1,6 @@
-//! Ev köprüsü: Samsung (Tizen) ve LG (webOS) uygulamaları kataloğu, aramayı ve
-//! akışı aynı ağdaki bu cihazdan alır. Tel sözleşmesi: `docs/ev-koprusu.md`.
+//! Ev köprüsü: Samsung (Tizen) ve LG (webOS) uygulamaları ile tarayıcısı olan her
+//! cihaz kataloğu, aramayı ve akışı aynı ağdaki bu cihazdan alır. Tarayıcıya
+//! uygulamanın ön yüzünü de köprü verir. Tel sözleşmesi: `docs/ev-koprusu.md`.
 //!
 //! Köprü varsayılan kapalıdır ve kapalıyken hiçbir port dinlemez. Açıkken tek sabit
 //! portta `/ev/...` uçlarını ve vekilin imzalı akış yollarını sunar. Her TV, uygulamada
@@ -54,6 +55,8 @@ const KUCUK_GOVDE: usize = 4 * 1024;
 const CAGRI_GOVDE: usize = 512 * 1024;
 const EN_UZUN_SORGU: usize = 200;
 const TOPLAM_CAGRI: usize = 12;
+/// Tarayıcıda eşlenen cihaz bu kadar süre uğramazsa bağlantısı düşer.
+const SAYFA_OMRU_MS: u64 = 60 * 24 * 60 * 60 * 1000;
 /// Son görülme zamanı diske en çok bu sıklıkta yazılır.
 const GORULME_YAZ_MS: u64 = 60 * 60 * 1000;
 
@@ -133,6 +136,9 @@ pub enum Cagri {
 pub type Calistir =
     Arc<dyn Fn(Cagri) -> BoxFuture<'static, Result<Value, String>> + Send + Sync + 'static>;
 pub type Bildir = Arc<dyn Fn() + Send + Sync + 'static>;
+/// Ön yüzün dosyası ("assets/x.js"); yoksa `None`, yerine başka dosya verilmez.
+/// Yalnız [`dosya_adi`]nden geçen adlarla çağrılır.
+pub type Dosyalar = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync + 'static>;
 
 // ---------------------------------------------------------------------------
 // Hatalar
@@ -183,7 +189,7 @@ impl Hata {
         Self::new(
             StatusCode::UNAUTHORIZED,
             "anahtar_gecersiz",
-            "Bu TV bağlı değil. Yeniden eşle.",
+            "Bu cihaz bağlı değil. Yeniden eşle.",
         )
     }
 
@@ -222,7 +228,7 @@ impl IntoResponse for Hata {
             resp.headers_mut()
                 .insert(header::RETRY_AFTER, HeaderValue::from(sn));
         }
-        resp
+        gomulmez(resp)
     }
 }
 
@@ -321,6 +327,17 @@ struct TvKaydi {
     imza: String,
     eklendi: u64,
     son_gorulme: u64,
+    /// Köprünün tarayıcı sayfasında eşlendiyse köprünün o andaki adresi; anahtar yalnız orada geçer.
+    /// O adres sonradan başka bir cihaza verilirse tarayıcı kayıtlı anahtarı ona okutur.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sayfa: Option<IpAddr>,
+}
+
+impl TvKaydi {
+    /// `yerel`: bağlantının bizdeki gerçek adresi; `Host`u istemci istediği gibi yazabilir.
+    fn burada_gecer(&self, yerel: IpAddr) -> bool {
+        self.sayfa.is_none_or(|ip| ip == yerel)
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -407,6 +424,9 @@ impl Sayac {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Is {
     Kim,
+    /// `Origin` taşımayan `kim`: başka bir sitenin sayfası da `no-cors` ile yollayabilir.
+    KimKaynaksiz,
+    Tani,
     Basla,
     Bitir,
     YanlisAnahtar,
@@ -438,6 +458,13 @@ impl Durum {
             .or_default()
             .say(sinir)
             .map_err(Hata::cok_istek)
+    }
+
+    fn bayatlari_at(&mut self) {
+        let simdi = simdi_ms();
+        self.tvler.retain(|t| {
+            t.kayit.sayfa.is_none() || simdi.saturating_sub(t.kayit.son_gorulme) < SAYFA_OMRU_MS
+        });
     }
 
     /// Kalan deneme hakkı; kilitliyse ne kadar süreceği.
@@ -503,6 +530,7 @@ struct Ic {
     proxy: StreamProxy,
     calistir: Calistir,
     bildir: Bildir,
+    dosyalar: Dosyalar,
     durum: Mutex<Durum>,
     kapi: tokio::sync::Mutex<Option<Kapi>>,
     toplam_yer: Semaphore,
@@ -572,8 +600,10 @@ impl Kopru {
         klasor: Option<PathBuf>,
         calistir: Calistir,
         bildir: Bildir,
+        dosyalar: Dosyalar,
     ) -> Self {
-        Self::kur(proxy, klasor, calistir, bildir, Sinirlar::default())
+        let sinir = Sinirlar::default();
+        Self::kur(proxy, klasor, calistir, bildir, dosyalar, sinir)
     }
 
     fn kur(
@@ -581,6 +611,7 @@ impl Kopru {
         klasor: Option<PathBuf>,
         calistir: Calistir,
         bildir: Bildir,
+        dosyalar: Dosyalar,
         sinir: Sinirlar,
     ) -> Self {
         let dosya = klasor.map(|k| k.join(DOSYA));
@@ -605,6 +636,7 @@ impl Kopru {
             proxy,
             calistir,
             bildir,
+            dosyalar,
             durum: Mutex::new(durum),
             kapi: Default::default(),
             toplam_yer: Semaphore::new(TOPLAM_CAGRI),
@@ -907,9 +939,13 @@ fn alt_agda(yerel: Ipv4Addr, uzak: Ipv4Addr, maske: Ipv4Addr) -> bool {
 
 fn yollar(kosu: Kosu) -> Router {
     let imzalayan: Arc<dyn UrlSigner> = kosu.ic.clone();
-    let akis = kosu.ic.proxy.signed_router(imzalayan);
+    let akis = kosu
+        .ic
+        .proxy
+        .signed_router(imzalayan)
+        .layer(axum::middleware::from_fn(betiksiz));
     let ev = Router::new()
-        .route("/ev/kim", get(kim))
+        .route("/ev/kim", get(kim).post(kim))
         .route("/ev/tani", post(tani))
         .route("/ev/esle/basla", post(esle_basla))
         .route("/ev/esle/bitir", post(esle_bitir))
@@ -927,9 +963,7 @@ fn yollar(kosu: Kosu) -> Router {
         .layer(axum::middleware::from_fn(ev_cors))
         .with_state(kosu.clone());
     ev.merge(akis)
-        .fallback(|| async {
-            Hata::new(StatusCode::NOT_FOUND, "bulunamadi", "Böyle bir uç yok.")
-        })
+        .fallback_service(axum::routing::any(sayfa).with_state(kosu.clone()))
         .layer(axum::middleware::from_fn_with_state(kosu, kapi_denetimi))
 }
 
@@ -969,7 +1003,11 @@ async fn kapi_denetimi(State(kosu): State<Kosu>, mut req: Request, next: Next) -
         )
         .into_response();
     };
-    req.extensions_mut().insert(Istemci { ip, host });
+    let yerel = req
+        .extensions()
+        .get::<YerelUc>()
+        .map_or(host.ip(), |u| u.0.ip());
+    req.extensions_mut().insert(Istemci { ip, host, yerel });
     tokio::select! {
         biased;
         _ = kosu.son.cancelled() => izinli_kaynak(Hata::kapali().into_response()),
@@ -981,6 +1019,18 @@ async fn kapi_denetimi(State(kosu): State<Kosu>, mut req: Request, next: Next) -
 struct Istemci {
     ip: IpAddr,
     host: SocketAddr,
+    /// Bağlantının bizdeki gerçek adresi.
+    yerel: IpAddr,
+}
+
+/// Başka bir site yanıtı `<img>` ya da `no-cors` ile okuyup evde köprü olduğunu anlayamasın.
+/// CORS ile sorulan isteği (TV paketi) etkilemez.
+fn gomulmez(mut resp: Response) -> Response {
+    resp.headers_mut().insert(
+        header::HeaderName::from_static("cross-origin-resource-policy"),
+        HeaderValue::from_static("same-origin"),
+    );
+    resp
 }
 
 fn izinli_kaynak(mut resp: Response) -> Response {
@@ -990,35 +1040,54 @@ fn izinli_kaynak(mut resp: Response) -> Response {
         HeaderValue::from_static("*"),
     );
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    resp
+    gomulmez(resp)
+}
+
+/// İstek köprünün kendi verdiği sayfadan mı? `host`, [`host_uygun`]un kabul ettiği
+/// yerel IP ve bizim portumuzdur; kaynak ona harfi harfine eşit olmalıdır.
+fn kendi_sayfamiz(h: &HeaderMap, host: SocketAddr) -> bool {
+    let mut kaynak = h.get_all(header::ORIGIN).iter();
+    kaynak
+        .next()
+        .is_some_and(|o| o.as_bytes() == format!("http://{host}").as_bytes())
+        && kaynak.next().is_none()
+}
+
+/// Samsung ya da LG TV mi? Tarayıcıdaki bir sayfa User-Agent'ı değiştiremez.
+fn samsung_lg(h: &HeaderMap) -> bool {
+    h.get(header::USER_AGENT)
+        .and_then(|u| u.to_str().ok())
+        .is_some_and(|u| ["Tizen", "Web0S", "webOS"].iter().any(|ad| u.contains(ad)))
 }
 
 /// TV paketinin kaynağı `null` ya da `file://` olur; yetki kaynağa değil anahtara bakar.
-/// Bir web sitesinin sayfası ise köprüyü göremesin, eşleme başlatamasın.
-fn web_sayfasi(h: &HeaderMap) -> bool {
+/// Başka bir web sitesinin sayfası ise köprüyü göremesin, eşleme başlatamasın.
+fn web_sayfasi(h: &HeaderMap, host: SocketAddr) -> bool {
     let mut kaynak = h.get_all(header::ORIGIN).iter().peekable();
-    if kaynak.peek().is_none() {
+    if kaynak.peek().is_none() || kendi_sayfamiz(h, host) {
         return false;
     }
-    // Korumalı iframe'deki sayfa da `null` gönderir; tarayıcı User-Agent'ı değiştirtmez.
-    let tv = h
-        .get(header::USER_AGENT)
-        .and_then(|u| u.to_str().ok())
-        .is_some_and(|u| ["Tizen", "Web0S", "webOS"].iter().any(|ad| u.contains(ad)));
-    !tv || kaynak.any(|o| {
-        let o = o.as_bytes().to_ascii_lowercase();
-        o.starts_with(b"http://") || o.starts_with(b"https://")
-    })
+    // Korumalı iframe'deki sayfa da `null` gönderir.
+    !samsung_lg(h)
+        || kaynak.any(|o| {
+            let o = o.as_bytes().to_ascii_lowercase();
+            o.starts_with(b"http://") || o.starts_with(b"https://")
+        })
+}
+
+fn kaynak_yasak() -> Hata {
+    Hata::new(
+        StatusCode::FORBIDDEN,
+        "kaynak_yasak",
+        "Köprü başka web sayfalarından kullanılamaz.",
+    )
 }
 
 async fn ev_cors(req: Request, next: Next) -> Response {
-    if web_sayfasi(req.headers()) {
-        return Hata::new(
-            StatusCode::FORBIDDEN,
-            "kaynak_yasak",
-            "Köprü web sayfalarından kullanılamaz.",
-        )
-        .into_response();
+    match istemci(&req) {
+        Ok(ist) if web_sayfasi(req.headers(), ist.host) => return kaynak_yasak().into_response(),
+        Ok(_) => {}
+        Err(e) => return e.into_response(),
     }
     if req.method() != Method::OPTIONS {
         return izinli_kaynak(next.run(req).await);
@@ -1103,7 +1172,13 @@ async fn govde<T: DeserializeOwned>(req: Request, sinir: usize, sure: Duration) 
 
 async fn kim(State(k): State<Kosu>, req: Request) -> Result<Json<Value>, Hata> {
     let ist = istemci(&req)?;
-    k.ic.kilitle().say(ist.ip, Is::Kim, k.ic.sinir.kim)?;
+    // Başka bir site kaynaksız istekleri tüketse de köprünün sayfası (POST) ve TV paketi sorabilsin.
+    let is = if req.headers().contains_key(header::ORIGIN) {
+        Is::Kim
+    } else {
+        Is::KimKaynaksiz
+    };
+    k.ic.kilitle().say(ist.ip, is, k.ic.sinir.kim)?;
     let ad = if cfg!(mobile) {
         "Telefon"
     } else {
@@ -1126,12 +1201,7 @@ struct TaniIstegi {
 /// soruyu gerçek köprüye iletse de gelen kanıt kendi adresini tutmaz.
 async fn tani(State(k): State<Kosu>, req: Request) -> Result<Json<Value>, Hata> {
     let ist = istemci(&req)?;
-    k.ic.kilitle().say(ist.ip, Is::Kim, k.ic.sinir.kim)?;
-    let yerel = req
-        .extensions()
-        .get::<YerelUc>()
-        .copied()
-        .ok_or_else(Hata::gecersiz)?;
+    k.ic.kilitle().say(ist.ip, Is::Tani, k.ic.sinir.kim)?;
     let b: TaniIstegi = govde(req, KUCUK_GOVDE, k.ic.sinir.govde).await?;
     let gecerli = b.sayi.len() == 32 && b.sayi.bytes().all(|c| c.is_ascii_hexdigit());
     if !gecerli {
@@ -1141,11 +1211,11 @@ async fn tani(State(k): State<Kosu>, req: Request) -> Result<Json<Value>, Hata> 
         let d = k.ic.kilitle();
         d.tvler
             .iter()
-            .find(|t| t.kayit.id == b.tv_id)
+            .find(|t| t.kayit.id == b.tv_id && t.kayit.burada_gecer(ist.yerel))
             .map(|t| t.ozet)
     }
     .ok_or_else(Hata::anahtar)?;
-    Ok(Json(json!({"kanit": kanit(&ozet, &b.sayi, yerel.0.ip())})))
+    Ok(Json(json!({"kanit": kanit(&ozet, &b.sayi, ist.yerel)})))
 }
 
 fn kanit(ozet: &Ozet, sayi: &str, yerel: IpAddr) -> String {
@@ -1153,24 +1223,82 @@ fn kanit(ozet: &Ozet, sayi: &str, yerel: IpAddr) -> String {
     hex::encode(hmac(ozet, &[metin.as_bytes()]))
 }
 
+/// Bağlı cihazlar listesindeki ad. Yalnız buradaki sabit adlar çıkar; User-Agent'ın
+/// metni ekrana hiç yazılmaz. iPadOS kendini Mac diye tanıtır, onu dokunmatik ele verir.
+fn cihaz_adi(ua: &str, dokunmatik: bool) -> &'static str {
+    let var = |adlar: &[&str]| adlar.iter().any(|a| ua.contains(a));
+    // Sıra önemli: konsol ve TV tarayıcıları Windows, Linux ya da Android de yazar.
+    if var(&["Tizen"]) || (var(&["SMART-TV"]) && var(&["Samsung", "SAMSUNG"])) {
+        "Samsung TV"
+    } else if var(&["Web0S", "webOS"]) {
+        "LG TV"
+    } else if var(&["VIDAA", "Hisense"]) {
+        "Hisense TV"
+    } else if var(&["Xbox"]) {
+        "Xbox"
+    } else if var(&["PlayStation"]) {
+        "PlayStation"
+    } else if var(&["Nintendo"]) {
+        "Nintendo"
+    } else if var(&["; AFT", " AFT"]) {
+        "Fire TV"
+    } else if var(&["Silk/", "Silk-"]) {
+        "Amazon cihazı"
+    } else if var(&["iPhone", "iPod"]) {
+        "iPhone"
+    } else if var(&["iPad"]) || (dokunmatik && var(&["Macintosh"])) {
+        "iPad"
+    } else if var(&["CrKey"]) {
+        "Akıllı ekran"
+    } else if var(&["Android"]) {
+        if var(&[
+            "Android TV",
+            "GoogleTV",
+            "Google TV",
+            "BRAVIA",
+            "SmartTV",
+            "SMART-TV",
+        ]) {
+            "Android TV"
+        } else if var(&["Mobile"]) {
+            "Android telefon"
+        } else {
+            "Android cihaz"
+        }
+    } else if var(&["SMART-TV", "SmartTV", "Smart-TV", "HbbTV"]) {
+        "Televizyon"
+    } else if var(&["CrOS"]) {
+        "Chromebook"
+    } else if var(&["Windows NT"]) {
+        "Windows bilgisayar"
+    } else if var(&["Macintosh"]) {
+        "Mac"
+    } else if var(&["Linux"]) {
+        "Linux bilgisayar"
+    } else {
+        "Tarayıcı"
+    }
+}
+
 fn tv_siniri() -> Hata {
     Hata::new(
         StatusCode::CONFLICT,
         "tv_siniri",
-        "Bağlı TV sayısı dolu. Uygulamadan birini kaldır.",
+        "Bağlı cihaz sayısı dolu. Uygulamadan birini kaldır.",
     )
 }
 
 async fn esle_basla(State(k): State<Kosu>, req: Request) -> Result<Json<Value>, Hata> {
     let ist = istemci(&req)?;
-    let ad = crate::tvpage::device_name(
-        req.headers()
-            .get(header::USER_AGENT)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or(""),
-    );
+    let ua = req
+        .headers()
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
     k.ic.kilitle().say(ist.ip, Is::Basla, k.ic.sinir.basla)?;
-    let _: Value = govde(req, KUCUK_GOVDE, k.ic.sinir.govde).await?;
+    let b: Value = govde(req, KUCUK_GOVDE, k.ic.sinir.govde).await?;
+    let ad = cihaz_adi(&ua, b["dokunmatik"] == true).to_string();
     let (istek, kod) = (
         hex::encode(rastgele::<16>().map_err(Hata::ic)?),
         yeni_kod().map_err(Hata::ic)?,
@@ -1198,6 +1326,7 @@ async fn esle_basla(State(k): State<Kosu>, req: Request) -> Result<Json<Value>, 
             )
             .bekle(sure)
         })?;
+        d.bayatlari_at();
         if d.tvler.len() >= EN_COK_TV {
             return Err(tv_siniri());
         }
@@ -1205,7 +1334,7 @@ async fn esle_basla(State(k): State<Kosu>, req: Request) -> Result<Json<Value>, 
             Hata::new(
                 StatusCode::CONFLICT,
                 "esleme_mesgul",
-                "Başka bir TV eşleşiyor.",
+                "Başka bir cihaz eşleşiyor.",
             )
             .bekle(sure)
         };
@@ -1255,13 +1384,14 @@ struct BitirIstegi {
 async fn esle_bitir(State(k): State<Kosu>, req: Request) -> Result<Json<Value>, Hata> {
     let ist = istemci(&req)?;
     k.ic.kilitle().say(ist.ip, Is::Bitir, k.ic.sinir.bitir)?;
+    let sayfa = kendi_sayfamiz(req.headers(), ist.host).then_some(ist.yerel);
     let b: BitirIstegi = govde(req, KUCUK_GOVDE, k.ic.sinir.govde).await?;
-    let sonuc = eslestir(&k, ist, &b);
+    let sonuc = eslestir(&k, ist, sayfa, &b);
     (k.ic.bildir)();
     sonuc.map(Json)
 }
 
-fn eslestir(k: &Kosu, ist: Istemci, b: &BitirIstegi) -> Result<Value, Hata> {
+fn eslestir(k: &Kosu, ist: Istemci, sayfa: Option<IpAddr>, b: &BitirIstegi) -> Result<Value, Hata> {
     let mut d = k.ic.kilitle();
     if k.son.is_cancelled() {
         return Err(Hata::kapali());
@@ -1312,6 +1442,7 @@ fn eslestir(k: &Kosu, ist: Istemci, b: &BitirIstegi) -> Result<Value, Hata> {
         imza: hex::encode(rastgele::<32>().map_err(Hata::ic)?),
         eklendi: simdi_ms(),
         son_gorulme: simdi_ms(),
+        sayfa,
     };
     let id = kayit.id.clone();
     let tv = Tv::new(kayit, &k.ic.sinir).ok_or_else(|| Hata::ic("TV kaydı oluşturulamadı."))?;
@@ -1364,7 +1495,12 @@ fn yetki(k: &Kosu, ist: Istemci, headers: &HeaderMap) -> Result<Yetki, Hata> {
         .and_then(|v| v.strip_prefix("Bearer "))
         .map(|a| sha256(&[a.trim().as_bytes()]));
     let mut d = k.ic.kilitle();
-    let i = verilen.and_then(|o| d.tvler.iter().position(|t| same_secret(&t.ozet, &o)));
+    d.bayatlari_at();
+    let i = verilen.and_then(|o| {
+        d.tvler
+            .iter()
+            .position(|t| same_secret(&t.ozet, &o) && t.kayit.burada_gecer(ist.yerel))
+    });
     let Some(i) = i else {
         d.say(ist.ip, Is::YanlisAnahtar, k.ic.sinir.yanlis_anahtar)?;
         return Err(Hata::anahtar());
@@ -1544,7 +1680,7 @@ fn cagri_coz(ic: &Ic, tv: &str, komut: &str, veri: Value) -> Result<(Cagri, Opti
             return Err(Hata::new(
                 StatusCode::FORBIDDEN,
                 "izin_yok",
-                "Bu işlem TV'den yapılamaz.",
+                "Bu işlem bu cihazdan yapılamaz.",
             ))
         }
     })
@@ -1569,7 +1705,7 @@ fn gelen_oge(ic: &Ic, tv: &str, oge: &mut MediaItem) -> Result<Option<String>, H
         return Err(Hata::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "desteklenmiyor",
-            "IPTV listendeki içerik TV uygulamasından açılamaz.",
+            "IPTV listendeki içerik bu cihazdan açılamaz.",
         ));
     }
     gelen_adres(&oge.url)?;
@@ -1606,6 +1742,145 @@ fn adresleri_cevir(ic: &Ic, tv: &str, taban: &str, v: &mut Value) {
             .for_each(|x| adresleri_cevir(ic, tv, taban, x)),
         _ => {}
     }
+}
+
+// ---------------------------------------------------------------------------
+// Ön yüz dosyaları
+
+/// Adres yolundan dosya adı ve türü. Yalnız düz ASCII adlar, bilinen uzantılar: `..`,
+/// gizli dosya, `%`, `\` ve sürücü harfi buradan geçemez.
+fn dosya_adi(yol: &str) -> Option<(&str, &'static str)> {
+    let ad = match yol.strip_prefix('/')? {
+        "" => "index.html",
+        ad => ad,
+    };
+    let duz = |p: &str| {
+        !p.is_empty()
+            && !p.starts_with('.')
+            && p.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    };
+    if ad.len() > EN_UZUN_SORGU || !ad.split('/').all(duz) {
+        return None;
+    }
+    let tur = match ad.rsplit_once('.')?.1 {
+        "html" => "text/html; charset=utf-8",
+        "js" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" => "application/json",
+        "webmanifest" => "application/manifest+json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        "mp3" => "audio/mpeg",
+        "mp4" => "video/mp4",
+        _ => return None,
+    };
+    Some((ad, tur))
+}
+
+/// Sayfanın satır içi betikleri (açılamadı uyarısı) özetleriyle izinlidir; araya giren
+/// başka betik çalışmaz. Tarayıcı özeti satır sonlarını `\n` yaptıktan sonra hesaplar.
+/// Betik yalnız `assets/`ten gelir: `/proxy` ile aktarılan dosya da bizim kaynağımızdadır.
+fn sayfa_csp(host: SocketAddr, html: Option<&str>) -> String {
+    use base64::Engine;
+    let html = html.unwrap_or("").replace("\r\n", "\n");
+    let parcalar = format!("http://{host}/assets/");
+    let mut betik = parcalar.clone();
+    for parca in html.split("<script>").skip(1) {
+        let Some((ic, _)) = parca.split_once("</script>") else {
+            continue;
+        };
+        let ozet = base64::engine::general_purpose::STANDARD.encode(sha256(&[ic.as_bytes()]));
+        betik.push_str(&format!(" 'sha256-{ozet}'"));
+    }
+    // `child-src`: `worker-src`u tanımayan eski Safari'de hls.js'in işçisi için.
+    format!(
+        "default-src 'self'; script-src {betik}; style-src 'self' 'unsafe-inline'; \
+         img-src 'self' http: https: data: blob:; media-src 'self' https: data: blob:; \
+         font-src 'self' data:; connect-src 'self' https: data: blob:; \
+         worker-src {parcalar} blob:; child-src {parcalar} blob:; \
+         frame-src https://www.youtube.com https://www.youtube-nocookie.com; \
+         object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    )
+}
+
+/// Kaynak siteden aktarılan dosya (ör. SVG afiş) doğrudan açılırsa köprü sayfasının
+/// kaynağında betik çalıştırıp kayıtlı anahtarı okuyamasın. `<img>` ve `<video>` etkilenmez.
+/// Samsung ve LG paketinin kaynağı bizimki değildir, afişi ve videoyu gömebilmelidir.
+async fn betiksiz(req: Request, next: Next) -> Response {
+    let paket = samsung_lg(req.headers());
+    let mut resp = next.run(req).await;
+    if !paket {
+        resp = gomulmez(resp);
+    }
+    resp.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; sandbox"),
+    );
+    resp
+}
+
+/// Bilinen uçların dışındaki her yol: uygulamanın ön yüzü.
+async fn sayfa(State(k): State<Kosu>, req: Request) -> Result<Response, Hata> {
+    let yok = || Hata::new(StatusCode::NOT_FOUND, "bulunamadi", "Böyle bir uç yok.");
+    let ist = istemci(&req)?;
+    let yol = req.uri().path();
+    if yol == "/ev" || yol.starts_with("/ev/") {
+        return Err(yok());
+    }
+    if req.headers().contains_key(header::ORIGIN) && !kendi_sayfamiz(req.headers(), ist.host) {
+        return Err(kaynak_yasak());
+    }
+    let (ad, tur) = dosya_adi(yol).ok_or_else(yok)?;
+    if !matches!(*req.method(), Method::GET | Method::HEAD) {
+        return Err(Hata::new(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "yontem_yanlis",
+            "Bu uç bu yöntemi kabul etmiyor.",
+        ));
+    }
+    let (ad, dosyalar) = (ad.to_string(), k.ic.dosyalar.clone());
+    // Gömülü dosya sıkıştırılmıştır, açılması bekletebilir.
+    let (ad, icerik) = tokio::task::spawn_blocking(move || {
+        let icerik = dosyalar(&ad);
+        (ad, icerik)
+    })
+    .await
+    .map_err(|_| Hata::ic("Dosya okunamadı."))?;
+    let Some(icerik) = icerik else {
+        if ad != "index.html" {
+            return Err(yok());
+        }
+        let mesaj = "Özgürce İzle'nin sayfası bu derlemede yok. \
+                     Geliştirme sürümündeysen önce \"npm run build\" çalıştır.";
+        return Ok(gomulmez(
+            (StatusCode::SERVICE_UNAVAILABLE, mesaj).into_response(),
+        ));
+    };
+    let csp = sayfa_csp(
+        ist.host,
+        ad.ends_with(".html")
+            .then(|| std::str::from_utf8(&icerik).unwrap_or("")),
+    );
+    // `assets/` adları içeriğin özetini taşır; öbürleri güncellemeden sonra hemen yenilenir.
+    let saklama = if ad.starts_with("assets/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    let basliklar = [
+        (header::CONTENT_TYPE, tur),
+        (header::CACHE_CONTROL, saklama),
+        (header::CONTENT_SECURITY_POLICY, csp.as_str()),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::REFERRER_POLICY, "no-referrer"),
+    ];
+    Ok(gomulmez((basliklar, icerik).into_response()))
 }
 
 #[cfg(test)]

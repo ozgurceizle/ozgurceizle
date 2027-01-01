@@ -9,6 +9,7 @@ import {useSyncExternalStore} from 'react';
 import {scopedKey} from './profiles';
 import {isLight, refreshLight, type Performance} from './hafif';
 import {BRAND_LOOKS, DEFAULT_BRAND_LOOK} from './brandLooks';
+import {ozellikVar} from './kopruModu';
 
 import type {MediaItem} from './api';
 import type {VideoFit} from './player/aspectFit';
@@ -155,7 +156,7 @@ function load(): Settings {
       look: LOOKS.includes(saved.look as Look) && saved.lookPicked === true ? (saved.look as Look) : automaticLook(),
       lookPicked: saved.lookPicked === true,
       performance: saved.performance === 'full' || saved.performance === 'light' ? saved.performance : 'auto',
-      tvLayout: saved.tvLayout === true,
+      tvLayout: saved.tvLayout === true && ozellikVar('tvDuzeni'),
       askSourceBeforePlay: saved.askSourceBeforePlay === true,
       advancedMode: saved.advancedMode === true,
       videoFit: saved.videoFit === 'fit' || saved.videoFit === 'fill' ? saved.videoFit : 'smart',

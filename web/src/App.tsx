@@ -1,5 +1,7 @@
 import type {ReactNode} from 'react';
 import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {hasNoHover} from './tv';
+import {ozellikVar, parcaEksik} from './kopruModu';
 import {isTauriRuntime} from './webApi';
 import {AppShell} from '@astryxdesign/core/AppShell';
 import {Divider} from '@astryxdesign/core/Divider';
@@ -421,7 +423,7 @@ export function App() {
     const timer = window.setInterval(check, 30_000);
     return () => window.clearInterval(timer);
   }, [showToast]);
-  useEffect(() => initTvPage(), []);
+  useEffect(() => (ozellikVar('yayinla') ? initTvPage() : undefined), []);
   const maxHeight = useMaxVideoHeight();
   // The quality cap applies to Android's native player.
   const hasQualitySetting = hasNativePlayer();
@@ -615,7 +617,7 @@ export function App() {
     [openDetail, openMovie],
   );
   const topPage = pages[pages.length - 1] ?? null;
-  const tellBroken = (what: string) => showToast({body: `${what} beklenmeyen bir hata yüzünden kapandı.`, type: 'error', uniqueID: 'broken-screen'});
+  const tellBroken = (what: string) => void (parcaEksik() || showToast({body: `${what} beklenmeyen bir hata yüzünden kapandı.`, type: 'error', uniqueID: 'broken-screen'}));
   /** Çizilemeyen sayfa kapanır; altındaki ekran çalışmaya devam eder. */
   const dropPage = (key: number) => {
     setPages(stack => stack.filter(p => p.key !== key));
@@ -689,21 +691,16 @@ export function App() {
   ];
   const settingsItems: DropdownMenuOption[] = [
     {id: 'settings', label: t('action.settings'), icon: <Icon icon={GearSix} />, onClick: () => setIsSettingsOpen(true)},
-    {id: 'shortcuts', label: t('action.shortcuts'), icon: <Icon icon={Keyboard} />, endContent: '?', onClick: () => setIsShortcutsOpen(true)},
+    ...(hasNoHover ? [] : [{id: 'shortcuts', label: t('action.shortcuts'), icon: <Icon icon={Keyboard} />, endContent: '?', onClick: () => setIsShortcutsOpen(true)}]),
     {id: 'wizard', label: t('action.wizard'), icon: <Icon icon={MagicWand} />, onClick: () => setIsWizardOpen(true)},
     {id: 'calendar', label: t('action.calendar'), icon: <Icon icon={CalendarBlank} />, onClick: () => setIsCalendarOpen(true)},
     {id: 'stats', label: t('action.stats'), icon: <Icon icon={ChartBar} />, onClick: () => setIsStatsOpen(true)},
-    {id: 'transfer', label: t('action.transfer'), icon: <Icon icon={ArrowsLeftRight} />, onClick: () => setIsTransferOpen(true)},
+    ...(ozellikVar('tasima') ? [{id: 'transfer', label: t('action.transfer'), icon: <Icon icon={ArrowsLeftRight} />, onClick: () => setIsTransferOpen(true)}] : []),
     {id: 'import', label: t('action.import'), icon: <Icon icon={UploadSimple} />, onClick: () => setIsImportOpen(true)},
-    {id: 'downloads', label: 'İndirilenler', icon: <Icon icon={DownloadSimple} />, onClick: () => setIsDownloadsOpen(true)},
-    {
-      id: 'remote',
-      label: 'Telefon Kumandası',
-      icon: <Icon icon={DeviceMobile} />,
-      onClick: () => setIsRemoteOpen(true),
-    },
-    {id: 'tvpage', label: t('action.tvPage'), icon: <Icon icon={Screencast} />, onClick: () => setIsTvPageOpen(true)},
-    {id: 'tmdb', label: t('action.tmdb'), icon: <Icon icon={ImageSquare} />, onClick: () => setIsTmdbOpen(true)},
+    ...(ozellikVar('indirme') ? [{id: 'downloads', label: 'İndirilenler', icon: <Icon icon={DownloadSimple} />, onClick: () => setIsDownloadsOpen(true)}] : []),
+    ...(ozellikVar('kumanda') ? [{id: 'remote', label: 'Telefon Kumandası', icon: <Icon icon={DeviceMobile} />, onClick: () => setIsRemoteOpen(true)}] : []),
+    ...(ozellikVar('yayinla') ? [{id: 'tvpage', label: t('action.tvPage'), icon: <Icon icon={Screencast} />, onClick: () => setIsTvPageOpen(true)}] : []),
+    ...(ozellikVar('anahtarlar') ? [{id: 'tmdb', label: t('action.tmdb'), icon: <Icon icon={ImageSquare} />, onClick: () => setIsTmdbOpen(true)}] : []),
     ...(hasQualitySetting
       ? [{id: 'quality', label: t('action.quality'), icon: <Icon icon={FilmReel} />, endContent: qualityLabel(maxHeight), onClick: () => setIsQualityOpen(true)}]
       : []),
@@ -782,7 +779,7 @@ export function App() {
           title: t('nav.menu'),
           isTitleHidden: true,
           items: [
-            {id: 'search', label: t('search.label'), icon: MagnifyingGlass, isSelected: searching, end: <Kbd keys="/" />, onClick: openSearch},
+            {id: 'search', label: t('search.label'), icon: MagnifyingGlass, isSelected: searching, end: hasNoHover ? undefined : <Kbd keys="/" />, onClick: openSearch},
             sidebarSection('discover', House),
             sidebarSection('series', Television),
             sidebarSection('movie', FilmSlate),
@@ -1126,7 +1123,7 @@ export function App() {
                       <ListItem
                         label={`“${query.trim()}” için tüm sitelerde ara`}
                         startContent={<Icon icon={MagnifyingGlass} />}
-                        endContent={isPhone ? undefined : <Kbd keys="Enter" />}
+                        endContent={isPhone || hasNoHover ? undefined : <Kbd keys="Enter" />}
                         onClick={() => submitSearch(query)}
                       />
                       {quickResults.map(item => (
@@ -1169,7 +1166,7 @@ export function App() {
                     </VStack>
                     </VStack>
                   )}
-                  {!isPhone && query.trim() && <HStack gap={3} vAlign="center">
+                  {!isPhone && !hasNoHover && query.trim() && <HStack gap={3} vAlign="center">
                     <HStack gap={1} vAlign="center">
                       <Kbd keys="Enter" />
                       <Text type="supporting" color="secondary">tüm sitelerde ara</Text>

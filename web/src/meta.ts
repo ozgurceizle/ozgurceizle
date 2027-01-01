@@ -7,6 +7,7 @@
 import {useEffect, useMemo, useSyncExternalStore} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 
+import {ozellikVar} from './kopruModu';
 import type {MediaItem} from './api';
 import {historyKey} from './history';
 import {backgroundTurn} from './background';
@@ -138,6 +139,7 @@ function needsFetch(item: MediaItem): boolean {
 const inFlight = new Set<string>();
 
 async function fetchBatch(items: MediaItem[], isUrgent = false) {
+  if (!ozellikVar('siteBilgisi')) return;
   const requests = items
     .filter(i => !inFlight.has(historyKey(i)))
     .map(i => ({key: historyKey(i), urls: [i.url, ...i.alternateMatches.map(a => a.url)]}));
@@ -164,7 +166,7 @@ async function fetchBatch(items: MediaItem[], isUrgent = false) {
 let crawling = false;
 /** Reads the pages of every catalog title not known yet, a batch at a time. */
 export async function crawlCatalog(catalog: MediaItem[]) {
-  if (crawling) return;
+  if (crawling || !ozellikVar('siteBilgisi')) return;
   crawling = true;
   try {
     const todo = catalog.filter(needsFetch);

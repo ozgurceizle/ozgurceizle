@@ -11,6 +11,8 @@
  */
 import {exit, onBackButtonPress} from '@tauri-apps/api/app';
 
+import {kopruArayuzu, kopruModu} from './kopruModu';
+
 type Direction = 'left' | 'right' | 'up' | 'down';
 
 const KEY_DIRECTION: Record<string, Direction> = {
@@ -51,14 +53,16 @@ export function resetRemoteNavigated(): void {
  * Without a tag (very old WebView), a TV is the Android device without "Mobile".
  */
 const ua = navigator.userAgent;
-export const isTv =
-  isAndroid && (/OzgurceizleTV/.test(ua) || (!/OzgurceizleMobile/.test(ua) && !/Mobile/i.test(ua)));
+// Köprünün sayfasında arayüzü `kopruArayuzu` seçer: "Mobile" yazmayan Android tablet TV sayılmaz.
+export const isTv = kopruModu()
+  ? kopruArayuzu() === 'tv'
+  : isAndroid && (/OzgurceizleTV/.test(ua) || (!/OzgurceizleMobile/.test(ua) && !/Mobile/i.test(ua)));
 
-/** TV düzeni ayardan bağımsız olarak zorunlu: gerçek TV ya da masaüstünde `?tv` önizlemesi. */
 /** Üzerine gelme yok (telefon, tablet): önizlemeyle verilen bilgi kartta yazılır. */
 export const hasNoHover = typeof window !== 'undefined' && !!window.matchMedia?.('(hover: none)').matches;
 
-export const isTvForced = isTv || new URLSearchParams(window.location.search).has('tv');
+/** TV düzeni ayardan bağımsız olarak zorunlu: gerçek TV ya da masaüstünde `?tv` önizlemesi. */
+export const isTvForced = isTv || (!kopruModu() && new URLSearchParams(window.location.search).has('tv'));
 
 /**
  * Astryx cards (ClickableCard) focus a visually hidden 1×1 button; the card
@@ -264,7 +268,7 @@ function moveFocus(dir: Direction): boolean {
  * Astryx's layer stack listens for Escape on the document and dismisses the
  * top-most layer (menu, dialog, player), marking the event as handled.
  */
-function closeTopLayer(): boolean {
+export function closeTopLayer(): boolean {
   const target = document.activeElement ?? document.body;
   const esc = new KeyboardEvent('keydown', {key: 'Escape', code: 'Escape', bubbles: true, cancelable: true});
   target.dispatchEvent(esc);

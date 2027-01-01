@@ -1,5 +1,6 @@
 import {invoke} from '@tauri-apps/api/core';
 
+import {ozellikVar} from './kopruModu';
 import type {MediaItem} from './api';
 import {isWebApiEnabled} from './webApi';
 
@@ -42,7 +43,7 @@ export function youtubeKey(): string {
 
 /** Ayarlardaki YouTube Data API anahtarını arka uca bildirir (boşsa yerleşik olana dönülür). */
 export async function syncYoutubeKey(): Promise<void> {
-  if (isWebApiEnabled()) return;
+  if (isWebApiEnabled() || !ozellikVar('anahtarlar')) return;
   try {
     await invoke('set_youtube_key', {key: youtubeKey()});
   } catch {

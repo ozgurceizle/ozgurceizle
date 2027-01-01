@@ -1,5 +1,6 @@
 import {invoke} from '@tauri-apps/api/core';
 
+import {ozellikVar} from './kopruModu';
 import {isWebApiEnabled} from './webApi';
 
 /** Desteklenen debrid hizmetleri (arka uçtaki `debrid.rs`). */
@@ -43,7 +44,7 @@ export function debridConfig(): DebridConfig {
 
 /** Ayarı arka uca bildirir; boş anahtar debridi kapatır. */
 export async function syncDebrid(): Promise<void> {
-  if (isWebApiEnabled()) return;
+  if (isWebApiEnabled() || !ozellikVar('anahtarlar')) return;
   const {service, token} = debridConfig();
   try {
     await invoke('set_debrid', {service, token});

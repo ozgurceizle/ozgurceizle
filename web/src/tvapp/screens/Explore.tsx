@@ -2,6 +2,7 @@
 import {createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack} from 'solid-js';
 import {api, type LiveChannel, type MediaItem} from '../../api';
 import {getIptvConfig, toSource} from '../../iptvStore';
+import {kopruyleCalisir} from '../../kopruModu';
 import {rememberSearch, useRecentSearches} from '../../recentSearches';
 import {hasVoiceSearch, listenRemoteSearch, listenVoiceSearch, startVoiceSearch} from '../../remoteControl';
 import {followSearch, mergeResults} from '../../lateResults';
@@ -170,8 +171,8 @@ function Search(props: Props) {
 }
 
 export async function loadChannels(force:boolean) {
-  // Ev köprüsü kişisel listeyi ve yayın rehberini açmaz; Samsung ve LG paketinde yalnız herkese açık kanallar vardır.
-  const config = import.meta.env.VITE_TV_PAKET ? {...getIptvConfig(),lists:[],showPublic:true,publicEpgUrl:''} : getIptvConfig();
+  // Ev köprüsü kişisel listeyi ve yayın rehberini açmaz; köprüyle çalışan TV'de yalnız herkese açık kanallar vardır.
+  const config = kopruyleCalisir() ? {...getIptvConfig(),lists:[],showPublic:true,publicEpgUrl:''} : getIptvConfig();
   const sources = config.lists.map(async list => {
     const data = await api.iptvLoad(toSource(list),force);
     return {channels:data.channels.map(channel => ({...channel,id:list.id+':'+channel.id,source:list.id} as LiveChannel)),

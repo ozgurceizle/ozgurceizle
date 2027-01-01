@@ -9,8 +9,9 @@ import {cueAt, formatTime, parseWebVTT, type SubtitleCue} from '../player/player
 import {SUBTITLE_HEX} from '../player/subtitleStyle';
 import {addWatchTime} from '../stats';
 import {isAndroid} from '../tv';
-import {yokla} from '../evKoprusu';
+import {kopruyleCalisir} from '../kopruModu';
 import {tusAdi} from './paket/cihaz';
+import {kopru} from './paket/istemci';
 import {Icon} from './core/Icon';
 import {focused, useScreen} from './core/focus';
 import {preferences} from './data/settings';
@@ -77,7 +78,7 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
     video.pause();
     message('');
     // Yayın köprüden geçer: kopan oysa bunu kendi ekranı anlatır.
-    if (import.meta.env.VITE_TV_PAKET) void yokla();
+    void kopru()?.yokla();
   }
 
   function save() {
@@ -147,8 +148,8 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
 
   function visibility() {
     if (document.hidden) save();
-    // Yalnız TV uygulamasında: ana ekrana dönülünce ses arkada sürmesin, ağ ve bellek boşalsın.
-    if (!(import.meta.env.VITE_TV_PAKET || isAndroid) || failed) return;
+    // Yalnız TV'de: ana ekrana dönülünce ses arkada sürmesin, ağ ve bellek boşalsın.
+    if (!(kopruyleCalisir() || isAndroid) || failed) return;
     if (document.hidden) {
       resumeLater ||= started && !video.paused;
       video.pause();
@@ -258,7 +259,7 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
     onSelect: toggle,
   });
   let guard: number;
-  if (import.meta.env.VITE_TV_PAKET) onMount(() => {
+  if (kopruyleCalisir()) onMount(() => {
     // Bu kumandalarda Oynat ve Duraklat ayrı tuşlardır; ikisi de OK gibi aç-kapa yapmamalı.
     const keydown = (e: KeyboardEvent) => {
       const key = tusAdi(e);
@@ -291,7 +292,15 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
     video.load();
   });
 
-  return <section class="tv-player" style={{position:'fixed', top:0, right:0, bottom:0, left:0, 'z-index':100, background:'black'}}>
+  /** İmleci olan TV ve konsollarda çubuğa basılan yere gidilir. */
+  function seekAt(event: MouseEvent & {currentTarget: HTMLElement}) {
+    if (!kopruyleCalisir() || !started || !duration()) return;
+    const box = event.currentTarget.getBoundingClientRect();
+    last = video.currentTime = Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)) * duration();
+    reveal();
+  }
+
+  return <section class="tv-player" onMouseMove={() => kopruyleCalisir() && !visible() && reveal()} style={{position:'fixed', top:0, right:0, bottom:0, left:0, 'z-index':100, background:'black'}}>
     <video ref={video} playsinline autoplay onClick={toggle} style={{width:'100%',height:'100%'}}
       onLoadedMetadata={() => {
         if (resume && !channel) video.currentTime = resume;
@@ -303,7 +312,7 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
       onSeeked={() => !failed && message('')}
       onPlaying={() => {
         // Arkadayken açılan yayın geri dönülünce başlar.
-        if ((import.meta.env.VITE_TV_PAKET || isAndroid) && document.hidden) { resumeLater = true; video.pause(); return; }
+        if ((kopruyleCalisir() || isAndroid) && document.hidden) { resumeLater = true; video.pause(); return; }
         pause(false); reveal(); message('');
       }}
       onPause={() => {
@@ -320,7 +329,7 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
       <footer class="transport">
         <h2>{title}</h2>
         <Show when={!channel && duration() > 0} fallback={channel && <b>● CANLI</b>}>
-          {formatTime(elapsed())}<progress max={duration()} value={elapsed()}/>{formatTime(duration())}
+          {formatTime(elapsed())}<progress max={duration()} value={elapsed()} onClick={seekAt}/>{formatTime(duration())}
         </Show>
       </footer>
       <Show when={paused() && !status()}><strong class="paused"><Icon name="pause" filled/></strong></Show>

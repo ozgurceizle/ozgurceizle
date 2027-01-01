@@ -52,7 +52,7 @@ const dugme = (ad: string) => screen.getByRole('button', {name: ad, hidden: true
 const bas = (ad: string) => act(async () => void fireEvent.click(dugme(ad)));
 const anahtar = () => screen.getByRole<HTMLInputElement>('switch');
 
-it('kapalı başlar; açılınca açık kalma notu, boş liste ve adres görünür', async () => {
+it('kapalı başlar; açılınca açık kalma notu, boş liste, adres ve karekod görünür', async () => {
   await ac();
   expect(anahtar().checked).toBe(false);
   expect(metin()).not.toContain('açık kalmalı');
@@ -60,8 +60,9 @@ it('kapalı başlar; açılınca açık kalma notu, boş liste ve adres görün�
   expect(s.invoke).toHaveBeenCalledWith('kopru_ayarla', {acik: true});
   expect(anahtar().checked).toBe(true);
   expect(metin()).toContain('açık kalmalı');
-  expect(metin()).toContain('Henüz bağlı TV yok');
-  expect(metin()).toContain('192.0.2.10:47330');
+  expect(metin()).toContain('Henüz bağlı cihaz yok');
+  expect(metin()).toContain('http://192.0.2.10:47330');
+  expect(screen.getByRole('img', {name: /karekod/, hidden: true})).toBeTruthy();
 });
 
 it('TV isteyince kod çıkar, süresi dolunca olay beklemeden kapanır', async () => {
@@ -84,7 +85,6 @@ it('ekran açık kaldıkça köprüye bildirir', async () => {
   expect(say()).toBe(1);
   await act(async () => void vi.advanceTimersByTime(80_000));
   expect(say()).toBe(4);
-  expect(metin()).toContain('Bilgisayarına bağlan');
 });
 
 it('kod iptal edilir', async () => {
@@ -102,7 +102,7 @@ it('TV sorulduktan sonra kaldırılır', async () => {
   await bas('Kaldır');
   expect(s.invoke).toHaveBeenCalledWith('kopru_tv_kaldir', {id: 'a1'});
   expect(metin()).not.toContain('Samsung TV bağlantı');
-  expect(metin()).toContain('Henüz bağlı TV yok');
+  expect(metin()).toContain('Henüz bağlı cihaz yok');
 });
 
 it('açılamazsa nedenini yazar, anahtar kapalı kalır', async () => {

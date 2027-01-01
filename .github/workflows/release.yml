@@ -4,6 +4,7 @@ name: Release
 # release. Android comes first: once every per-CPU APK is uploaded the release is
 # published (phones and TVs update from it), then the desktop builds and the
 # universal APK are added to it. If an APK fails, nothing is published.
+# The ARM64 desktop and TV packages are extras: if one fails, the rest is unaffected.
 # Each build job runs in the `release` environment, so it also shows
 # up under the repository's Deployments.
 
@@ -193,6 +194,89 @@ jobs:
           # Becomes "notes" in latest.json, which the desktop update window shows.
           releaseBody: ${{ needs.create-release.outputs.notes }}
           args: ${{ matrix.args }}
+
+  # ARM işlemcili Windows ve Linux bilgisayarlar. Ayrı iştir: başarısız olursa öbür paketler, latest.json
+  # ve sonraki işler etkilenmez. tauri-action burada kullanılmaz, çünkü ortak latest.json'u silip yeniden
+  # yükler; ARM paketleri kendi güncelleme dosyasını okur (.github/arm64.conf.json).
+  desktop-arm:
+    needs: [create-release, publish]
+    name: desktop (${{ matrix.os }}-arm64)
+    continue-on-error: true
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # İki etiket de herkese açık depolarda ücretsizdir.
+          # Yalnız NSIS: MSI'ın aracı WiX, Windows ARM görüntüsünde yok.
+          - {os: windows, runner: windows-11-arm, rust: aarch64-pc-windows-msvc, bundles: nsis}
+          - {os: linux, runner: ubuntu-22.04-arm, rust: aarch64-unknown-linux-gnu, bundles: 'deb,appimage,rpm'}
+    environment:
+      name: release
+      url: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ needs.create-release.outputs.tag }}
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: ${{ matrix.rust }}
+
+      - name: Linux dependencies
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils
+
+      # ring, Windows ARM64'te clang ister.
+      - name: clang
+        if: matrix.os == 'windows'
+        run: |
+          if ! command -v clang >/dev/null; then
+            echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
+            export PATH="/c/Program Files/LLVM/bin:$PATH"
+          fi
+          clang --version
+
+      - run: npm ci
+
+      - name: Build
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          VITE_TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          # Hesap eşitleme sunucusu. Yoksa hesap özelliği uygulamada hiç görünmez.
+          VITE_ESITLEME_SUNUCU: ${{ secrets.ESITLEME_SUNUCU }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: npx tauri build --ci --target ${{ matrix.rust }} --bundles ${{ matrix.bundles }} --config .github/arm64.conf.json
+
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.create-release.outputs.tag }}
+          # Uygulamadaki güncelleme penceresinin gösterdiği notlar.
+          NOTES: ${{ needs.create-release.outputs.notes }}
+        run: |
+          node .github/scripts/arm64-surum.mjs ${{ matrix.os }} src-tauri/target/${{ matrix.rust }}/release/bundle arm64-out
+          cd arm64-out
+          # Güncelleme dosyası en son: gösterdiği paketler o sırada sürümde olmalı.
+          gh release upload "$TAG" Ozgurceizle* --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" latest-*.json --repo "$GITHUB_REPOSITORY" --clobber
 
   android:
     needs: create-release

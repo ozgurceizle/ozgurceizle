@@ -9,6 +9,7 @@
 import {useEffect, useSyncExternalStore} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 
+import {ozellikVar} from './kopruModu';
 import {readStorage, writeStorage} from './player/playerUtils';
 
 export interface CastDevice {
@@ -119,6 +120,7 @@ export const castApi = {
 export function useCastStatus(): CastStatus {
   // A Chromecast session started earlier (e.g. before a reload) is picked up once.
   useEffect(() => {
+    if (!ozellikVar('yayinla')) return;
     void invoke<CastStatus>('cast_status')
       .then(s => {
         if (s.active && !status.active) {

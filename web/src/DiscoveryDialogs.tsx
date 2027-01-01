@@ -20,6 +20,7 @@ import {useMediaQuery} from '@astryxdesign/core/hooks';
 
 import type {MediaItem} from './api';
 import {errorText} from './api';
+import {ozellikVar} from './kopruModu';
 import {resolveTmdbRef, useTmdbKey} from './artwork';
 import {
   formatBytes,
@@ -308,8 +309,8 @@ export function CalendarDialog({onOpen, onClose}: {onOpen: (item: MediaItem) => 
             ) : !key ? (
               <EmptyState
                 isCompact
-                title="TMDB anahtarı gerekli"
-                description="Yayın tarihleri TMDB’den gelir: Ayarlar → Görseller (TMDB)."
+                title={ozellikVar('anahtarlar') ? 'TMDB anahtarı gerekli' : 'Takvim burada açılamıyor'}
+                description={ozellikVar('anahtarlar') ? 'Yayın tarihleri TMDB’den gelir: Ayarlar → Görseller (TMDB).' : 'Yayın takvimini uygulamadan aç.'}
               />
             ) : total === 0 ? (
               <EmptyState

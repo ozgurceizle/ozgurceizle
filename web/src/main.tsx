@@ -1,7 +1,9 @@
 import {prepareEngine} from './eski/motor';
+import {kopruArayuzu, kopruModu} from './kopruModu';
 import {isTvForced} from './tv';
 
 function useTvEdition() {
+  if (kopruModu()) return kopruArayuzu() === 'tv';
   try {
     // Read only the device flag. Loading the store would initialize profiles
     // before the chosen edition can consume the one-shot profile switch.

@@ -17,6 +17,7 @@ import type {MediaItem, StreamResult, StreamVariant} from './api';
 import {AddToListButton} from './ListMenu';
 import {MetaInfo} from './MetaInfo';
 import {CastDialog} from './CastDialog';
+import {ozellikVar} from './kopruModu';
 import {sourceDisplayName, splitSourceLabel, visibleSite} from './sourceLabel';
 
 interface SourcePickerProps {
@@ -105,13 +106,15 @@ export function SourcePicker({title, stream, isLoading, item, castStartAt = 0, o
                 icon={<Icon icon={Lightning} />}
                 onClick={() => onChoose(0)}
               />
-              <Button
-                label="Televizyonda aç"
-                variant="secondary"
-                size="lg"
-                icon={<Icon icon={Screencast} />}
-                onClick={() => setIsCastOpen(true)}
-              />
+              {ozellikVar('yayinla') && (
+                <Button
+                  label="Televizyonda aç"
+                  variant="secondary"
+                  size="lg"
+                  icon={<Icon icon={Screencast} />}
+                  onClick={() => setIsCastOpen(true)}
+                />
+              )}
               {item && <AddToListButton item={item} />}
             </HStack>
             <List hasDividers density="compact">
