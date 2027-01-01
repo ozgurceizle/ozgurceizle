@@ -25,21 +25,22 @@ Hesabın cihazları, imzalı ve birbirine bağlı girişlerdir. Giriş `{"govde"
 | `v` | 1 |
 | `sira` | 0'dan başlar, birer artar |
 | `onceki` | önceki `govde` metninin `b64(H(...))` değeri; ilkinde `""` |
-| `tur` | `"ilk"`, `"ekle"`, `"cikar"`, `"kurtarma"` |
+| `tur` | `"ilk"`, `"ekle"`, `"cikar"`, `"kurtarma"`, `"anahtar"` |
 | `kim` | imzalayan `cihazId` ya da `"kurtarma"` |
 | `zaman` | ms, yalnız bilgi |
 | `cihaz` | `ilk` ve `ekle`: `{"id","imza","degisim"}`; `id` anahtarlardan yeniden hesaplanıp denetlenir |
 | `kurtarma` | `ilk` ve `kurtarma`: `{"imza","degisim"}` |
 | `cikan` | `cikar`: çıkarılan `cihazId` |
-| `taahhut` | `ilk`, `cikar`, `kurtarma`: yeni dönemin içerik anahtarının taahhüdü (§3) |
+| `taahhut` | `ilk`, `cikar`, `kurtarma`, `anahtar`: yeni dönemin içerik anahtarının taahhüdü (§3) |
 | `tuz` | `ilk`: rastgele 16 bayt `b64` |
 
 Kurallar:
 
 - `ilk` yalnız `sira` 0'da olur, `kim` kendi cihazıdır. **`hesapId = b64(H(ilk govde metni))`** (43 karakter), böylece zincir değiştirilemez.
-- Öteki girişleri o anda etkin bir cihaz imzalar. `ekle` girişini kurtarma anahtarı da imzalayabilir; `cikar` ve `kurtarma` girişini imzalayamaz.
+- Öteki girişleri o anda etkin bir cihaz imzalar. `ekle` girişini kurtarma anahtarı da imzalayabilir; `cikar`, `kurtarma` ve `anahtar` girişini imzalayamaz.
 - Aynı `cihazId` ikinci kez eklenemez; çıkarılan cihaz da geri eklenemez (yeni anahtar üretir). Cihaz kendini çıkarabilir, ama son cihaz çıkarılamaz.
-- Dönem 1'den başlar; her `cikar` ve `kurtarma` dönemi 1 artırır.
+- Dönem 1'den başlar; her `cikar`, `kurtarma` ve `anahtar` dönemi 1 artırır.
+- Kendini çıkaran cihaz (`kim` = `cikan`) yeni dönemin anahtarını kendi seçmiştir. Son dönemi böyle açılmış hesapta kalan cihaz, kayıt yazmadan önce `anahtar` girişiyle yeni dönem açar.
 - En çok 10 etkin cihaz (kurtarma anahtarının imzaladığı `ekle` 20'ye kadar geçer: on cihazın hepsi kaybolmuş olabilir), 500 giriş; `govde` en çok 1024 karakter.
 - İstemci gördüğü son `sira` ve özeti saklar; daha kısa ya da ayrılan zinciri reddeder.
 
@@ -105,7 +106,7 @@ Gövdeler JSON. Hata: `{"hata": kod}`, gerekirse ek alanlarla. İmzalı uçlar �
 Zincire ekleme (tek işlemde, ya hep ya hiç):
 
 - Sunucu §2 kurallarını ve imzayı kendisi de denetler. `sira`/`onceki` uymuyorsa 409 `{"hata":"zincir-eski","bas":N}`.
-- `ekle`: `sarmalar` yalnız yeni cihazı içerir. `cikar`: kalan bütün cihazlar ve `kurtarma`, artı `eski`. `kurtarma`: bütün cihazlar ve yeni `kurtarma`, artı `eski` ve yeni `kurtarma:{yer,kutu}`; eski kutu silinir.
+- `ekle`: `sarmalar` yalnız yeni cihazı içerir. `cikar` ve `anahtar`: (kalan) bütün cihazlar ve `kurtarma`, artı `eski`. `kurtarma`: bütün cihazlar ve yeni `kurtarma`, artı `eski` ve yeni `kurtarma:{yer,kutu}`; eski kutu silinir.
 - Eksik ya da fazla sarma 400 `sarma-eksik`. İsteği, girişin `kim`i imzalamış olmalıdır.
 - Kendini çıkaran cihazın yeni sarması olmaz.
 
@@ -113,7 +114,7 @@ Kayıt yazma: `surum` sunucudaki sürüm + 1 olmalı (ilk yazım 1), değilse o 
 
 Hata kodları: 400 `bicim`, `sarma-eksik`; 401 `imza`, `saat` (`simdi` ile), `tekrar`; 403 `yetki`; 404 `yok`; 409 `var`, `zincir-eski`, `donem-eski`, `oda-dolu`; 413 `buyuk`; 429 `yavas` (`Retry-After` ile); 507 `dolu`; 500 `ic`. Bilinmeyen hesap da, çıkarılmış cihaz da 403 `yetki` alır.
 
-Sınırlar: gövde 2 MB; kutu 180.000 karakter; hesap başına 10.000 kayıt ve toplam 20 MB kutu. Oda verisi 4 KB, odada 6 mesaj, ömür 5 dk. `kod` 8 karakter Crockford base32'dir; odaya bir kez katılınır.
+Sınırlar: `hesap`, `zincir` ve `kayitlar` gövdesi 2 MB, ötekiler 16 KB; okuma sayfası yaklaşık 1 MB (`devam` yine doğrudur, `adet`'ten az kayıt gelebilir); kutu 180.000 karakter; hesap başına 10.000 kayıt ve toplam 20 MB kutu. Oda verisi 4 KB, odada 6 mesaj, ömür 5 dk. `kod` 8 karakter Crockford base32'dir; odaya bir kez katılınır.
 
 CORS: `Access-Control-Allow-Origin: *`, kimlik bilgisi yok; `X-Oz-*` ve `Content-Type` izinli, `Max-Age` 86400.
 

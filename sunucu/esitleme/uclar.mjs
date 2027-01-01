@@ -124,9 +124,18 @@ export function isle(depo, req, b, alan, an, sinir) {
     denetle(r && !depo.silindi(r.hesap), 404, 'yok');
     return r;
   }
+  /** Silinen kayıtların boşalttığı sayfalar yeniden kullanılır, dolu sayılmaz. */
+  const yerVar = pay => {
+    const { bayt } = sql(`SELECT (page_count-freelist_count)*page_size AS bayt
+      FROM pragma_page_count(),pragma_freelist_count(),pragma_page_size()`).get();
+    denetle(bayt < sinir.s.disk * pay, 507, 'dolu');
+  };
   if (['POST /v1/oda', 'POST /v1/oda/katil', 'POST /v1/oda/yaz', 'POST /v1/oda/oku'].includes(uc)) {
     const x = girdi(b);
-    return islem(() => oda(sql, yol, x, an));
+    return islem(() => {
+      if (uc === 'POST /v1/oda' || uc === 'POST /v1/oda/yaz') yerVar(1);
+      return oda(sql, yol, x, an);
+    });
   }
   const ilk = uc === 'POST /v1/hesap';
   denetle(ilk || ['DELETE /v1/hesap', 'GET /v1/zincir', 'POST /v1/zincir',
@@ -137,10 +146,9 @@ export function isle(depo, req, b, alan, an, sinir) {
   sinir.hesap(id, an);
   const sonuc = islem(() => {
     // Bedava hesaplarla diskin doldurulması sunucudaki öteki işleri durdurmasın.
-    if (ilk || uc === 'POST /v1/kayitlar') {
-      const { bayt } = sql('SELECT page_count*page_size AS bayt FROM pragma_page_count(),pragma_page_size()').get();
-      denetle(bayt < sinir.s.disk, 507, 'dolu');
-    }
+    // Yeni hesap önce durur; kalan pay var olan hesapların yazmasına ayrılır.
+    if (ilk) yerVar(0.9);
+    else if (uc === 'POST /v1/kayitlar') yerVar(1);
     if (!ilk) denetle(!depo.silindi(id), 403, 'yetki');
     sql('DELETE FROM tek WHERE hesap=? AND cihaz=? AND deger=? AND bitis<?').run(id, kim, tek, an);
     denetle(!sql('SELECT 1 FROM tek WHERE hesap=? AND cihaz=? AND deger=?').get(id, kim, tek), 401, 'tekrar');
