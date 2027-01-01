@@ -18,7 +18,7 @@ export interface Giris {
 }
 
 export interface Cihaz extends AcikAnahtarlar {
-  /** Çıkarıldıysa, onun artık anahtarını bilmediği ilk dönem. */
+  /** Çıkarıldıysa, artık kayıt yazamadığı ilk dönem. */
   cikti?: number;
 }
 
@@ -32,15 +32,23 @@ export interface Zincir {
   kurtarma: AcikAnahtarlar;
   /** Dönem → içerik anahtarının taahhüdü. */
   taahhutler: Record<number, string>;
+  /** Son dönemin anahtarını, kendini çıkaran cihaz seçti: onunla yeni kayıt yazılmaz. */
+  kendiCikti: boolean;
 }
 
-type Eylem =
+export type Eylem =
   | {tur: 'ilk'; cihaz: AcikAnahtarlar & {id: string}; kurtarma: AcikAnahtarlar; taahhut: string; tuz: string}
   | {tur: 'ekle'; cihaz: AcikAnahtarlar & {id: string}}
   | {tur: 'cikar'; cikan: string; taahhut: string}
-  | {tur: 'kurtarma'; kurtarma: AcikAnahtarlar; taahhut: string};
+  | {tur: 'kurtarma'; kurtarma: AcikAnahtarlar; taahhut: string}
+  | {tur: 'anahtar'; taahhut: string};
 
-export class ZincirHatasi extends Error {}
+/** `geri`: sunucudaki zincir bu cihazın gördüğünden kısa ya da ondan ayrılmış (ör. eski yedeğe dönüldü). */
+export class ZincirHatasi extends Error {
+  constructor(neden: string, readonly kod?: 'geri') {
+    super(neden);
+  }
+}
 
 function sart(dogru: unknown, neden: string): asserts dogru {
   if (!dogru) throw new ZincirHatasi(neden);
@@ -53,6 +61,7 @@ const ALANLAR: Record<string, string[]> = {
   ekle: ['cihaz'],
   cikar: ['cikan', 'taahhut'],
   kurtarma: ['kurtarma', 'taahhut'],
+  anahtar: ['taahhut'],
 };
 const ORTAK = ['v', 'sira', 'onceki', 'tur', 'kim', 'zaman'];
 
@@ -67,7 +76,7 @@ function acikOku(ham: any, alanlar = ['imza', 'degisim']): AcikAnahtarlar {
   return {imza: ham.imza, degisim: ham.degisim};
 }
 
-const girisOzeti = async (govde: string) => b64(await ozet(utf8(govde)));
+export const girisOzeti = async (govde: string) => b64(await ozet(utf8(govde)));
 
 /** Zincire bir giriş ekler; kurala uymayan giriş hata verir, eldeki zincir değişmez. */
 export async function girisIsle(z: Zincir | null, giris: Giris): Promise<Zincir> {
@@ -81,7 +90,8 @@ export async function girisIsle(z: Zincir | null, giris: Giris): Promise<Zincir>
   }
   const alanlar = Object.hasOwn(ALANLAR, String(g?.tur)) ? ALANLAR[g.tur] : undefined;
   sart(alanlar && yalniz(g, [...ORTAK, ...alanlar]) && g.v === 1 && Number.isSafeInteger(g.zaman), 'giriş biçimi');
-  sart(g.sira === (z ? z.sira + 1 : 0) && g.onceki === (z?.son ?? '') && g.sira < EN_COK_GIRIS, 'zincir kopuk');
+  sart(g.sira === (z ? z.sira + 1 : 0) && g.onceki === (z?.son ?? ''), 'zincir kopuk');
+  sart(g.sira < EN_COK_GIRIS, 'zincir dolu');
   sart((g.tur === 'ilk') === !z, 'ilk giriş yanlış yerde');
   if ('taahhut' in g) b64coz(g.taahhut, 32);
 
@@ -98,7 +108,7 @@ export async function girisIsle(z: Zincir | null, giris: Giris): Promise<Zincir>
     sart(g.kim === g.cihaz.id && await imzaTutuyor(cihaz.imza, imza, etiket('zincir', govde)), 'ilk imza tutmuyor');
     return {
       hesap: son, sira: 0, son, donem: 1,
-      cihazlar: {[g.kim]: cihaz}, kurtarma: acikOku(g.kurtarma), taahhutler: {1: g.taahhut},
+      cihazlar: {[g.kim]: cihaz}, kurtarma: acikOku(g.kurtarma), taahhutler: {1: g.taahhut}, kendiCikti: false,
     };
   }
 
@@ -117,6 +127,8 @@ export async function girisIsle(z: Zincir | null, giris: Giris): Promise<Zincir>
   }
   sonuc.donem = z.donem + 1;
   sonuc.taahhutler = {...z.taahhutler, [sonuc.donem]: g.taahhut};
+  sonuc.kendiCikti = g.tur === 'cikar' && g.cikan === g.kim;
+  if (g.tur === 'anahtar') return sonuc;
   if (g.tur === 'kurtarma') return {...sonuc, kurtarma: acikOku(g.kurtarma)};
   sart(etkin.includes(g.cikan) && etkin.length > 1, 'çıkarılacak cihaz yok ya da sonuncusu');
   return {...sonuc, cihazlar: {...z.cihazlar, [g.cikan]: {...z.cihazlar[g.cikan]!, cikti: sonuc.donem}}};

@@ -6,8 +6,10 @@
  */
 import {invoke} from '@tauri-apps/api/core';
 
-import {activeProfile, isDefaultAvatar, scopedKey, updateProfile} from './profiles';
+import {degistirildi, type Silinen} from './esitle/silinen';
+import {activeProfile, isDefaultAvatar, MAIN_PROFILE_ID, scopedKey, updateProfile} from './profiles';
 import type {AvatarStyle} from './profiles';
+import {writeRaw} from './rawStorage';
 import {decodeTitleAvatar} from './titleAvatar';
 
 const KEYS = {
@@ -65,11 +67,11 @@ type Rec = Record<string, {updatedAt?: number; checkedAt?: number}>;
 function mergeByTime(mine: unknown, theirs: unknown, field: 'updatedAt' | 'checkedAt'): Rec {
   const a = (mine && typeof mine === 'object' ? mine : {}) as Rec;
   const b = (theirs && typeof theirs === 'object' ? theirs : {}) as Rec;
-  const out: Rec = {...a};
+  const out = new Map(Object.entries(a));
   for (const [k, v] of Object.entries(b)) {
-    if (!out[k] || (v?.[field] ?? 0) > (out[k]?.[field] ?? 0)) out[k] = v;
+    if (!out.get(k) || (v?.[field] ?? 0) > (out.get(k)?.[field] ?? 0)) out.set(k, v);
   }
-  return out;
+  return Object.fromEntries(out);
 }
 
 interface ListLike {
@@ -100,21 +102,40 @@ function mergeLists(mine: unknown, theirs: unknown): ListLike[] {
   return out;
 }
 
+/** Pakette gelip burada olmayanlar. Kullanıcı geri yükledi: eskiden silinmiş olsalar da eşitleme onları yeniden silmez. */
+function markRestored(before: Record<keyof typeof KEYS, unknown>, after: {history: Rec; lists: ListLike[]; follow: Rec; favorites: string[]}) {
+  const profil = activeProfile()?.id ?? MAIN_PROFILE_ID;
+  const mark = (tur: Silinen['tur'], anahtar: string) => degistirildi({tur, profil, anahtar});
+  const had = (map: unknown, key: string) => !!map && typeof map === 'object' && Object.hasOwn(map, key);
+  for (const key of Object.keys(after.history)) if (!had(before.history, key)) mark('gecmis', key);
+  for (const key of Object.keys(after.follow)) if (!had(before.follow, key)) mark('takip', key);
+  const lists = Array.isArray(before.lists) ? (before.lists as ListLike[]) : [];
+  for (const list of after.lists) {
+    const old = lists.find(l => l.id === list.id);
+    if (!old) mark('liste', list.id);
+    for (const {key} of list.entries) if (!old?.entries.some(e => e.key === key)) mark('oge', JSON.stringify([list.id, key]));
+  }
+  const favorites = Array.isArray(before.favorites) ? before.favorites : [];
+  for (const id of after.favorites) if (!favorites.includes(id)) mark('kanal', id);
+}
+
 /** Merges a received packet into this device and returns what came in. Throws on a foreign packet. */
 export function applyPacket(raw: string): {titles: number; lists: number} {
   const packet = JSON.parse(raw) as Packet;
   if (packet?.format !== FORMAT || !packet.data) throw new Error('Bu bir Özgürce İzle aktarımı değil');
   const {data} = packet;
-  const history = mergeByTime(read(KEYS.history), data.history, 'updatedAt');
-  const lists = mergeLists(read(KEYS.lists), data.lists);
-  const follow = mergeByTime(read(KEYS.follow), data.follow, 'checkedAt');
-  const mineFav = (read(KEYS.favorites) as string[] | null) ?? [];
+  const mine = {history: read(KEYS.history), lists: read(KEYS.lists), follow: read(KEYS.follow), favorites: read(KEYS.favorites)};
+  const history = mergeByTime(mine.history, data.history, 'updatedAt');
+  const lists = mergeLists(mine.lists, data.lists);
+  const follow = mergeByTime(mine.follow, data.follow, 'checkedAt');
+  const mineFav = (mine.favorites as string[] | null) ?? [];
   const theirFav = Array.isArray(data.favorites) ? (data.favorites as string[]) : [];
   const favorites = [...new Set([...mineFav, ...theirFav])];
-  window.localStorage.setItem(scopedKey(KEYS.history), JSON.stringify(history));
-  window.localStorage.setItem(scopedKey(KEYS.lists), JSON.stringify(lists));
-  window.localStorage.setItem(scopedKey(KEYS.follow), JSON.stringify(follow));
-  window.localStorage.setItem(scopedKey(KEYS.favorites), JSON.stringify(favorites));
+  const merged = {history, lists, follow, favorites};
+  markRestored(mine, merged);
+  for (const name of Object.keys(KEYS) as (keyof typeof KEYS)[]) {
+    if (!writeRaw(scopedKey(KEYS[name]), JSON.stringify(merged[name]))) throw new Error('Cihazda yer kalmadı');
+  }
   applyAvatar(packet.avatar);
   return {
     titles: Object.keys((data.history as object | undefined) ?? {}).length,

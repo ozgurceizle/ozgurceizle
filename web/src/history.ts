@@ -6,7 +6,7 @@
 import {useMemo, useSyncExternalStore} from 'react';
 
 import type {EpisodeItem, MediaItem} from './api';
-import {silindi} from './esitle/silinen';
+import {degistirildi, silindi} from './esitle/silinen';
 import {readStorage} from './player/playerUtils';
 import {writeStorage} from './storage';
 import {activeProfile, MAIN_PROFILE_ID, scopedKey} from './profiles';
@@ -79,14 +79,10 @@ function parseHistory(raw: string): Store {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
   const valid = (p: Progress) => Number.isFinite(p?.position) && p.position >= 0 &&
     Number.isFinite(p.duration) && typeof p.finished === 'boolean' && Number.isFinite(p.updatedAt);
-  const result: Store = {};
-  for (const [key, entry] of Object.entries(parsed as Store)) {
-    if (!valid(entry) || entry.key !== key || typeof entry.item?.title !== 'string' ||
-        typeof entry.item.poster !== 'string') continue;
-    const episodes = Object.fromEntries(Object.entries(entry.episodes ?? {}).filter(([, p]) => valid(p)));
-    result[key] = {...entry, episodes};
-  }
-  return result;
+  // Anahtarlar başka cihazdan gelebilir: `__proto__` adı nesneyi bozmasın diye tek tek atanmaz.
+  return Object.fromEntries(Object.entries(parsed as Store)
+    .filter(([key, entry]) => valid(entry) && entry.key === key && typeof entry.item?.title === 'string' && typeof entry.item.poster === 'string')
+    .map(([key, entry]) => [key, {...entry, episodes: Object.fromEntries(Object.entries(entry.episodes ?? {}).filter(([, p]) => valid(p)))}]));
 }
 
 let store: Store = readStorage<Store>(STORAGE_KEY, parseHistory, {});
@@ -119,6 +115,8 @@ if (typeof window !== 'undefined') {
 }
 
 /* -------------------------------------------------------------- yazma */
+
+const islem = (key: string, alanlar?: string[]) => ({tur: 'gecmis', profil: activeProfile()?.id ?? MAIN_PROFILE_ID, anahtar: key, alanlar} as const);
 
 function progressOf(position: number, duration: number, now: number): Progress {
   const hasDuration = Number.isFinite(duration) && duration > 0;
@@ -177,6 +175,7 @@ export function recordProgress(item: MediaItem, episode: EpisodeItem | null, pos
       .slice(0, keys.length - MAX_ENTRIES)
       .forEach(k => delete updated[k]);
   }
+  degistirildi(islem(key, ['o', 's', ...(episode ? [`b:${episodeKey(episode)}`] : [])]));
   commit(updated);
 }
 
@@ -202,6 +201,7 @@ export function markWatched(item: MediaItem, only: EpisodeItem[] = []) {
     next: last ? nextUnfinished(list, last, episodes) : null,
     episodes,
   };
+  degistirildi(islem(key, ['o', 's', ...targets.map(ep => `b:${episodeKey(ep)}`)]));
   commit({...store, [key]: entry});
 }
 
@@ -212,14 +212,14 @@ export function unmarkEpisodes(item: MediaItem, only: EpisodeItem[]) {
   if (!previous) return;
   const episodes = {...(previous.episodes ?? {})};
   for (const ep of only) delete episodes[episodeKey(ep)];
-  silindi({tur: 'gecmis', profil: activeProfile()?.id ?? MAIN_PROFILE_ID, anahtar: key, alanlar: only.map(ep => `b:${episodeKey(ep)}`)});
+  silindi(islem(key, only.map(ep => `b:${episodeKey(ep)}`)));
   commit({...store, [key]: {...previous, episodes}});
 }
 
 /** Kaydı tamamen siler ("Devam et" listesinden kaldırır). */
 export function forgetEntry(key: string) {
   if (!store[key]) return;
-  silindi({tur: 'gecmis', profil: activeProfile()?.id ?? MAIN_PROFILE_ID, anahtar: key});
+  silindi(islem(key));
   const updated = {...store};
   delete updated[key];
   commit(updated);

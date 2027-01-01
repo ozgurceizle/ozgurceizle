@@ -7,9 +7,10 @@ import {useMemo, useSyncExternalStore} from 'react';
 
 import {api} from './api';
 import type {EpisodeItem, MediaItem} from './api';
+import {degistirildi} from './esitle/silinen';
 import {historyEntries, historyKey} from './history';
 import {readStorage} from './player/playerUtils';
-import {scopedKey} from './profiles';
+import {activeProfile, MAIN_PROFILE_ID, scopedKey} from './profiles';
 import {writeStorage} from './storage';
 import {proxySession, toSession} from './proxyUrl';
 
@@ -85,6 +86,7 @@ export function markSeen(item: MediaItem, episodes: EpisodeItem[]) {
   const prev = store[key];
   if (!prev) return;
   if (prev.seenCount === episodes.length && prev.latestCount === episodes.length) return;
+  degistirildi({tur: 'takip', profil: activeProfile()?.id ?? MAIN_PROFILE_ID, anahtar: key, alanlar: ['g']});
   commit({
     ...store,
     [key]: {...prev, seenCount: episodes.length, latestCount: episodes.length, latest: newest(episodes), checkedAt: Date.now()},

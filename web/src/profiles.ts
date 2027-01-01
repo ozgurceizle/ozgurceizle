@@ -6,12 +6,13 @@
  * İlk profil ("main") eski anahtarları ekisiz kullanır: profiller gelmeden
  * önceki geçmiş ve listeler kaybolmadan ona ait olur.
  *
- * Bu dosya bilerek (`silinen` dışında) hiçbir uygulama modülünü içe aktarmaz: profil seçilmeden
+ * Bu dosya bilerek (`silinen` ve `rawStorage` dışında) hiçbir uygulama modülünü içe aktarmaz: profil seçilmeden
  * önce mağazalar (history, lists…) yüklenmemeli (bkz. main.tsx).
  */
 import {useSyncExternalStore} from 'react';
 
-import {silindi} from './esitle/silinen';
+import {degistirildi, silindi} from './esitle/silinen';
+import {writeRaw} from './rawStorage';
 
 const PROFILES_KEY = 'ozgurceizle.profiles.v1';
 /** Seçili profil yalnızca bu oturumda hatırlanır: birden çok profil varsa her açılışta "Kim izliyor?" sorulur. */
@@ -119,6 +120,20 @@ let profiles: Profile[] = (() => {
   const valid = saved.filter(p => typeof p?.id === 'string' && p.id.length > 0 && typeof p.name === 'string');
   return valid.some(p => p.id === MAIN_PROFILE_ID) ? valid : defaults();
 })();
+
+/** Süren taşıma ({from, to}): veri yeni kimliğe kopyalanıyor. */
+const MOVE_KEY = 'ozgurceizle.profiles.tasima';
+
+/** Yeni kimlik profil listesine girdiyse kaynağın, girmediyse yarım kopyanın verisi silinir. */
+function finishMove() {
+  const move = read<{from: string; to: string}>(local, MOVE_KEY);
+  // Okunamayan profil listesi taşımanın bitip bitmediğini söylemez: veri durur.
+  if (!move?.from || !move.to || !Array.isArray(read(local, PROFILES_KEY))) return;
+  dropData(profiles.some(p => p.id === move.to) ? move.from : move.to);
+  write(local, MOVE_KEY, null);
+}
+finishMove();
+
 const PICKER_KEY = 'ozgurceizle.profilePicker';
 
 /**
@@ -175,7 +190,7 @@ export function subscribeProfiles(fn: () => void) {
 }
 function commit(next: Profile[]) {
   profiles = next;
-  write(local, PROFILES_KEY, next);
+  writeRaw(PROFILES_KEY, JSON.stringify(next));
   emit();
 }
 
@@ -244,7 +259,7 @@ function openPicker(how: true | 'manage') {
 export function createProfile(name: string, avatarStyle: AvatarStyle, avatarSeed: string, extras: ProfileExtras = {}): Profile | null {
   if (profiles.length >= MAX_PROFILES) return null;
   const profile: Profile = {
-    id: `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    id: newProfileId(),
     name: name.trim().slice(0, 24) || 'Yeni profil',
     avatarStyle,
     avatarSeed,
@@ -279,12 +294,16 @@ export function recentAvatarsFor(profile: Profile | null, maxAge: number): Recen
 }
 
 export function updateProfile(id: string, patch: Partial<Pick<Profile, 'name' | 'avatarStyle' | 'avatarSeed'> & ProfileExtras>) {
-  commit(
-    profiles.map(p =>
-      p.id === id ? {...p, ...patch, recentAvatars: recentAvatarsAfter(p, patch), name: (patch.name ?? p.name).trim().slice(0, 24) || p.name} : p,
-    ),
-  );
+  const old = profiles.find(p => p.id === id);
+  if (!old) return;
+  const next = {...old, ...patch, recentAvatars: recentAvatarsAfter(old, patch), name: (patch.name ?? old.name).trim().slice(0, 24) || old.name};
+  const changed = (Object.keys(SYNCED) as (keyof typeof SYNCED)[]).filter(field => next[field] !== old[field]).map(field => SYNCED[field]);
+  if (changed.length) degistirildi({tur: 'profil', profil: '', anahtar: id, alanlar: changed});
+  commit(profiles.map(p => (p === old ? next : p)));
 }
+
+/** Profilin eşitlenen alanları (bkz. esitle/kopru.ts). */
+const SYNCED = {name: 'ad', avatarStyle: 'r', avatarSeed: 'r', maxAge: 'y', dailyMinutes: 's', bedtime: 'u'} as const;
 
 function dropData(id: string) {
   for (const key of SCOPED_KEYS) {
@@ -306,46 +325,54 @@ export function deleteProfile(id: string) {
 
 /* ------------------------------------------------------------ eşitleme */
 
-/** Öteki cihazlardan gelen profil listesi; listede kalmayanların verisi silinir. */
-export function replaceProfiles(next: Profile[]) {
-  for (const {id} of profiles) if (id !== MAIN_PROFILE_ID && !next.some(p => p.id === id)) dropData(id);
-  commit(next);
+/** Öteki cihazlardan gelen profil listesi; listede kalmayanların verisi silinir. Yazılamazsa hiçbir şey değişmez ve false döner. */
+export function replaceProfiles(next: Profile[]): boolean {
+  if (!writeRaw(PROFILES_KEY, JSON.stringify(next))) return false;
+  const gone = profiles.filter(({id}) => id !== MAIN_PROFILE_ID && !next.some(p => p.id === id));
+  profiles = next;
+  gone.forEach(({id}) => dropData(id));
+  emit();
+  return true;
 }
 
-/** Kişisel verileri bir profilden ötekine taşır. */
-function moveData(from: string, to: string) {
-  for (const key of SCOPED_KEYS) {
+/**
+ * Profilin kişisel verisini yeni kimliğe taşır. Kaynak, kopya ve yeni profil listesi yazılmadan
+ * silinmez; yer yetmezse her şey eski halinde kalır ve false döner. Yarıda ölürse açılışta `finishMove` toplar.
+ */
+function moveProfile(from: string, to: string, next: Profile[]): boolean {
+  if (!writeRaw(MOVE_KEY, JSON.stringify({from, to}))) return false;
+  dropData(to);
+  const moved = [...SCOPED_KEYS].every(key => {
     const value = local?.getItem(profileKey(key, from)) ?? null;
-    if (value === null) continue;
-    // Yer iki katına çıkmasın diye önce silinir. Depo ağzına kadar doluysa yeniden indirilen bilgi feda edilir.
-    local?.removeItem(profileKey(key, from));
-    try {
-      local?.setItem(profileKey(key, to), value);
-    } catch {
-      local?.removeItem('ozgurceizle.meta.v2');
-      local?.setItem(profileKey(key, to), value);
+    return value === null || writeRaw(profileKey(key, to), value);
+  }) && writeRaw(PROFILES_KEY, JSON.stringify(next));
+  if (moved) {
+    profiles = next;
+    if (activeId === from) {
+      activeId = to;
+      write(session, ACTIVE_KEY, to);
     }
   }
+  finishMove();
+  if (moved) emit();
+  return moved;
 }
 
-/** Profil aynı kalır, kimliği hesaptakiyle değişir. */
-export function renameProfileId(from: string, to: string) {
-  moveData(from, to);
-  followProfile(from, to);
-  commit(profiles.map(p => (p.id === from ? {...p, id: to} : p)));
+/** Bu cihazdaki profil, kimliği ve bilgisiyle `to` olur. */
+export function renameProfileId(from: string, to: Profile): boolean {
+  return moveProfile(from, to.id, profiles.map(p => (p.id === from ? to : p)));
 }
 
-function followProfile(from: string, to: string) {
-  if (activeId !== from) return;
-  activeId = to;
-  write(session, ACTIVE_KEY, to);
-}
+export const newProfileId = () => `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
-/** İlk profili, verisiyle birlikte ayrı bir profile taşır; ilk profil boş kalır. Adı konmamışsa `name` verilir. */
-export function splitMainProfile(name: string) {
+/**
+ * İlk profili, verisiyle birlikte ayrı bir profile taşır; ilk profil boş kalır. Adı konmamışsa `name`
+ * verilir. `id` ile yeniden çağrılırsa bir daha taşımaz.
+ */
+export function splitMainProfile(name: string, id = newProfileId()): boolean {
+  if (profiles.some(p => p.id === id)) return true;
   const main = profiles.find(p => p.id === MAIN_PROFILE_ID)!;
-  const id = `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  moveData(MAIN_PROFILE_ID, id);
-  followProfile(MAIN_PROFILE_ID, id);
-  commit([...defaults(), ...profiles.filter(p => p !== main), {...main, id, createdAt: Date.now(), name: main.name === 'Ben' ? name : main.name}]);
+  return moveProfile(MAIN_PROFILE_ID, id, [
+    ...defaults(), ...profiles.filter(p => p !== main), {...main, id, createdAt: Date.now(), name: main.name === 'Ben' ? name : main.name},
+  ]);
 }
