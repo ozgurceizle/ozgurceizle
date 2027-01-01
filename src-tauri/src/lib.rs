@@ -2320,7 +2320,10 @@ fn foreign_windows_never_get_the_camera() {
     for kind in [Kind::Camera, Kind::Microphone, Kind::DisplayCapture] {
         assert_eq!(media_permission("cf-site", kind), Response::Deny);
     }
-    assert_eq!(media_permission("cf-site", Kind::Autoplay), Response::Default);
+    assert_eq!(
+        media_permission("cf-site", Kind::Autoplay),
+        Response::Default
+    );
     let own = media_permission("main", Kind::Camera);
     assert_eq!(own == Response::Default, !cfg!(target_os = "macos"));
 }
