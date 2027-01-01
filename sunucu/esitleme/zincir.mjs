@@ -6,7 +6,8 @@ const alan = {
   ilk: 'cihaz kurtarma taahhut tuz',
   ekle: 'cihaz',
   cikar: 'cikan taahhut',
-  kurtarma: 'kurtarma taahhut'
+  kurtarma: 'kurtarma taahhut',
+  anahtar: 'taahhut'
 };
 
 export function girisiAc(giris) {
@@ -64,7 +65,7 @@ export function zincireEkle(depo, oturum, x) {
     denetle(sira < 500, 507, 'dolu');
   }
   const yenile = tur === 'kurtarma';
-  const don = yenile || tur === 'cikar';
+  const don = yenile || tur === 'cikar' || tur === 'anahtar';
   denetle(Object.hasOwn(x, 'sarmalar'), 400, 'sarma-eksik');
   sekil(x, 'giris sarmalar' + (don ? ' eski' : '') + (ilk || yenile ? ' kurtarma' : ''));
   if (tur !== 'ekle') coz(g.taahhut, 32);
