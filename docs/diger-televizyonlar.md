@@ -1,9 +1,11 @@
 # Samsung, LG ve Fire TV
 
+Bütün cihazların tablosu ve tarayıcıdan açma: [her-cihaz.md](her-cihaz.md).
+
 | Televizyon | Dosya | Durum |
 | --- | --- | --- |
 | Android TV, Google TV | `Ozgurceizle-Android-universal-*.apk` | Tek başına çalışır |
-| Fire TV (Fire OS 6 ve üstü) | Aynı APK | Android TV ile aynı uygulama, Fire TV'de ayrıca denenmedi. Vega OS kullanan yeni Fire TV Stick'ler Android uygulaması açmaz, desteklenmez. |
+| Fire TV (Fire OS 6 ve üstü) | Aynı APK | Android TV ile aynı uygulama, Fire TV'de ayrıca denenmedi. Vega OS kullanan yeni Fire TV Stick'ler Android uygulaması açmaz; onlarda [tarayıcıdan açma](her-cihaz.md#tarayıcıdan-açmak) denenebilir. |
 | Samsung, Tizen 5.5 ve üstü (2020 ve sonrası) | `Ozgurceizle-Samsung-Tizen-imzasiz-*.wgt` | Deneysel, evde açık bir telefon ya da bilgisayar ister |
 | LG, webOS 5 ve üstü (2020 ve sonrası) | `Ozgurceizle-LG-webOS-*.ipk` | Deneysel, evde açık bir telefon ya da bilgisayar ister |
 

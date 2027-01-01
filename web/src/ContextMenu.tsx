@@ -15,6 +15,7 @@ import {
 } from '@phosphor-icons/react';
 import type {Icon as PhosphorIcon} from '@phosphor-icons/react';
 
+import {panoyaYaz} from './pano';
 import styles from './contextmenu.module.css';
 
 interface Entry {
@@ -66,8 +67,10 @@ export function AppContextMenu({onSearch, onSettings}: {onSearch?: () => void; o
 
   useEffect(() => {
     const onContext = (e: MouseEvent) => {
-      e.preventDefault();
       const target = e.target as Element | null;
+      // `http://` sayfası panoyu okuyamaz: yazı alanında yapıştırma tarayıcının kendi menüsünde kalır.
+      if (!navigator.clipboard?.readText && editableOf(target)) return;
+      e.preventDefault();
       // Açık menünün üstünde sağ tık yeni bir menü açmasın.
       if (target && ref.current?.contains(target)) return;
       const groups: Entry[][] = [];
@@ -85,19 +88,19 @@ export function AppContextMenu({onSearch, onSettings}: {onSearch?: () => void; o
             icon: Scissors,
             shortcut: 'Ctrl+X',
             run: () => {
-              void navigator.clipboard?.writeText(selected);
+              void panoyaYaz(selected);
               insertText(field, '');
             },
           });
         }
-        if (selected) edit.push({label: 'Kopyala', icon: Copy, shortcut: 'Ctrl+C', run: () => void navigator.clipboard?.writeText(selected)});
+        if (selected) edit.push({label: 'Kopyala', icon: Copy, shortcut: 'Ctrl+C', run: () => void panoyaYaz(selected)});
         if (!readOnly) {
           edit.push({
             label: 'Yapıştır',
             icon: ClipboardText,
             shortcut: 'Ctrl+V',
             run: () => {
-              void navigator.clipboard?.readText().then(text => text && insertText(field, text));
+              void navigator.clipboard.readText().then(text => text && insertText(field, text));
             },
           });
         }
@@ -113,14 +116,14 @@ export function AppContextMenu({onSearch, onSettings}: {onSearch?: () => void; o
         });
         groups.push(edit);
       } else if (selection.trim()) {
-        groups.push([{label: 'Kopyala', icon: Copy, shortcut: 'Ctrl+C', run: () => void navigator.clipboard?.writeText(selection)}]);
+        groups.push([{label: 'Kopyala', icon: Copy, shortcut: 'Ctrl+C', run: () => void panoyaYaz(selection)}]);
       }
 
       // Dış bağlantının üstünde: adresi panoya kopyala.
       const link = target?.closest<HTMLAnchorElement>('a[href^="http"]');
       if (link) {
         const href = link.href;
-        groups.push([{label: 'Bağlantıyı kopyala', icon: LinkSimple, run: () => void navigator.clipboard?.writeText(href)}]);
+        groups.push([{label: 'Bağlantıyı kopyala', icon: LinkSimple, run: () => void panoyaYaz(href)}]);
       }
 
       const card = target?.closest<HTMLElement>('[data-card], [data-tv-card]');
@@ -133,7 +136,7 @@ export function AppContextMenu({onSearch, onSettings}: {onSearch?: () => void; o
       const {onSearch: search, onSettings: settings} = actions.current;
       if (search) app.push({label: 'Ara', icon: MagnifyingGlass, run: search});
       const isFull = Boolean(document.fullscreenElement);
-      app.push({
+      if (document.fullscreenEnabled) app.push({
         label: isFull ? 'Tam ekrandan çık' : 'Tam ekran',
         icon: isFull ? ArrowsIn : ArrowsOut,
         run: () => {

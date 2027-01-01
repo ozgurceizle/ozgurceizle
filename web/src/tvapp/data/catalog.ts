@@ -13,6 +13,7 @@ import {isAgeBlocked} from '../../parental';
 import {backgroundTurn} from '../../background';
 import {ESITLENDI} from '../../esitle/baslat';
 import {normalize} from '../../tmdbMatch';
+import {kopruyleCalisir} from '../../kopruModu';
 import {settings, withoutHiddenProviders} from './settings';
 
 /** Tür bilgisi arka planda geldikçe artar; raflar odak altında sık sık kaymasın diye seyrek duyurulur. */
@@ -38,15 +39,15 @@ let background = false;
 function startBackground(items: MediaItem[]) {
   if (background || !items.length) return;
   background = true;
-  if (!import.meta.env.VITE_TV_PAKET) window.setTimeout(() => void crawlCatalog(byPopularity(items).slice(0, CRAWL_LIMIT)), 10_000);
+  if (!kopruyleCalisir()) window.setTimeout(() => void crawlCatalog(byPopularity(items).slice(0, CRAWL_LIMIT)), 10_000);
   window.setTimeout(() => void checkFollowedSeries().then(count => { if (count) bumpMeta(n => n + 1); }), 25_000);
 }
 
 export function visible(items: MediaItem[]) {
   const shown = withoutHiddenProviders(items, settings().hiddenProviders).filter(item => !isAgeBlocked(item));
-  // Köprü kişisel listeyi açmaz; YouTube'un gömülü oynatıcısı da file:// sayfasında çalışmaz.
-  return import.meta.env.VITE_TV_PAKET
-    ? shown.filter(item => item.providerId !== 'iptv' && item.providerId !== YOUTUBE_PROVIDER) : shown;
+  // Köprü kişisel listeyi açmaz; YouTube'un gömülü oynatıcısı da paketteki file:// sayfasında çalışmaz.
+  return kopruyleCalisir()
+    ? shown.filter(item => item.providerId !== 'iptv' && !(import.meta.env.VITE_TV_PAKET && item.providerId === YOUTUBE_PROVIDER)) : shown;
 }
 
 export function createCatalog(page: string, search: () => string) {

@@ -16,8 +16,10 @@ import {
 import {hesapSoruldu, hesapSorulsun} from '../hesapSor';
 import {isAndroid} from '../tv';
 import {hideLockedProfile, onHomeLink} from './data/homeLink';
-import {kopruDurumu, kopruKaydi, kopruyuBaslat, kopruyuDinle} from '../evKoprusu';
-import {agAdresleri, dinleyiciSinyali, sifrelemeVar, tuslariIste, uygulamadanCik} from './paket/cihaz';
+import * as paketIstemcisi from '../evKoprusu';
+import {kopruIstemcisi, kopruModu, kopruyleCalisir} from '../kopruModu';
+import {agAdresleri, dinleyiciSinyali, sifrelemeVar, tuslariIste} from './paket/cihaz';
+import {kapat, kopru, kopruyuKoy, sayfaVarken} from './paket/istemci';
 import {installRemote, focused, setFocus, useScreen} from './core/focus';
 import {Skeleton} from './core/Skeleton';
 import './tv.css';
@@ -27,7 +29,8 @@ if (import.meta.env.VITE_TV_PAKET) {
   dinleyiciSinyali();
   tuslariIste();
   // Kayıtlı afiş adreslerini taşır: geçmişi ve listeleri okuyan App'ten önce.
-  kopruyuBaslat(agAdresleri);
+  paketIstemcisi.kopruyuBaslat(agAdresleri);
+  kopruyuKoy(paketIstemcisi);
 }
 document.documentElement.dataset.tv = '';
 installPhoneRemoteKeys();
@@ -52,7 +55,7 @@ try {
 catch { /* Invalid preferences use the system default. */ }
 
 /** Hesap, “Kim izliyor?”dan önce bir kez sorulur. */
-const [asking, ask] = createSignal((!import.meta.env.VITE_TV_PAKET || sifrelemeVar()) && hesapSorulsun());
+const [asking, ask] = createSignal((!kopruyleCalisir() || sifrelemeVar()) && hesapSorulsun());
 /**
  * Ebeveyn PIN'i olan TV'de soru PIN'den ve profilden sonra gelir, yaş sınırlı profile hiç gelmez: PIN'i
  * bilmeyen, TV'deki kayıtları kendi hesabına bağlayamasın.
@@ -195,7 +198,7 @@ function Picker() {
         report('');
       } else if (deciding()) decided(deciding()!, 2);
       else if (managing()) manage(false);
-      else if (import.meta.env.VITE_TV_PAKET) uygulamadanCik();
+      else if (kopruyleCalisir()) kapat(() => report('Çıkmak için tarayıcıyı kapat.'));
       else if (isAndroid) void exit(0).catch(console.error);
       return true;
     },
@@ -232,9 +235,15 @@ function Picker() {
 }
 
 function StartupError() {
-  useScreen({id:'startup',rows:()=>[{id:'reload',size:()=>1}],onSelect:()=>location.reload()});
+  const reload = () => sayfaVarken(() => location.reload());
+  useScreen({id:'startup',rows:()=>[{id:'reload',size:()=>1}],onSelect:reload});
+  // Köprü kapandığı için inmeyen parça, köprü dönünce kendiliğinden gelsin.
+  onMount(() => {
+    if (!kopruModu()) return;
+    void kopru()?.yokla().then(ayakta => { if (!ayakta) window.addEventListener('online', reload, {once: true}); });
+  });
   return <section class="confirm"><h2>Uygulama açılamadı.</h2>
-    <button data-focused="true" onClick={()=>location.reload()}>Tekrar dene</button>
+    <button data-focused="true" onClick={reload}>Tekrar dene</button>
   </section>;
 }
 
@@ -253,8 +262,8 @@ const Root = () => <>
   </Show>
 </ErrorBoundary></>;
 
-if (import.meta.env.VITE_TV_PAKET) {
-  // Samsung ve LG: uygulama ilk eşlemeden sonra açılır; sonradan kopan bağlantıyı üstteki ekran anlatır.
+/** Samsung ve LG paketi, köprünün sayfası: uygulama ilk eşlemeden sonra açılır; sonradan kopan bağlantıyı üstteki ekran anlatır. */
+function openWithBridge({kopruDurumu, kopruKaydi, kopruyuDinle}: typeof paketIstemcisi) {
   const Kopru = lazy(() => import('./paket/Kopru').then(m => ({default: m.Kopru})));
   const [paired, pair] = createSignal(!!kopruKaydi());
   const kimlik = () => kopruKaydi() && kopruKaydi()!.ip + ' ' + kopruKaydi()!.tvId;
@@ -272,6 +281,19 @@ if (import.meta.env.VITE_TV_PAKET) {
   });
   render(() => <><Suspense><Kopru/></Suspense><Show when={paired()}><Root/></Show></>, document.getElementById('root')!);
   if (paired()) hideSplash();
+}
+
+if (import.meta.env.VITE_TV_PAKET) openWithBridge(paketIstemcisi);
+else if (kopruModu()) {
+  void Promise.all([kopruIstemcisi(), import('./paket/sayfa')]).then(([istemci, sayfa]) => {
+    kopruyuKoy(istemci);
+    sayfa.sayfayiKur();
+    openWithBridge(istemci);
+  }).catch(error => {
+    console.error(error);
+    render(StartupError, document.getElementById('root')!);
+    hideSplash();
+  });
 } else {
   render(Root, document.getElementById('root')!);
   hideSplash();

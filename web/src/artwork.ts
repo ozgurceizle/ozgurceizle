@@ -4,6 +4,7 @@ import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import type {RefObject} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import type {MediaItem} from './api';
+import {kopruModu} from './kopruModu';
 import {parseMap, writeCacheMap} from './storage';
 import {isWebApiEnabled, webApiCall} from './webApi';
 
@@ -76,6 +77,25 @@ export function useTmdbKey(): string {
   );
 }
 
+/**
+ * TMDB'yi uygulamada çekirdek sorar (önbellek, sıra). Köprü bu komutu sunmaz; TMDB tarayıcıya izin verdiğinden
+ * köprünün sayfası doğrudan sorar. Hata iletisine adres (içinde anahtar) yazılmaz.
+ */
+async function tmdbIste<T>(key: string, path: string, params: Record<string, string>): Promise<T> {
+  if (!kopruModu()) return invoke<T>('tmdb_request', {key, path, params});
+  const isToken = key.startsWith('eyJ');
+  const query = new URLSearchParams(isToken ? params : {...params, api_key: key});
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch(`https://api.themoviedb.org/3${path}?${query}`, {
+      credentials: 'omit',
+      headers: isToken ? {Accept: 'application/json', Authorization: `Bearer ${key}`} : undefined,
+    });
+    if (res.ok) return (await res.json()) as T;
+    if ((res.status !== 429 && res.status < 500) || attempt === 3) throw new Error(`TMDB ${res.status}`);
+    await new Promise(r => window.setTimeout(r, 1000 * attempt));
+  }
+}
+
 export async function tmdb<T>(path: string, params: Record<string, string | undefined>): Promise<T> {
   const key = tmdbKey();
   const cleanParams: Record<string, string> = {};
@@ -87,7 +107,7 @@ export async function tmdb<T>(path: string, params: Record<string, string | unde
       key: key && key !== 'server-managed' ? key : undefined,
     });
   }
-  return invoke<T>('tmdb_request', {key, path, params: cleanParams});
+  return tmdbIste<T>(key, path, cleanParams);
 }
 
 /** Anahtarı dener; geçerliyse true. */
@@ -98,7 +118,7 @@ export async function testTmdbKey(key: string): Promise<boolean> {
       .then(() => true)
       .catch(() => false);
   }
-  return invoke<unknown>('tmdb_request', {key: key.trim(), path: '/configuration', params: {}})
+  return tmdbIste(key.trim(), '/configuration', {})
     .then(() => true)
     .catch(() => false);
 }

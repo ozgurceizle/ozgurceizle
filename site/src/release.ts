@@ -10,6 +10,8 @@ export interface DownloadLink {
   label: string;
   url: string;
   platformName: string;
+  /** ARM işlemcili Windows ya da Linux paketi. */
+  isArm?: boolean;
   /** Sürümler sayfasına giden yedek bağlantıda null. */
   version: string | null;
 }
@@ -41,14 +43,15 @@ interface Release {
 }
 
 /** Which files belong to which button; matched against the release's asset names. */
-const PLAN: {platform: Platform; title: string; subtitle: string; files: {label: string; test: RegExp}[]}[] = [
+const PLAN: {platform: Platform; title: string; subtitle: string; files: {label: string; test: RegExp; isArm?: boolean}[]}[] = [
   {
     platform: 'windows',
     title: 'Windows',
     subtitle: 'Windows 10 ve 11',
     files: [
-      {label: 'Kurulum (.exe)', test: /-setup\.exe$/},
-      {label: 'MSI paketi', test: /\.msi$/},
+      {label: 'Kurulum (.exe)', test: /_x64-setup\.exe$/},
+      {label: 'MSI paketi', test: /_x64_[^/]*\.msi$/},
+      {label: 'ARM kurulumu (.exe)', test: /_arm64-setup\.exe$/, isArm: true},
     ],
   },
   {
@@ -65,9 +68,11 @@ const PLAN: {platform: Platform; title: string; subtitle: string; files: {label:
     title: 'Linux',
     subtitle: 'AppImage, Debian/Ubuntu, Fedora',
     files: [
-      {label: 'AppImage', test: /\.AppImage$/},
-      {label: '.deb', test: /\.deb$/},
-      {label: '.rpm', test: /\.rpm$/},
+      {label: 'AppImage', test: /_amd64\.AppImage$/},
+      {label: '.deb', test: /_amd64\.deb$/},
+      {label: '.rpm', test: /\.x86_64\.rpm$/},
+      {label: 'ARM AppImage', test: /_aarch64\.AppImage$/, isArm: true},
+      {label: 'ARM .deb', test: /_arm64\.deb$/, isArm: true},
     ],
   },
   {
@@ -81,7 +86,7 @@ const PLAN: {platform: Platform; title: string; subtitle: string; files: {label:
   },
 ];
 
-const CACHE_KEY = 'ozgurceizle.site.release.v1';
+const CACHE_KEY = 'ozgurceizle.site.release.v2';
 const CACHE_MS = 5 * 60 * 1000;
 const RATE_LIMIT_MS = 15 * 60 * 1000;
 
@@ -128,7 +133,7 @@ export function planDownloads(json: unknown): DownloadPlan {
     const links = PLAN[i].files.flatMap((f): DownloadLink[] => {
       for (const r of releases) {
         const asset = r.assets.find(a => f.test.test(a.name));
-        if (asset) return [{label: f.label, url: asset.browser_download_url, platformName: d.title, version: r.version}];
+        if (asset) return [{label: f.label, url: asset.browser_download_url, platformName: d.title, version: r.version, ...(f.isArm && {isArm: true})}];
       }
       return [];
     });
@@ -138,12 +143,30 @@ export function planDownloads(json: unknown): DownloadPlan {
   return {version: releases.find(r => offered.has(r.version))?.version ?? null, downloads};
 }
 
-/** Android TV tarayıcıları da "Android" der; TV ve telefon aynı universal APK'yı alır. */
-export function detectPlatform(ua: string = navigator.userAgent): Platform {
+/**
+ * Android TV tarayıcıları da "Android" der; TV ve telefon aynı universal APK'yı alır. Kurulacak paketi
+ * olmayan cihazda (iPhone, iPad, konsol, Samsung/LG/Hisense TV, Chromebook) null. iPadOS kendini Mac diye tanıtır.
+ */
+export function detectPlatform(ua: string = navigator.userAgent, touchPoints: number = navigator.maxTouchPoints ?? 0): Platform | null {
+  if (/iphone|ipad|ipod|xbox|playstation|nintendo|tizen|web0s|webos|vidaa|hisense|\bcros\b/i.test(ua)) return null;
+  if (/macintosh/i.test(ua) && touchPoints > 1) return null;
   if (/android|google ?tv|\bAFT[A-Z]/i.test(ua)) return 'android';
   if (/mac os|macintosh/i.test(ua)) return 'mac';
   if (/linux|x11/i.test(ua)) return 'linux';
   return 'windows';
+}
+
+/** İşlemci ARM mı? Linux'ta Firefox User-Agent'ta, Chromium ayrı sorulunca söyler; söylemeyende false. */
+export function useIsArm(): boolean {
+  const [isArm, setIsArm] = useState(() => /aarch64|arm64/i.test(navigator.userAgent));
+  useEffect(() => {
+    const data = (navigator as {userAgentData?: {getHighEntropyValues(hints: string[]): Promise<{architecture?: string}>}}).userAgentData;
+    data
+      ?.getHighEntropyValues(['architecture'])
+      .then(v => v.architecture === 'arm' && setIsArm(true))
+      .catch(() => {});
+  }, []);
+  return isArm;
 }
 
 interface Cached {

@@ -40,3 +40,16 @@ motion because the shared Settings schema has no fields for them.
 The storage action clears catalog, avatar and metadata caches only.
 Native playback uses the existing bridge, which has no subtitle size field.
 With auto-next disabled only the current episode is sent to the bridge.
+
+## Bridge page and TV packages
+
+`kopruModu()` is the page the home bridge serves to browsers, VITE_TV_PAKET is the
+Samsung/LG build, `kopruyleCalisir()` is either (see docs/ev-koprusu.md). Never import
+`evKoprusu` values outside `paket/Kopru.tsx` and boot's package branch: read the running
+client with `kopru()` from `paket/istemci.ts`. Wrap anything that reloads the page in
+`sayfaVarken`, or the browser is left on its error page when the bridge is off.
+
+`paket/sayfa.ts` is loaded only on the bridge page. It turns browser Back (history),
+Xbox gamepad key codes, the Gamepad API and the wheel into the remote keys that
+`core/focus.ts` knows, and drops the second copy when one press arrives by two routes.
+Screens need no bridge-specific input code.

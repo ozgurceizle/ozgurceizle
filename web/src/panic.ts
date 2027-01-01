@@ -11,6 +11,7 @@ import {listen} from '@tauri-apps/api/event';
 
 import {api} from './api';
 import {clearDiscordPresence} from './discordPresence';
+import {ozellikVar} from './kopruModu';
 import type {PlayerHandle} from './player/player.types';
 import {readStorage, writeStorage} from './player/playerUtils';
 import {isAndroid} from './tv';
@@ -85,7 +86,7 @@ export function initPanicShortcut() {
   if (started) return;
   started = true;
   // Android has no global shortcuts (and no window to hide): the feature stays off there.
-  if (isAndroid) return;
+  if (isAndroid || !ozellikVar('panik')) return;
   const saved = readStorage<string | null>(STORAGE_KEY, raw => raw, null);
   const apply = saved === null ? api.panicShortcut() : api.setPanicShortcut(saved);
   apply

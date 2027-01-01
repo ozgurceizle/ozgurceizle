@@ -7,6 +7,8 @@
 import {invoke} from '@tauri-apps/api/core';
 import {getVersion} from '@tauri-apps/api/app';
 
+import {kopruModu} from './kopruModu';
+
 export interface LogEntry {
   /** ISO zaman. */
   at: string;
@@ -116,13 +118,20 @@ async function report(): Promise<string> {
 
 /**
  * Günlüğü İndirilenler klasörüne tek dosya olarak yazar ve yolunu döndürür;
- * dosya yazılamazsa (tarayıcıda önizleme) metni panoya kopyalar.
+ * dosya yazılamazsa (tarayıcıda önizleme) metni panoya kopyalar. Köprünün sayfasında tarayıcı indirir.
  */
 export async function saveErrorLog(): Promise<{path: string | null}> {
   const contents = await report();
   const day = new Date().toISOString().slice(0, 10);
+  const ad = `ozgurceizle-hata-gunlugu-${day}.json`;
+  if (kopruModu()) {
+    const adres = URL.createObjectURL(new Blob([contents], {type: 'application/json'}));
+    Object.assign(document.createElement('a'), {href: adres, download: ad}).click();
+    window.setTimeout(() => URL.revokeObjectURL(adres), 60_000);
+    return {path: ad};
+  }
   try {
-    const path = await invoke<string>('save_backup', {name: `ozgurceizle-hata-gunlugu-${day}.json`, contents});
+    const path = await invoke<string>('save_backup', {name: ad, contents});
     return {path};
   } catch {
     await navigator.clipboard.writeText(contents);

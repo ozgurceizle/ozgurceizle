@@ -7,6 +7,7 @@
 import {useSyncExternalStore} from 'react';
 
 import type {IptvSourceInput} from './api';
+import {ozellikVar} from './kopruModu';
 import {readStorage} from './player/playerUtils';
 import {writeStorage} from './storage';
 
@@ -33,7 +34,8 @@ function isList(v: unknown): v is IptvListConfig {
   return !!o && typeof o.id === 'string' && typeof o.name === 'string' && (o.kind === 'm3u' || o.kind === 'xtream');
 }
 
-let config: IptvConfig = readStorage<IptvConfig>(
+// Köprünün sayfasında yalnız herkese açık liste vardır; saklı bir liste ya da gizli grup onu kapatmasın.
+let config: IptvConfig = !ozellikVar('iptv') ? DEFAULTS : readStorage<IptvConfig>(
   STORAGE_KEY,
   raw => {
     const v = JSON.parse(raw) as Partial<IptvConfig> | null;

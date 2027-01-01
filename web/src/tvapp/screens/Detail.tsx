@@ -260,7 +260,7 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
     <Show when={video()}>
       <section class="detail-video">
         <iframe src={'https://www.youtube.com/embed/'+video()+'?autoplay=1&rel=0'} title={item.title}
-          tabindex="-1" allow="autoplay; encrypted-media" />
+          referrerpolicy="strict-origin-when-cross-origin" tabindex="-1" allow="autoplay; encrypted-media" />
         <button data-at="video:0" data-focused="true">Kapat</button>
       </section>
     </Show>

@@ -8,8 +8,9 @@ import {manageProfiles, switchProfile} from '../../profiles';
 import {SUBTITLE_BACKGROUNDS, SUBTITLE_COLORS, SUBTITLE_POSITIONS, SUBTITLE_SIZES, withCurrent, type SubtitleStyle} from '../../player/subtitleStyle';
 import {settings, saveSettings, preferences, change} from '../data/settings';
 import {esitlemeVar} from '../../esitle/baslat';
-import {ayril, kopruKaydi} from '../../evKoprusu';
+import {kopruModu, kopruyleCalisir} from '../../kopruModu';
 import {sifrelemeVar} from '../paket/cihaz';
+import {dokunmatigeGec, kopru, sayfaVarken} from '../paket/istemci';
 import {YASAL_ADRES} from '../../yasal';
 import {YOUTUBE_PROVIDER} from '../../youtube';
 import {account, loadAccount, sync} from '../data/account';
@@ -48,7 +49,7 @@ export function Settings(props: {openNav: () => boolean; exit: () => boolean; op
   }
 
   const groupIcons: IconName[] = ['playback','subtitles','sources','app','account'];
-  const groups = ['Oynatma','Altyazılar','Kaynaklar','Uygulama', ...(esitlemeVar && (!import.meta.env.VITE_TV_PAKET || sifrelemeVar()) ? ['Hesap'] : [])];
+  const groups = ['Oynatma','Altyazılar','Kaynaklar','Uygulama', ...(esitlemeVar && (!kopruyleCalisir() || sifrelemeVar()) ? ['Hesap'] : [])];
   const [group, section] = createSignal(0);
   const [inside, enter] = createSignal(false);
   const [task, open] = createSignal<AccountTask>();
@@ -123,15 +124,16 @@ export function Settings(props: {openNav: () => boolean; exit: () => boolean; op
         }
       }
       default: return [
-        ...(import.meta.env.VITE_TV_PAKET ? [item('Bağlı cihaz','Filmler ve yayınlar bu cihazdan gelir. Yüklü sürüm '+currentVersion+'.',()=>choices('Bağlı cihaz',[
+        ...(kopruyleCalisir() ? [item('Bağlı cihaz','Filmler ve yayınlar bu cihazdan gelir. Yüklü sürüm '+currentVersion+'.',()=>choices('Bağlı cihaz',[
           {label:'Bağlı kalsın',checked:true,run:()=>undefined},
-          {label:'Bağlantıyı kaldır',checked:false,run:()=>void ayril()},
-        ]),kopruKaydi()?.ad)] : [item('Güncelleme','Yüklü sürüm '+currentVersion,check,update() ? update()!.version+' hazır' : 'Denetle')]),
+          {label:'Bağlantıyı kaldır',checked:false,run:()=>void kopru()?.ayril()},
+        ]),kopru()?.kopruKaydi()?.ad)] : [item('Güncelleme','Yüklü sürüm '+currentVersion,check,update() ? update()!.version+' hazır' : 'Denetle')]),
         item('Önbelleği temizle','Kayıtlı katalog, içerik bilgisi ve avatarları sil.',clearCache),
-        item('Profil değiştir','Profil seçimine dön.',switchProfile),
-        item('Profilleri düzenle','Ad, resim, yaş sınırı ve PIN. Profil ekle ya da sil.',manageProfiles),
+        item('Profil değiştir','Profil seçimine dön.',()=>sayfaVarken(switchProfile)),
+        item('Profilleri düzenle','Ad, resim, yaş sınırı ve PIN. Profil ekle ya da sil.',()=>sayfaVarken(manageProfiles)),
         item('Yasal metinler','Kullanım koşulları, gizlilik ve telif bildirimi: '+YASAL_ADRES.replace('https://',''),()=>report('Metinlerin tamamı bu adreste ve telefon uygulamasında Ayarlar > Hakkında bölümünde.')),
-        ...(import.meta.env.VITE_TV_PAKET ? [] : [item('Klasik TV arayüzü','Uygulamayı klasik görünümde yeniden başlat.',classic)]),
+        ...(kopruModu() ? [item('Dokunmatik görünüm','Telefon, tablet ve bilgisayar için. Bu tarayıcı hep o görünümle açılır.',dokunmatigeGec)] : []),
+        ...(kopruyleCalisir() ? [] : [item('Klasik TV arayüzü','Uygulamayı klasik görünümde yeniden başlat.',classic)]),
       ];
     }
   });

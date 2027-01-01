@@ -12,6 +12,7 @@
 import {useSyncExternalStore} from 'react';
 
 import {degistirildi, silindi} from './esitle/silinen';
+import {onalti, sha256} from './ozet';
 import {writeRaw} from './rawStorage';
 
 const PROFILES_KEY = 'ozgurceizle.profiles.v1';
@@ -86,9 +87,8 @@ export type ProfileExtras = Pick<Profile, 'pin' | 'maxAge' | 'dailyMinutes' | 'b
 
 /** PIN düz metin olarak saklanmaz; cihazdaki kayıtta yalnızca özeti durur. */
 export async function hashPin(pin: string): Promise<string> {
-  const data = new TextEncoder().encode(`ozgurceizle:${pin}`);
-  const digest = await crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  // `http://` ile açılan sayfada `crypto.subtle` yoktur; özet her yerde aynı çıkar.
+  return onalti(sha256(new TextEncoder().encode(`ozgurceizle:${pin}`)));
 }
 
 function read<T>(storage: Storage | undefined, key: string): T | null {

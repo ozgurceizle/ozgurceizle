@@ -21,6 +21,20 @@ fn kisa() -> Sinirlar {
     }
 }
 
+const SAYFA: &str =
+    "<html><script>\r\nalert(1)\r\n</script><script type=\"module\" src=\"/assets/a-1.js\"></script></html>";
+
+/// Sahte ön yüz. Süzgeçten geçmemesi gereken bir ad gelirse sızıntı olarak görünür.
+fn sahte_dosya(ad: &str) -> Option<Vec<u8>> {
+    match ad {
+        "index.html" => Some(SAYFA.into()),
+        "assets/a-1.js" => Some("export{}".into()),
+        "logo.svg" => Some("<svg/>".into()),
+        "assets/yok.js" => None,
+        _ => Some(format!("SIZINTI {ad}").into_bytes()),
+    }
+}
+
 /// `yanit`: sahte uygulama. Gerçek kaynaklara hiç gidilmez.
 async fn kur_ile(
     sinir: Sinirlar,
@@ -48,6 +62,7 @@ async fn kur_ile(
         Arc::new(move || {
             b.fetch_add(1, Ordering::SeqCst);
         }),
+        Arc::new(sahte_dosya),
         sinir,
     );
     kopru.ekran(true);
@@ -423,12 +438,14 @@ async fn baska_cihaz_suren_eslemeye_karisamaz() {
         port: 1,
     };
     let baska = Istemci {
+        yerel: "127.0.0.1".parse().unwrap(),
         ip: "127.0.0.9".parse().unwrap(),
         host: "127.0.0.1:1".parse().unwrap(),
     };
     let sonuc = eslestir(
         &kosu,
         baska,
+        None,
         &BitirIstegi {
             istek: metin(&b["istek"]),
             kod: ev.kod(),
@@ -1182,6 +1199,438 @@ async fn web_sitesi_kopruyu_goremez() {
     assert!(ev.kopru.durum().kod.is_none());
 }
 
+/// Başlık satırları (sonda `\r\n`) verilen `GET`; küçük harfe çevrilmez.
+async fn getir(port: u16, yontem: &str, yol: &str, basliklar: &str) -> String {
+    let istek = format!(
+        "{yontem} {yol} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{basliklar}Connection: close\r\n\r\n"
+    );
+    ham(port, &istek).await
+}
+
+#[tokio::test]
+async fn sayfa_guvenli_basliklarla_verilir() {
+    let ev = kur(kisa()).await;
+    let port = ev.port().await;
+    for yol in ["/", "/?tv", "/index.html"] {
+        let y = getir(port, "GET", yol, "").await;
+        assert!(y.starts_with("HTTP/1.1 200"), "{y}");
+        assert!(y.ends_with(SAYFA), "{y}");
+        for b in [
+            "content-type: text/html; charset=utf-8",
+            "cache-control: no-cache",
+            "x-content-type-options: nosniff",
+            "referrer-policy: no-referrer",
+            "cross-origin-resource-policy: same-origin",
+            "frame-ancestors 'none'",
+            "object-src 'none'",
+            // "\nalert(1)\n" özeti: tarayıcı gibi, satır sonları çevrilerek.
+            "script-src http://127.0.0.1:PORT/assets/ 'sha256-OZET';",
+            "worker-src http://127.0.0.1:PORT/assets/ blob:;",
+        ] {
+            let b = b.replace("PORT", &port.to_string());
+            let b = b.replace("OZET", &{
+                use base64::Engine;
+                base64::engine::general_purpose::STANDARD.encode(sha256(&[b"\nalert(1)\n"]))
+            });
+            assert!(y.contains(&b), "{b}\n{y}");
+        }
+        assert!(!y.contains("access-control-allow-origin"), "{y}");
+    }
+    let y = getir(port, "GET", "/assets/a-1.js", "").await;
+    assert!(y.contains("content-type: text/javascript"), "{y}");
+    assert!(y.contains("immutable") && y.contains("nosniff"), "{y}");
+    let betik = format!("script-src http://127.0.0.1:{port}/assets/;");
+    assert!(y.contains(&betik), "{y}");
+    let y = getir(port, "HEAD", "/logo.svg", "").await;
+    assert!(y.starts_with("HTTP/1.1 200"), "{y}");
+    assert!(y.contains("image/svg+xml") && !y.contains("<svg"), "{y}");
+    let y = getir(port, "POST", "/", "Content-Length: 0\r\n").await;
+    assert!(y.starts_with("HTTP/1.1 405"), "{y}");
+}
+
+#[tokio::test]
+async fn sayfa_yolu_disari_cikamaz() {
+    let ev = kur(kisa()).await;
+    let port = ev.port().await;
+    for yol in [
+        "/../kopru.json",
+        "/assets/../../kopru.json",
+        "/%2e%2e/kopru.json",
+        "/..%2fkopru.json",
+        "/assets/..%5c..%5ckopru.json",
+        "/assets/..\\..\\kopru.json",
+        "//etc/a.json",
+        "/C:/a.json",
+        "/c%3A/a.json",
+        "/.vite/manifest.json",
+        "/assets/.gizli.js",
+        "/assets//a-1.js",
+        "/assets/",
+        "/assets",
+        "/a%00.js",
+        "/main.ts",
+        "/kopru.json.yeni",
+        "/assets/yok.js",
+        "/ev/index.html",
+        "/ev",
+        "http://127.0.0.1/../kopru.json",
+    ] {
+        let y = getir(port, "GET", yol, "").await;
+        assert!(!y.contains("SIZINTI"), "{yol}: {y}");
+        assert!(
+            y.starts_with("HTTP/1.1 404") || y.starts_with("HTTP/1.1 400"),
+            "{yol}: {y}"
+        );
+    }
+    assert!(dosya_adi("").is_none() && dosya_adi("*").is_none());
+    assert_eq!(dosya_adi("/").unwrap().0, "index.html");
+    assert!(dosya_adi(&format!("/{}.js", "a".repeat(300))).is_none());
+}
+
+#[tokio::test]
+async fn kapali_kopru_sayfa_vermez() {
+    let ev = kur(kisa()).await;
+    let port = ev.port().await;
+    assert!(getir(port, "GET", "/", "").await.contains("200 OK"));
+    ev.kopru.ayarla(false).await.unwrap();
+    let baglandi = tokio::time::timeout(
+        Duration::from_secs(3),
+        tokio::net::TcpStream::connect(("127.0.0.1", port)),
+    )
+    .await;
+    assert!(!baglandi.is_ok_and(|r| r.is_ok()));
+}
+
+#[tokio::test]
+async fn sayfasiz_derleme_nedenini_soyler() {
+    let proxy = StreamProxy::start().await.unwrap();
+    let kopru = Kopru::kur(
+        proxy,
+        None,
+        Arc::new(|_| Box::pin(async { Ok(json!([])) })),
+        Arc::new(|| {}),
+        Arc::new(|_| None),
+        kisa(),
+    );
+    kopru.ayarla(true).await.unwrap();
+    let port = kopru.0.kapi.lock().await.as_ref().unwrap().port;
+    let y = getir(port, "GET", "/", "").await;
+    assert!(y.starts_with("HTTP/1.1 503"), "{y}");
+    assert!(y.contains("npm run build"), "{y}");
+}
+
+#[tokio::test]
+async fn yalniz_kendi_sayfamizin_kaynagi_gecer() {
+    let ev = kur(kisa()).await;
+    let port = ev.port().await;
+    const IPHONE: &str =
+        "User-Agent: Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) Safari/604.1\r\n";
+    const TIZEN: &str = "User-Agent: Mozilla/5.0 (SMART-TV; Linux; Tizen 5.5)\r\n";
+    let post = "Content-Type: application/json\r\nContent-Length: 2\r\n";
+    let bizim = format!("http://127.0.0.1:{port}");
+    for ua in [IPHONE, TIZEN] {
+        let kaynak = format!("Origin: {bizim}\r\n{ua}");
+        let y = getir(port, "GET", "/ev/kim", &kaynak).await;
+        assert!(y.starts_with("HTTP/1.1 200"), "{y}");
+        let y = getir(port, "GET", "/assets/a-1.js", &kaynak).await;
+        assert!(y.starts_with("HTTP/1.1 200"), "{y}");
+        // Gövdesi eksik bırakılan eşleme: kaynak geçti, istek kendi kuralına takıldı.
+        let y = getir(port, "POST", "/ev/esle/bitir", &format!("{kaynak}{post}")).await;
+        assert!(!y.contains("kaynak_yasak"), "{y}");
+    }
+    let baska = [
+        format!("http://127.0.0.1:{}", port ^ 1),
+        "http://127.0.0.1".into(),
+        format!("https://127.0.0.1:{port}"),
+        format!("http://127.0.0.2:{port}"),
+        format!("http://localhost:{port}"),
+        format!("http://127.0.0.1:{port}.kotu.example"),
+        format!("{bizim}/"),
+        format!("{bizim} {bizim}"),
+        "https://kotu.example".into(),
+        "null".into(),
+        String::new(),
+    ];
+    for kaynak in &baska {
+        for yol in ["/ev/kim", "/ev/esle/basla", "/", "/assets/a-1.js"] {
+            let yontem = if yol.ends_with("basla") {
+                "POST"
+            } else {
+                "GET"
+            };
+            let b = format!("Origin: {kaynak}\r\n{IPHONE}");
+            let y = getir(port, yontem, yol, &b).await;
+            assert!(y.contains("kaynak_yasak"), "{kaynak} {yol}: {y}");
+            assert!(!y.contains("access-control-allow-origin"), "{y}");
+        }
+    }
+    // İki kaynak başlığından biri bizimki olsa da geçmez.
+    let b = format!("Origin: {bizim}\r\nOrigin: https://kotu.example\r\n{TIZEN}");
+    let y = getir(port, "GET", "/ev/kim", &b).await;
+    assert!(y.contains("kaynak_yasak"), "{y}");
+    assert!(ev.kopru.durum().kod.is_none());
+}
+
+#[tokio::test]
+async fn sayfadan_eslenen_cihaz_komut_calistirir() {
+    let ev = kur(kisa()).await;
+    let port = ev.port().await;
+    let bizim = format!("http://127.0.0.1:{port}");
+    let yolla = |yol: &'static str, anahtar: String, govde: Value| {
+        istemci_kur()
+            .post(format!("{bizim}{yol}"))
+            .header("Origin", &bizim)
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15",
+            )
+            .bearer_auth(anahtar)
+            .json(&govde)
+            .send()
+    };
+    let b: Value = yolla("/ev/esle/basla", String::new(), json!({"dokunmatik": true}))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(ev.kopru.durum().kod.unwrap().ad, "iPad");
+    let bitir = json!({"istek": b["istek"], "kod": ev.kod()});
+    let v: Value = yolla("/ev/esle/bitir", String::new(), bitir)
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let komut = json!({"komut": "get_providers"});
+    let r = yolla("/ev/cagir", metin(&v["anahtar"]), komut)
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+}
+
+/// Tarayıcı sayfasında eşler; (anahtar, tvId).
+async fn sayfadan_esle(ev: &Ev) -> (String, String) {
+    let port = ev.port().await;
+    let bizim = format!("http://127.0.0.1:{port}");
+    let yolla = |yol: &'static str, govde: Value| {
+        istemci_kur()
+            .post(format!("{bizim}{yol}"))
+            .header("Origin", &bizim)
+            .json(&govde)
+            .send()
+    };
+    let b: Value = yolla("/ev/esle/basla", json!({}))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let bitir = json!({"istek": b["istek"], "kod": ev.kod()});
+    let v: Value = yolla("/ev/esle/bitir", bitir)
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    (metin(&v["anahtar"]), metin(&v["tvId"]))
+}
+
+/// Köprünün adresi değişmiş gibi: kayıt başka bir adreste yapılmış olur.
+fn eski_adreste(ev: &Ev, id: &str) {
+    let mut d = ev.kopru.0.kilitle();
+    let t = d.tvler.iter_mut().find(|t| t.kayit.id == id).unwrap();
+    assert_eq!(t.kayit.sayfa, Some("127.0.0.1".parse().unwrap()));
+    t.kayit.sayfa = Some("127.0.0.9".parse().unwrap());
+}
+
+#[tokio::test]
+async fn sayfanin_anahtari_kopru_adres_degistirince_gecmez() {
+    let klasor = gecici_klasor("sayfa");
+    let ev = kur_ile(kisa(), Some(klasor.clone()), |_, _| Ok(json!([]))).await;
+    ev.kopru.ayarla(true).await.unwrap();
+    let (paket, _) = ev.esle().await;
+    let (anahtar, id) = sayfadan_esle(&ev).await;
+    let komut = || json!({"komut": "get_providers"});
+    let sayi = json!({"tvId": id, "sayi": "00".repeat(16)});
+    assert_eq!(ev.post("/ev/cagir", &anahtar, komut()).await.0, 200);
+    assert_eq!(ev.post("/ev/tani", "", sayi.clone()).await.0, 200);
+    let yazilan = std::fs::read_to_string(klasor.join(DOSYA)).unwrap();
+    assert_eq!(yazilan.matches("\"sayfa\":\"127.0.0.1\"").count(), 1);
+
+    eski_adreste(&ev, &id);
+    let (s, v) = ev.post("/ev/cagir", &anahtar, komut()).await;
+    assert_eq!((s, hata(&v)), (401, "anahtar_gecersiz"));
+    assert_eq!(ev.post("/ev/tani", "", sayi).await.0, 401);
+    // `Host` istemcinin yazdığıdır; eski adresi yazmak yetmez.
+    let istek = format!(
+        "GET /ev/durum HTTP/1.1\r\nHost: 127.0.0.9:{}\r\nAuthorization: Bearer {anahtar}\r\n\
+         Connection: close\r\n\r\n",
+        ev.port().await
+    );
+    let y = ham(ev.port().await, &istek).await;
+    assert!(y.starts_with("HTTP/1.1 401"), "{y}");
+    // TV paketinin kaydı taşınır: sayfası köprüden gelmez, kaynağı adrese bağlı değildir.
+    assert_eq!(ev.post("/ev/cagir", &paket, komut()).await.0, 200);
+    let _ = std::fs::remove_dir_all(klasor);
+}
+
+#[tokio::test]
+async fn uzun_sure_ugramayan_tarayici_duser() {
+    let ev = kur(kisa()).await;
+    let (paket, paket_id) = ev.esle().await;
+    let (anahtar, id) = sayfadan_esle(&ev).await;
+    let yaslandir = |ms: u64| {
+        for t in &mut ev.kopru.0.kilitle().tvler {
+            t.kayit.son_gorulme = simdi_ms() - ms;
+        }
+    };
+    let komut = || json!({"komut": "get_providers"});
+    yaslandir(SAYFA_OMRU_MS - 60_000);
+    assert_eq!(ev.post("/ev/cagir", &anahtar, komut()).await.0, 200);
+    yaslandir(SAYFA_OMRU_MS + 1);
+    assert_eq!(ev.post("/ev/cagir", &anahtar, komut()).await.0, 401);
+    assert_eq!(ev.post("/ev/cagir", &paket, komut()).await.0, 200);
+    let kalan: Vec<String> = ev.kopru.durum().tvler.into_iter().map(|t| t.id).collect();
+    assert!(!kalan.contains(&id) && kalan == [paket_id]);
+}
+
+#[tokio::test]
+async fn baska_site_kopruyu_sezemez_ve_sayfayi_kilitleyemez() {
+    let ev = kur(kisa()).await;
+    let port = ev.port().await;
+    let (_, id) = ev.esle().await;
+    const CORP: &str = "cross-origin-resource-policy: same-origin";
+    for yol in [
+        "/",
+        "/logo.svg",
+        "/yok.js",
+        "/ev/kim",
+        "/ev/yok",
+        "/ev/durum",
+        "/ev/tani",
+        "/img?k=x.y&u=https%3A%2F%2Fa.example",
+        "/proxy?k=x.y&u=https%3A%2F%2Fa.example",
+    ] {
+        let y = getir(port, "GET", yol, "").await;
+        assert!(y.contains(CORP), "{yol}: {y}");
+    }
+    let y = ham(
+        port,
+        "GET / HTTP/1.1\r\nHost: a.example\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(y.contains("gecersiz_host") && y.contains(CORP), "{y}");
+    // Samsung ve LG paketi afişi ve videoyu kendi kaynağına gömer.
+    let tizen = "User-Agent: Mozilla/5.0 (SMART-TV; Linux; Tizen 5.5)\r\n";
+    let y = getir(port, "GET", "/img?k=x.y&u=https%3A%2F%2Fa.example", tizen).await;
+    assert!(!y.contains(CORP), "{y}");
+
+    // `no-cors` istek `Origin` taşımaz ve geri çevrilemez; yalnız kendi sayacını doldurur.
+    let mut son = String::new();
+    for _ in 0..130 {
+        son = getir(port, "GET", "/ev/kim", "").await;
+    }
+    assert!(son.starts_with("HTTP/1.1 429"), "{son}");
+    let bizim = format!("Origin: http://127.0.0.1:{port}\r\nContent-Length: 0\r\n");
+    let y = getir(port, "POST", "/ev/kim", &bizim).await;
+    assert!(y.starts_with("HTTP/1.1 200"), "{y}");
+    let y = getir(port, "GET", "/ev/kim", &format!("Origin: null\r\n{tizen}")).await;
+    assert!(y.starts_with("HTTP/1.1 200"), "{y}");
+    let sayi = json!({"tvId": id, "sayi": "00".repeat(16)});
+    assert_eq!(ev.post("/ev/tani", "", sayi).await.0, 200);
+}
+
+#[tokio::test]
+async fn aktarilan_dosya_sayfa_kaynaginda_betik_calistiramaz() {
+    let ev = kur(kisa()).await;
+    let y = getir(
+        ev.port().await,
+        "GET",
+        "/img?k=x.y&u=https%3A%2F%2Fa.example",
+        "",
+    )
+    .await;
+    assert!(y.starts_with("HTTP/1.1 403"), "{y}");
+    assert!(
+        y.contains("content-security-policy: default-src 'none'; sandbox"),
+        "{y}"
+    );
+}
+
+#[test]
+fn cihaz_adi_sabit_listeden() {
+    let mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17.4 Safari/605.1.15";
+    assert_eq!(cihaz_adi(mac, false), "Mac");
+    assert_eq!(cihaz_adi(mac, true), "iPad");
+    for (ua, ad) in [
+        (
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) CriOS/126 Mobile/15E148",
+            "iPhone",
+        ),
+        (
+            "Mozilla/5.0 (iPad; CPU OS 12_5 like Mac OS X) Mobile/15E148",
+            "iPad",
+        ),
+        (
+            "Mozilla/5.0 (SMART-TV; Linux; Tizen 5.5) AppleWebKit/537.36",
+            "Samsung TV",
+        ),
+        (
+            "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 Chrome/79",
+            "LG TV",
+        ),
+        (
+            "Mozilla/5.0 (Linux; Android 9; Hisense) AppleWebKit/537.36 VIDAA/6.0",
+            "Hisense TV",
+        ),
+        (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; Xbox; Xbox Series X) Edg/126",
+            "Xbox",
+        ),
+        (
+            "Mozilla/5.0 (PlayStation; PlayStation 5/9.00) AppleWebKit/605.1.15",
+            "PlayStation",
+        ),
+        (
+            "Mozilla/5.0 (Linux; Android 9; AFTMM) AppleWebKit/537.36 Silk/120",
+            "Fire TV",
+        ),
+        (
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Silk/120 Safari/537.36",
+            "Amazon cihazı",
+        ),
+        (
+            "Mozilla/5.0 (Linux; Android 12; BRAVIA 4K) AppleWebKit/537.36",
+            "Android TV",
+        ),
+        (
+            "Mozilla/5.0 (Linux; Android 14; K) Chrome/126 Mobile Safari/537.36",
+            "Android telefon",
+        ),
+        (
+            "Mozilla/5.0 (Linux; Android 14; K) Chrome/126 Safari/537.36",
+            "Android cihaz",
+        ),
+        (
+            "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) Chrome/126",
+            "Chromebook",
+        ),
+        (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126",
+            "Windows bilgisayar",
+        ),
+        (
+            "Mozilla/5.0 (X11; Linux x86_64; rv:127.0) Gecko/20100101 Firefox/127.0",
+            "Linux bilgisayar",
+        ),
+        ("<b>kotu</b>", "Tarayıcı"),
+        ("", "Tarayıcı"),
+    ] {
+        assert_eq!(cihaz_adi(ua, false), ad, "{ua}");
+    }
+}
+
 #[tokio::test]
 async fn kopru_anahtari_bildigini_kanitlar() {
     let ev = kur(kisa()).await;
@@ -1334,6 +1783,8 @@ async fn uctan_uca_sunucu() {
     use axum::extract::Path;
     let hls = PathBuf::from(std::env::var("KOPRU_HLS").unwrap());
     let klasor = PathBuf::from(std::env::var("KOPRU_KLASOR").unwrap());
+    // Derlenmiş ön yüz: http://127.0.0.1:47330/ adresinden açılır. Her istekte diskten okunur.
+    let dist = std::env::var_os("KOPRU_DIST").map(PathBuf::from);
     let taban = sunucu(
         Router::new()
             .route(
@@ -1383,6 +1834,7 @@ async fn uctan_uca_sunucu() {
             })
         }),
         Arc::new(|| {}),
+        Arc::new(move |ad| std::fs::read(dist.as_ref()?.join(ad)).ok()),
         Sinirlar {
             adres: Ipv4Addr::LOCALHOST,
             ..Default::default()

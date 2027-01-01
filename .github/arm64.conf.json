@@ -1,0 +1,9 @@
+{
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/ozgurceizle/ozgurceizle/releases/latest/download/latest-{{target}}-{{arch}}.json"
+      ]
+    }
+  }
+}
