@@ -20,8 +20,8 @@ pub mod remote;
 pub mod remux;
 pub mod sites;
 pub mod subtitles;
+pub mod tarayici;
 pub mod tmdb;
-pub mod together;
 pub mod transfer;
 #[cfg(desktop)]
 mod tray;
@@ -83,19 +83,12 @@ impl AppState {
     }
 }
 
-/// Birlikte İzle: birlikteizlee.com'u sistem tarayıcısında açar (adres sabit;
-/// başlık verilirse o adla yeni film odası).
-#[tauri::command]
-fn open_watch_together(title: Option<String>) -> Result<(), String> {
-    together::open(title.as_deref())
-}
-
 #[tauri::command]
 fn suggest_site(site: String, note: Option<String>) -> Result<(), String> {
     if site.trim().is_empty() {
         return Err("site adresi boş".into());
     }
-    together::open_url(together::site_suggestion_url(&site, note.as_deref().unwrap_or("")).as_str())
+    tarayici::open_url(tarayici::site_suggestion_url(&site, note.as_deref().unwrap_or("")).as_str())
 }
 
 #[tauri::command]
@@ -2199,7 +2192,7 @@ async fn download_reveal<R: tauri::Runtime>(
         cmd.spawn().map_err(|e| e.to_string())?;
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    together::open_url(
+    tarayici::open_url(
         &shown
             .parent()
             .filter(|_| file.is_some())
@@ -2265,7 +2258,7 @@ async fn iptv_record_stop(
     Ok(downloads.stop_recording(&id).await)
 }
 
-/// LAN phone remote control + watch history sync + local watch-party server.
+/// LAN phone remote control + watch history sync server.
 #[tauri::command]
 async fn remote_start<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -2405,7 +2398,6 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             tray_open_downloads,
-            open_watch_together,
             suggest_site,
             get_providers,
             get_popular,

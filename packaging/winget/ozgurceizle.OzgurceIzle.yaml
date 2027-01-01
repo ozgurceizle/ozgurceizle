@@ -1,13 +1,13 @@
 # Created for Özgürce İzle (https://github.com/ozgurceizle/ozgurceizle)
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
 
-PackageIdentifier: zersjs.OzgurceIzle
+PackageIdentifier: ozgurceizle.OzgurceIzle
 PackageVersion: 1.9.0
 PackageLocale: tr-TR
-Publisher: zersjs
+Publisher: Özgürce İzle
 PublisherUrl: https://github.com/ozgurceizle
 PublisherSupportUrl: https://github.com/ozgurceizle/ozgurceizle/issues
-Author: Resul Hazar
+Author: Özgürce İzle katkıcıları
 PackageName: Özgürce İzle
 PackageUrl: https://ozgurceizle.github.io/ozgurceizle/
 License: MIT

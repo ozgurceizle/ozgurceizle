@@ -1,13 +1,12 @@
-//! Yerel ağ (LAN) telefon kumandası, izleme geçmişi eşitleme ve yerel Birlikte İzle odası.
+//! Yerel ağ (LAN) telefon kumandası ve izleme geçmişi eşitleme.
 //!
 //! Aynı Wi-Fi ağında hafif bir Axum HTTP sunucusu açar (`transfer::lan_ipv4()`)
 //! ve rastgele 6 haneli bir PIN ile korur:
-//! - `GET /`      — telefona uygun Türkçe kumanda + Birlikte İzle arayüzü
+//! - `GET /`      — telefona uygun Türkçe kumanda arayüzü
 //! - `POST /cmd`  — `remote-command` Tauri olayını (`play`, `pause`, `seek`, `volume`, `search`,
 //!   `key`: yön tuşları, OK, Geri, Enter, silme, oynat/duraklat; `mouse`: dokunmatik yüzeyden
 //!   imleç, tık ve kaydırma; `text`: telefon klavyesinden yazı) yayınlar
 //! - `GET/POST /sync`  — cihazlar arası izleme geçmişi / kaldığı yer JSON eşitlemesi
-//! - `GET/POST /party` — iki cihaz arasında hafif yerel Birlikte İzle durumu + sohbet
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
@@ -27,7 +26,6 @@ use tokio::sync::{oneshot, Mutex};
 const REMOTE_PORT_BASE: u16 = 47400;
 const REMOTE_PORT_SLOTS: u16 = 20;
 const MAX_SYNC_BYTES: usize = 8 * 1024 * 1024;
-const MAX_PARTY_MESSAGES: usize = 100;
 
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,34 +52,6 @@ pub struct RemoteCommand {
     pub y: Option<f64>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PartyMessage {
-    pub sender: String,
-    pub text: String,
-    pub at: u64,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PartyState {
-    pub playing: bool,
-    pub time: f64,
-    pub url: String,
-    pub messages: Vec<PartyMessage>,
-    pub updated_at: u64,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PartyUpdate {
-    pub playing: Option<bool>,
-    pub time: Option<f64>,
-    pub url: Option<String>,
-    pub sender: Option<String>,
-    pub text: Option<String>,
-}
-
 #[derive(Debug, Default, Deserialize)]
 struct PinQuery {
     pin: Option<String>,
@@ -94,7 +64,6 @@ struct ServerState {
     pin: String,
     emitter: CommandEmitter,
     sync_payload: Arc<Mutex<serde_json::Value>>,
-    party: Arc<Mutex<PartyState>>,
 }
 
 struct RunningServer {
@@ -103,13 +72,6 @@ struct RunningServer {
 }
 
 static SERVER: Lazy<Mutex<Option<RunningServer>>> = Lazy::new(|| Mutex::new(None));
-
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
 
 pub fn random_pin() -> String {
     let mut bytes = [0u8; 4];
@@ -179,41 +141,6 @@ pub fn is_valid_key(key: &str) -> bool {
     )
 }
 
-pub fn apply_party_update(state: &mut PartyState, update: PartyUpdate) {
-    if let Some(p) = update.playing {
-        state.playing = p;
-    }
-    if let Some(t) = update.time {
-        if t.is_finite() && t >= 0.0 {
-            state.time = t;
-        }
-    }
-    if let Some(u) = update.url {
-        state.url = u;
-    }
-    if let Some(text) = update
-        .text
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-    {
-        let sender = update
-            .sender
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "Misafir".into());
-        state.messages.push(PartyMessage {
-            sender: sender.chars().take(32).collect(),
-            text: text.chars().take(400).collect(),
-            at: now_unix(),
-        });
-        if state.messages.len() > MAX_PARTY_MESSAGES {
-            let excess = state.messages.len() - MAX_PARTY_MESSAGES;
-            state.messages.drain(0..excess);
-        }
-    }
-    state.updated_at = now_unix();
-}
-
 async fn handle_index() -> Html<&'static str> {
     Html(REMOTE_HTML)
 }
@@ -258,42 +185,16 @@ async fn handle_sync_post(
     StatusCode::OK
 }
 
-async fn handle_party_get(
-    State(st): State<ServerState>,
-    headers: HeaderMap,
-    Query(q): Query<PinQuery>,
-) -> Result<Json<PartyState>, StatusCode> {
-    if !check_pin(&st.pin, &headers, &q) {
-        return Err(StatusCode::FORBIDDEN);
-    }
-    Ok(Json(st.party.lock().await.clone()))
-}
-
-async fn handle_party_post(
-    State(st): State<ServerState>,
-    headers: HeaderMap,
-    Query(q): Query<PinQuery>,
-    Json(update): Json<PartyUpdate>,
-) -> Result<Json<PartyState>, StatusCode> {
-    if !check_pin(&st.pin, &headers, &q) {
-        return Err(StatusCode::FORBIDDEN);
-    }
-    let mut guard = st.party.lock().await;
-    apply_party_update(&mut guard, update);
-    Ok(Json(guard.clone()))
-}
-
 fn build_router(state: ServerState) -> Router {
     Router::new()
         .route("/", get(handle_index))
         .route("/cmd", post(handle_cmd))
         .route("/sync", get(handle_sync_get).post(handle_sync_post))
-        .route("/party", get(handle_party_get).post(handle_party_post))
         .layer(axum::extract::DefaultBodyLimit::max(MAX_SYNC_BYTES))
         .with_state(state)
 }
 
-/// Starts the LAN remote / sync / watch-party HTTP server (replaces any running one).
+/// Starts the LAN remote / sync HTTP server (replaces any running one).
 pub async fn start(emitter: CommandEmitter) -> Result<RemoteInfo, String> {
     stop().await;
     let ip = crate::transfer::lan_ipv4()?;
@@ -323,7 +224,6 @@ pub async fn start(emitter: CommandEmitter) -> Result<RemoteInfo, String> {
         pin,
         emitter,
         sync_payload: Arc::new(Mutex::new(serde_json::json!({}))),
-        party: Arc::new(Mutex::new(PartyState::default())),
     };
     let app = build_router(state);
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
@@ -383,9 +283,6 @@ const REMOTE_HTML: &str = r#"<!DOCTYPE html>
   input[type=range]{width:100%;accent-color:var(--accent);}
   label{display:block;font-size:0.8rem;color:var(--muted);margin-bottom:6px;}
   #status{font-size:0.8rem;color:var(--muted);min-height:1.1em;margin-top:6px;}
-  #chat{max-height:160px;overflow-y:auto;background:#0f1219;border:1px solid var(--border);border-radius:10px;padding:8px;margin:8px 0;font-size:0.85rem;}
-  .msg{margin-bottom:6px;line-height:1.35;}
-  .msg b{color:#f8fafc;}
   .dpad{display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,64px);gap:8px;max-width:260px;margin:10px auto 0;}
   .dpad button{font-size:1.4rem;padding:0;border-radius:16px;}
   .dpad .ok{border-radius:50%;background:var(--accent);border-color:var(--accent);font-size:1rem;}
@@ -449,20 +346,6 @@ const REMOTE_HTML: &str = r#"<!DOCTYPE html>
     <div class="row">
       <input id="q" type="text" placeholder="Film veya dizi adı..." onkeydown="if(event.key==='Enter')doSearch()">
       <button class="primary" onclick="doSearch()">Ara</button>
-    </div>
-  </div>
-  <div class="card">
-    <label>Birlikte İzle (Yerel Ağ Odası)</label>
-    <div class="row" style="margin-bottom:8px;">
-      <button onclick="partySync(true)">▶ Oda Oynat</button>
-      <button onclick="partySync(false)">⏸ Oda Duraklat</button>
-    </div>
-    <div id="partyInfo" style="font-size:0.8rem;color:#94a3b8;margin-bottom:6px;">Oda bekleniyor…</div>
-    <div id="chat"></div>
-    <div class="row">
-      <input id="nick" type="text" placeholder="Adın" style="max-width:100px;" value="Telefon">
-      <input id="msg" type="text" placeholder="Mesaj yaz..." onkeydown="if(event.key==='Enter')sendChat()">
-      <button class="primary" onclick="sendChat()">Gönder</button>
     </div>
   </div>
 <script>
@@ -563,37 +446,6 @@ function doSearch() {
   const q = document.getElementById('q').value.trim();
   if (q) sendCmd('search', null, q);
 }
-async function partySync(playing) {
-  try {
-    const r = await fetch('/party', { method: 'POST', headers: hdrs(), body: JSON.stringify({ playing }) });
-    if (r.ok) renderParty(await r.json());
-  } catch {}
-}
-async function sendChat() {
-  const msgEl = document.getElementById('msg');
-  const text = msgEl.value.trim();
-  if (!text) return;
-  const sender = document.getElementById('nick').value.trim() || 'Telefon';
-  msgEl.value = '';
-  try {
-    const r = await fetch('/party', { method: 'POST', headers: hdrs(), body: JSON.stringify({ sender, text }) });
-    if (r.ok) renderParty(await r.json());
-  } catch {}
-}
-function renderParty(st) {
-  document.getElementById('partyInfo').textContent = (st.playing ? '▶ Oynatılıyor' : '⏸ Duraklatıldı') + ' · ' + Math.floor(st.time || 0) + ' sn';
-  const box = document.getElementById('chat');
-  box.innerHTML = (st.messages || []).map(m => '<div class="msg"><b>' + esc(m.sender) + ':</b> ' + esc(m.text) + '</div>').join('');
-  box.scrollTop = box.scrollHeight;
-}
-function esc(s){return String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
-setInterval(async () => {
-  if (pinEl.value.trim().length !== 6) return;
-  try {
-    const r = await fetch('/party', { headers: hdrs() });
-    if (r.ok) renderParty(await r.json());
-  } catch {}
-}, 2000);
 </script>
 </body>
 </html>
@@ -623,37 +475,6 @@ mod tests {
                 pin: Some("123456".into())
             }
         ));
-    }
-
-    #[test]
-    fn party_state_updates_and_caps_messages() {
-        let mut st = PartyState::default();
-        apply_party_update(
-            &mut st,
-            PartyUpdate {
-                playing: Some(true),
-                time: Some(42.5),
-                url: Some("https://example.com/v.m3u8".into()),
-                sender: Some("Ali".into()),
-                text: Some("Başlıyoruz!".into()),
-            },
-        );
-        assert!(st.playing);
-        assert_eq!(st.time, 42.5);
-        assert_eq!(st.url, "https://example.com/v.m3u8");
-        assert_eq!(st.messages.len(), 1);
-        assert_eq!(st.messages[0].sender, "Ali");
-
-        for i in 0..110 {
-            apply_party_update(
-                &mut st,
-                PartyUpdate {
-                    text: Some(format!("msg {i}")),
-                    ..Default::default()
-                },
-            );
-        }
-        assert_eq!(st.messages.len(), MAX_PARTY_MESSAGES);
     }
 
     #[test]
