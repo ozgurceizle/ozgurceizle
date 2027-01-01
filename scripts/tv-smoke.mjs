@@ -37,6 +37,7 @@ try {
     });
     await page.addInitScript(count => {
       window.__DEV_ART__ = count;
+      localStorage.setItem('ozgurceizle.hesapSoruldu','1');
       localStorage.setItem('ozgurceizle:tmdb-key','dev');
     },files.length);
   }

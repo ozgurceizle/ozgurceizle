@@ -511,7 +511,7 @@ async function main() {
     // "Kim izliyor?" her açılışta sorulur; görüntülerde o ekran değil asıl
     // özellik görünsün diye tek (PIN'siz) varsayılan profil kendiliğinden açılsın.
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
-      source: `try { localStorage.setItem('ozgurceizle.profilePicker', 'false'); } catch (e) {}`,
+      source: `try { localStorage.setItem('ozgurceizle.profilePicker', 'false'); localStorage.setItem('ozgurceizle.hesapSoruldu', '1'); } catch (e) {}`,
     });
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 1280,
