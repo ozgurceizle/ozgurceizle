@@ -277,8 +277,11 @@ export class Defter {
     if (eski && !ayniDurum(yeni, durum) && canliAlanlar(yeni).size) {
       // Başka cihaz sildi, burada sonra değişti: kayıt yaşıyor, silmenin düşürdüğü alanlar olmadan kurulamaz.
       const dusen = [...canliAlanlar(eski.durum)].filter(([alan]) => !Object.hasOwn(yeni.a, alan));
-      const damga = dusen.length ? this.saat.yeni() : '';
-      yeni = birlestirDurum(yeni, {a: Object.fromEntries(dusen.map(([alan, deger]) => [alan, [damga, deger]]))});
+      if (dusen.length) {
+        const an = yeni.d && this.saat.ardi(yeni.d);
+        const damga = an ? this.saat.gecmis(an) : this.saat.yeni();
+        yeni = birlestirDurum(yeni, {a: Object.fromEntries(dusen.map(([alan, deger]) => [alan, [damga, deger]]))});
+      }
     }
     const degisti = !eski || !ayniDurum(eski.durum, yeni);
     this.#yerlestir({

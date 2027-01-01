@@ -6,6 +6,7 @@
 import {useMemo, useSyncExternalStore} from 'react';
 
 import type {EpisodeItem, MediaItem} from './api';
+import {paylasilir} from './esitle/birlesim';
 import {degistirildi, silindi} from './esitle/silinen';
 import {readStorage} from './player/playerUtils';
 import {writeStorage} from './storage';
@@ -219,7 +220,7 @@ export function unmarkEpisodes(item: MediaItem, only: EpisodeItem[]) {
 /** Kaydı tamamen siler ("Devam et" listesinden kaldırır). */
 export function forgetEntry(key: string) {
   if (!store[key]) return;
-  silindi(islem(key));
+  silindi({...islem(key), paylasilir: paylasilir(store[key].item)});
   const updated = {...store};
   delete updated[key];
   commit(updated);

@@ -573,6 +573,142 @@ describe('kurtarma kodu görülmeden kaybolmaz (ekran-4, ekran-8)', () => {
   });
 });
 
+describe('yenilemesi yarıda kalan kurtarma kodu (K1, Y1)', () => {
+  /** Hesabı açık, kodu yazılmış uygulama. */
+  const acikHesap = async () => {
+    const c = new Cihaz(adres);
+    const m = await c.ac();
+    await m.esitleme.basla();
+    await m.esitleme.hesapAc();
+    await m.esitleme.koduYazdim();
+    await esitlensin(m);
+    return {c, m};
+  };
+  /** Yenileme isteği gider (ya da yolda kalır), ardından bağlantı kopar. Dönen işlev yolda kalanı ulaştırır. */
+  const yarida = async (c: Cihaz, m: Uygulama, yolda: boolean) => {
+    const {fetch: getir} = globalThis;
+    let gec = async () => 0;
+    vi.stubGlobal('fetch', async (url: string, ayar?: RequestInit) => {
+      if (ayar?.method !== 'POST' || !url.endsWith('/v1/zincir')) return getir(url, ayar);
+      vi.stubGlobal('fetch', getir);
+      if (yolda) gec = async () => (await getir(url, ayar)).status;
+      else expect((await getir(url, ayar)).status).toBe(201);
+      c.ag = kopuk;
+      return kopuk();
+    });
+    const hata = await m.esitleme.yeniKurtarmaKodu().catch(e => e);
+    expect(m.esitleme.hataMetni(hata)).toContain('ulaşılamadı');
+    return () => gec();
+  };
+  const kodGecerli = async (m: Uygulama) => {
+    const {bekleyenKod} = m.esitleme.anlik();
+    expect(bekleyenKod).toBeDefined();
+    const {m: yeni} = await katil({kod: bekleyenKod} as Oteki);
+    expect(yeni.esitleme.anlik().durum).toBe('acik');
+  };
+
+  it('istek eşitlemeden sonra ulaşsa da kod gösterilir', async () => {
+    const {c, m} = await acikHesap();
+    const ulas = await yarida(c, m, true);
+    c.ag = () => undefined;
+    await esitlensin(m);
+    // Henüz geçerli olmayan kod gösterilmez ama unutulmaz.
+    expect(m.esitleme.anlik()).toMatchObject({hata: undefined, bekleyenKod: undefined});
+    expect(c.depo.hesap!.bekleyenKod).toBeDefined();
+    expect(await ulas()).toBe(201);
+    await esitlensin(m);
+    await kodGecerli(m);
+  });
+
+  it('o sırada süren eşitleme kodu silmez', async () => {
+    const {c, m} = await acikHesap();
+    let birak = () => undefined as void;
+    c.ag = uc => (uc.startsWith('GET /v1/kayitlar') ? new Promise<void>(t => { birak = t; }) : undefined);
+    const suren = m.esitleme.esitle();
+    await bekle(50);
+    await yarida(c, m, false);
+    c.ag = () => undefined;
+    birak();
+    await suren;
+    expect(c.depo.hesap!.bekleyenKod).toBeDefined();
+    await esitlensin(m);
+    await kodGecerli(m);
+  });
+
+  it('belirsizken hesap kapatılırsa önce söylenir', async () => {
+    const {c, m} = await acikHesap();
+    await yarida(c, m, false);
+    const hata = await m.esitleme.kapat().catch(e => e);
+    expect(m.esitleme.hataMetni(hata)).toContain('kurtarma kodu');
+    expect(m.esitleme.anlik().durum).toBe('acik');
+    // Uyarıyı gören kullanıcı yine de kapatabilir.
+    await m.esitleme.kapat();
+    expect(m.esitleme.anlik().durum).toBe('kapali');
+  });
+});
+
+describe('cihaz hesaba girdikten sonra vazgeçilirse (K2, K3, Y2)', () => {
+  it('kurtarma denemeleri hesapta cihaz bırakmaz', async () => {
+    const o = await Oteki.ac(adres);
+    const c = new Cihaz(adres);
+    const m = await c.ac();
+    await m.esitleme.basla();
+    for (let i = 0; i < 2; i++) {
+      const iptal = new AbortController();
+      c.ag = uc => { if (uc === 'POST /v1/zincir') iptal.abort(); };
+      await expect(m.esitleme.kurtar(o.kod, false, iptal.signal)).rejects.toThrow('iptal');
+    }
+    await vi.waitFor(async () => expect(etkinCihazlar((await o.hesap.guncelle(), o.hesap.zincir))).toEqual([o.hesap.kim.ad]));
+    expect(m.esitleme.anlik().durum).toBe('kapali');
+  });
+
+  it('eklenen cihaz geri çıkarılamadıysa, listeden çıkarılana dek söylenir', async () => {
+    const o = await Oteki.ac(adres);
+    const {c, m} = await katilVeEsitle(o);
+    const {kodGoster} = await import('./esle');
+    const y = await kodGoster(o.hesap.sunucu, {ara: 20});
+    const iptal = new AbortController();
+    const [onay] = await Promise.all([m.esitleme.cihazEkle(y.kod, iptal.signal), y.katilim()]);
+    const {fetch: getir} = globalThis;
+    vi.stubGlobal('fetch', async (url: string, ayar?: RequestInit) => {
+      const yanit = await getir(url, ayar);
+      if (ayar?.method === 'POST' && url.endsWith('/v1/zincir')) {
+        iptal.abort();
+        c.ag = kopuk;
+      }
+      return yanit;
+    });
+    await expect(onay.onayla()).rejects.toThrow('iptal');
+    vi.stubGlobal('fetch', getir);
+    c.ag = () => undefined;
+    await esitlensin(m);
+    const {hata, cihazlar} = m.esitleme.anlik();
+    expect(m.esitleme.hataMetni(hata)).toContain('Vazgeçtiğin cihaz');
+    expect(cihazlar).toHaveLength(3);
+    await m.esitleme.cihazCikar((hata as {ad: string}).ad);
+    await esitlensin(m);
+    expect(m.esitleme.anlik().hata).toBeUndefined();
+  });
+});
+
+it("TV'de 'başka pencerede açık' satırı yeniden dener (Y3)", async () => {
+  let dolu = true;
+  const request = (_: string, ayar: {signal: AbortSignal}, is: () => Promise<void>) =>
+    (dolu ? new Promise((_, hata) => ayar.signal.addEventListener('abort', () => hata(new Error('iptal')))) : is());
+  Object.defineProperty(navigator, 'locks', {value: {request}, configurable: true});
+  try {
+    const m = await new Cihaz(adres).ac();
+    const {loadAccount, account} = await import('../tvapp/data/account');
+    await loadAccount();
+    expect(account()!.durum).toBe('mesgul');
+    dolu = false;
+    await loadAccount();
+    expect([account()!.durum, m.esitleme.anlik().durum]).toEqual(['kapali', 'kapali']);
+  } finally {
+    delete (navigator as any).locks;
+  }
+});
+
 it('geriye giden ve dolan cihaz listesinin kendi açıklaması vardır', async () => {
   const {esitleme: {hataMetni}} = await new Cihaz(adres).ac();
   const metinler = await Promise.all([import('./zincir'), import('./ag')]).then(([z, a]) => [

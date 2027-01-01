@@ -11,7 +11,7 @@ import {alanlar} from './birlesim';
 import {Defter} from './defter';
 import {CihazDeposu} from './depo';
 import {EslemeHatasi, kodGoster, kodOku, koduGir, type Onay} from './esle';
-import {Hesap, type HesapKaydi} from './hesap';
+import {Hesap, VazgecmeHatasi, type HesapKaydi} from './hesap';
 import {ANAHTARLAR, Kopru, YerHatasi} from './kopru';
 import {ACIK_ANAHTARI, islemleriOnayla, kuyruguBagla, kuyruguSil, profilIslemleriTasi} from './silinen';
 import {etkinCihazlar, ZincirHatasi} from './zincir';
@@ -48,6 +48,8 @@ export interface EsitlemeDurumu {
 
 /** Bazı kayıtlar sunucunun kabul ettiğinden büyük. */
 export class SigmayanHatasi extends Error {}
+/** Yenilemesi yarıda kalan kurtarma kodu varken hesap kapatılıyor: eski kod artık geçmeyebilir. */
+export class YarimKodHatasi extends Error {}
 
 let simdiki: EsitlemeDurumu = {durum: 'yukleniyor', calisiyor: false, cihazlar: []};
 const dinleyenler = new Set<() => void>();
@@ -77,7 +79,10 @@ interface Acik {
   bekliyor: boolean;
   /** Defter bu oturumda cihaza bir kez yazıldı: önceki oturumda yarım kaldıysa tamamlandı. */
   uygulandi: boolean;
-  kodYenileniyor: boolean;
+  /** Eklenirken vazgeçilen ama geri çıkarılamayan cihaz; listede durdukça söylenir. */
+  vazgecilen?: VazgecmeHatasi;
+  /** Yarıda kalan kurtarma kodu, kapatmak isteyene söylendi. */
+  yarimKodSoylendi?: boolean;
 }
 let depo: CihazDeposu | undefined;
 let acik: Acik | undefined;
@@ -158,7 +163,7 @@ async function kur(kayit: HesapKaydi, iptal?: AbortSignal) {
   kuyruguBagla(hesap.no);
   acik = {
     hesap, defter, kopru: new Kopru(defter), yazilan: kayit,
-    kapandi: false, bekliyor: defter.satirlar().some(s => s.kirli), uygulandi: false, kodYenileniyor: false,
+    kapandi: false, bekliyor: defter.satirlar().some(s => s.kirli), uygulandi: false,
   };
   ayir();
   watchWrites(anahtar => {
@@ -309,9 +314,8 @@ async function tur(a: Acik) {
         if (!a.uygulandi) throw new YerHatasi();
       }
     }
-    // Yenileme yarıda kalmış: kod hiç geçerli olmadı.
-    if (!hata && hesap.bekleyenKod && !hesap.bekleyenGecerli && !a.kodYenileniyor) hesap.koduUnut();
     if (hesap.zincir !== a.yazilan.zincir || hesap.bekleyenKod !== a.yazilan.bekleyenKod) await hesabiYaz(a);
+    if (a.vazgecilen && etkinCihazlar(hesap.zincir).includes(a.vazgecilen.ad)) throw a.vazgecilen;
     if (defter.sigmayan) throw new SigmayanHatasi();
   } catch (e) {
     hata ??= e;
@@ -366,7 +370,7 @@ async function baglandi(hesap: Hesap, ayri = false, iptal?: AbortSignal) {
     izleriSil();
     await depo!.temizle().catch(() => undefined);
     // Vazgeçilen cihaz hesapta adsız durmasın.
-    if (etkinCihazlar(hesap.zincir).length > 1) void hesap.cikar(hesap.kim.ad).catch(() => undefined);
+    if (etkinCihazlar(hesap.zincir).length > 1) void Hesap.vazgec(hesap.sunucu, hesap.kim, hesap.no);
     throw hata;
   }
 }
@@ -408,7 +412,20 @@ export async function cihazEkle(metin: string, iptal: AbortSignal): Promise<Onay
   if (!girilen) throw new EslemeHatasi('kod');
   const a = acikOlan();
   const {sayi, onayla} = await koduGir(a.hesap, girilen, {iptal});
-  return {sayi, onayla: async () => { await onayla(); await hesapDegisti(a); }};
+  return {sayi, async onayla() {
+    try {
+      await onayla();
+    } catch (hata) {
+      if (hata instanceof VazgecmeHatasi && !a.kapandi) {
+        // Vazgeçenin ekranı kapanmıştır: hesap ekranında söylenir.
+        a.vazgecilen = hata;
+        guncelle({hata});
+      }
+      throw hata;
+    } finally {
+      await hesapDegisti(a);
+    }
+  }};
 }
 
 /** İşlem sunucuda tamamlandı; buraya yazılamaması onu başarısız göstermez, sonraki eşitleme yeniden dener. */
@@ -429,7 +446,6 @@ export async function cihazCikar(ad: string) {
 /** Önceki kod henüz yazılmadıysa ve geçerliyse yine o gelir. */
 export async function yeniKurtarmaKodu(): Promise<string> {
   const a = acikOlan();
-  a.kodYenileniyor = true;
   try {
     return await a.hesap.kurtarmayiYenile(async kayit => {
       if (a.kapandi) throw new Error('hesap kapandı');
@@ -437,7 +453,6 @@ export async function yeniKurtarmaKodu(): Promise<string> {
       a.yazilan = kayit;
     });
   } finally {
-    a.kodYenileniyor = false;
     await hesapDegisti(a);
   }
 }
@@ -468,6 +483,13 @@ async function birak(a: Acik) {
 export async function kapat() {
   const a = acikOlan();
   const {hesap} = a;
+  if (simdiki.durum === 'acik' && hesap.bekleyenKod && !simdiki.bekleyenKod && !a.yarimKodSoylendi) {
+    a.yarimKodSoylendi = true;
+    // Geçerliyse kod ekranda belirir; öğrenilemezse kullanıcı bilerek kapatır.
+    await hesap.guncelle().catch(() => undefined);
+    await hesapDegisti(a);
+    if (hesap.bekleyenKod) throw new YarimKodHatasi();
+  }
   // Ulaşılamazsa da kapanır; cihaz listede kalırsa öteki cihazdan çıkarılabilir.
   if (simdiki.durum === 'acik' && etkinCihazlar(hesap.zincir).length > 1) await hesap.cikar(hesap.kim.ad).catch(() => undefined);
   await birak(a);
@@ -507,6 +529,10 @@ export function hataMetni(hata: unknown): string {
   }
   if (hata instanceof YerHatasi || (hata as Error | undefined)?.name === 'QuotaExceededError') {
     return 'Cihazda yer kalmadı, eşitleme tamamlanamadı. Yer açıp yeniden dene.';
+  }
+  if (hata instanceof VazgecmeHatasi) return 'Vazgeçtiğin cihaz hesaba eklenmiş olabilir. Listede “Yeni cihaz” görürsen çıkar.';
+  if (hata instanceof YarimKodHatasi) {
+    return 'Yeni kurtarma kodu alınırken işlem yarıda kaldı, eski kod artık geçmeyebilir. Önce yeni kodu alıp yaz. Kodsuz kapatmak istiyorsan yeniden dene.';
   }
   if (hata instanceof SigmayanHatasi) return 'Bazı kayıtlar çok büyük olduğu için gönderilemedi. Ötekiler eşitlendi.';
   return 'İşlem tamamlanamadı. Yeniden dene.';

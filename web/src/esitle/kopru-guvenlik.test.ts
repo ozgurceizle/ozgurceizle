@@ -324,3 +324,239 @@ it('uzun dizinin ilk yakalanması bölüm sayısının karesiyle büyümez (yasa
   console.info('yakalama ms', Math.round(az), Math.round(cok));
   expect(cok).toBeLessThan(1000);
 }, 60_000);
+
+describe('başka pencerede değişen profil (V3)', () => {
+  /** İkinci pencere: aynı depo, kendi modülleri. */
+  async function pencere() {
+    vi.resetModules();
+    return import('../profiles');
+  }
+
+  it('sınır ve ad hesaba geçer, yeniden açılışta geri alınmaz', async () => {
+    const o = await Oteki.ac(adres);
+    await o.koy('profil', '', 'c1', {...COCUK, y: 16});
+    const {c, m} = await katil(o);
+    (await pencere()).updateProfile('c1', {maxAge: 7, name: 'Can'});
+    await esitlensin(m);
+    expect(m.profiller.getProfiles()[1]).toMatchObject({maxAge: 7, name: 'Can'});
+    expect(await o.al('profil', '', 'c1')).toMatchObject({y: 7, ad: 'Can'});
+    const n = await yenidenAc(c);
+    expect(n.profiller.getProfiles()[1]).toMatchObject({maxAge: 7, name: 'Can'});
+  });
+
+  it('eski bellek, öteki pencerenin yazdığını ezmez', async () => {
+    const m = await new Cihaz(adres).ac();
+    const iki = await pencere();
+    const {id} = iki.createProfile('Can', 'thumbs', 'x', {maxAge: 7})!;
+    m.profiller.updateProfile('main', {name: 'Ali'});
+    expect(oku('ozgurceizle.profiles.v1')).toMatchObject([{name: 'Ali'}, {id, maxAge: 7}]);
+    iki.updateProfile(id, {maxAge: 13});
+    window.dispatchEvent(new StorageEvent('storage', {key: 'ozgurceizle.profiles.v1', newValue: localStorage.getItem('ozgurceizle.profiles.v1')}));
+    expect(m.profiller.getProfiles()[1]).toMatchObject({maxAge: 13});
+    // Bozulan kayıt bellektekinin yerine geçmez.
+    localStorage.setItem('ozgurceizle.profiles.v1', '{bozuk');
+    m.profiller.reloadProfiles();
+    expect(m.profiller.getProfiles()).toHaveLength(2);
+  });
+
+  it('bozuk satırı olan liste her bakışta değişmiş sayılmaz', async () => {
+    const m = await new Cihaz(adres).ac();
+    localStorage.setItem('ozgurceizle.profiles.v1', JSON.stringify([...m.profiller.getProfiles(), {id: 5}]));
+    const duyulan = vi.fn();
+    m.profiller.subscribeProfiles(duyulan);
+    for (let i = 0; i < 3; i++) m.profiller.reloadProfiles();
+    expect(duyulan).not.toHaveBeenCalled();
+  });
+
+  it('açık profil öteki pencerede silinirse geri yazılmaz, sayfa seçim ekranıyla yenilenir', async () => {
+    const reload = vi.fn();
+    const m = await new Cihaz(adres).ac();
+    const {id} = m.profiller.createProfile('Can', 'thumbs', 'x')!;
+    m.profiller.selectProfile(id);
+    const iki = await pencere();
+    vi.stubGlobal('location', {...window.location, reload});
+    iki.deleteProfile(id);
+    m.profiller.reloadProfiles();
+    vi.unstubAllGlobals();
+    expect(reload).toHaveBeenCalledOnce();
+    expect(oku('ozgurceizle.profiles.v1')).toHaveLength(1);
+    expect(sessionStorage.getItem('ozgurceizle.activeProfile')).toBeNull();
+  });
+});
+
+describe('başka cihazda silinmiş ama burada açık profil (V4)', () => {
+  const acikken = async () => {
+    const o = await Oteki.ac(adres);
+    await o.koy('profil', '', 'c1', {...COCUK, y: 7});
+    for (const ad of ['F', 'G']) await o.koy('gecmis', 'c1', `movie|${ad.toLowerCase()}`, {o: film(ad) as never, s: [100, 1000, 0, 3, null, null]});
+    const {c} = await katil(o);
+    c.oldur();
+    const m = await c.ac('c1');
+    // Uygulamada mağazalar profil seçildikten sonra yüklenir; burada önce yüklendi.
+    window.dispatchEvent(new StorageEvent('storage', {key: 'ozgurceizle.history.v1@c1', newValue: localStorage.getItem('ozgurceizle.history.v1@c1')}));
+    await m.esitleme.basla();
+    await esitlensin(m);
+    await o.sil('profil', '', 'c1');
+    for (const k of ['movie|f', 'movie|g']) await o.sil('gecmis', 'c1', k);
+    await esitlensin(m);
+    expect(m.profiller.getProfiles()[1]).toMatchObject({id: 'c1', deletedElsewhere: true});
+    await bekle();
+    return {o, c, m};
+  };
+
+  it('sonradan değiştirilirse izlenenlerle birlikte yaşar', async () => {
+    const {o, c, m} = await acikken();
+    m.gecmis.recordProgress(film('F'), null, 500, 1000);
+    m.profiller.updateProfile('c1', {name: 'Can'});
+    await esitlensin(m);
+    expect(await o.al('profil', '', 'c1')).toMatchObject({ad: 'Can', r: ['thumbs', 'x'], y: 7});
+    expect(await o.al('gecmis', 'c1', 'movie|f')).toMatchObject({s: [500, 1000, 0, expect.any(Number), null, null]});
+    expect(await o.al('gecmis', 'c1', 'movie|g')).toMatchObject({o: {title: 'G'}});
+    const n = await yenidenAc(c);
+    expect(n.profiller.getProfiles()[1]).toMatchObject({id: 'c1', name: 'Can', maxAge: 7});
+    expect(n.profiller.getProfiles()[1]!.deletedElsewhere).toBeUndefined();
+    expect(Object.keys(oku('ozgurceizle.history.v1@c1')).sort()).toEqual(['movie|f', 'movie|g']);
+  });
+
+  it('yalnız izlendiyse sessizce silinmez, kullanıcıya sorulur: tutulursa eksiksiz döner', async () => {
+    const {o, c, m} = await acikken();
+    m.gecmis.recordProgress(film('F'), null, 500, 1000);
+    await esitlensin(m);
+    const n = await yenidenAc(c);
+    expect(n.profiller.getProfiles()[1]).toMatchObject({id: 'c1', deletedElsewhere: true});
+    expect(oku('ozgurceizle.history.v1@c1')['movie|f'].position).toBe(500);
+    expect(await o.al('profil', '', 'c1')).toBeUndefined();
+    n.profiller.keepProfile('c1');
+    await esitlensin(n);
+    expect(await o.al('profil', '', 'c1')).toMatchObject({ad: 'Çocuk', y: 7});
+    expect(await o.al('gecmis', 'c1', 'movie|f')).toMatchObject({s: [500, 1000, 0, expect.any(Number), null, null]});
+    expect(await o.al('gecmis', 'c1', 'movie|g')).toMatchObject({o: {title: 'G'}});
+    expect(n.profiller.getProfiles()[1]!.deletedElsewhere).toBeUndefined();
+  });
+
+  it('silme onaylanırsa izlenenlerle birlikte gider', async () => {
+    const {o, c, m} = await acikken();
+    m.gecmis.recordProgress(film('F'), null, 500, 1000);
+    await esitlensin(m);
+    const n = await yenidenAc(c);
+    n.profiller.deleteProfile('c1');
+    await esitlensin(n);
+    expect([n.profiller.getProfiles().length, oku('ozgurceizle.history.v1@c1')]).toEqual([1, null]);
+    expect(await o.al('gecmis', 'c1', 'movie|f')).toBeUndefined();
+  });
+
+  it('sonradan kullanılmadıysa kapanınca silinir', async () => {
+    const {c} = await acikken();
+    const n = await yenidenAc(c);
+    expect(n.profiller.getProfiles()).toHaveLength(1);
+  });
+});
+
+describe('silindiği öğrenilmeden değiştirilen profil', () => {
+  it('yalnız sınırı kaldırıldıysa da yaşar', async () => {
+    const o = await Oteki.ac(adres);
+    await o.koy('profil', '', 'c1', {...COCUK, y: 13});
+    const {m} = await katil(o);
+    await o.sil('profil', '', 'c1');
+    await bekle();
+    m.profiller.updateProfile('c1', {maxAge: undefined});
+    await esitlensin(m);
+    expect(await o.al('profil', '', 'c1')).toMatchObject({ad: 'Çocuk', r: ['thumbs', 'x']});
+    expect(m.profiller.getProfiles()[1]).toMatchObject({id: 'c1', name: 'Çocuk'});
+    expect(m.profiller.getProfiles()[1]!.maxAge).toBeUndefined();
+  });
+
+  it('geri yazılan alanlar, sonradan yapılıp geç gelen silmeyi ezmez', async () => {
+    const o = await Oteki.ac(adres);
+    await o.koy('profil', '', 'c1', COCUK);
+    await o.koy('gecmis', 'c1', 'movie|f', {o: film('F') as never, s: [100, 1000, 0, 3, null, null]});
+    const {m} = await katil(o);
+    await o.sil('profil', '', 'c1');
+    await bekle();
+    m.profiller.updateProfile('c1', {name: 'Can'});
+    await bekle();
+    // Öteki cihaz çevrimdışıyken yeniden siler.
+    o.defter.sil('profil', '', 'c1');
+    o.defter.sil('gecmis', 'c1', 'movie|f');
+    await bekle();
+    await esitlensin(m);
+    expect(await o.al('profil', '', 'c1')).toBeUndefined();
+    expect(await o.al('gecmis', 'c1', 'movie|f')).toBeUndefined();
+    await esitlensin(m);
+    expect(m.profiller.getProfiles()).toHaveLength(1);
+  });
+});
+
+it('silinen listeye burada yeni ad verildiyse içindekilerle yaşar (V5)', async () => {
+  const o = await Oteki.ac(adres);
+  let id = '';
+  const {c, m} = await katil(o, {once: m => {
+    id = m.liste.createList('Korku');
+    for (const ad of ['X', 'Y', 'Z']) m.liste.addToList(id, film(ad));
+  }});
+  const oge = (ad: string) => JSON.stringify([id, `movie|${ad}`]);
+  c.ag = () => { throw new TypeError('bağlantı yok'); };
+  // Z listeden önce, tek başına silindi: geri gelmez.
+  await o.hepsi('oge');
+  await o.sil('oge', 'main', oge('z'));
+  await bekle(1100);
+  await o.sil('liste', 'main', id);
+  for (const ad of ['x', 'y']) await o.sil('oge', 'main', oge(ad));
+  await bekle();
+  m.liste.renameList(id, 'Gerilim');
+  await m.esitleme.esitle();
+  c.ag = () => undefined;
+  await esitlensin(m);
+  expect(oku('ozgurceizle.lists.v1').find((l: any) => l.id === id)).toMatchObject({name: 'Gerilim'});
+  expect(oku('ozgurceizle.lists.v1').find((l: any) => l.id === id).entries.map((e: any) => e.key).sort()).toEqual(['movie|x', 'movie|y']);
+  expect(await o.al('liste', 'main', id)).toMatchObject({ad: 'Gerilim'});
+  expect(await o.al('oge', 'main', oge('x'))).toMatchObject({o: {title: 'X'}});
+  expect(await o.al('oge', 'main', oge('y'))).toMatchObject({o: {title: 'Y'}});
+});
+
+it('değiştirilip eski haline getirilen sınır ve ad da son karardır (V6)', async () => {
+  const o = await Oteki.ac(adres);
+  await o.koy('profil', '', 'c1', {...COCUK, y: 7});
+  const {m} = await katil(o);
+  await o.koy('profil', '', 'c1', {y: 16, ad: 'Başka'});
+  await bekle();
+  for (const maxAge of [13, 7]) m.profiller.updateProfile('c1', {maxAge});
+  for (const name of ['Can', 'Çocuk']) m.profiller.updateProfile('c1', {name});
+  await esitlensin(m);
+  expect(m.profiller.getProfiles()[1]).toMatchObject({maxAge: 7, name: 'Çocuk'});
+  expect(await o.al('profil', '', 'c1')).toMatchObject({y: 7, ad: 'Çocuk'});
+});
+
+it('iki yakalama arasında eklenip silinen, başka cihazdakini de siler; yerel dosyanın adı çıkmaz (V7)', async () => {
+  const o = await Oteki.ac(adres);
+  const {m} = await katil(o);
+  const s = [100, 1000, 0, Date.now(), null, null];
+  const dizi = film('D', {mediaType: 'series', episodes: [bolum(1), bolum(2)]});
+  await o.koy('oge', 'main', JSON.stringify(['later', 'movie|x']), {o: film('X') as never, t: 1});
+  await o.koy('gecmis', 'main', 'movie|f', {o: film('F') as never, s});
+  await o.koy('gecmis', 'main', 'series|d', {o: film('D', {mediaType: 'series'}) as never, s, 'b:s1e1': [1, 1, 1, Date.now()]});
+  await o.koy('kanal', 'main', 'trt', {s: 1});
+  await bekle();
+  const yerel = film('gizli', {url: 'file:///C:/gizli.mkv'});
+  for (const x of [film('F'), yerel]) {
+    m.gecmis.recordProgress(x, null, 200, 1000);
+    m.gecmis.forgetEntry(m.gecmis.historyKey(x));
+  }
+  for (const x of [film('X'), yerel]) {
+    m.liste.addToList('later', x);
+    m.liste.removeFromList('later', x);
+  }
+  m.gecmis.markWatched(dizi, dizi.episodes);
+  await bekle();
+  m.gecmis.unmarkEpisodes(dizi, [bolum(1)]);
+  m.kanal.toggleFavorite('trt');
+  m.kanal.toggleFavorite('trt');
+  await esitlensin(m);
+  expect(gecmis(m)).toEqual(['D']);
+  expect(Object.keys(oku('ozgurceizle.history.v1')['series|d'].episodes)).toEqual(['s1e2']);
+  expect(oku('ozgurceizle.lists.v1')[0].entries).toEqual([]);
+  expect(kanallar() ?? []).toEqual([]);
+  expect(await o.al('gecmis', 'main', 'movie|f')).toBeUndefined();
+  expect(await o.al('oge', 'main', JSON.stringify(['later', 'movie|x']))).toBeUndefined();
+  expect(JSON.stringify(o.defter.satirlar())).not.toContain('gizli');
+});

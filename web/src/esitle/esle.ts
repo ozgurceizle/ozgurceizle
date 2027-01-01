@@ -91,20 +91,35 @@ export async function kodGoster(sunucu: Sunucu, ayar: {iptal?: AbortSignal; ara?
       if (typeof hesap !== 'string') throw new EslemeHatasi('uyusmuyor');
       const ekleyen = await cihazAdi(o);
       await yaz(sunucu, oda, ben, ayar.iptal);
+      let denendi = false;
+      // Öteki cihaz bunu eklemiş ya da birazdan ekleyecek olabilir.
+      const birak = async (hata: unknown): Promise<never> => {
+        await Hesap.vazgec(sunucu, kim, hesap);
+        throw hata;
+      };
+      ayar.iptal?.addEventListener('abort', () => {
+        if (!denendi) void Hesap.vazgec(sunucu, kim, hesap);
+      });
       return {
         sayi: await esleSayisi(taahhut, hesap, o, ben),
         // Öteki ekranda da onaylanana dek hesap bu cihazı tanımaz.
         async onayla() {
+          // Bırakılan kimlik arkada hesaptan çıkarılır: onunla yeniden bağlanan cihaz sonradan düşerdi.
+          if (denendi) throw new EslemeHatasi('uyusmuyor');
+          denendi = true;
           const son = Date.now() + ODA_OMRU;
           for (;;) {
             try {
-              return await Hesap.baglan(sunucu, kim, hesap, ekleyen, ayar.iptal);
+              await sunucu.istek('GET', '/v1/zincir?sonra=-1', undefined, {kim, hesap}, ayar.iptal);
+              break;
             } catch (hata) {
-              if ((hata as {kod?: string}).kod !== 'yetki') throw hata;
-              if (Date.now() > son) throw new EslemeHatasi('sure');
-              await uyu(ayar.ara ?? SORMA_ARASI, ayar.iptal);
+              // Beklerken bir an kopan bağlantı yeni kod gerektirmesin.
+              if (!['yetki', 'ag'].includes((hata as {kod?: string}).kod ?? '')) return birak(hata);
+              if (Date.now() > son) return birak(new EslemeHatasi('sure'));
+              await uyu(ayar.ara ?? SORMA_ARASI, ayar.iptal).catch(birak);
             }
           }
+          return Hesap.baglan(sunucu, kim, hesap, ekleyen, ayar.iptal).catch(birak);
         },
       };
     },

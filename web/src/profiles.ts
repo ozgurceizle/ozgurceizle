@@ -15,6 +15,11 @@ import {degistirildi, silindi} from './esitle/silinen';
 import {writeRaw} from './rawStorage';
 
 const PROFILES_KEY = 'ozgurceizle.profiles.v1';
+/**
+ * Son ebeveyn PIN'inin özeti. Cihazın korumalı olduğu profil listesinden ayrı durur: PIN'li profil silinse
+ * ya da liste bozulsa da kalkmaz, yalnız PIN bilerek kaldırılınca gider.
+ */
+const GUARDIAN_KEY = 'ozgurceizle.guardianPin';
 /** Seçili profil yalnızca bu oturumda hatırlanır: birden çok profil varsa her açılışta "Kim izliyor?" sorulur. */
 const ACTIVE_KEY = 'ozgurceizle.activeProfile';
 export const MAIN_PROFILE_ID = 'main';
@@ -64,6 +69,10 @@ export interface Profile {
   bedtime?: string;
   /** Daha önce kullanılan resimler, en yenisi başta. */
   recentAvatars?: RecentAvatar[];
+  /** Korumalı cihaza başka cihazdan geldi: ilk açılışında ebeveyn PIN'i sorulur. */
+  arrived?: boolean;
+  /** Başka cihazda silindi ama burada duruyor: silinsin mi kalsın mı, kullanıcı söyler. */
+  deletedElsewhere?: boolean;
 }
 
 export interface RecentAvatar {
@@ -105,8 +114,10 @@ const session = typeof window !== 'undefined' ? window.sessionStorage : undefine
 
 const DEFAULT_SEED = 'ozgurce-1';
 
+/** Korumalı cihazda boş ilk profil de sorulmadan açılmaz: sınırı yoktur. */
 function defaults(): Profile[] {
-  return [{id: MAIN_PROFILE_ID, name: 'Ben', avatarStyle: 'adventurer', avatarSeed: DEFAULT_SEED, createdAt: 0}];
+  const arrived = read<string>(local, GUARDIAN_KEY) ? {arrived: true} : {};
+  return [{id: MAIN_PROFILE_ID, name: 'Ben', avatarStyle: 'adventurer', avatarSeed: DEFAULT_SEED, createdAt: 0, ...arrived}];
 }
 
 /** Resmi hiç seçilmemiş ilk profil mi? */
@@ -114,12 +125,37 @@ export function isDefaultAvatar(profile: Profile): boolean {
   return !profile.avatarSeed || (profile.avatarStyle === 'adventurer' && profile.avatarSeed === DEFAULT_SEED);
 }
 
-let profiles: Profile[] = (() => {
+/** Depodaki profiller; yoksa ya da bozuksa null. */
+function savedProfiles(): Profile[] | null {
   const saved = read<Profile[]>(local, PROFILES_KEY);
-  if (!Array.isArray(saved)) return defaults();
+  if (!Array.isArray(saved)) return null;
   const valid = saved.filter(p => typeof p?.id === 'string' && p.id.length > 0 && typeof p.name === 'string');
-  return valid.some(p => p.id === MAIN_PROFILE_ID) ? valid : defaults();
-})();
+  return valid.some(p => p.id === MAIN_PROFILE_ID) ? valid : null;
+}
+
+let profiles: Profile[] = savedProfiles() ?? defaults();
+
+/** Cihazın ebeveyn PIN'i: PIN'li ilk profilinki; o profil artık yoksa adsız. */
+export function guardian(): {pin: string; name?: string} | null {
+  const owner = profiles.find(p => p.pin);
+  const pin = owner?.pin ?? read<string>(local, GUARDIAN_KEY);
+  return pin ? {pin, ...(owner && {name: owner.name})} : null;
+}
+
+/** PIN ekranındaki açıklama. */
+export const entryReason = (p: Profile): string =>
+  p.deletedElsewhere ? `${p.name} başka bir cihazda silindi. Devam etmek için PIN gir.`
+    : p.arrived && !p.pin ? `${p.name} başka bir cihazdan geldi. İlk açılışta ebeveyn PIN’i gerekli.`
+      : `${p.name} profili PIN ile korunuyor.`;
+
+function rememberGuardian() {
+  const now = guardian();
+  if (now && now.pin !== read(local, GUARDIAN_KEY)) writeRaw(GUARDIAN_KEY, JSON.stringify(now.pin));
+}
+rememberGuardian();
+
+/** Profile girerken sorulacak PIN'in özeti; sorulmayacaksa undefined. */
+export const entryPin = (p: Profile): string | undefined => p.pin ?? (p.arrived || p.deletedElsewhere ? guardian()?.pin : undefined);
 
 /** Süren taşıma ({from, to}): veri yeni kimliğe kopyalanıyor. */
 const MOVE_KEY = 'ozgurceizle.profiles.tasima';
@@ -166,7 +202,7 @@ let activeId: string | null = (() => {
   if (profiles.length !== 1 || switching || alwaysAskProfile()) return null;
   const only = profiles[0]!;
   // PIN'li profil kendiliğinden açılmaz: seçim ekranı atlanır ama PIN yine sorulur.
-  if (only.pin) {
+  if (entryPin(only)) {
     startupPin = only;
     return null;
   }
@@ -188,10 +224,33 @@ export function subscribeProfiles(fn: () => void) {
     listeners.delete(fn);
   };
 }
+/** Son değişiklik yazılamadıysa depoda kalan eski kayıt: bellektekinin yerine geçmez. */
+let stale: string | null = null;
+
 function commit(next: Profile[]) {
   profiles = next;
-  writeRaw(PROFILES_KEY, JSON.stringify(next));
+  stale = writeRaw(PROFILES_KEY, JSON.stringify(next)) ? null : local?.getItem(PROFILES_KEY) ?? null;
+  rememberGuardian();
   emit();
+}
+
+/** Başka pencerenin yazdığını alır. Her yazma bununla başlar: eski bellek ötekinin değişikliğini ezmesin. */
+export function reloadProfiles() {
+  const raw = local?.getItem(PROFILES_KEY) ?? null;
+  const now = JSON.stringify(profiles);
+  if (raw === null || raw === stale || raw === now) return;
+  const saved = savedProfiles();
+  if (!saved || JSON.stringify(saved) === now) return;
+  const closed = activeProfile() && !saved.some(p => p.id === activeId);
+  profiles = saved;
+  emit();
+  // Açık profil öteki pencerede silindi: mağazalar onun verisiyle yüklü, sayfa baştan başlar.
+  if (closed) openPicker(true);
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', e => {
+    if (e.key === PROFILES_KEY) reloadProfiles();
+  });
 }
 
 /* ------------------------------------------------------------ anahtarlar */
@@ -229,12 +288,19 @@ export function useActiveProfile(): Profile | null {
 
 /* ---------------------------------------------------------------- yazma */
 
-/** Profili seçer. Uygulama modülleri ilk kez bundan sonra yüklenir. */
+/** Profili seçer; PIN (bkz. `entryPin`) önceden sorulmuştur. Uygulama modülleri ilk kez bundan sonra yüklenir. */
 export function selectProfile(id: string) {
-  if (!profiles.some(p => p.id === id)) return;
+  const profile = profiles.find(p => p.id === id);
+  if (!profile) return;
   activeId = id;
   write(session, ACTIVE_KEY, id);
-  emit();
+  if (profile.arrived) commit(profiles.map(p => (p === profile ? without(p, 'arrived') : p)));
+  else emit();
+}
+
+function without(profile: Profile, mark: 'arrived' | 'deletedElsewhere'): Profile {
+  const {[mark]: _, ...rest} = profile;
+  return rest;
 }
 
 /**
@@ -257,6 +323,7 @@ function openPicker(how: true | 'manage') {
 }
 
 export function createProfile(name: string, avatarStyle: AvatarStyle, avatarSeed: string, extras: ProfileExtras = {}): Profile | null {
+  reloadProfiles();
   if (profiles.length >= MAX_PROFILES) return null;
   const profile: Profile = {
     id: newProfileId(),
@@ -294,12 +361,22 @@ export function recentAvatarsFor(profile: Profile | null, maxAge: number): Recen
 }
 
 export function updateProfile(id: string, patch: Partial<Pick<Profile, 'name' | 'avatarStyle' | 'avatarSeed'> & ProfileExtras>) {
+  reloadProfiles();
   const old = profiles.find(p => p.id === id);
   if (!old) return;
   const next = {...old, ...patch, recentAvatars: recentAvatarsAfter(old, patch), name: (patch.name ?? old.name).trim().slice(0, 24) || old.name};
   const changed = (Object.keys(SYNCED) as (keyof typeof SYNCED)[]).filter(field => next[field] !== old[field]).map(field => SYNCED[field]);
   if (changed.length) degistirildi({tur: 'profil', profil: '', anahtar: id, alanlar: changed});
-  commit(profiles.map(p => (p === old ? next : p)));
+  const all = profiles.map(p => (p === old ? next : p));
+  // Son PIN bilerek kaldırıldı: cihaz artık korumalı değil.
+  if (old.pin && !all.some(p => p.pin)) write(local, GUARDIAN_KEY, null);
+  commit(all);
+}
+
+/** PIN'li profili kalmamış cihazın korumasını kaldırır. */
+export function removeGuardian() {
+  write(local, GUARDIAN_KEY, null);
+  emit();
 }
 
 /** Profilin eşitlenen alanları (bkz. esitle/kopru.ts). */
@@ -318,9 +395,17 @@ function dropData(id: string) {
 /** Profili ve ona ait tüm kişisel verileri siler. Ana profil silinemez. */
 export function deleteProfile(id: string) {
   if (id === MAIN_PROFILE_ID) return;
+  reloadProfiles();
   silindi({tur: 'profil', profil: '', anahtar: id});
   dropData(id);
   commit(profiles.filter(p => p.id !== id));
+}
+
+/** Başka cihazda silinen profil kalsın: öteki cihazlara da kayıtlarıyla geri döner. */
+export function keepProfile(id: string) {
+  reloadProfiles();
+  degistirildi({tur: 'profil', profil: '', anahtar: id});
+  commit(profiles.map(p => (p.id === id ? without(p, 'deletedElsewhere') : p)));
 }
 
 /* ------------------------------------------------------------ eşitleme */
@@ -330,6 +415,7 @@ export function replaceProfiles(next: Profile[]): boolean {
   if (!writeRaw(PROFILES_KEY, JSON.stringify(next))) return false;
   const gone = profiles.filter(({id}) => id !== MAIN_PROFILE_ID && !next.some(p => p.id === id));
   profiles = next;
+  stale = null;
   gone.forEach(({id}) => dropData(id));
   emit();
   return true;
@@ -349,6 +435,7 @@ function moveProfile(from: string, to: string, next: Profile[]): boolean {
   }) && writeRaw(PROFILES_KEY, JSON.stringify(next));
   if (moved) {
     profiles = next;
+    stale = null;
     if (activeId === from) {
       activeId = to;
       write(session, ACTIVE_KEY, to);

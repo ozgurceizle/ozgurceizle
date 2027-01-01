@@ -75,7 +75,19 @@ Kayıt türleri (`web/src/esitle/kopru.ts`). `profil`, profil kimliğidir; ilk p
 
 - Bir kayıt yalnız kullanıcı sildiyse silinir. Cihazda bulunmaması (80'e kırpma, bozulan depo) silme sayılmaz.
 - İçerik bilgisinde vekilin portu ve anahtarı bulunmaz. Yalnız o cihazda açılan içerik (dosya, yerel sunucu) gönderilmez.
+- Silinen içerik defterde yoksa da (ekleme ile silme iki yakalama arasına düşmüş) silindiği yazılır; yalnız o cihazda açılan içerikse yazılmaz.
+- Değiştirilip eski değerine döndürülen alan da yeni damgasını alır: kullanıcının son kararıdır.
 - Profil PIN'i cihazda kalır.
+
+### Ebeveyn PIN'li cihaz
+
+Bir profilinde PIN olan cihaz korumalıdır. Koruma profil listesinden ayrı saklanır (`ozgurceizle.guardianPin`, son ebeveyn PIN'inin özeti): PIN'li profil silinse ya da liste bozulsa da sürer; yalnız PIN o cihazda bilerek kaldırılınca biter. PIN bilgisi eşitlenmez, öteki cihazlar korumadan etkilenmez.
+
+- Başka cihazdan gelen değişiklik yaş sınırını, günlük süreyi ve uyku saatini gevşetemez, yalnız sıkılaştırabilir.
+- PIN'li profil başka cihazda silinirse burada verisiyle durur. Açılmak istenince PIN sorulur; kullanıcı burada da silmeyi ya da tutmayı seçer. Tutulan profil hesaba kayıtlarıyla geri döner.
+- Başka cihazdan gelen profil ilk açılışında bir kez ebeveyn PIN'i ister.
+
+PIN'siz cihazda bunların hiçbiri sorulmaz. Her cihazda geçerli olan: başka cihazda silinen profil burada açıksa ya da silindikten sonra burada kullanıldıysa sessizce kaldırılmaz, seçim ekranında tutulup tutulmayacağı sorulur. Adı, resmi ya da sınırı sonradan burada değiştirildiyse sorulmadan yaşar.
 
 ## 5. İstek imzası
 
@@ -140,6 +152,7 @@ Kayıt durumu `{d?: damga, a: {alan: [damga, değer]}}`. Damga: `ms(9 hane, 36 t
 - Her eşitleme önce sunucu saatini ölçer. İleri kalmış cihaz saatiyle atılmış ve henüz gönderilmemiş damgalar, sıraları korunarak geri alınır; sunucuyla paylaşılmış damgaların altına inmez.
 - Canlı alanı da `d`'si de olmayan kayıt geçersizdir.
 - Gelen silme, henüz gönderilmemiş daha yeni bir yerel değişikliğe rastlarsa düşen alanlar yeni damgayla yeniden yazılır; öteki cihazlar kaydı eksiksiz kurar.
+- Silindikten sonra değiştirildiği için yaşayan profil ya da liste, onunla birlikte silinen (silme damgası en çok 1 sn uzak) yerel kayıtlarını da yeniden yazar.
 - İmzası doğru ama içeriği kabul edilemeyen `cakisma` kaydından yalnız `surum` öğrenilir.
 
 Bilinen sınırlar:
