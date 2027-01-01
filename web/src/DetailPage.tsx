@@ -47,6 +47,7 @@ import {useSettings} from './settings';
 import {isTvForced} from './tv';
 import type {EpisodeItem, MediaItem} from './api';
 import {useT} from './i18n';
+import {ozellikVar} from './kopruModu';
 import {currentTmdbId, isManualMatch, isUpcomingItem, searchTmdbCandidates, setTmdbMatch, tmdbImage, useArtwork, useIsDarkLogo} from './artwork';
 import type {TmdbCandidate, TmdbRef} from './artwork';
 import {continueEpisode, episodeKey, markWatched, progressRatio, remainingLabel, useHistoryEntry} from './history';
@@ -694,8 +695,8 @@ function DetailBody({
         {tmdb && <About tmdb={tmdb} isSeries={isSeries} />}
         {!tmdb && !isTmdbLoading && item && (
           <Text type="supporting" color="secondary">
-            Ek bilgi bulunamadı. Oyuncular, bölüm görselleri ve fragmanlar için Ayarlar → Görseller (TMDB) bölümünden
-            anahtar ekleyebilirsin.
+            Ek bilgi bulunamadı.
+            {ozellikVar('anahtarlar') && ' Oyuncular, bölüm görselleri ve fragmanlar için Ayarlar → Görseller (TMDB) bölümünden anahtar ekleyebilirsin.'}
           </Text>
         )}
       </VStack>

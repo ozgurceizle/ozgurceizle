@@ -19,6 +19,7 @@ import {installTvNavigation, isTvForced} from './tv';
 import {LIGHT_EVENT, watchFrames} from './hafif';
 import {getSettings, reloadSettings, useSettings, useThemeMode} from './settings';
 import {installErrorLog} from './errorLog';
+import {kopruModu} from './kopruModu';
 import {installPhoneRemoteKeys} from './remoteControl';
 import {esitlemeyiBaslat} from './esitle/baslat';
 import {hesapSorulsun} from './hesapSor';
@@ -33,6 +34,9 @@ installErrorLog();
 const App = lazy(() => import('./App').then(m => ({default: m.App})));
 const TvApp = lazy(() => import('./TvApp').then(m => ({default: m.TvApp})));
 const IlkAcilis = lazy(() => import('./IlkAcilis').then(m => ({default: m.IlkAcilis})));
+
+// Yalnız ev köprüsünün verdiği sayfada iner (bkz. kopruModu.ts).
+const KopruKapisi = lazy(() => import('./KopruKapisi').then(m => ({default: m.KopruKapisi})));
 
 installTvNavigation();
 window.addEventListener(LIGHT_EVENT, reloadSettings);
@@ -124,6 +128,16 @@ function Opening() {
   );
 }
 
+/** Köprünün sayfasında önce eşleme gelir; başka yerde doğrudan uygulama. */
+function Giris() {
+  if (!kopruModu()) return <Opening />;
+  return (
+    <Suspense fallback={null}>
+      <KopruKapisi>{() => <Opening />}</KopruKapisi>
+    </Suspense>
+  );
+}
+
 const root = document.getElementById('root');
 // Menü çubuğu indirme paneli (tray.rs): profil ve uygulama yüklenmez.
 const isDownloadsPanel = new URLSearchParams(window.location.search).get('panel') === 'downloads';
@@ -146,7 +160,7 @@ void lookReady.then(() => {
       <StrictMode>
         <ThemedRoot>
           <ErrorBoundary isWhole>
-            <Opening />
+            <Giris />
           </ErrorBoundary>
           {/* Ayrı durur: uygulama çökse de düzeltmeyi getiren güncelleme inebilsin. */}
           <ErrorBoundary onError={() => undefined}>

@@ -48,6 +48,7 @@ import {
 } from './subtitleStyle.ts';
 import type { SubtitleStyle } from './subtitleStyle.ts';
 import { SeekBackward10Icon, SeekForward10Icon } from './SeekIcons.tsx';
+import { isIos } from '../ios.ts';
 import { isAndroid } from '../tv.ts';
 import styles from './player.module.css';
 
@@ -118,11 +119,21 @@ function resolveColor(element: Element | null, css: string | undefined, fallback
 
 type Status = 'loading' | 'ready' | 'buffering' | 'error';
 
+interface NativeAudioTrack { enabled: boolean; label: string; language: string }
 type WebkitVideo = HTMLVideoElement & {
+  audioTracks?: EventTarget & ArrayLike<NativeAudioTrack>;
   webkitPresentationMode?: string;
   webkitShowPlaybackTargetPicker?: () => void;
   remote?: { prompt?: () => Promise<void> };
 };
+
+/** iOS'ta ses düzeyini yalnız cihazın tuşları değiştirir; Web Audio da yerel HLS'in sesini alamaz, video susar. */
+const CAN_SHAPE_AUDIO = !isIos;
+const AUDIO_SECTIONS = ['boost', 'night', 'audio-delay', 'mono', 'balance'];
+const NATIVE_HLS = 'application/vnd.apple.mpegurl';
+const nativeAudioTracks = (video: HTMLVideoElement | null) => Array.from((video as WebkitVideo | null)?.audioTracks ?? []);
+/** `http://` sayfasında pano yoktur. */
+const canCopyImage = () => Boolean(navigator.clipboard?.write) && typeof ClipboardItem === 'function';
 
 /* ------------------------------------------------------ alt bileşenler */
 
@@ -278,7 +289,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   /* Önizleme karesi: canlı yayında, dokunmatikte ve az bellekli cihazda kapalı. */
   const thumbnailSource = useMemo<ThumbnailSource | null>(() => {
     const lowMemory = ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 2;
-    if (!canSeek || isAndroid || lowMemory || !media.playbackUrl) return null;
+    if (!canSeek || isAndroid || isIos || lowMemory || !media.playbackUrl) return null;
     return { url: media.playbackUrl, isFile: media.format === 'file' };
   }, [canSeek, media.format, media.playbackUrl]);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -324,7 +335,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   }, [fsrEnabled, showToast, upscalerCanvas, video, webglSupported]);
   const audioGraph = useRef<AudioGraph | null>(null);
   useEffect(() => {
-    if (!video) return;
+    if (!video || !CAN_SHAPE_AUDIO) return;
     try {
       if (audioGraph.current?.video !== video) {
         if (!analyseAudio && !needsGraph(audioEffects)) return;
@@ -682,6 +693,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
   const selectAudio = useCallback((index: number) => {
     if (!Number.isInteger(index) || index < 0) return;
     if (hlsRef.current) hlsRef.current.audioTrack = index;
+    else nativeAudioTracks(videoRef.current).forEach((track, i) => { track.enabled = i === index; });
     setSelectedAudio(index);
   }, []);
 
@@ -974,12 +986,18 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       callbacksRef.current.onPlaybackError?.(message);
     };
 
+    /* iPhone pil tasarrufundayken dokunulmadan hiç yüklemez: bekleme yazısı yerine Oynat düğmesi görünsün. */
+    const onSuspend = () => {
+      if (isIos && element.readyState === 0 && element.paused && statusRef.current === 'loading') setStatus('ready');
+    };
+
     /* Doğrudan dosya bağlantısı (MP4/WebM): hls.js'e gerek yok, tarayıcı oynatır. */
     if (media.format === 'file') {
       /* Yeni src atanınca error sıfırlanır; boşsa olay önceki kaynağın temizliğinden kalmıştır. */
       const onFileError = () => element.error && fail('Video dosyası açılamadı. Bağlantının herkese açık ve doğrudan bir video dosyası (.mp4, .webm) olduğundan emin olun.');
       element.addEventListener('loadedmetadata', ready, { once: true });
       element.addEventListener('error', onFileError);
+      element.addEventListener('suspend', onSuspend);
       const stopStallWatch = watchFileStall(element, () => fail('Video sunucusu yanıt vermiyor. Yeniden deneyin veya başka bir kaynak seçin.'));
       element.src = media.playbackUrl;
       return () => {
@@ -987,6 +1005,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         stopStallWatch();
         element.removeEventListener('loadedmetadata', ready);
         element.removeEventListener('error', onFileError);
+        element.removeEventListener('suspend', onSuspend);
         if (durationRetry) element.removeEventListener('durationchange', durationRetry);
         element.removeAttribute('src');
         element.load();
@@ -999,10 +1018,40 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     let onOnline: (() => void) | undefined;
     let onOffline: (() => void) | undefined;
     const sourceUrl = media.playbackUrl;
-    // hls.js kendi hatalarını kurtarır. Yerel HLS'de ise tek hata kaynağı video öğesi.
-    const onNativeError = () => fail('Yayın yüklenemedi. İnternet bağlantınızı kontrol edip yeniden deneyin.');
+    /* Yerel HLS (Safari). hls.js kendi hatalarını kurtarır; burada tek hata kaynağı video öğesidir. */
+    let stopNative: (() => void) | undefined;
+    const startNative = (onFail: () => void) => {
+      const trackList = (element as WebkitVideo).audioTracks;
+      const readTracks = () => {
+        const tracks = nativeAudioTracks(element);
+        if (tracks.length < 2) return;
+        setAvailableAudioTracks(tracks.map((track, index) => ({
+          id: index, name: track.label, lang: track.language, label: track.label || track.language || `Ses ${index + 1}`,
+        })));
+        setSelectedAudio(Math.max(0, tracks.findIndex((track) => track.enabled)));
+      };
+      const onMeta = () => { readTracks(); ready(); };
+      const onNativeError = () => { if (element.error) onFail(); };
+      element.addEventListener('loadedmetadata', onMeta, { once: true });
+      element.addEventListener('error', onNativeError);
+      element.addEventListener('suspend', onSuspend);
+      trackList?.addEventListener?.('addtrack', readTracks);
+      const stopStallWatch = watchFileStall(element, onFail);
+      stopNative = () => {
+        stopNative = undefined;
+        stopStallWatch();
+        element.removeEventListener('loadedmetadata', onMeta);
+        element.removeEventListener('error', onNativeError);
+        element.removeEventListener('suspend', onSuspend);
+        trackList?.removeEventListener?.('addtrack', readTracks);
+      };
+      element.src = sourceUrl;
+    };
+    const failNative = () => fail('Yayın yüklenemedi. İnternet bağlantınızı kontrol edip yeniden deneyin.');
+    const canPlayNative = Boolean(element.canPlayType(NATIVE_HLS));
+    const hasMediaSource = 'MediaSource' in window || 'ManagedMediaSource' in window;
     /* hls.js ~400 KB; yalnızca gerçekten bir yayın açıldığında indirilir. */
-    import('hls.js').then(({ default: HlsClass }) => {
+    const startHls = () => import('hls.js').then(({ default: HlsClass }) => {
       if (cancelled) return;
       if (HlsClass.isSupported()) {
         const tier = detectDeviceTier();
@@ -1245,14 +1294,24 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         });
         hls.loadSource(sourceUrl);
         hls.attachMedia(element);
-      } else if (element.canPlayType('application/vnd.apple.mpegurl')) {
-        element.addEventListener('error', onNativeError, { once: true });
-        element.addEventListener('loadedmetadata', ready, { once: true });
-        element.src = media.playbackUrl;
+      } else if (canPlayNative) {
+        startNative(failNative);
       } else {
         fail('Bu tarayıcı bu yayın türünü oynatamıyor. Güncel Chrome, Safari ya da Firefox ile deneyin.');
       }
     }).catch(() => fail('Oynatıcı yüklenemedi. Bağlantınızı kontrol edip sayfayı yenileyin.'));
+
+    /* iPhone ve iPad yayını kendi açar: AirPlay, kilit ekranı ve tam ekran orada eksiksizdir. Açamadığını hls.js dener. */
+    if (canPlayNative && (isIos || !hasMediaSource)) {
+      startNative(() => {
+        if (!hasMediaSource) { failNative(); return; }
+        stopNative?.();
+        element.removeAttribute('src');
+        element.load();
+        setStatus('loading');
+        void startHls();
+      });
+    } else void startHls();
 
     return () => {
       cancelled = true;
@@ -1263,8 +1322,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       if (onOnline) window.removeEventListener('online', onOnline);
       if (onOffline) window.removeEventListener('offline', onOffline);
       if (durationRetry) element.removeEventListener('durationchange', durationRetry);
-      element.removeEventListener('loadedmetadata', ready);
-      element.removeEventListener('error', onNativeError);
+      stopNative?.();
       hlsRef.current?.destroy();
       hlsRef.current = null;
       element.removeAttribute('src');
@@ -1330,7 +1388,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
       else if (key === 'b' && canSeek) cycleLoop();
       else if (key === 'z' && returnTime != null && !event.repeat) undoSeek();
       else if (key === 'd' && !event.repeat) setShowStats(value => !value);
-      else if (key === 's') void captureFrame(true, 'clipboard');
+      else if (key === 's') void captureFrame(true, canCopyImage() ? 'clipboard' : 'file');
       else if (key === 'm') toggleMute();
       else if (key === 'f') callbacksRef.current.onFullscreenToggle?.();
       else if (key === 'p' && pipSupported) void togglePictureInPicture();
@@ -1576,7 +1634,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     const isDark = picture.brightness === DARK_SCENE.brightness && picture.contrast === DARK_SCENE.contrast
       && picture.saturation === DARK_SCENE.saturation;
     const pictureLevels = (values: number[]) => values.map((value) => ({ value: String(value), label: value === 100 ? 'Normal' : percentLabel(value) }));
-    return [
+    const sections: SettingsSection[] = [
       {
         id: 'boost', label: 'Ses yükseltme', value: String(boost),
         options: [1, 1.5, 2, 2.5, 3].map((value) => ({
@@ -1684,6 +1742,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
         onChange: (value) => setPicture({ saturation: Number(value) }),
       },
     ];
+    return CAN_SHAPE_AUDIO ? sections : sections.filter((section) => !AUDIO_SECTIONS.includes(section.id));
   }, [applyAudioSync, audioSyncMs, boost, fsrEnabled, setBoost, settings.audioBalance, settings.monoAudio, settings.nightMode, settings.picture, webglSupported]);
 
   const screenshotSection = useMemo<SettingsSection>(() => {
@@ -1691,8 +1750,8 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
     return {
       id: 'screenshot', label: 'Ekran görüntüsü', value: '',
       options: [
-        { value: 'clip-sub', label: 'Panoya kopyala (S)', description: subs ? 'Altyazıyla' : undefined },
-        ...(subs ? [{ value: 'clip', label: 'Panoya kopyala, altyazısız' }] : []),
+        ...(canCopyImage() ? [{ value: 'clip-sub', label: 'Panoya kopyala (S)', description: subs ? 'Altyazıyla' : undefined }] : []),
+        ...(subs && canCopyImage() ? [{ value: 'clip', label: 'Panoya kopyala, altyazısız' }] : []),
         { value: 'file-sub', label: 'PNG olarak kaydet', description: subs ? 'Altyazıyla' : undefined },
         ...(subs ? [{ value: 'file', label: 'PNG olarak kaydet, altyazısız' }] : []),
       ],
@@ -1903,7 +1962,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
               {!isAndroid && (
                 <div className={styles.volume}>
                   <IconButton className={styles.control} variant="ghost" size="lg" label={muted ? 'Sesi aç (M)' : 'Sesi kapat (M)'} tooltip={muted ? 'Sesi aç (M)' : 'Sesi kapat (M)'} icon={<VolumeIcon weight="bold" />} onClick={toggleMute} />
-                  <Slider
+                  {CAN_SHAPE_AUDIO && <Slider
                     containerClassName={styles.volumeSlider}
                     label="Ses seviyesi"
                     isLabelHidden
@@ -1913,7 +1972,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
                     value={muted ? 0 : volume}
                     formatValue={(value) => `Yüzde ${Math.round(value)}`}
                     onChange={(value: number) => changeVolume(value)}
-                  />
+                  />}
                   {boost > 1 && (
                     <button
                       type="button"
@@ -1962,7 +2021,7 @@ const HlsPlayer = forwardRef<PlayerHandle, HlsPlayerProps>(({
               {!cinemaMode && (
                 <PlayerSettings label="Ekran görüntüsü" icon={<Camera weight="bold" />} sections={[screenshotSection]} onOpenChange={onMenuOpenChange} className={styles.hideCompact} />
               )}
-              <PlayerSettings label="Ses ve görüntü" icon={<SlidersHorizontal weight="bold" />} sections={effectSections} onOpenChange={onMenuOpenChange} />
+              <PlayerSettings label={CAN_SHAPE_AUDIO ? 'Ses ve görüntü' : 'Görüntü'} icon={<SlidersHorizontal weight="bold" />} sections={effectSections} onOpenChange={onMenuOpenChange} />
               <PlayerSettings label="Oynatıcı ayarları" icon={<GearSix weight="bold" />} sections={settingsSections} onOpenChange={onMenuOpenChange} />
               {pipSupported && (
                 <IconButton className={`${styles.control} ${styles.hideCompact}`} variant="ghost" size="lg" label={pipActive ? 'Resim içinde resimden çık (P)' : 'Resim içinde resim (P)'} tooltip="Resim içinde resim (P)" icon={<PictureInPicture weight="bold" />} aria-pressed={pipActive} onClick={() => { void togglePictureInPicture(); }} />

@@ -75,6 +75,50 @@ describe('keşif', () => {
   });
 });
 
+describe('köprünün verdiği sayfa', () => {
+  const sayfa = (adres: string) => vi.stubGlobal('location', new URL(adres));
+  const sayfadaYukle = async (adres: string) => {
+    sayfa(adres);
+    vi.resetModules();
+    const modu = await import('./kopruModu');
+    return {modu, istemci: await modu.kopruIstemcisi(), api: (await import('./api')).api};
+  };
+
+  it('eşlenir, komutu sayfanın adresine yollar', async () => {
+    cevap = yol => yol === '/ev/kim' ? [200, {urun: 'ozgurceizle', surum: 1, ad: 'Telefon'}]
+      : yol === '/ev/esle/bitir' ? [200, {anahtar: ANAHTAR, tvId: TV}]
+      : yol === '/ev/cagir' ? [200, {sonuc: [{id: 'a'}]}] : [200, {tamam: true}];
+    const {istemci, api} = await sayfadaYukle('http://10.0.0.5:47330/');
+    const bulunan = (await istemci.sayfaKoprusu())!;
+    expect(bulunan).toEqual({ip: '10.0.0.5', ad: 'Telefon'});
+    // POST: tarayıcı `Origin` ekler, köprü bunu başka sitelerin isteklerinden ayrı sayar.
+    expect(istekler[0]).toMatchObject({yol: '/ev/kim', govde: {}});
+    await istemci.esleBitir(bulunan, 'x', '123456');
+    await expect(api.providers()).resolves.toEqual([{id: 'a'}]);
+    // İzin listesinde olmayan komut köprüye hiç sorulmaz.
+    await expect(api.panicShortcut()).resolves.toBeNull();
+    expect(istekler.filter(i => i.yol === '/ev/cagir')).toHaveLength(1);
+    expect(new Set(istekler.map(i => i.ip))).toEqual(new Set(['10.0.0.5']));
+  });
+  it('köprü gidince ağı taramaz, başka adresin kaydını kullanmaz', async () => {
+    cevap = () => 'ag';
+    localStorage.setItem(KAYIT, JSON.stringify({ip: '10.0.0.5', ad: 'Telefon', tvId: TV, anahtar: ANAHTAR}));
+    const {istemci} = await sayfadaYukle('http://10.0.0.5:47330/');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(istemci.kopruDurumu()).toBe('kopuk');
+    expect(new Set(istekler.map(i => i.ip))).toEqual(new Set(['10.0.0.5']));
+    const baska = await sayfadaYukle('http://10.0.0.6:47330/');
+    expect(baska.istemci.kopruDurumu()).toBe('eslesmemis');
+  });
+  it('iPad kendini dokunmatik Mac olarak bildirir, öbürleri boş gövde yollar', async () => {
+    cevap = () => [200, {istek: 'x', hane: 6, sureSn: 120, kalanDeneme: 5}];
+    await k.esleBasla('10.0.0.5');
+    vi.stubGlobal('navigator', {userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', maxTouchPoints: 5});
+    await k.esleBasla('10.0.0.5');
+    expect(istekler.map(i => i.govde)).toEqual([{}, {dokunmatik: true}]);
+  });
+});
+
 describe('bağlantı', () => {
   it('doğru kodla anahtar saklanır, hatanın ayrıntısı taşınır', async () => {
     cevap = () => [403, hata('kod_yanlis', {kalanDeneme: 4})];

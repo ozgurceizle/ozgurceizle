@@ -12,6 +12,8 @@ import {Card} from '@astryxdesign/core/Card';
 import {Link} from '@astryxdesign/core/Link';
 import {AspectRatio} from '@astryxdesign/core/AspectRatio';
 import {MapPin, ArrowsVertical, DownloadSimple, Moon, PictureInPicture, Record as RecordIcon, Screencast, Shuffle, Stack as StackIcon, StopCircle, Warning, FastForward, BookmarkSimple} from '@phosphor-icons/react';
+import {panoyaYaz} from './pano';
+import {ozellikVar} from './kopruModu';
 import {CastBar, CastDialog} from './CastDialog';
 import {useMorph} from './useMorph';
 import {toggleInList, useListIdsFor, useLists} from './lists';
@@ -20,7 +22,7 @@ import {useCastStatus} from './cast';
 import {bindMediaControls} from './player/mediaControls';
 import HlsPlayer from './player/HlsPlayer.tsx';
 import PlayerStage from './player/PlayerStage.tsx';
-import type {ContentInfo, Episode, Media, PlayerHandle} from './player/player.types.ts';
+import type {ContentInfo, Episode, FullscreenTarget, Media, PlayerHandle} from './player/player.types.ts';
 import type {SettingsSection} from './player/PlayerSettings.tsx';
 import type {TimelineMark} from './player/PlayerTimeline.tsx';
 import {EpisodesPanel} from './player/EpisodesPanel.tsx';
@@ -133,6 +135,10 @@ let channelsPanelOpen = false;
 /* Bölüm değişince de oynatıcı yeniden kurulur; pencere tam ekranda kaldığı için bu bilgi de taşınır. */
 let windowFullscreen = false;
 
+/** iPadOS 16.4'ten önceki Safari tam ekranı yalnız bu adlarla verir. */
+type WebkitDocument = Document & {webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => void};
+const fullscreenElement = () => document.fullscreenElement ?? (document as WebkitDocument).webkitFullscreenElement ?? null;
+
 /** Art arda kendiliğinden geçilen bölüm sayısı; bir tuş ya da tıklama sıfırlar. Oturum boyunca. */
 let autoAdvanceStreak = 0;
 const stillWatchingDue = () => autoAdvanceStreak >= STILL_WATCHING_AFTER;
@@ -231,6 +237,15 @@ export function Player({
   useEffect(() => {
     if (isTauri()) windowFullscreen = isFullscreen;
   }, [isFullscreen]);
+  /** Tarayıcı tam ekran vermeyince oynatıcı pencereyi kaplar; bundan yalnız biz çıkarız. */
+  const cssFullscreenRef = useRef(false);
+  useEffect(() => {
+    if (isTauri()) return undefined;
+    const sync = () => setIsFullscreen(cssFullscreenRef.current || Boolean(fullscreenElement()));
+    const events = ['fullscreenchange', 'webkitfullscreenchange'];
+    events.forEach(name => document.addEventListener(name, sync));
+    return () => events.forEach(name => document.removeEventListener(name, sync));
+  }, []);
 
   const variant = sources[Math.min(variantIndex, Math.max(sources.length - 1, 0))];
 
@@ -1080,14 +1095,11 @@ export function Player({
     const text = `Çalışmayan kaynak: ${variant.label}
 İçerik: ${where}
 Adres: ${variant.streamUrl.split('?')[0]}`;
-    void navigator.clipboard?.writeText(text).catch(() => {});
     const hasNext = variantIndex + 1 < sources.length;
-    showToast({
-      body: hasNext
-        ? 'Teşekkürler. Bildirim panoya kopyalandı (GitHub Issues için); sıradaki kaynağa geçiliyor.'
-        : 'Teşekkürler. Bildirim panoya kopyalandı (GitHub Issues için).',
+    void panoyaYaz(text).then(copied => showToast({
+      body: `Teşekkürler. ${copied ? 'Bildirim panoya kopyalandı (GitHub Issues için).' : 'Bu kaynak bundan sonra geri sıraya alınır.'}${hasNext ? ' Sıradaki kaynağa geçiliyor.' : ''}`,
       uniqueID: 'player-report',
-    });
+    }));
     if (hasNext) activateVariant(variantIndex + 1, true);
   }, [variant, title, episode, variantIndex, sources, showToast, activateVariant]);
 
@@ -1266,14 +1278,18 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
             },
           ]
         : []),
-      {
-        id: 'cast',
-        label: 'Televizyona gönder',
-        icon: <Icon icon={Screencast} />,
-        value: '',
-        options: [{value: 'open', label: 'Chromecast ya da TV sayfası…', description: 'Video televizyonda kaldığı yerden sürer'}],
-        onChange: () => void openCast(),
-      },
+      ...(ozellikVar('yayinla')
+        ? [
+            {
+              id: 'cast',
+              label: 'Televizyona gönder',
+              icon: <Icon icon={Screencast} />,
+              value: '',
+              options: [{value: 'open', label: 'Chromecast ya da TV sayfası…', description: 'Video televizyonda kaldığı yerden sürer'}],
+              onChange: () => void openCast(),
+            },
+          ]
+        : []),
       ...(variant
         ? [
             {
@@ -1315,30 +1331,27 @@ Adres: ${variant.streamUrl.split('?')[0]}`;
   );
 
   const toggleFullscreen = useCallback(async () => {
-    const target = playerRef.current?.getFullscreenElement();
-    if (target?.webkitEnterFullscreen) {
-      target.webkitEnterFullscreen();
-      return;
-    }
-
     if (!isTauri()) {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
+      const page = document as WebkitDocument;
+      if (fullscreenElement()) {
+        await (page.exitFullscreen ?? page.webkitExitFullscreen)?.call(page);
         return;
       }
-
-      const stageElement = stageRef.current;
-      if (stageElement?.requestFullscreen) {
-        try {
-          await stageElement.requestFullscreen();
-          return;
-        } catch {
-          setIsFullscreen(true);
-          return;
-        }
+      if (cssFullscreenRef.current) {
+        setIsFullscreen(cssFullscreenRef.current = false);
+        return;
       }
-
-      setIsFullscreen(value => !value);
+      const target = playerRef.current?.getFullscreenElement();
+      const stageElement = stageRef.current as FullscreenTarget | null;
+      const request = stageElement?.requestFullscreen ?? stageElement?.webkitRequestFullscreen;
+      try {
+        // iPhone: yalnız videonun kendisi tam ekran olur; bilgisi inmeden istenirse hata verir.
+        if (target?.webkitEnterFullscreen) target.webkitEnterFullscreen();
+        else if (request) await request.call(stageElement);
+        else setIsFullscreen(cssFullscreenRef.current = true);
+      } catch {
+        setIsFullscreen(cssFullscreenRef.current = true);
+      }
       return;
     }
 

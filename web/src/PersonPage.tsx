@@ -19,6 +19,7 @@ import {useToast} from '@astryxdesign/core/Toast';
 import {toggleFollowPerson, useIsFollowingPerson} from './personFollow';
 
 import type {MediaItem} from './api';
+import {ozellikVar} from './kopruModu';
 import {tmdbImage} from './artwork';
 import {ageOf, departmentName, formatDate, useTmdbPerson} from './tmdbData';
 import type {PersonCredit, TmdbPerson} from './tmdbData';
@@ -83,7 +84,7 @@ export function PersonPage({
         ) : (
           <EmptyState
             title="Kişi bilgileri alınamadı"
-            description={person.status === 'error' ? person.error : 'TMDB anahtarı gerekli: Ayarlar → Görseller (TMDB).'}
+            description={person.status === 'error' ? person.error : ozellikVar('anahtarlar') ? 'TMDB anahtarı gerekli: Ayarlar → Görseller (TMDB).' : 'Biraz sonra yeniden dene.'}
           />
         )}
       </VStack>

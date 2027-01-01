@@ -1,4 +1,5 @@
 /** Oynatıcıların ortak, React'tan bağımsız yardımcıları. */
+import {isIos} from '../ios';
 import {scopedKey} from '../profiles';
 import type {DeviceTier} from './deviceProfile';
 
@@ -81,7 +82,9 @@ export function watchFileStall(video: HTMLVideoElement, onStall: () => void, lim
   let lastTime = video.currentTime;
   const alive = () => { stuckFor = 0; };
   const timer = setInterval(() => {
-    const starved = video.readyState < 3 && (!video.paused || video.readyState === 0);
+    // NETWORK_IDLE (1): iPhone dokunuş beklerken hiç yüklemez; bu, sunucunun sustuğu anlamına gelmez.
+    const waitsForTap = video.paused && video.networkState === 1;
+    const starved = video.readyState < 3 && !waitsForTap && (!video.paused || video.readyState === 0);
     if (!starved || video.error || video.ended || video.currentTime !== lastTime || navigator.onLine === false) {
       lastTime = video.currentTime;
       stuckFor = 0;
@@ -299,11 +302,10 @@ export function isTypingTarget(target: EventTarget | null): boolean {
   return Boolean(element?.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="dialog"], [role="menu"], [role="listbox"]'));
 }
 
-/** iOS'ta genel tam ekran yerine yerel video tam ekranını kullanmalı mı? */
+/** iPhone'da sayfa öğesi tam ekran olamaz, yalnız video olur. iPad'de olur: kendi kontrollerimiz ve altyazımız kalır. */
 export function needsVideoElementFullscreen(video: HTMLVideoElement | null): boolean {
   if (!video || typeof navigator === 'undefined') return false;
   const webkitVideo = video as HTMLVideoElement & { webkitEnterFullscreen?: () => void };
-  const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent)
-    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  return isIOS && typeof webkitVideo.webkitEnterFullscreen === 'function';
+  if (document.fullscreenEnabled || (document as Document & { webkitFullscreenEnabled?: boolean }).webkitFullscreenEnabled) return false;
+  return isIos && typeof webkitVideo.webkitEnterFullscreen === 'function';
 }

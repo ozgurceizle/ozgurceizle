@@ -553,7 +553,7 @@ async fn kopru_cagir(
 
 fn kopru_kur(app: &tauri::AppHandle) -> kopru::Kopru {
     use tauri::{Emitter, Manager};
-    let (cagiran, bildiren) = (app.clone(), app.clone());
+    let (cagiran, bildiren, sunan) = (app.clone(), app.clone(), app.clone());
     kopru::Kopru::new(
         app.state::<AppState>().proxy.clone(),
         app.path().app_data_dir().ok(),
@@ -564,10 +564,20 @@ fn kopru_kur(app: &tauri::AppHandle) -> kopru::Kopru {
         Arc::new(move || {
             let _ = bildiren.emit_to("main", "kopru-degisti", ());
         }),
+        Arc::new(move |ad| {
+            let dosyalar = sunan.asset_resolver();
+            // Çözücü bulamadığı dosya yerine index.html verir. Geliştirmede gömülü liste
+            // boştur, dosya doğrudan `dist/`ten okunur.
+            let yol = format!("/{ad}");
+            if !tauri::is_dev() && !dosyalar.iter().any(|(k, _)| k == yol.as_str()) {
+                return None;
+            }
+            dosyalar.get(yol).map(|d| d.bytes)
+        }),
     )
 }
 
-/// Ev köprüsü: Samsung / LG uygulamaları için durum, bekleyen kod ve bağlı TV'ler.
+/// Ev köprüsü: Samsung / LG uygulamaları ve tarayıcılar için durum, bekleyen kod ve bağlı TV'ler.
 #[tauri::command]
 fn kopru_durum(kopru: State<'_, kopru::Kopru>) -> kopru::KopruDurumu {
     kopru.durum()

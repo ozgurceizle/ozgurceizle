@@ -11,17 +11,18 @@ import {Update} from './screens/Update';
 import {Icon, type IconName} from './core/Icon';
 import {ScreenError} from './core/ScreenError';
 import {due, update, watchUpdates} from './data/update';
+import {hasCategories} from './data/categories';
 import {preferences} from './data/settings';
 import {onHomeLink} from './data/homeLink';
 import {watchHomeScreen} from './data/homeScreen';
 import {activeProfile, switchProfile} from '../profiles';
-import {uygulamadanCik} from './paket/cihaz';
+import {kopruyleCalisir} from '../kopruModu';
+import {kapat, sayfaVarken} from './paket/istemci';
 import {ESITLENDI, esitlemeyiBaslat} from '../esitle/baslat';
 
 const icons: IconName[] = ['home', 'film', 'series', 'grid', 'live', 'search', 'saved', 'settings'];
 const pages = ['Ana sayfa', 'Filmler', 'Diziler', 'Kategoriler', 'Canlı TV', 'Arama', 'Listem', 'Ayarlar'];
-if (import.meta.env.VITE_TV_PAKET) {
-  // Tür bilgisi köprüden gelmez (docs/ev-koprusu.md): kategoriler boş kalırdı.
+if (!hasCategories()) {
   icons.splice(3, 1);
   pages.splice(3, 1);
 }
@@ -55,7 +56,7 @@ export default function App() {
     return true;
   }
   function pick(id: string) {
-    if (id === 'profile') { close(); switchProfile(); }
+    if (id === 'profile') { close(); sayfaVarken(switchProfile); }
     else if (id === 'update') openUpdate();
     else choose(pages.indexOf(id));
   }
@@ -68,8 +69,8 @@ export default function App() {
     const screen = focused().screen;
     if (due() && !overlay() && (pages.includes(screen) || screen === 'settings')) untrack(openUpdate);
   });
-  // Samsung ve LG paketi kendini güncelleyemez.
-  if (!import.meta.env.VITE_TV_PAKET) onMount(() => onCleanup(watchUpdates()));
+  // Samsung ve LG paketi kendini güncelleyemez; köprünün sayfası uygulamayla birlikte yenilenir.
+  if (!kopruyleCalisir()) onMount(() => onCleanup(watchUpdates()));
   onMount(() => onCleanup(watchHomeScreen()));
   /** TV'nin ana ekranından seçilen içeriğin geçmiş anahtarı; sayfasını ana sayfa açar. */
   const [linked, link] = createSignal('');
@@ -89,9 +90,15 @@ export default function App() {
   function leave(i: number) {
     close();
     if (!i) return;
-    if (import.meta.env.VITE_TV_PAKET) uygulamadanCik();
+    if (kopruyleCalisir()) kapat(stay);
     else if ('__TAURI_INTERNALS__' in window && !import.meta.env.DEV) void exit(0).catch(switchProfile);
     else switchProfile();
+  }
+  /** Tarayıcı sekmesi kendini kapatamaz. */
+  function stay() {
+    if (overlay()) return;
+    show('stay');
+    pushScreen({id:'exit', rows: () => [{id:'exit',size: () => 1}], onBack:close, onSelect:close});
   }
   function confirmExit() {
     show('exit');
@@ -132,6 +139,12 @@ export default function App() {
       </button>}</Show>
     </nav>
     <Show when={overlay() === 'update'}><Update close={() => show('')}/></Show>
+    <Show when={overlay() === 'stay'}>
+      <section class="confirm" role="dialog">
+        <h2>Çıkmak için tarayıcıyı kapat</h2>
+        <button data-focused="true" onClick={close}>Tamam</button>
+      </section>
+    </Show>
     <Show when={overlay() === 'exit'}>
       <section class="confirm" role="dialog">
         <h2>Çıkmak istiyor musun?</h2>

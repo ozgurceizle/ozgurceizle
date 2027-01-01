@@ -9,6 +9,7 @@ import {HStack, VStack} from '@astryxdesign/core/Stack';
 import {Heading, Text} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
 
+import {panoyaYaz} from './pano';
 import type {Cizim} from './bulut';
 import {SunucuHatasi} from './esitle/ag';
 import {EslemeHatasi} from './esitle/esle';
@@ -366,7 +367,7 @@ export function KurtarmaKodu({kod, onDone, onSonra}: {kod: string; onDone?: () =
         <Dugme label="Yazdım" variant="primary" onClick={() => void koduYazdim().then(onDone)} />
         <Dugme
           label={kopyalandi ? 'Kopyalandı' : 'Kopyala'}
-          onClick={() => void navigator.clipboard?.writeText(kod).then(() => setKopyalandi(true), () => undefined)}
+          onClick={() => void panoyaYaz(kod).then(setKopyalandi)}
         />
         <Dugme label="Sonra" variant="ghost" onClick={onSonra} />
       </Dugmeler>

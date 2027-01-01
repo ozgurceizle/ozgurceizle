@@ -12,6 +12,12 @@ const desktop = (v: string) => [
   `Ozgurceizle_${v}_x64.dmg`,
   `Ozgurceizle_${v}_x64_en-US.msi`,
 ];
+const arm = (v: string) => [
+  `Ozgurceizle-${v}-1.aarch64.rpm`,
+  `Ozgurceizle_${v}_aarch64.AppImage`,
+  `Ozgurceizle_${v}_arm64-setup.exe`,
+  `Ozgurceizle_${v}_arm64.deb`,
+];
 const android = (v: string) => ['arm', 'arm64', 'universal', 'x86', 'x86_64'].map(abi => `Ozgurceizle-Android-${abi}-v${v}.apk`);
 const all = (v: string) => [...desktop(v), ...android(v)];
 
@@ -86,6 +92,29 @@ describe('planDownloads', () => {
     expect(new Set(allUrls(plan))).toEqual(new Set([RELEASES_URL]));
   });
 
+  it('ARM paketi x64 düğmesine karışmaz, ayrı bağlantı olur', () => {
+    const plan = planDownloads([release('3.3.0', [...all('3.3.0'), ...arm('3.3.0')].sort())]);
+    const names = (p: Platform) => urls(plan, p).map(u => u.split('/').pop());
+    expect(names('windows')).toEqual([
+      'Ozgurceizle_3.3.0_x64-setup.exe',
+      'Ozgurceizle_3.3.0_x64_en-US.msi',
+      'Ozgurceizle_3.3.0_arm64-setup.exe',
+    ]);
+    expect(names('linux')).toEqual([
+      'Ozgurceizle_3.3.0_amd64.AppImage',
+      'Ozgurceizle_3.3.0_amd64.deb',
+      'Ozgurceizle-3.3.0-1.x86_64.rpm',
+      'Ozgurceizle_3.3.0_aarch64.AppImage',
+      'Ozgurceizle_3.3.0_arm64.deb',
+    ]);
+    expect(plan.downloads.flatMap(d => d.links.filter(l => l.isArm))).toHaveLength(3);
+  });
+
+  it('yalnız ARM dosyası olan sürüm x64 düğmesini değiştirmez', () => {
+    const plan = planDownloads([release('3.3.0', arm('3.3.0')), release('3.2.0', all('3.2.0'))]);
+    expect(urls(plan, 'windows')[0]).toBe('https://dl/v3.2.0/Ozgurceizle_3.2.0_x64-setup.exe');
+  });
+
   it('Apple Silicon ve universal APK başta gelir', () => {
     const plan = planDownloads([release('3.0.0', all('3.0.0'))]);
     expect(urls(plan, 'mac').map(u => u.split('_').pop())).toEqual(['aarch64.dmg', 'x64.dmg']);
@@ -139,14 +168,24 @@ describe('loadDownloadPlan', () => {
 });
 
 describe('detectPlatform', () => {
-  it.each<[string, Platform]>([
+  it.each<[string, Platform | null]>([
     ['Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'windows'],
     ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 'mac'],
     ['Mozilla/5.0 (X11; Linux x86_64)', 'linux'],
     ['Mozilla/5.0 (Linux; Android 14; Pixel 8)', 'android'],
     ['Mozilla/5.0 (Linux; Android 12; BRAVIA 4K VH2)', 'android'],
     ['Mozilla/5.0 (Linux; Android 9; AFTMM)', 'android'],
+    ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', null],
+    ['Mozilla/5.0 (Windows NT 10.0; Win64; x64; Xbox; Xbox Series X)', null],
+    ['Mozilla/5.0 (PlayStation; PlayStation 5/9.00)', null],
+    ['Mozilla/5.0 (SMART-TV; Linux; Tizen 7.0)', null],
+    ['Mozilla/5.0 (Web0S; Linux/SmartTV)', null],
+    ['Mozilla/5.0 (X11; CrOS x86_64 14541.0.0)', null],
   ])('%s → %s', (ua, expected) => {
-    expect(detectPlatform(ua)).toBe(expected);
+    expect(detectPlatform(ua, 0)).toBe(expected);
+  });
+
+  it('dokunmatik Mac aslında iPad’dir', () => {
+    expect(detectPlatform('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 5)).toBeNull();
   });
 });

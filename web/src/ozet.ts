@@ -1,6 +1,6 @@
 /**
  * Eşzamanlı SHA-256 ve HMAC. TV'deki sayfa `file://` üzerinden açılır; eski Chromium orada `crypto.subtle`
- * vermez. Yalnız ev köprüsü istemcisi kullanır.
+ * vermez, köprünün `http://` sayfasında hiçbir tarayıcı vermez. Ev köprüsü istemcisi ve profil PIN'i kullanır.
  */
 const BAS = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
 const K = [

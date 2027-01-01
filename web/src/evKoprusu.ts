@@ -1,9 +1,9 @@
 /**
- * Ev köprüsü istemcisi (docs/ev-koprusu.md): Samsung ve LG paketlerinde Rust çekirdeği yoktur; katalog,
- * arama ve akışlar aynı ağdaki telefon ya da bilgisayar uygulamasından gelir.
+ * Ev köprüsü istemcisi (docs/ev-koprusu.md): Samsung ve LG paketlerinde ve köprünün verdiği sayfada Rust
+ * çekirdeği yoktur; katalog, arama ve akışlar aynı ağdaki telefon ya da bilgisayar uygulamasından gelir.
  *
- * Yalnız TV paketinde kullanılır (`VITE_TV_PAKET`); öteki derlemelerde ağaç budamayla düşer.
- * Yüklenince hiçbir iş yapmamalı.
+ * TV paketi (`VITE_TV_PAKET`) doğrudan içe aktarır. Köprü sayfası yalnız `kopruModu.ts`teki `kopruIstemcisi()`
+ * ile alır: ayrı parçadır, Tauri'de hiç inmez. Yüklenince hiçbir iş yapmamalı.
  */
 import {ascii, hmac, onalti, sha256} from './ozet';
 
@@ -99,11 +99,11 @@ async function istek<T>(ip: string, yol: string, {govde, anahtar, ms, iptal}: Se
 
 // ---------------------------------------------------------------- keşif
 
-/** O adreste Özgürce İzle köprüsü var mı? */
-export async function kim(yazilan: string, ms = KIM_MS, iptal?: AbortSignal): Promise<Bulunan | null> {
+/** O adreste Özgürce İzle köprüsü var mı? `govde` verilirse POST ile sorulur. */
+export async function kim(yazilan: string, ms = KIM_MS, iptal?: AbortSignal, govde?: unknown): Promise<Bulunan | null> {
   // "192.168.001.020": başındaki sıfırlar tarayıcıda sekizlik sayılır.
   const ip = sayilar(yazilan).join('.');
-  const yanit = await istek<{urun?: string; surum?: number; ad?: string}>(ip, '/ev/kim', {ms, iptal}).catch(() => null);
+  const yanit = await istek<{urun?: string; surum?: number; ad?: string}>(ip, '/ev/kim', {ms, iptal, govde}).catch(() => null);
   if (yanit?.urun !== 'ozgurceizle') return null;
   return {ip, ad: yanit.ad === 'Telefon' ? 'Telefon' : 'Bilgisayar', ...(yanit.surum !== SURUM && {uyumsuz: true})};
 }
@@ -123,7 +123,10 @@ export async function tara(ipler: readonly string[], bulundu: (b: Bulunan) => vo
 // ---------------------------------------------------------------- eşleme
 
 export interface Esleme { istek: string; hane: number; sureSn: number; kalanDeneme: number }
-export const esleBasla = (ip: string, iptal?: AbortSignal) => istek<Esleme>(ip, '/ev/esle/basla', {govde: {}, ms: ESLEME_MS, iptal});
+/** iPadOS kendini Mac diye tanıtır; listede "iPad" yazsın. */
+const ipadMi = () => /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
+export const esleBasla = (ip: string, iptal?: AbortSignal) =>
+  istek<Esleme>(ip, '/ev/esle/basla', {govde: ipadMi() ? {dokunmatik: true} : {}, ms: ESLEME_MS, iptal});
 export const esleIptal = (ip: string, id: string) =>
   void istek(ip, '/ev/esle/iptal', {govde: {istek: id}, ms: DURUM_MS}).catch(() => undefined);
 
@@ -145,6 +148,7 @@ let kanit: {kayit: KopruKaydi; an: number; sonuc: Promise<void>} | undefined;
 /**
  * Anahtar, köprünün onu zaten bildiği kanıtlanmadan hiçbir adrese gönderilmez: aynı adrese geçen ya da köprü
  * gibi davranan başka bir cihaz onu alamaz. Kanıt köprünün kendi adresini de içerir, aktarılan kanıt tutmaz.
+ * Tarayıcı sayfasını korumaz: orada bu kodu da adresteki cihaz verir (docs/ev-koprusu.md, "Saklama ve güvenlik").
  */
 async function kanitIste({ip, tvId, anahtar}: KopruKaydi): Promise<void> {
   const sayi = onalti(crypto.getRandomValues(new Uint8Array(16)));
@@ -224,12 +228,12 @@ export function adresleriTasi({ip, tvId}: Pick<KopruKaydi, 'ip' | 'tvId'>) {
   }
 }
 
-/** Açılışta bir kez, kayıtlı afişleri okuyan modüllerden önce çağrılır. Kayıt varsa bağlantı arkada denetlenir. */
-export function kopruyuBaslat(tvAdresleri: () => Promise<string[]>): void {
+/** Açılışta bir kez, kayıtlı afişleri okuyan modüllerden önce çağrılır. Kayıt varsa bağlantı arkada denetlenir; `yalniz` verilirse başka adresin kaydı kullanılmaz. */
+export function kopruyuBaslat(tvAdresleri: () => Promise<string[]>, yalniz?: string): void {
   adresler = tvAdresleri;
   try {
     const ham = JSON.parse(localStorage.getItem(KAYIT_ANAHTARI) ?? 'null') as KopruKaydi | null;
-    if (ham && yerelIpMi(ham.ip) && typeof ham.anahtar === 'string' && typeof ham.tvId === 'string') kayit = ham;
+    if (ham && yerelIpMi(ham.ip) && (!yalniz || ham.ip === yalniz) && typeof ham.anahtar === 'string' && typeof ham.tvId === 'string') kayit = ham;
   } catch {
     /* kayıt yok ya da bozuk: yeniden eşlenir */
   }
@@ -238,6 +242,16 @@ export function kopruyuBaslat(tvAdresleri: () => Promise<string[]>): void {
   durum = 'bagli';
   void yokla();
 }
+
+/**
+ * Sayfayı köprünün kendisi verdiyse: adres `location.hostname`dir, ağ hiç taranmaz. Köprünün adresi değişince
+ * yeni adres açılır; ayrı kaynak olduğundan orada yeniden eşlenir.
+ */
+export function sayfadanBaslat(): void {
+  kopruyuBaslat(async () => [], location.hostname);
+}
+/** Sayfayı veren köprü; yanıt vermiyorsa `null`. POST `Origin` taşır: kaynaksız istekleri başka bir site de tüketebilir. */
+export const sayfaKoprusu = (iptal?: AbortSignal) => kim(location.hostname, DURUM_MS, iptal, {});
 
 export const tvAdresleri = () => adresler().catch((): string[] => []);
 

@@ -1,6 +1,7 @@
 import {createSignal} from 'solid-js';
 import type {MediaItem, MediaType} from '../../api';
 import {tmdb, tmdbImage, tmdbKey, type TmdbType} from '../../artwork';
+import {kopruModu} from '../../kopruModu';
 import {isAnime} from './catalog';
 import {isLocal} from '../../local';
 import {metaOf} from '../../meta';
@@ -23,6 +24,12 @@ export const CATEGORIES: Category[] = [
   named('anime', 'Anime'), named('animasyon', 'Animasyon'), named('aile', 'Aile'), named('belgesel', 'Belgesel'),
   named('savas', 'Savaş'), named('tarih', 'Tarih'), named('muzik', 'Müzik'), named('western', 'Western'),
 ];
+
+/**
+ * Köprü tür bilgisi vermez (docs/ev-koprusu.md): kategoriler orada yalnız TMDB ile dolar. Samsung ve LG paketi
+ * TMDB'ye de soramaz; gösterilse boş kalırdı.
+ */
+export const hasCategories = () => !import.meta.env.VITE_TV_PAKET && (!kopruModu() || !!tmdbKey());
 
 export const hasType = (category: Category, type: MediaType) => !category.genre || hasLibrary(category.genre, tmdbTypeOf(type));
 export const queryOf = (category: Category, type: MediaType): LibraryQuery =>

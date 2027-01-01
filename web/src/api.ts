@@ -2,12 +2,18 @@ import {invoke as cekirdek} from '@tauri-apps/api/core';
 import {preferAudio} from './audioPref';
 import {kopruCagir} from './evKoprusu';
 import {sortByHealth} from './health';
+import {kopruIstemcisi, kopruModu} from './kopruModu';
 import {isWebApiEnabled, webApiCall} from './webApi';
 import {getSettings} from './settings';
 import {isRetiredSource, sourceAlias} from './sourceNames';
 
-/** Samsung ve LG paketinde Rust çekirdeği yoktur: komutlar ev köprüsüne gider (docs/ev-koprusu.md). */
-const invoke: <T>(komut: string, veri?: Record<string, unknown>) => Promise<T> = import.meta.env.VITE_TV_PAKET ? kopruCagir : cekirdek;
+/**
+ * Samsung ve LG paketinde ve köprünün verdiği sayfada Rust çekirdeği yoktur: komutlar ev köprüsüne gider
+ * (docs/ev-koprusu.md). Sayfada köprü istemcisi ilk komutla iner; Tauri'de hiç inmez.
+ */
+const invoke: <T>(komut: string, veri?: Record<string, unknown>) => Promise<T> = import.meta.env.VITE_TV_PAKET ? kopruCagir
+  : kopruModu() ? (komut, veri) => kopruIstemcisi().then(k => k.kopruCagir(komut, veri))
+  : cekirdek;
 
 export type MediaType = 'movie' | 'series';
 
@@ -132,6 +138,9 @@ export interface EpgQuery {
   names: string[];
 }
 
+/** Köprü yalnız izin listesindeki komutları çalıştırır; öbürleri hiç sorulmaz, boş sonuç döner. */
+const komutYok = () => isWebApiEnabled() || kopruModu();
+
 export const api = {
   providers: () =>
     isWebApiEnabled() ? webApiCall<ProviderInfo[]>('GET', '/v1/providers') : invoke<ProviderInfo[]>('get_providers'),
@@ -160,10 +169,10 @@ export const api = {
       : invoke<StreamResult | null>('extract_episode_stream', {series, episode, forceRefresh})
     ).then((s: StreamResult | null) => preferAudio(sortByHealth(s), series.url)),
   /** Panic key that hides the app ("F9"); null on Android or if none could be registered. */
-  panicShortcut: () => (isWebApiEnabled() ? Promise.resolve(null) : invoke<string | null>('panic_shortcut')),
+  panicShortcut: () => (komutYok() ? Promise.resolve(null) : invoke<string | null>('panic_shortcut')),
   /** "Ctrl+Shift+H" / "F9"; "" turns it off. Returns the shortcut now in use. */
   setPanicShortcut: (shortcut: string) =>
-    isWebApiEnabled() ? Promise.resolve(null) : invoke<string | null>('set_panic_shortcut', {shortcut}),
+    komutYok() ? Promise.resolve(null) : invoke<string | null>('set_panic_shortcut', {shortcut}),
   liveChannels: (forceRefresh = false) =>
     isWebApiEnabled()
       ? webApiCall<LiveChannel[]>('GET', `/v1/live${forceRefresh ? '?refresh=1' : ''}`)
@@ -174,12 +183,12 @@ export const api = {
       : invoke<IptvList>('iptv_load', {source, forceRefresh}),
   /** Films and series of the user's own list (Xtream VOD or M3U file entries). */
   iptvVod: (source: IptvSourceInput, forceRefresh = false) =>
-    isWebApiEnabled()
+    komutYok()
       ? Promise.resolve<IptvVodItem[]>([])
       : invoke<IptvVodItem[]>('iptv_vod', {source, forceRefresh}),
   /** Now / next per channel id from an XMLTV guide. */
   iptvEpg: (url: string, channels: EpgQuery[], forceRefresh = false) =>
-    isWebApiEnabled()
+    komutYok()
       ? Promise.resolve<Record<string, Programme[]>>({})
       : invoke<Record<string, Programme[]>>('iptv_epg', {url, channels, forceRefresh}),
 };

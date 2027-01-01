@@ -24,12 +24,15 @@ Son sürüm [Releases](https://github.com/ozgurceizle/ozgurceizle/releases/lates
 
 | Platform | Dosya |
 | --- | --- |
-| Windows | `.msi` veya `.exe` kurulum |
+| Windows | `*_x64-setup.exe` ya da `*_x64_en-US.msi` |
 | macOS (Apple Silicon / Intel) | `.dmg` |
-| Linux | `.AppImage`, `.deb`, `.rpm` |
+| Windows, ARM işlemcili | `*_arm64-setup.exe` (yeni, denenmedi; x64 kurulum da çalışır) |
+| Linux (x64) | `*_amd64.AppImage`, `*_amd64.deb`, `*.x86_64.rpm` |
+| Linux, ARM işlemcili | `*_aarch64.AppImage`, `*_arm64.deb`, `*.aarch64.rpm` (yeni, denenmedi) |
 | Android (telefon, tablet, TV) | `Ozgurceizle-Android-universal-*.apk` — her cihazda çalışır |
 | Android, tek mimari (daha küçük) | `Ozgurceizle-Android-arm64-*.apk` (çoğu telefon/TV), `arm`, `x86`, `x86_64` |
 | Samsung TV, LG TV (deneysel) | `.wgt`, `.ipk` — [kurulum](docs/diger-televizyonlar.md) |
+| iPhone, iPad, Xbox, Chromebook, yeni Fire TV Stick | Dosya yok, [tarayıcıdan açılır](docs/her-cihaz.md) |
 
 Hangisini seçeceğini bilmiyorsan `universal` APK'yı indir. Aynı APK telefonda normal arayüzü,
 televizyonda kumandayla gezilen TV arayüzünü açar. Televizyona kurmak için APK'yı bir USB belleğe ya da "Send files to TV" gibi bir uygulamayla
@@ -37,6 +40,10 @@ televizyona atın ve bir dosya yöneticisiyle açın (bilinmeyen kaynaklara izin
 
 Samsung ve LG paketleri gerçek bir TV'de henüz denenmedi. Aynı ağda Özgürce İzle açık bir telefon ya da
 bilgisayar isterler; Samsung ayrıca kendi sertifikanı, LG süreli geliştirici modunu ister.
+
+Uygulaması olmayan cihazlar, aynı ağdaki Android telefonunun ya da bilgisayarının verdiği adresi tarayıcıda açar. O cihaz
+ve uygulama açık kalmalıdır. Bu yol da gerçek cihazlarda henüz denenmedi. Hangi cihaz nasıl kullanılır, hangisi
+desteklenmez: [cihaz tablosu](docs/her-cihaz.md).
 
 **macOS'ta ilk açılış.** Uygulama Apple'ın ücretli geliştirici imzasını taşımadığı için macOS ilk
 açılışta uyarı verir. Uygulamayı Uygulamalar klasörüne sürükledikten sonra simgesine sağ tıklayıp

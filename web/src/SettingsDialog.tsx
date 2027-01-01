@@ -2,7 +2,7 @@ import {Suspense, lazy, useEffect, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
 import styles from './settings.module.css';
 import type {Icon as PhosphorIcon} from '@phosphor-icons/react';
-import {Bell, CaretRight, GearSix, GlobeSimple, Info, LinkSimple, Palette, PlayCircle, Television, UserCircle, Wrench, X} from '@phosphor-icons/react';
+import {Bell, CaretRight, GearSix, GlobeSimple, Info, LinkSimple, Palette, PlayCircle, Television, UserCircle, WifiHigh, Wrench, X} from '@phosphor-icons/react';
 import {Icon} from '@astryxdesign/core/Icon';
 import {IconButton} from '@astryxdesign/core/IconButton';
 import {Dialog} from '@astryxdesign/core/Dialog';
@@ -30,6 +30,8 @@ import {isTauriRuntime} from './webApi';
 import {alwaysAskProfile, setAlwaysAskProfile} from './profiles';
 import {esitlemeVar} from './esitle/baslat';
 import {Televizyonlar} from './Televizyonlar';
+import {isIos} from './ios';
+import {kopruModu, ozellikVar} from './kopruModu';
 import YasalMetinler from './YasalMetinler';
 import {HESAP_BOLUMU, LAST_TAB_KEY} from './settingsTab';
 import {BOTTOM_NAV_ITEMS, updateSettings, useSettings} from './settings';
@@ -50,6 +52,7 @@ import type {TraktDeviceCode} from './trakt';
 import {providerDisplayName} from './sourceNames';
 
 const HesapBolumu = lazy(() => import('./HesapBolumu').then(m => ({default: m.HesapBolumu})));
+const KopruBolumu = lazy(() => import('./KopruBolumu').then(m => ({default: m.KopruBolumu})));
 
 function readLastTab(): string {
   try {
@@ -131,8 +134,8 @@ export function SettingsDialog({
       url.search = new URLSearchParams({template: 'oneri.yml', labels: 'öneri', title: `Yeni site: ${site}`, site, oneri: 'Bu sitenin kaynak olarak eklenmesini öneriyorum.'}).toString();
       window.open(url.toString(), '_blank', 'noopener,noreferrer');
     };
-    invoke('suggest_site', {site})
-      .catch(fallback)
+    // Köprünün sayfasında pencere hemen açılmalı: dokunuştan sonra beklenirse Safari engeller.
+    (kopruModu() ? Promise.resolve(fallback()) : invoke('suggest_site', {site}).catch(fallback))
       .finally(() => {
         setSuggestedSite('');
         setSuggestNote('Öneri formu tarayıcıda açıldı. Göndermek için GitHub hesabınla “Submit” de.');
@@ -261,6 +264,7 @@ export function SettingsDialog({
     updateSettings({hiddenProviders: [...hidden]});
   };
 
+  const navItems = BOTTOM_NAV_ITEMS.filter(id => (id !== 'downloads' || isTauriRuntime()) && (id !== 'iptv' || ozellikVar('iptv')));
   const bottomNavLabels: Record<BottomNavItemId, string> = {
     anime: 'Anime',
     docs: 'Belgesel & NASA',
@@ -276,7 +280,7 @@ export function SettingsDialog({
           <Heading level={3}>{t('settings.appearance')}</Heading>
           <Switch
             label={t('settings.advancedMode')}
-            description={t('settings.advancedModeDesc')}
+            description={ozellikVar('indirme') ? t('settings.advancedModeDesc') : t('settings.advancedModeDesc').replace(/ indirilenler,| downloads,/, '')}
             value={settings.advancedMode}
             onChange={v => updateSettings({advancedMode: v})}
           />
@@ -324,18 +328,20 @@ export function SettingsDialog({
             value={settings.density}
             onChange={v => updateSettings({density: (v as Density | null) ?? 'normal'})}
           />
+          {ozellikVar('tvDuzeni') && (
           <Switch
             label={t('settings.tvLayout')}
             description={t('settings.tvLayoutDesc')}
             value={settings.tvLayout}
             onChange={v => updateSettings({tvLayout: v})}
           />
+          )}
           <CheckboxList
             label="Yan menüdeki düğmeler"
             description="Bilgisayarda solda duran menüde görünür. Ana sayfa, Diziler, Filmler ve listelerin hep yerinde kalır."
-            value={BOTTOM_NAV_ITEMS.filter(id => !settings.bottomNavHidden.includes(id))}
-            onChange={visible => updateSettings({bottomNavHidden: BOTTOM_NAV_ITEMS.filter(id => !visible.includes(id))})}>
-            {BOTTOM_NAV_ITEMS.filter(id => id !== 'downloads' || isTauriRuntime()).map(id => (
+            value={navItems.filter(id => !settings.bottomNavHidden.includes(id))}
+            onChange={visible => updateSettings({bottomNavHidden: BOTTOM_NAV_ITEMS.filter(id => navItems.includes(id) ? !visible.includes(id) : settings.bottomNavHidden.includes(id))})}>
+            {navItems.map(id => (
               <CheckboxListItem key={id} value={id} label={bottomNavLabels[id]} />
             ))}
           </CheckboxList>
@@ -359,7 +365,7 @@ export function SettingsDialog({
             value={settings.askSourceBeforePlay}
             onChange={v => updateSettings({askSourceBeforePlay: v})}
           />
-          {settings.advancedMode && (
+          {settings.advancedMode && !isIos && (
           <Switch
             label={t('settings.normalizeVolume')}
             description={t('settings.normalizeVolumeDesc')}
@@ -369,22 +375,27 @@ export function SettingsDialog({
           )}
         </VStack>
   );
+  const notifyTitle = ozellikVar('bildirim') ? t('settings.notificationsProfiles') : 'Profiller';
   const section_notify = (
         <VStack gap={3}>
-          <Heading level={3}>{t('settings.notificationsProfiles')}</Heading>
+          <Heading level={3}>{notifyTitle}</Heading>
+          {ozellikVar('bildirim') && (
           <Switch
             label={t('settings.notifyNewEpisodes')}
             description={t('settings.notifyNewEpisodesDesc')}
             value={settings.notifyNewEpisodes}
             onChange={v => updateSettings({notifyNewEpisodes: v})}
           />
+          )}
+          {ozellikVar('discord') && (
           <Switch
             label={t('settings.discordPresence')}
             description={t('settings.discordPresenceDesc')}
             value={settings.discordPresence}
             onChange={v => updateSettings({discordPresence: v})}
           />
-          {settings.discordPresence && (
+          )}
+          {ozellikVar('discord') && settings.discordPresence && (
             <TextInput
               label={t('settings.discordClientId')}
               placeholder="Örn. 1234567890123456789"
@@ -566,12 +577,13 @@ export function SettingsDialog({
     {id: 'appearance', label: t('settings.appearance'), icon: Palette, node: section_appearance},
     {id: 'playback', label: t('settings.playback'), icon: PlayCircle, node: section_playback},
     ...(esitlemeVar ? [{id: HESAP_BOLUMU, label: 'Hesap', icon: UserCircle, node: <Suspense fallback={<Spinner label="Hesap açılıyor" />}><HesapBolumu /></Suspense>}] : []),
-    ...(isTauriRuntime() ? [{id: 'tvs', label: 'Televizyonlar', icon: Television, ara: 'tv samsung lg köprü', node: <Televizyonlar />}] : []),
+    ...(isTauriRuntime() ? [{id: 'tvs', label: 'Televizyonlar', icon: Television, ara: 'tv samsung lg köprü iphone ipad xbox playstation konsol cihaz bilgisayar tarayıcı karekod', node: <Televizyonlar />}] : []),
+    ...(kopruModu() ? [{id: 'kopru', label: 'Bağlantı', icon: WifiHigh, ara: 'bilgisayar telefon köprü eşle adres', node: <Suspense fallback={<Spinner label="Bağlantı açılıyor" />}><KopruBolumu /></Suspense>}] : []),
     // Sade modda yalnız yukarıdakiler ve Hakkında; ötekiler Gelişmiş modda.
     ...(settings.advancedMode
       ? [
-          {id: 'notify', label: t('settings.notificationsProfiles'), icon: Bell, node: section_notify},
-          {id: 'trakt', label: 'Trakt', icon: LinkSimple, node: section_trakt},
+          {id: 'notify', label: notifyTitle, icon: ozellikVar('bildirim') ? Bell : UserCircle, node: section_notify},
+          ...(ozellikVar('trakt') ? [{id: 'trakt', label: 'Trakt', icon: LinkSimple, node: section_trakt}] : []),
           {id: 'sites', label: t('settings.sites'), icon: GlobeSimple, node: section_sites},
         ]
       : []),
@@ -581,7 +593,7 @@ export function SettingsDialog({
             id: 'tools',
             label: 'Araçlar',
             icon: Wrench,
-            description: 'İndirilenler, kalite, panik tuşu, cihazlar arası taşıma ve diğerleri.',
+            description: kopruModu() ? 'Takvim, istatistikler, içe aktarma ve diğerleri.' : 'İndirilenler, kalite, panik tuşu, cihazlar arası taşıma ve diğerleri.',
             node: (
               <List hasDividers>
                 {tools.map(tool => (
