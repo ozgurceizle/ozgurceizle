@@ -137,6 +137,11 @@ Kayıt durumu `{d?: damga, a: {alan: [damga, değer]}}`. Damga: `ms(9 hane, 36 t
 
 İstemci bir dönemi bütünüyle okuduktan sonra daha eski dönemle gelen kaydı almaz: dürüst sunucuda böyle kayıt oluşmaz.
 
+- Her eşitleme önce sunucu saatini ölçer. İleri kalmış cihaz saatiyle atılmış ve henüz gönderilmemiş damgalar, sıraları korunarak geri alınır; sunucuyla paylaşılmış damgaların altına inmez.
+- Canlı alanı da `d`'si de olmayan kayıt geçersizdir.
+- Gelen silme, henüz gönderilmemiş daha yeni bir yerel değişikliğe rastlarsa düşen alanlar yeni damgayla yeniden yazılır; öteki cihazlar kaydı eksiksiz kurar.
+- İmzası doğru ama içeriği kabul edilemeyen `cakisma` kaydından yalnız `surum` öğrenilir.
+
 Bilinen sınırlar:
 
 - Çıkarılmış bir cihaz sunucuyla iş birliği yaparsa, eski dönemin anahtarıyla uydurduğu kaydı yalnız **sonradan eklenen** cihaza gösterebilir.

@@ -318,7 +318,9 @@ export class Kopru {
     }
     const sil = (t: string, p: string, k: string) => {
       const durum = this.defter.al(t, p, k);
-      this.defter.sil(t, p, k, this.#gecmeli(islem, durum && enYeniDamga(durum)) ? undefined : islem.an);
+      // Hesapta hiç olmamış: yalnız bu cihazda açılan dosyanın adı silme kaydıyla dışarı çıkmasın.
+      if (!durum) return;
+      this.defter.sil(t, p, k, this.#gecmeli(islem, enYeniDamga(durum)) ? undefined : islem.an);
       this.#damgalandi(t, p, k);
     };
     sil(tur, profil, anahtar);

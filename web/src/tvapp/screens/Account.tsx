@@ -1,6 +1,6 @@
 /** @jsxImportSource solid-js */
-import {createMemo, createSignal, For, onCleanup, onMount, Show, untrack} from 'solid-js';
-import {listenRemoteSearch} from '../../remoteControl';
+import {createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack} from 'solid-js';
+import {blockPhoneInput, listenRemoteSearch} from '../../remoteControl';
 import {qrPath} from '../../qr';
 import {yerelVeriVar} from '../../esitle/kopru';
 import type {CihazBilgisi} from '../../esitle/esitleme';
@@ -8,8 +8,8 @@ import {account, sync} from '../data/account';
 import {isFocused, setFocus, useScreen} from '../core/focus';
 import './account.css';
 
-/** Ayarlardaki satırın başlattığı iş. */
-export type AccountTask = 'create' | 'join' | 'recover' | 'add' | 'renew' | 'leave' | 'delete' | CihazBilgisi;
+/** Ayarlardaki satırın başlattığı iş; `code`: yazıldığı onaylanmamış kurtarma kodu. */
+export type AccountTask = 'code' | 'create' | 'join' | 'recover' | 'add' | 'renew' | 'leave' | 'delete' | CihazBilgisi;
 type Action = [label: string, run: () => void];
 interface Step {
   title: string;
@@ -19,11 +19,17 @@ interface Step {
   qr?: string;
   /** Kodun yazılacağı uzunluk; verilirse tuşlar açılır. */
   typing?: number;
+  /** Ağ beklenirken kendiliğinden geldi: önceki ekrana basılan OK buna sayılmaz. */
+  sudden?: boolean;
+  /** Geri tuşu; verilmezse ekran kapanır. */
+  back?: () => void;
   actions: Action[];
 }
 
 // Karıştırılan I, L, O, U harfleri kodlarda yoktur.
 const keys = ['01234567', '89ABCDEF', 'GHJKMNPQ', 'RSTVWXYZ'].map(line => [...line]).concat([['Sil', 'Temizle']]);
+const RECOVERY_LENGTH = 28;
+const SETTLE_MS = 1000;
 const grouped = (text: string) => text.replace(/(.{4})(?=.)/g, '$1-');
 
 export function Account(props: {task: AccountTask; close: () => void}) {
@@ -31,17 +37,25 @@ export function Account(props: {task: AccountTask; close: () => void}) {
   const [typed, type] = createSignal('');
   const [busy, setBusy] = createSignal(false);
   const [error, report] = createSignal('');
-  const [secret, keep] = createSignal(false);
   const abort = new AbortController();
   onCleanup(() => abort.abort());
 
   const cancel: Action = ['Vazgeç', props.close];
   const [step, setStep] = createSignal<Step>({title: '', actions: []});
-  function show(next: Step, focus = 0) {
+  let settled = 0;
+  function show(next: Step) {
+    if (abort.signal.aborted) return;
     report('');
     type('');
     setStep(next);
-    setFocus(next.typing ? 'key0' : 'actions', focus);
+    settled = next.sudden ? performance.now() + SETTLE_MS : 0;
+    setFocus(next.typing ? 'key0' : 'actions', 0);
+  }
+  /** Kendiliğinden gelen ekranda, basışlar bir saniye durulana dek OK sayılmaz. */
+  function press(act?: () => void) {
+    const now = performance.now();
+    if (now < settled) settled = now + SETTLE_MS;
+    else act?.();
   }
   async function run(task: () => Promise<unknown>) {
     if (busy()) return;
@@ -52,17 +66,21 @@ export function Account(props: {task: AccountTask; close: () => void}) {
     finally { setBusy(false); }
   }
 
-  async function recoveryCode(create: () => Promise<string>) {
-    keep(true);
-    let code;
-    try { code = await create(); }
-    finally { keep(false); }
+  /** Kod yanlışlıkla kapanmaz: OK de Geri de önce yazıldığını sorar. Uygulama kapansa da ayarlarda durur. */
+  function recoveryCode(code: string) {
+    const again = () => recoveryCode(code);
+    const ask = () => show({
+      title: 'Kodu yazdın mı?', back: again,
+      text: 'Bir daha gösterilmez. Yazmadıysan, bütün cihazlarını kaybettiğinde hesabına giremezsin.',
+      actions: [['Koda dön', again], ['Evet, yazdım', () => void run(async () => { await api.koduYazdim(); props.close(); })]],
+    });
     show({
-      title: 'Kurtarma kodunu yaz ve sakla', code,
-      text: 'Bütün cihazlarını kaybedersen hesaba yalnız bu kodla girebilirsin. Bir daha gösterilmez. Kodu gören herkes hesabına girebilir; kimseye gönderme.',
-      actions: [['Yazdım, devam et', props.close]],
+      title: 'Kurtarma kodunu yaz ve sakla', code, sudden: true, back: ask,
+      text: 'Bütün cihazlarını kaybedersen hesaba yalnız bu kodla girebilirsin. Kodu gören herkes hesabına girebilir; kimseye gönderme.',
+      actions: [['Yazdım, devam et', ask]],
     });
   }
+  const renew: Action = ['Yeni kod al', () => void run(async () => recoveryCode(await api.yeniKurtarmaKodu()))];
 
   /** Bu cihazda kayıt varsa hesaba girmeden önce ne olacağı sorulur. */
   function withLocal(next: (separate: boolean) => void) {
@@ -76,9 +94,9 @@ export function Account(props: {task: AccountTask; close: () => void}) {
 
   function compare(number: string, confirm: () => Promise<unknown>) {
     show({
-      title: 'İki ekranda da aynı sayı mı?', code: number,
+      title: 'İki ekranda da aynı sayı mı?', code: number, sudden: true,
       text: 'Farklıysa vazgeç: araya başka bir cihaz girmiş olabilir. Aynıysa iki cihazda da onayla.',
-      actions: [['Sayılar aynı', () => void run(async () => { await confirm(); props.close(); })], cancel],
+      actions: [cancel, ['Sayılar aynı', () => void run(async () => { await confirm(); props.close(); })]],
     });
   }
 
@@ -113,24 +131,35 @@ export function Account(props: {task: AccountTask; close: () => void}) {
 
   function start(task: AccountTask) {
     if (typeof task === 'object') return ask(`${task.isim} çıkarılsın mı?`,
-      'Bu cihaz artık yeni kayıtları göremez. Üzerinde daha önce eşitlenmiş olanlar kalır.', 'Çıkar', then(() => api.cihazCikar(task.ad)));
+      'Bu cihaz artık yeni kayıtları göremez. Üzerinde daha önce eşitlenmiş olanlar kalır.', 'Çıkar', async () => {
+        await api.cihazCikar(task.ad);
+        show({
+          title: 'Cihaz çıkarıldı', sudden: true,
+          text: 'Çıkardığın cihaz kurtarma kodunu biliyor olabilir. Kod o cihazda gösterildiyse ya da cihaz başkasının elindeyse yeni kod al; eskisi geçersiz olur.',
+          actions: [['Şimdi değil', props.close], renew],
+        });
+      });
     switch (task) {
       case 'create': return show({
         title: 'Yeni hesap aç',
         text: 'Kaldığın yer, listelerin, takip ettiklerin ve profillerin cihazların arasında eşitlenir. E-posta ya da şifre istenmez. Kayıtların bu TV’den çıkmadan şifrelenir, sunucu içeriğini göremez.',
-        actions: [['Hesap aç', () => void run(() => recoveryCode(api.hesapAc))], cancel],
+        actions: [['Hesap aç', () => void run(async () => recoveryCode(await api.hesapAc()))], cancel],
       });
       case 'join': return withLocal(separate => void join(separate));
-      case 'recover': return withLocal(separate => enter('Kurtarma kodunu yaz', 'Hesabı açarken not aldığın 28 karakterlik kod. Telefonunu kumanda olarak bağladıysan oradan da yazabilirsin.', 28, async code => {
-        if (await api.kurtar(code, separate)) props.close();
+      case 'recover': return withLocal(separate => enter('Kurtarma kodunu yaz', 'Hesabı açarken not aldığın 28 karakterlik kod. Kodu TV’nin kendi kumandasıyla yaz.', RECOVERY_LENGTH, async code => {
+        if (await api.kurtar(code, separate, abort.signal)) show({
+          title: 'Hesabına girdin', sudden: true,
+          text: 'Şimdi cihaz listene bak. Orada tanımadığın ya da artık kullanmadığın bir cihaz varsa çıkar, ardından yeni kurtarma kodu al.',
+          actions: [['Cihazlara bak', props.close]],
+        });
         else report('Bu kodla bir hesap bulunamadı. Harfleri tek tek karşılaştır.');
       }));
       case 'add': return enter('Cihaz ekle', 'Eklenecek cihazda Ayarlar > Hesap > Hesabıma bağlan’ı seç, oradaki kodu buraya yaz. Yalnız yanındaki cihazı ekle: bütün kayıtlarını görür.', 8, async code => {
         const {sayi, onayla} = await api.cihazEkle(code, abort.signal);
         if (!abort.signal.aborted) compare(sayi, onayla);
       });
-      case 'renew': return ask('Yeni kurtarma kodu alınsın mı?', 'Eski kod hemen geçersiz olur.', 'Yeni kod al',
-        () => recoveryCode(api.yeniKurtarmaKodu));
+      case 'code': return recoveryCode(account()?.bekleyenKod ?? '');
+      case 'renew': return show({title: 'Yeni kurtarma kodu alınsın mı?', text: 'Eski kod hemen geçersiz olur.', actions: [cancel, renew]});
       case 'leave': return ask('Hesap bu TV’de kapatılsın mı?', (account()?.cihazlar.length ?? 0) > 1
         ? 'İzlediklerin ve listelerin burada kalır ama artık eşitlenmez. Öteki cihazların etkilenmez.'
         : 'Hesaptaki tek cihaz bu. Kapatınca hesaba yalnız kurtarma koduyla dönebilirsin. İzlediklerin burada kalır.', 'Kapat', then(api.kapat));
@@ -152,10 +181,9 @@ export function Account(props: {task: AccountTask; close: () => void}) {
   ]);
   useScreen({
     id: 'account', rows,
-    // Yeni kurtarma kodu yoldayken çıkılırsa kod hiç görülmemiş olur.
-    onBack: () => { if (!secret()) props.close(); return true; },
+    onBack: () => { (step().back ?? props.close)(); return true; },
     onSelect(row, i) {
-      if (row === 'actions') return step().actions[i]?.[1]();
+      if (row === 'actions') return press(step().actions[i]?.[1]);
       const key = keys[Number(row.slice(3))]![i]!;
       if (key === 'Sil') type(typed().slice(0, -1));
       else if (key === 'Temizle') type('');
@@ -165,6 +193,10 @@ export function Account(props: {task: AccountTask; close: () => void}) {
   onMount(() => {
     start(props.task);
     onCleanup(listenRemoteSearch(text => { type(''); write(text); }));
+  });
+  createEffect(() => {
+    if (step().typing === RECOVERY_LENGTH) onCleanup(blockPhoneInput(() =>
+      report('Kurtarma kodu telefondan yazılamaz: telefon kumandası şifresiz bağlanır. TV’nin kendi kumandasını kullan.')));
   });
   const qr = createMemo(() => step().qr ? qrPath(step().qr!) : undefined);
 
@@ -177,7 +209,7 @@ export function Account(props: {task: AccountTask; close: () => void}) {
       <p>{step().text}</p>
       <Show when={error()}><p class="account-error" role="alert">{error()}</p></Show>
       <footer><For each={step().actions}>{([label, act], i) =>
-        <button data-focused={isFocused('actions', i())()} onClick={act}>{busy() && act !== cancel[1] ? 'Bekleniyor…' : label}</button>}
+        <button data-focused={isFocused('actions', i())()} onClick={() => press(act)}>{busy() && act !== cancel[1] ? 'Bekleniyor…' : label}</button>}
       </For></footer>
     </section>
     <Show when={step().typing}><aside class="account-keys"><For each={keys}>{(line, n) => <For each={line}>{(key, i) =>
