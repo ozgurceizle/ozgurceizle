@@ -42,7 +42,8 @@ Kurallar:
 - Dönem 1'den başlar; her `cikar`, `kurtarma` ve `anahtar` dönemi 1 artırır.
 - Kendini çıkaran cihaz (`kim` = `cikan`) yeni dönemin anahtarını kendi seçmiştir. Son dönemi böyle açılmış hesapta kalan cihaz, kayıt yazmadan önce `anahtar` girişiyle yeni dönem açar.
 - En çok 10 etkin cihaz (kurtarma anahtarının imzaladığı `ekle` 20'ye kadar geçer: on cihazın hepsi kaybolmuş olabilir), 500 giriş; `govde` en çok 1024 karakter.
-- İstemci gördüğü son `sira` ve özeti saklar; daha kısa ya da ayrılan zinciri reddeder.
+- İstemci gördüğü son `sira` ve özeti saklar; daha kısa ya da ayrılan zinciri reddeder. Ayrılmayı görmek için bildiği son girişi de ister (`sonra = sira - 1`).
+- Yeni dönem açan istemci; dönemi, taahhüdü, `eski`yi ve sarmaları zincirin aynı anlık halinden kurar, göndermeden önce birbirine uyduklarını denetler. Sunucu bunu denetleyemez, yanlışı hesabı kilitler.
 
 ## 3. Anahtarlar
 
@@ -50,6 +51,7 @@ Kurallar:
 - **Sarma** (alıcı açık anahtarı `P`, alıcı adı `ad`): geçici çift `(g, G)`; `k = HKDF(ECDH(g, P), G || P, E("sarma", d, ad))`; `b64(G(65) || iv(12) || AES-256-GCM(k, iv, IA_d))`, 125 bayt.
 - Her dönemde bütün etkin cihazlara ve `"kurtarma"`ya sarılır. `d > 1` için ayrıca `eski_d = b64(iv || AES-256-GCM(HKDF(IA_d, "", E("eski", d)), iv, IA_{d-1}))`, 60 bayt: son anahtarı açan öncekilere de ulaşır.
 - **Kurtarma kodu:** 16 rastgele bayt `S` + `H(S)`'nin ilk 12 biti = 140 bit, Crockford base32, 28 karakter, dörtlü gruplar. `yer = b64(HKDF(S, "", E("kurtarma-yer")))` (32 bayt); anahtar `HKDF(S, "", E("kurtarma-anahtar"))`. Kutu: `b64(iv || AES-GCM(JSON{hesap, imza: b64(pkcs8), degisim: b64(pkcs8)}, ek veri = E("kurtarma-kutu", yer)))`.
+- Yeni kod sunucuya gönderilmeden önce cihazda saklanır, kullanıcı yazdığını söyleyince silinir. Yanıt kaybolursa kodun geçerli olup olmadığı zincirdeki `kurtarma` anahtarından anlaşılır.
 
 ## 4. Kayıtlar
 
@@ -127,7 +129,7 @@ CORS: `Access-Control-Allow-Origin: *`, kimlik bilgisi yok; `X-Oz-*` ve `Content
 3. `Y` okur ve açar: `{imza, degisim, r}`.
 4. `E` taahhüdü denetler. İki taraf da altı haneli sayıyı hesaplar: `HKDF(H(E("esle-ozet", taahhut, hesap, E.imza, E.degisim, rE, Y.imza, Y.degisim, rY)), "", E("esle-sayi"))` ilk 6 bayt, büyük uçlu tamsayı, mod 1.000.000.
 5. Kullanıcı **iki ekranda da** onaylar. `E` zincire `ekle` yazar.
-6. `Y` zinciri alır; `hesapId`'yi, `E`'nin etkin olduğunu ve kendi eklendiğini denetler.
+6. `Y` zinciri alır; `hesapId`'yi, `E`'nin etkin olduğunu ve kendi eklendiğini denetler. Sarmasını da açar; açamıyorsa bağlanmış sayılmaz.
 
 ## 8. Birleştirme
 
@@ -139,4 +141,7 @@ Bilinen sınırlar:
 
 - Çıkarılmış bir cihaz sunucuyla iş birliği yaparsa, eski dönemin anahtarıyla uydurduğu kaydı yalnız **sonradan eklenen** cihaza gösterebilir.
 - Aynı iş birliğiyle, adını tahmin ettiği bir içeriğin kaydının değiştiğini görebilir (`kayitId` dönemle değişmez). Kaydın içini okuyamaz.
+- Kurtarma kodu zincirin nerede kaldığını bilmez. Düşman sunucu, çıkarılmış bir cihazla iş birliği yaparsa kurtarılan cihaza çıkarmadan önceki zinciri gösterebilir; çıkarılan cihaz listede yeniden görünür ve yeni kayıtları okur. Kurtarmadan sonra cihaz listesi denetlenmeli, tanınmayan cihaz çıkarılmalıdır.
+- Cihaz çıkarmak kurtarma kodunu değiştirmez. Çıkarılan cihazın kodu bilmesi olasıysa (kodu o ürettiyse) kod da yenilenmelidir.
+- Sunucu cihaz listesi değişmeden önceki yedeğe dönerse, yeni listeyi görmüş cihaz eşitlemeyi durdurur; o cihazda eşitlemeyi kapatıp yeniden bağlanmak gerekir. Cihazdaki veri kalır.
 - Sunucu yeni kayıtları saklayıp göstermeyebilir.

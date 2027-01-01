@@ -153,7 +153,7 @@ describe('cihaz ve hesap', () => {
     const db = await defterAc(b);
     await db.esitle(b);
     expect(govde(db)).toBe(govde(da));
-    const yeniKod = await b.kurtarmayiYenile();
+    const yeniKod = await b.kurtarmayiYenile(async () => undefined);
     expect(await Hesap.kurtar(sunucu(), kod)).toBeNull();
     expect((await Hesap.kurtar(sunucu(), yeniKod))!.no).toBe(a.no);
     await b.sil();

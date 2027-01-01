@@ -2,7 +2,7 @@
 import {useSyncExternalStore} from 'react';
 
 import {readStorage} from './player/playerUtils';
-import {silindi} from './esitle/silinen';
+import {degistirildi, silindi} from './esitle/silinen';
 import {activeProfile, MAIN_PROFILE_ID, scopedKey} from './profiles';
 import {writeStorage} from './storage';
 
@@ -28,8 +28,10 @@ if (typeof window !== 'undefined') {
   });
 }
 
+const islem = (id: string) => ({tur: 'kanal', profil: activeProfile()?.id ?? MAIN_PROFILE_ID, anahtar: id} as const);
+
 export function toggleFavorite(id: string) {
-  if (ids.includes(id)) silindi({tur: 'kanal', profil: activeProfile()?.id ?? MAIN_PROFILE_ID, anahtar: id});
+  (ids.includes(id) ? silindi : degistirildi)(islem(id));
   ids = ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id];
   writeStorage(STORAGE_KEY, JSON.stringify(ids));
   listeners.forEach(fn => fn());
@@ -55,6 +57,7 @@ export function moveFavorite(id: string, delta: -1 | 1) {
   const next = [...ids];
   [next[index], next[target]] = [next[target]!, next[index]!];
   ids = next;
+  degistirildi(islem(id));
   writeStorage(STORAGE_KEY, JSON.stringify(ids));
   listeners.forEach(fn => fn());
 }
