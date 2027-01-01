@@ -56,6 +56,14 @@ export function birlestir(...parcalar: Uint8Array[]): Baytlar {
   return sonuc;
 }
 
+/** Süresi, ilk farkın yerini belli etmez. */
+export function sabitEsit(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let fark = 0;
+  for (let i = 0; i < a.length; i++) fark |= a[i]! ^ b[i]!;
+  return fark === 0;
+}
+
 export function rastgele(boy: number): Baytlar {
   return crypto.getRandomValues(new Uint8Array(boy));
 }
@@ -94,3 +102,6 @@ export function b32coz(metin: string): Baytlar | null {
   }
   return sonuc;
 }
+
+/** Karşılaştırması kolay olsun, her ekranda aynı görünsün: "739298" → "739 298". */
+export const sayiMetni = (sayi: string) => sayi.replace(/^(\d{3})(\d{3})$/, '$1\u00a0$2');

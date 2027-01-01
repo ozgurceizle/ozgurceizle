@@ -52,6 +52,7 @@ Kurallar:
 - Her dönemde bütün etkin cihazlara ve `"kurtarma"`ya sarılır. `d > 1` için ayrıca `eski_d = b64(iv || AES-256-GCM(HKDF(IA_d, "", E("eski", d)), iv, IA_{d-1}))`, 60 bayt: son anahtarı açan öncekilere de ulaşır.
 - **Kurtarma kodu:** 16 rastgele bayt `S` + `H(S)`'nin ilk 12 biti = 140 bit, Crockford base32, 28 karakter, dörtlü gruplar. `yer = b64(HKDF(S, "", E("kurtarma-yer")))` (32 bayt); anahtar `HKDF(S, "", E("kurtarma-anahtar"))`. Kutu: `b64(iv || AES-GCM(JSON{hesap, imza: b64(pkcs8), degisim: b64(pkcs8)}, ek veri = E("kurtarma-kutu", yer)))`.
 - Yeni kod sunucuya gönderilmeden önce cihazda saklanır, kullanıcı yazdığını söyleyince silinir. Yanıt kaybolursa kodun geçerli olup olmadığı zincirdeki `kurtarma` anahtarından anlaşılır.
+- Yarıda kalan kod yenileme hep aynı kodla sürdürülür. Zincirde henüz görünmeyen kod geçersiz sayılmaz: yolda kalan istek sonradan ulaşırsa geçerli olabilir, bu yüzden cihazdan silinmez.
 
 ## 4. Kayıtlar
 
@@ -136,12 +137,16 @@ CORS: `Access-Control-Allow-Origin: *`, kimlik bilgisi yok; `X-Oz-*` ve `Content
 
 `Y` yeni cihaz, `E` etkin cihaz. Odaya yazılan `veri` JSON metnidir.
 
-1. `Y`, 32 baytlık `rY` seçer. `ilk = taahhut = b64(H(E("esle-taahhut", Y.imza, Y.degisim, b64(rY))))` ile oda açar. Ekranda `kod` ve karekod: `ozgurceizle://esle?k=KOD&t=TAAHHUT`.
-2. `E` katılır, taahhüdü alır (karekod okuduysa aynı mı bakar). **Ancak bundan sonra** `rE` seçip yazar: `{hesap, imza, degisim, r}`.
+1. `Y`, 32 baytlık `rY` seçer. `ilk = taahhut = b64(H(E("esle-taahhut", Y.imza, Y.degisim, b64(rY))))` ile oda açar. Ekranda 8 haneli `kod` ve aynı kodu taşıyan bulut (aşağıda) durur.
+2. `E` kodu elle ya da buluttan alıp katılır, taahhüdü alır. Bulutu okuduysa taahhüdün ilk 10 baytı buluttakiyle aynı olmalıdır (sabit süreli karşılaştırma); değilse odaya bir şey yazmadan durur. **Ancak bundan sonra** `rE` seçip yazar: `{hesap, imza, degisim, r}`.
 3. `Y` okur ve açar: `{imza, degisim, r}`.
 4. `E` taahhüdü denetler. İki taraf da altı haneli sayıyı hesaplar: `HKDF(H(E("esle-ozet", taahhut, hesap, E.imza, E.degisim, rE, Y.imza, Y.degisim, rY)), "", E("esle-sayi"))` ilk 6 bayt, büyük uçlu tamsayı, mod 1.000.000.
 5. Kullanıcı **iki ekranda da** onaylar. `E` zincire `ekle` yazar.
 6. `Y` zinciri alır; `hesapId`'yi, `E`'nin etkin olduğunu ve kendi eklendiğini denetler. Sarmasını da açar; açamıyorsa bağlanmış sayılmaz.
+
+**Bulut:** uygulamanın kendi kamera kodu (`web/src/bulut/`), 16 bayt taşır: `0x01` (sürüm), 5 bayt `kod` (8 base32 hane = 40 bit), taahhüdün ilk 10 baytı. Başka sürüm okunmaz. Yalnız uygulamanın içindeki kamera okur; dışarıdan açılabilen bir bağlantısı yoktur. Güvenlik buluta dayanmaz: 80 bitlik baş yalnız erken uyarıdır, 4. adımdaki tam taahhüt ve iki ekrandaki sayı her iki yolda da denetlenir.
+
+Vazgeçen ya da süresi dolan `Y`, eklenmişse kendini hesaptan çıkarır (eklenmesi sonradan kesinleşebileceği için bir süre yeniden dener). Kimliği bir daha kullanılmaz; yeni deneme yeni anahtarlarla başlar.
 
 ## 8. Birleştirme
 
@@ -151,7 +156,7 @@ Kayıt durumu `{d?: damga, a: {alan: [damga, değer]}}`. Damga: `ms(9 hane, 36 t
 
 - Her eşitleme önce sunucu saatini ölçer. İleri kalmış cihaz saatiyle atılmış ve henüz gönderilmemiş damgalar, sıraları korunarak geri alınır; sunucuyla paylaşılmış damgaların altına inmez.
 - Canlı alanı da `d`'si de olmayan kayıt geçersizdir.
-- Gelen silme, henüz gönderilmemiş daha yeni bir yerel değişikliğe rastlarsa düşen alanlar yeni damgayla yeniden yazılır; öteki cihazlar kaydı eksiksiz kurar.
+- Gelen silme, henüz gönderilmemiş daha yeni bir yerel değişikliğe rastlarsa düşen alanlar yeniden yazılır; öteki cihazlar kaydı eksiksiz kurar. Bu alanların damgası şimdiki an değil, aştıkları silmenin 1 ms sonrasıdır: sonradan yapılmış ama henüz gelmemiş bir değişikliği ezmezler. Silme cihazın saatinden ilerideyse olağan yeni damga kullanılır.
 - Silindikten sonra değiştirildiği için yaşayan profil ya da liste, onunla birlikte silinen (silme damgası en çok 1 sn uzak) yerel kayıtlarını da yeniden yazar.
 - İmzası doğru ama içeriği kabul edilemeyen `cakisma` kaydından yalnız `surum` öğrenilir.
 

@@ -3,7 +3,7 @@ import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import {Sunucu} from './ag';
 import {alanlar, damgala, duzYaz, Saat} from './birlesim';
 import {Defter, type Depo} from './defter';
-import {koduGir, kodGoster, kodOku} from './esle';
+import {bulutOku, koduGir, kodGoster, kodOku} from './esle';
 import {Hesap} from './hesap';
 import {cihazUret} from './sifre';
 import {Bellek, sunucuBaslat} from './testSunucu';
@@ -31,7 +31,7 @@ const govde = (d: Defter) => duzYaz(d.satirlar().map(s => [s.tur, s.profil, s.an
 
 async function ikinciCihaz(hesap: Hesap, s = sunucu()) {
   const y = await kodGoster(s, {ara: 20});
-  const [onayE, onayY] = await Promise.all([koduGir(hesap, kodOku(y.karekod)!, {ara: 20}), y.katilim()]);
+  const [onayE, onayY] = await Promise.all([koduGir(hesap, bulutOku(y.bulut)!, {ara: 20}), y.katilim()]);
   expect(onayE.sayi).toBe(onayY.sayi);
   await onayE.onayla();
   return onayY.onayla();
@@ -175,9 +175,31 @@ describe('düşman sunucu', () => {
     }), a.kayit());
     void y.katilim().catch(() => undefined);
     await expect(koduGir(saldirgan, kodOku(y.kod)!, {ara: 20})).rejects.toMatchObject({kod: 'uyusmuyor'});
-    // Karekoddaki taahhüt, odadakiyle aynı değilse baştan durur.
-    const z = await kodGoster(sunucu(), {ara: 20});
-    await expect(koduGir(a, {kod: z.kod, taahhut: 'A'.repeat(43)}, {ara: 20})).rejects.toMatchObject({kod: 'uyusmuyor'});
+    // Buluttaki taahhüt, odadakiyle aynı değilse baştan durur: odaya hiçbir şey yazılmaz.
+    for (const boz of [(t: Uint8Array) => t.map((b, i) => (i === 9 ? b ^ 1 : b)), (t: Uint8Array) => t.slice(0, 9), () => new Uint8Array()]) {
+      const z = await kodGoster(sunucu(), {ara: 20});
+      const okunan = bulutOku(z.bulut)!;
+      const giden: string[] = [];
+      const b = Hesap.ac(sunucu((yol, yanit) => (giden.push(yol), yanit)), a.kayit());
+      await expect(koduGir(b, {...okunan, taahhut: boz(okunan.taahhut)}, {ara: 20})).rejects.toMatchObject({kod: 'uyusmuyor'});
+      expect(giden).not.toContain('/v1/oda/yaz');
+    }
+  });
+
+  it('bulutu okuyan, odanın taahhüdünü değiştiren sunucuda durur', async () => {
+    const {hesap: a} = await Hesap.olustur(sunucu());
+    const y = await kodGoster(sunucu(), {ara: 20});
+    for (const ilk of ['A'.repeat(43), 'bozuk', 5]) {
+      const b = Hesap.ac(new Sunucu(adres, async url => new Response(JSON.stringify(
+        String(url).endsWith('/v1/saat') ? {simdi: Date.now()} : {ilk, anahtar: 'x', bitis: 0}))), a.kayit());
+      await expect(koduGir(b, bulutOku(y.bulut)!, {ara: 20})).rejects.toMatchObject({kod: 'uyusmuyor'});
+    }
+  });
+
+  it('sunucunun bozuk oda kodu gösterilmez', async () => {
+    for (const kod of ['ABCD', 'ABCDEFGHJ', 'abcd2345', 'ABCD234U', 7]) {
+      await expect(kodGoster(sunucu((_, yanit) => ({...yanit, kod})))).rejects.toMatchObject({kod: 'yanit'});
+    }
   });
 
   it('bozuk, yer değiştirmiş ve uydurma kayıt eldekini değiştiremez', async () => {

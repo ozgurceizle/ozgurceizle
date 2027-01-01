@@ -11,8 +11,9 @@ import {installPhoneRemoteKeys} from '../remoteControl';
 import {deferBackgroundWork} from '../background';
 import {
   activeProfile, deleteProfile, entryPin, entryReason, getProfiles, guardian, hashPin, keepProfile, MAX_PROFILES, removeGuardian, selectProfile,
-  startsManaging, startupPinProfile, type Profile,
+  startsManaging, startupPinProfile, switchProfile, type Profile,
 } from '../profiles';
+import {hesapSoruldu, hesapSorulsun} from '../hesapSor';
 import {isAndroid} from '../tv';
 import {hideLockedProfile, onHomeLink} from './data/homeLink';
 import {installRemote, focused, setFocus, useScreen} from './core/focus';
@@ -33,16 +34,46 @@ if (isAndroid && '__TAURI_INTERNALS__' in window) {
 
 const Shell = lazy(() => import('./App'));
 const ProfileEditor = lazy(() => import('./screens/ProfileEditor').then(m => ({default: m.ProfileEditor})));
+const Account = lazy(() => import('./screens/Account').then(m => ({default: m.Account})));
 const [profile, setProfile] = createSignal(activeProfile());
+let reduced = false;
+try {
+  const saved = JSON.parse(localStorage.getItem('ozgurceizle.tvPreferences.v1') || '{}').reduced;
+  if (typeof saved === 'boolean') reduced = saved;
+}
+catch { /* Invalid preferences use the system default. */ }
+
+/** Hesap, “Kim izliyor?”dan önce bir kez sorulur. */
+const [asking, ask] = createSignal(hesapSorulsun());
+/**
+ * Ebeveyn PIN'i olan TV'de soru PIN'den ve profilden sonra gelir, yaş sınırlı profile hiç gelmez: PIN'i
+ * bilmeyen, TV'deki kayıtları kendi hesabına bağlayamasın.
+ */
+const isGuarded = !!guardian();
+const questioned = () => asking() && (!isGuarded || (!!profile() && !profile()!.maxAge));
+const profilesBefore = getProfiles().length;
+/** Hesaptan profil ya da PIN geldiyse kendiliğinden açılmaz, kimin izlediği sorulur. */
+function enterApp() {
+  const now = activeProfile();
+  const changed = getProfiles().length > profilesBefore;
+  if (isGuarded) {
+    // Seçilmiş profil oturumda yazılıdır: seçim ekranı baştan açılır.
+    if (changed) return switchProfile();
+  } else setProfile(changed || (now && entryPin(now)) ? null : now);
+  ask(false);
+}
+function answered() {
+  hesapSoruldu();
+  enterApp();
+}
+/** Hesap ekranı açılamazsa uygulama ona takılmaz. */
+function SkipAccount(props: {error: unknown}) {
+  onMount(() => { console.error(props.error); enterApp(); });
+  return null;
+}
 
 function Picker() {
   const [profiles, setProfiles] = createSignal(getProfiles());
-  let reduced = false;
-  try {
-    const saved = JSON.parse(localStorage.getItem('ozgurceizle.tvPreferences.v1') || '{}').reduced;
-    if (typeof saved === 'boolean') reduced = saved;
-  }
-  catch { /* Invalid preferences use the system default. */ }
   const [avatars] = createResource(profiles, list => Promise.all(list.map(profile => avatarFor(profile))));
   const [guard, setGuard] = createSignal(guardian());
   function refresh() {
@@ -204,8 +235,12 @@ window.addEventListener('online', () => setOffline(false));
 render(() => <>
   <Show when={offline()}><aside class="offline" role="status">İnternet bağlantısı yok</aside></Show>
   <ErrorBoundary fallback={<StartupError/>}>
-  <Suspense fallback={<Skeleton menu/>}>
-    <Show when={profile()} fallback={<Picker/>}><Shell/></Show>
-  </Suspense>
+  <Show when={!questioned()} fallback={<ErrorBoundary fallback={error => <SkipAccount error={error}/>}>
+    <Suspense><main class="shell" data-reduced={reduced}><Account task="welcome" close={answered}/></main></Suspense>
+  </ErrorBoundary>}>
+    <Suspense fallback={<Skeleton menu/>}>
+      <Show when={profile()} fallback={<Picker/>}><Shell/></Show>
+    </Suspense>
+  </Show>
 </ErrorBoundary></>, document.getElementById('root')!);
 hideSplash();

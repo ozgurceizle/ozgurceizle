@@ -23,35 +23,3 @@ export function esitlemeyiBaslat(): () => void {
   }, GECIKME);
   return () => clearTimeout(sayac);
 }
-
-/* ---------------------------------------------- telefon kamerasıyla açılan bağlantı */
-
-const BAGLANTI = 'ozgurceizle:esle';
-const kopru = () => (window as {OzgurceizleLink?: {take(): string}}).OzgurceizleLink;
-/** Eşleme odası sunucuda 5 dakika yaşar; eskimiş bağlantı sorulmaz. */
-const OMUR = 5 * 60_000;
-let bekleyen = '';
-let gelis = 0;
-
-/**
- * Karekodu telefonun kamerası okursa uygulama bu bağlantıyla açılır. Aynı bağlantıyı bir internet sayfası
- * da açabilir: kodu gösterilip onaylanmadan hiçbir şey gönderilmez.
- */
-export function baglantiDinle(gelince: () => void): () => void {
-  if (!esitlemeVar) return () => undefined;
-  const bak = () => {
-    const yeni = kopru()?.take();
-    if (!yeni) return;
-    bekleyen = yeni;
-    gelis = Date.now();
-    gelince();
-  };
-  bak();
-  window.addEventListener(BAGLANTI, bak);
-  return () => window.removeEventListener(BAGLANTI, bak);
-}
-
-export const bekleyenKod = () => (Date.now() - gelis < OMUR ? bekleyen : '');
-export function kodKullanildi() {
-  bekleyen = '';
-}

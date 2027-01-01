@@ -4,7 +4,7 @@
  */
 import {iptalSart, yanitSart, type Sunucu} from './ag';
 import {Hesap} from './hesap';
-import {b32coz, b64, b64coz, rastgele} from './kod';
+import {b32, b32coz, b64, b64coz, birlestir, rastgele, sabitEsit} from './kod';
 import {cihazAdi, cihazUret, esleSayisi, esleTaahhudu, type EsleTarafi} from './sifre';
 
 export class EslemeHatasi extends Error {
@@ -31,7 +31,11 @@ export interface Onay<T> {
 
 const SORMA_ARASI = 1500;
 const ODA_OMRU = 5 * 60_000;
-const ONEK = 'ozgurceizle://esle?';
+const KOD_BOYU = 8;
+/** Bulutta taşınan 16 bayt: sürüm, oda kodu (40 bit), taahhüdün ilk 80 biti. */
+const BULUT_SURUMU = 1;
+const BULUT_BOYU = 16;
+const ONEK_YERI = 6;
 
 const uyu = (ms: number, iptal?: AbortSignal) => new Promise<void>((tamam, hata) => {
   const bitir = () => {
@@ -76,16 +80,27 @@ async function bekle(sunucu: Sunucu, oda: Oda, taraf: Mesaj['taraf'], iptal?: Ab
 const yaz = (sunucu: Sunucu, oda: Oda, veri: unknown, iptal?: AbortSignal) =>
   sunucu.istek('POST', '/v1/oda/yaz', {...oda, veri: JSON.stringify(veri)}, undefined, iptal);
 
-/** Yeni cihazda: ekranda gösterilecek kod ve karekod, ardından öteki cihazın katılması. */
+/** Ekranda döndürülecek bulutun verisi (web/src/bulut `kodla`). */
+export const bulutYaz = (kod: string, taahhut: string): Uint8Array =>
+  birlestir(Uint8Array.of(BULUT_SURUMU), b32coz(kod)!, b64coz(taahhut, 32).slice(0, BULUT_BOYU - ONEK_YERI));
+
+/** Kameranın okuduğu bulut; başka boy ya da sürümse null. */
+export function bulutOku(veri: Uint8Array): {kod: string; taahhut: Uint8Array} | null {
+  if (veri.length !== BULUT_BOYU || veri[0] !== BULUT_SURUMU) return null;
+  return {kod: b32(veri.slice(1, ONEK_YERI), KOD_BOYU), taahhut: veri.slice(ONEK_YERI)};
+}
+
+/** Yeni cihazda: ekranda gösterilecek kod ve bulut, ardından öteki cihazın katılması. */
 export async function kodGoster(sunucu: Sunucu, ayar: {iptal?: AbortSignal; ara?: number} = {}) {
   const kim = await cihazUret();
   const ben: EsleTarafi = {imza: kim.imza, degisim: kim.degisim, r: b64(rastgele(32))};
   const taahhut = await esleTaahhudu(ben, ben.r);
   const {kod, anahtar} = await sunucu.istek<Oda>('POST', '/v1/oda', {ilk: taahhut}, undefined, ayar.iptal);
+  yanitSart(typeof kod === 'string' && kodOku(kod)?.kod === kod);
   const oda = {kod, anahtar};
   return {
     kod,
-    karekod: `${ONEK}k=${kod}&t=${taahhut}`,
+    bulut: bulutYaz(kod, taahhut),
     async katilim(): Promise<Onay<Hesap>> {
       const {hesap, ...o} = tarafOku(await bekle(sunucu, oda, 'katilan', ayar.iptal, ayar.ara));
       if (typeof hesap !== 'string') throw new EslemeHatasi('uyusmuyor');
@@ -126,19 +141,26 @@ export async function kodGoster(sunucu: Sunucu, ayar: {iptal?: AbortSignal; ara?
   };
 }
 
-/** Karekoddan ya da elle yazılandan odanın kodunu ve (varsa) taahhüdü çıkarır. */
-export function kodOku(metin: string): {kod: string; taahhut?: string} | null {
-  const karekod = metin.startsWith(ONEK) ? new URLSearchParams(metin.slice(ONEK.length)) : null;
-  const kod = (karekod?.get('k') ?? metin).toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[ILİ]/g, '1');
-  if (kod.length !== 8 || !b32coz(kod)) return null;
-  return karekod ? {kod, taahhut: karekod.get('t') ?? ''} : {kod};
+/** Elle yazılan kod; 8 haneli değilse null. */
+export function kodOku(metin: string): {kod: string} | null {
+  const kod = metin.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[ILİ]/g, '1');
+  return kod.length === KOD_BOYU && b32coz(kod) ? {kod} : null;
 }
 
-/** Hesabı olan cihazda: kodu yazılan cihazı ekler. */
-export async function koduGir(hesap: Hesap, girilen: {kod: string; taahhut?: string}, ayar: {iptal?: AbortSignal; ara?: number} = {}): Promise<Onay<void>> {
+/** Buluttan okunan taahhüt başı, sunucunun verdiği tam taahhüde uyuyor mu? */
+function basiTutar(bas: Uint8Array, ilk: unknown): boolean {
+  try {
+    return bas.length === BULUT_BOYU - ONEK_YERI && sabitEsit(bas, b64coz(ilk as string, 32).slice(0, bas.length));
+  } catch {
+    return false;
+  }
+}
+
+/** Hesabı olan cihazda: kodu yazılan ya da bulutu okunan cihazı ekler. */
+export async function koduGir(hesap: Hesap, girilen: {kod: string; taahhut?: Uint8Array}, ayar: {iptal?: AbortSignal; ara?: number} = {}): Promise<Onay<void>> {
   const {sunucu, kim} = hesap;
   const {ilk, anahtar} = await sunucu.istek<{ilk: string; anahtar: string}>('POST', '/v1/oda/katil', {kod: girilen.kod}, undefined, ayar.iptal);
-  if (girilen.taahhut !== undefined && girilen.taahhut !== ilk) throw new EslemeHatasi('uyusmuyor');
+  if (girilen.taahhut && !basiTutar(girilen.taahhut, ilk)) throw new EslemeHatasi('uyusmuyor');
   const oda = {kod: girilen.kod, anahtar};
   // Taahhüt geldikten sonra seçilir: sunucu buna bakıp kendi anahtarını deneyemez.
   const ben: EsleTarafi = {imza: kim.imza, degisim: kim.degisim, r: b64(rastgele(32))};

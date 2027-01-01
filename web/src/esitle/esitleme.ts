@@ -10,7 +10,7 @@ import {ADRES, ESITLENDI} from './baslat';
 import {alanlar} from './birlesim';
 import {Defter} from './defter';
 import {CihazDeposu} from './depo';
-import {EslemeHatasi, kodGoster, kodOku, koduGir, type Onay} from './esle';
+import {bulutOku, EslemeHatasi, kodGoster, kodOku, koduGir, type Onay} from './esle';
 import {Hesap, VazgecmeHatasi, type HesapKaydi} from './hesap';
 import {ANAHTARLAR, Kopru, YerHatasi} from './kopru';
 import {ACIK_ANAHTARI, islemleriOnayla, kuyruguBagla, kuyruguSil, profilIslemleriTasi} from './silinen';
@@ -375,11 +375,19 @@ async function baglandi(hesap: Hesap, ayri = false, iptal?: AbortSignal) {
   }
 }
 
-/** Yeni hesap açar ve kurtarma kodunu verir; kod `koduYazdim` denene dek durumda da durur. */
-export function hesapAc(): Promise<string> {
+/**
+ * Yeni hesap açar ve kurtarma kodunu verir; kod `koduYazdim` denene dek durumda da durur.
+ * Beklerken vazgeçilirse açılan hesap geri silinir, cihaz hesapsız kalır.
+ */
+export function hesapAc(iptal?: AbortSignal): Promise<string> {
   return baglanirken(async () => {
     const {hesap, kod} = await Hesap.olustur(new Sunucu(ADRES));
-    await baglandi(hesap);
+    try {
+      await baglandi(hesap, false, iptal);
+    } catch (hata) {
+      if (iptal?.aborted) void hesap.sil().catch(() => undefined);
+      throw hata;
+    }
     return kod;
   });
 }
@@ -389,7 +397,7 @@ export async function baglantiKodu(iptal: AbortSignal) {
   const oda = await kodGoster(new Sunucu(ADRES), {iptal});
   return {
     kod: oda.kod.replace(/^(.{4})/, '$1-'),
-    karekod: oda.karekod,
+    bulut: oda.bulut,
     async katilim(): Promise<{sayi: string; onayla(ayri: boolean): Promise<void>}> {
       const {sayi, onayla} = await oda.katilim();
       return {sayi, onayla: ayri => baglanirken(async () => baglandi(await onayla(), ayri, iptal))};
@@ -406,9 +414,9 @@ export function kurtar(kod: string, ayri: boolean, iptal?: AbortSignal): Promise
   });
 }
 
-/** Hesaptaki cihazda: öteki cihazın gösterdiği kodu (ya da karekodu) kullanır. */
-export async function cihazEkle(metin: string, iptal: AbortSignal): Promise<Onay<void>> {
-  const girilen = kodOku(metin.trim());
+/** Hesaptaki cihazda: öteki cihazın gösterdiği kod (yazılan metin) ya da bulut (kameranın okuduğu 16 bayt). */
+export async function cihazEkle(gelen: string | Uint8Array, iptal: AbortSignal): Promise<Onay<void>> {
+  const girilen = typeof gelen === 'string' ? kodOku(gelen) : bulutOku(gelen);
   if (!girilen) throw new EslemeHatasi('kod');
   const a = acikOlan();
   const {sayi, onayla} = await koduGir(a.hesap, girilen, {iptal});
