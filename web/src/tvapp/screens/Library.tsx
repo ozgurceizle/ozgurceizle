@@ -138,7 +138,7 @@ export function Browse(props: {page: string; openNav: () => boolean; exit: () =>
     let groups: ReturnType<typeof localTitles> | undefined;
     const of = (c: Category) => (groups ??= localTitles(popular))(c);
     return [...sections(popular).map((s): Section => ({...s, ...SORTED[s.id], feed: {types: [tmdbTypeOf(type)], sort: SORTED[s.id]?.sort}})),
-      ...CATEGORIES.filter(c => hasType(c, type)).map((c): Section => ({id: c.id, title: c.title, items: () => of(c), feed: queryOf(c, type)}))];
+      ...CATEGORIES.filter(c => hasType(c, type) && (!import.meta.env.VITE_TV_PAKET || of(c).length)).map((c): Section => ({id: c.id, title: c.title, items: () => of(c), feed: queryOf(c, type)}))];
   });
   return <Library id={props.page} title={props.page} sections={list} loading={catalog.loading} failed={!!catalog.error} retry={refetch}
     edge={props.openNav} back={props.exit}/>;

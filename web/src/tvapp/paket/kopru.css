@@ -1,0 +1,37 @@
+/* Oynatıcının ve çıkış sorusunun da üstünde durur. */
+.tv-account.tv-kopru {z-index:130;background:var(--surface)}
+.tv-account.tv-kopru .kopru-bilgi {color:var(--ink)}
+.tv-account.tv-kopru footer {flex-wrap:wrap;margin-bottom:-1rem}
+.tv-account.tv-kopru footer button {margin-bottom:1rem}
+.tv-account.tv-kopru p {margin-bottom:1.5rem}
+.tv-account.tv-kopru p:last-of-type {margin-bottom:2.5rem}
+.kopru-adimlar {flex:0 0 38rem;background:var(--panel);border-radius:1.25rem;padding:2.5rem}
+.kopru-adimlar h2 {margin:0 0 1.75rem;font-size:1.75rem;line-height:2.25rem}
+.kopru-adimlar ol {margin:0;padding:0;list-style:none}
+.kopru-adimlar li {position:relative;padding-left:2.75rem;margin-bottom:1.25rem}
+.kopru-adimlar li:last-child {margin-bottom:0}
+.kopru-adimlar b {position:absolute;left:0;color:var(--accent);font-variant-numeric:tabular-nums}
+
+/* Chromium 68–93 (webOS 5–22, Tizen 5.5–7): yenilerin bildiği, bunların bilmediği özellikler.
+   Kurallar yalnız o motorlarda geçerlidir, yenilerin görünümü değişmez. */
+@supports not (width:min(1px,2px)) {
+  html {font-size:calc(100vw / 120)}
+}
+@supports not (appearance:none) {
+  progress {-webkit-appearance:none}
+}
+@supports not (overflow:clip) {
+  .tv-viewport {overflow:hidden}
+}
+/* Köşeli çerçeve: outline, border-radius'u Chrome 94'ten beri izler. */
+@supports not (accent-color:red) {
+  .person[data-focused=true] figure,.detail-episodes button[data-focused=true] figure {outline:none;box-shadow:0 0 0 .25rem white}
+}
+/* Afiş oranı: eski/bosluk.ts bunu stil dosyasını okuyarak verir, file:// sayfasında tarayıcı dosyayı okutmaz. */
+@supports not (aspect-ratio:1) {
+  .tv-card::before,.tv-card figure {height:auto;padding-top:150%}
+  .tv-card.wide::before,.tv-card.wide figure {padding-top:56.25%}
+}
+/* `:not(a,b)` eski motor için ikiye bölününce ağırlaşır ve explore.css'teki bu kuralları ezer. */
+.tv-explore.tv-live .tv-group:not([data-focused=true]) {background:transparent}
+.tv-explore.tv-live .tv-group[aria-pressed=true]:not([data-focused=true]) {background:var(--panel);color:var(--accent)}

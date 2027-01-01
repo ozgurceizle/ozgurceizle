@@ -1366,7 +1366,7 @@ async fn probe_one(url: &str, referer: &str, user_agent: &str) -> bool {
         return false;
     };
     let build = |method: reqwest::Method| {
-        let mut req = net::client()
+        let mut req = net::home_client()
             .request(method, parsed.clone())
             .timeout(HEALTH_TIMEOUT);
         if !referer.trim().is_empty() {

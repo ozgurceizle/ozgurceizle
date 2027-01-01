@@ -74,12 +74,15 @@ function yaz(anahtar: string, deger: unknown): boolean {
 
 /* -------------------------------------------------- kayıt biçimleri */
 
-const VEKIL = /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/[a-z]+\?(.*)/i;
-/** Vekilin portu ve anahtarı bu oturuma özeldir: afişin yalnız asıl adresi çıkar. */
+const YEREL_AG = String.raw`(?:10|127|192\.168|169\.254|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d+){2,3}`;
+/** Bu cihazın vekili ya da ev köprüsü (47330): ikisi de asıl adresi `u`da taşır. */
+const VEKIL = new RegExp(String.raw`^http:\/\/(?:(?:127\.0\.0\.1|localhost):\d+|${YEREL_AG}:47330)\/[a-z]+\?(.*)`, 'i');
+const EV_ADRESI = new RegExp(String.raw`^https?:\/\/(?:[^/?#]*@)?${YEREL_AG}(?:[:/?#]|$)`, 'i');
+/** Vekilin portu ve anahtarı bu oturuma özeldir: afişin yalnız asıl adresi çıkar, ev ağındaki bir adres hiç çıkmaz. */
 function afis(poster: unknown): string {
   const sorgu = VEKIL.exec(String(poster))?.[1];
   const asil = sorgu === undefined ? poster : new URLSearchParams(sorgu).get('u');
-  return uzakMi(asil) ? asil : '';
+  return uzakMi(asil) && !EV_ADRESI.test(asil) ? asil : '';
 }
 
 /** İçeriğin cihazlar arasında taşınan hali; gidene de gelene de uygulanır. Başka cihazda açılmayacaksa null. */

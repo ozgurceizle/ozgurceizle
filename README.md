@@ -29,10 +29,14 @@ Son sürüm [Releases](https://github.com/ozgurceizle/ozgurceizle/releases/lates
 | Linux | `.AppImage`, `.deb`, `.rpm` |
 | Android (telefon, tablet, TV) | `Ozgurceizle-Android-universal-*.apk` — her cihazda çalışır |
 | Android, tek mimari (daha küçük) | `Ozgurceizle-Android-arm64-*.apk` (çoğu telefon/TV), `arm`, `x86`, `x86_64` |
+| Samsung TV, LG TV (deneysel) | `.wgt`, `.ipk` — [kurulum](docs/diger-televizyonlar.md) |
 
 Hangisini seçeceğini bilmiyorsan `universal` APK'yı indir. Aynı APK telefonda normal arayüzü,
 televizyonda kumandayla gezilen TV arayüzünü açar. Televizyona kurmak için APK'yı bir USB belleğe ya da "Send files to TV" gibi bir uygulamayla
 televizyona atın ve bir dosya yöneticisiyle açın (bilinmeyen kaynaklara izin vermeniz gerekir).
+
+Samsung ve LG paketleri gerçek bir TV'de henüz denenmedi. Aynı ağda Özgürce İzle açık bir telefon ya da
+bilgisayar isterler; Samsung ayrıca kendi sertifikanı, LG süreli geliştirici modunu ister.
 
 **macOS'ta ilk açılış.** Uygulama Apple'ın ücretli geliştirici imzasını taşımadığı için macOS ilk
 açılışta uyarı verir. Uygulamayı Uygulamalar klasörüne sürükledikten sonra simgesine sağ tıklayıp

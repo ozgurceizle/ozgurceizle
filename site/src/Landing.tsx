@@ -335,6 +335,13 @@ export default function Landing() {
               Bütün sürümler
             </Link>
           </Text>
+          <Text type="supporting" color="secondary">
+            Samsung ve LG televizyonlar için deneysel paketler de var; gerçek TV’de henüz denenmedi. Evde açık bir telefon ya da
+            bilgisayar ve elle kurulum gerekir.{' '}
+            <Link href={`${REPO_URL}/blob/main/docs/diger-televizyonlar.md`} isExternalLink>
+              Nasıl kurulur?
+            </Link>
+          </Text>
         </VStack>
       </Column>
 

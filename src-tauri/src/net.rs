@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::future::Future;
+use std::net::{IpAddr, Ipv4Addr};
 use std::pin::Pin;
 use std::time::Duration;
 
@@ -49,6 +50,10 @@ pub async fn send_retry(req: reqwest::RequestBuilder) -> reqwest::Result<reqwest
     let (client, req) = req.build_split();
     let mut req = req?;
     crate::sites::rewrite_request(&mut req);
+    // A page can name any address as its player; none of them is in the user's home.
+    if !may_open(req.url()) {
+        return Err(refused());
+    }
     let idempotent = matches!(*req.method(), reqwest::Method::GET | reqwest::Method::HEAD);
     let spare = if crate::health::transient() {
         None
@@ -122,11 +127,106 @@ fn client_builder() -> reqwest::ClientBuilder {
         .gzip(true)
         .brotli(true)
         .deflate(true)
-        .redirect(reqwest::redirect::Policy::limited(8))
+        .redirect(public_redirects())
         .pool_max_idle_per_host(8)
         .pool_idle_timeout(Duration::from_secs(45))
-        .dns_resolver(std::sync::Arc::new(crate::dns::DohResolver))
+        .dns_resolver(std::sync::Arc::new(crate::dns::PublicResolver))
         .cookie_provider(std::sync::Arc::clone(&COOKIES))
+}
+
+/// For the user's own server (IPTV, and downloads and logos from it), which may be at home.
+fn with_home(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    builder
+        .redirect(reqwest::redirect::Policy::limited(8))
+        .dns_resolver(std::sync::Arc::new(crate::dns::DohResolver))
+}
+
+pub(crate) fn is_public_ip(ip: IpAddr) -> bool {
+    fn v4_ok(ip: Ipv4Addr) -> bool {
+        !(ip.is_private()
+            || ip.is_loopback()
+            || ip.is_link_local()
+            || ip.is_unspecified()
+            || ip.is_broadcast()
+            // 100.64.0.0/10, carrier-grade NAT
+            || (ip.octets()[0] == 100 && (ip.octets()[1] & 0xC0) == 64))
+    }
+    match ip {
+        IpAddr::V4(ip) => v4_ok(ip),
+        IpAddr::V6(ip) => {
+            if let Some(v4) = ip.to_ipv4_mapped() {
+                return v4_ok(v4);
+            }
+            let first = ip.segments()[0];
+            !(ip.is_loopback()
+                || ip.is_unspecified()
+                || (first & 0xFE00) == 0xFC00 // fc00::/7, unique local
+                || (first & 0xFFC0) == 0xFE80) // fe80::/10, link-local
+        }
+    }
+}
+
+/// Test-only: tests run fake hosts on loopback ports. Only those exact ports
+/// are let through, so the LAN tests still see 127.x refused. A list, not one
+/// port: tests run side by side, each with its host.
+#[cfg(test)]
+static TEST_LOOPBACK_PORTS: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub(crate) fn allow_test_host(listener: &tokio::net::TcpListener) {
+    let port = listener.local_addr().unwrap().port();
+    TEST_LOOPBACK_PORTS.lock().unwrap().push(port);
+}
+
+/// False for addresses inside this machine or the local network (127.x,
+/// 10.x, 192.168.x, link-local, `localhost` …). Streams always come from the
+/// internet; the proxy must not become a way into the user's LAN.
+///
+/// Only the address as written; names are checked by [`crate::dns::PublicResolver`].
+pub(crate) fn is_public_host(u: &Url) -> bool {
+    use url::Host;
+
+    #[cfg(test)]
+    {
+        let allowed = TEST_LOOPBACK_PORTS.lock().unwrap();
+        if u.host_str() == Some("127.0.0.1") && u.port().is_some_and(|p| allowed.contains(&p)) {
+            return true;
+        }
+    }
+    match u.host() {
+        Some(Host::Domain(d)) => {
+            let d = d.trim_end_matches('.').to_ascii_lowercase();
+            d != "localhost" && !d.ends_with(".localhost")
+        }
+        Some(Host::Ipv4(ip)) => is_public_ip(ip.into()),
+        Some(Host::Ipv6(ip)) => is_public_ip(ip.into()),
+        None => false,
+    }
+}
+
+/// Every hop is checked: a public page must not forward the app into the LAN.
+fn public_redirects() -> reqwest::redirect::Policy {
+    let limited = reqwest::redirect::Policy::limited(8);
+    reqwest::redirect::Policy::custom(move |attempt| {
+        if may_open(attempt.url()) {
+            limited.redirect(attempt)
+        } else {
+            attempt.error("redirect into the local network")
+        }
+    })
+}
+
+fn may_open(u: &Url) -> bool {
+    is_public_host(u)
+}
+
+/// reqwest has no public way to make its error; an empty address gives one
+/// without touching the network.
+fn refused() -> reqwest::Error {
+    client()
+        .get("")
+        .build()
+        .expect_err("an empty address cannot be requested")
 }
 
 fn page_builder() -> reqwest::ClientBuilder {
@@ -159,10 +259,23 @@ const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
 /// arrive (a film played as one MP4, a large segment on a slow line). Here only
 /// silence is limited: the timer starts again with every piece that arrives.
 static STREAM_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
-    client_builder()
+    with_home(client_builder())
         .read_timeout(STREAM_IDLE_TIMEOUT)
         .build()
         .expect("failed to build stream reqwest client")
+});
+
+static PUBLIC_STREAM_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
+    client_builder()
+        .read_timeout(STREAM_IDLE_TIMEOUT)
+        .build()
+        .expect("failed to build public stream reqwest client")
+});
+
+static HOME_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
+    with_home(page_builder())
+        .build()
+        .expect("failed to build home reqwest client")
 });
 
 static FIREPLAYER_HASH_RE: Lazy<Regex> =
@@ -238,8 +351,19 @@ impl reqwest::cookie::CookieStore for ScopedCookies {
     }
 }
 
+/// For sites: never reaches this machine or the local network by redirect or DNS.
 pub fn client() -> &'static reqwest::Client {
     &HTTP_CLIENT
+}
+
+/// [`client`] for the user's own addresses, which may be in the home network.
+pub fn home_client() -> &'static reqwest::Client {
+    &HOME_CLIENT
+}
+
+/// [`stream_client`] that stays out of the local network, like [`client`].
+pub fn public_stream_client() -> &'static reqwest::Client {
+    &PUBLIC_STREAM_CLIENT
 }
 
 /// The client for media bodies: no limit on the whole transfer, only on silence.
@@ -255,7 +379,9 @@ pub async fn get_html(url: &str, referer: Option<&str>) -> Option<String> {
 /// 15 sn toplam sınırı yerine yalnız `limit` uygulanır (ilk baytı 6–13 sn'de
 /// gelen oynatıcılar). Cloudflare penceresine düşmez.
 pub async fn get_html_within(url: &str, referer: Option<&str>, limit: Duration) -> Option<String> {
-    let mut req = stream_client().get(Url::parse(url).ok()?).timeout(limit);
+    let mut req = public_stream_client()
+        .get(Url::parse(url).ok()?)
+        .timeout(limit);
     if let Some(hv) = referer
         .map(str::trim)
         .filter(|r| !r.is_empty())
@@ -2903,6 +3029,7 @@ mod tests {
     ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        allow_test_host(&listener);
         let addr = listener.local_addr().unwrap();
         let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counter = hits.clone();
@@ -2979,6 +3106,7 @@ mod tests {
     async fn slow_get_waits_up_to_its_own_limit() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        allow_test_host(&listener);
         let url = format!("http://{}/", listener.local_addr().unwrap());
         tokio::spawn(async move {
             while let Ok((mut sock, _)) = listener.accept().await {

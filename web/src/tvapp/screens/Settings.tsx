@@ -8,7 +8,10 @@ import {manageProfiles, switchProfile} from '../../profiles';
 import {SUBTITLE_BACKGROUNDS, SUBTITLE_COLORS, SUBTITLE_POSITIONS, SUBTITLE_SIZES, withCurrent, type SubtitleStyle} from '../../player/subtitleStyle';
 import {settings, saveSettings, preferences, change} from '../data/settings';
 import {esitlemeVar} from '../../esitle/baslat';
+import {ayril, kopruKaydi} from '../../evKoprusu';
+import {sifrelemeVar} from '../paket/cihaz';
 import {YASAL_ADRES} from '../../yasal';
+import {YOUTUBE_PROVIDER} from '../../youtube';
 import {account, loadAccount, sync} from '../data/account';
 import type {AccountTask} from './Account';
 import {Icon, type IconName} from '../core/Icon';
@@ -45,7 +48,7 @@ export function Settings(props: {openNav: () => boolean; exit: () => boolean; op
   }
 
   const groupIcons: IconName[] = ['playback','subtitles','sources','app','account'];
-  const groups = ['Oynatma','Altyazılar','Kaynaklar','Uygulama', ...(esitlemeVar ? ['Hesap'] : [])];
+  const groups = ['Oynatma','Altyazılar','Kaynaklar','Uygulama', ...(esitlemeVar && (!import.meta.env.VITE_TV_PAKET || sifrelemeVar()) ? ['Hesap'] : [])];
   const [group, section] = createSignal(0);
   const [inside, enter] = createSignal(false);
   const [task, open] = createSignal<AccountTask>();
@@ -94,7 +97,7 @@ export function Settings(props: {openNav: () => boolean; exit: () => boolean; op
         item('Kalın yazı','Altyazıyı kalın harflerle göster.',()=>restyle({bold:!p.style.bold}),p.style.bold),
       ];
       case 2: {
-        const list = providers.error ? [] : providers() ?? [];
+        const list = (providers.error ? [] : providers() ?? []).filter(o => !import.meta.env.VITE_TV_PAKET || o.id !== YOUTUBE_PROVIDER);
         return list.length ? list.map(o=>item(o.name,'Bu kaynağı katalogda göster.',()=>toggle(o.id),!settings().hiddenProviders.includes(o.id)))
           : [item(providers.loading?'Yükleniyor…':'Tekrar dene','Kaynak listesini yenile.',()=>void refetch())];
       }
@@ -120,12 +123,15 @@ export function Settings(props: {openNav: () => boolean; exit: () => boolean; op
         }
       }
       default: return [
-        item('Güncelleme','Yüklü sürüm '+currentVersion,check,update() ? update()!.version+' hazır' : 'Denetle'),
+        ...(import.meta.env.VITE_TV_PAKET ? [item('Bağlı cihaz','Filmler ve yayınlar bu cihazdan gelir. Yüklü sürüm '+currentVersion+'.',()=>choices('Bağlı cihaz',[
+          {label:'Bağlı kalsın',checked:true,run:()=>undefined},
+          {label:'Bağlantıyı kaldır',checked:false,run:()=>void ayril()},
+        ]),kopruKaydi()?.ad)] : [item('Güncelleme','Yüklü sürüm '+currentVersion,check,update() ? update()!.version+' hazır' : 'Denetle')]),
         item('Önbelleği temizle','Kayıtlı katalog, içerik bilgisi ve avatarları sil.',clearCache),
         item('Profil değiştir','Profil seçimine dön.',switchProfile),
         item('Profilleri düzenle','Ad, resim, yaş sınırı ve PIN. Profil ekle ya da sil.',manageProfiles),
         item('Yasal metinler','Kullanım koşulları, gizlilik ve telif bildirimi: '+YASAL_ADRES.replace('https://',''),()=>report('Metinlerin tamamı bu adreste ve telefon uygulamasında Ayarlar > Hakkında bölümünde.')),
-        item('Klasik TV arayüzü','Uygulamayı klasik görünümde yeniden başlat.',classic),
+        ...(import.meta.env.VITE_TV_PAKET ? [] : [item('Klasik TV arayüzü','Uygulamayı klasik görünümde yeniden başlat.',classic)]),
       ];
     }
   });

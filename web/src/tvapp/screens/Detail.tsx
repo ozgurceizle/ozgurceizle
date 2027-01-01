@@ -12,7 +12,7 @@ import {Poster} from '../core/Poster';
 import {fallbackCatalog, similarTo, visible} from '../data/catalog';
 import {createFinder} from '../data/categories';
 import {isUnresolved} from '../../library';
-import {focused, isFocused, popScreen, pushScreen, setFocus} from '../core/focus';
+import {clickedAt, focused, isFocused, popScreen, pushScreen, setFocus} from '../core/focus';
 import {Icon, type IconName} from '../core/Icon';
 import {Rail} from '../core/Rail';
 import {indices} from '../core/VList';
@@ -141,6 +141,14 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
       else { openSheet(true); setFocus('source-0',0); }
     }
   }
+  function activate(event: MouseEvent) {
+    // Kapanan sayfanın altındaki katalog aynı tıklamayı kendine saymasın.
+    event.stopPropagation();
+    const at = clickedAt(event);
+    if (!at || focused().screen !== 'detail') return;
+    setFocus(at.row, at.index);
+    if (focused().row === at.row) select(at.row, at.index);
+  }
   onMount(() => {
     if (below) {
       below.dataset.still = '';
@@ -177,7 +185,7 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
     const url = tmdbImage(info()?.backdropPath,'w1280');
     return url && failedArt() !== url ? url : poster;
   };
-  return <article ref={page} class="tv-detail" role="dialog" aria-label="Detay" data-series={series} data-similar={similar().length > 0}>
+  return <article ref={page} class="tv-detail" role="dialog" aria-label="Detay" data-series={series} data-similar={similar().length > 0} onClick={activate}>
     <Show when={background()} keyed>{src =>
       <img class="detail-art" data-poster={src === poster} src={src} alt="" decoding="async"
         onLoad={e => { e.currentTarget.dataset.ready = 'true'; }}
@@ -189,7 +197,7 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
       <p>{info()?.overview || show().description || item.description || meta?.description}</p>
       <Show when={people()}><p class="detail-people">{people()}</p></Show>
       <section class="detail-actions">
-        <For each={actions()}>{(label,i) => <button data-focused={isFocused('actions',i())()}><Icon name={actionIcon(label)} filled={!i()}/>{label}</button>}</For>
+        <For each={actions()}>{(label,i) => <button data-at={'actions:'+i()} data-focused={isFocused('actions',i())()}><Icon name={actionIcon(label)} filled={!i()}/>{label}</button>}</For>
       </section>
       <Show when={unresolved && !found.loading && !found()}><p role="alert">{found.error ? 'Kaynaklara ulaşılamadı.' : 'Bu yapım şu an hiçbir kaynakta yok.'}</p></Show>
       <Show when={missing()}><p role="alert">Bölümler alınamadı. Kaynak şu an yanıt vermiyor olabilir.</p></Show>
@@ -198,7 +206,7 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
       <section class="detail-episodes">
         <section data-row="season">
           <Rail row="season" items={seasons()} cardWidth={10} gap={1} visibleCount={10}>
-            {(s,i) => <button data-focused={isFocused('season',i)()} aria-pressed={current() === s}>{s}. Sezon</button>}
+            {(s,i) => <button data-at={'season:'+i} data-focused={isFocused('season',i)()} aria-pressed={current() === s}>{s}. Sezon</button>}
           </Rail>
         </section>
         <section data-row="episode">
@@ -208,7 +216,7 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
                 const data = () => stills()?.get(episodeKeyForStill(ep));
                 const progress = history?.episodes[episodeKey(ep)];
                 const runtime = () => data()?.runtime || (progress && progress.duration > 60 ? Math.round(progress.duration/60) : info()?.runtime);
-                return <button data-focused={isFocused('episode',i)()}>
+                return <button data-at={'episode:'+i} data-focused={isFocused('episode',i)()}>
                   <figure>
                     <Show when={tmdbImage(data()?.stillPath || info()?.backdropPath,'w300') || poster}>
                       {src => <img loading="lazy" decoding="async" src={src()} alt=""/>}
@@ -228,7 +236,7 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
       <section class="detail-similar">
         <h2>Benzer filmler</h2>
         <Rail row="similar" items={similar()} cardWidth={12} gap={1.5} visibleCount={8}>
-          {(other,i) => <Poster item={other} index={i} focused={isFocused('similar',i)()}/>}
+          {(other,i) => <Poster item={other} index={i} at={'similar:'+i} focused={isFocused('similar',i)()}/>}
         </Rail>
       </section>
     </Show>
@@ -238,10 +246,10 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
         <p>{series ? 'S'+first().season+' B'+first().episode+' · ' : ''}{item.title}</p>
         <Show when={sources().length} fallback={<>
           <p>{stream.loading ? 'Kaynaklar aranıyor…' : 'Kaynak bulunamadı.'}</p>
-          <button data-focused="true">{stream.loading ? 'Vazgeç' : 'Tekrar dene'}</button>
+          <button data-at="source-0:0" data-focused="true">{stream.loading ? 'Vazgeç' : 'Tekrar dene'}</button>
         </>}>
           <For each={indices(sourceStart(), Math.min(sourceStart()+8,sources().length))}>{i =>
-            <button data-focused={isFocused('source-'+i,0)()}>
+            <button data-at={'source-'+i+':0'} data-focused={isFocused('source-'+i,0)()}>
               <strong>{sources()[i].label || providerSummary(item)}</strong>
               <Show when={sources()[i].quality}><small>{sources()[i].quality}</small></Show>
             </button>}
@@ -253,7 +261,7 @@ export function Detail(props: {item: MediaItem; close: () => void; play: (reques
       <section class="detail-video">
         <iframe src={'https://www.youtube.com/embed/'+video()+'?autoplay=1&rel=0'} title={item.title}
           tabindex="-1" allow="autoplay; encrypted-media" />
-        <button data-focused="true">Kapat</button>
+        <button data-at="video:0" data-focused="true">Kapat</button>
       </section>
     </Show>
   </article>;

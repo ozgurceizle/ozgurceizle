@@ -73,7 +73,7 @@ async fn code_ok(code: &str) -> bool {
     STATE.lock().await.code.as_deref() == Some(code)
 }
 
-fn device_name(user_agent: &str) -> String {
+pub(crate) fn device_name(user_agent: &str) -> String {
     let ua = user_agent.to_lowercase();
     let name = if ua.contains("tizen") || ua.contains("smart-tv") && ua.contains("samsung") {
         "Samsung TV"
