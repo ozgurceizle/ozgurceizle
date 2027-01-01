@@ -8,9 +8,12 @@ import {installRemote} from '../core/focus';
 import type {AccountTask} from './Account';
 
 const KOD = 'AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG';
-const sahte = vi.hoisted(() => ({api: {} as Record<string, any>, durum: (() => undefined) as () => unknown, telefon: undefined as undefined | (() => void)}));
-vi.mock('../../esitle/kopru', () => ({yerelVeriVar: () => false}));
-vi.mock('../data/account', () => ({sync: () => sahte.api, account: () => sahte.durum()}));
+const sahte = vi.hoisted(() => ({api: {} as Record<string, any>, durum: (() => undefined) as () => unknown, telefon: undefined as undefined | (() => void),
+  yerel: false, bulut: [] as string[]}));
+vi.mock('../../esitle/kopru', () => ({yerelVeriVar: () => sahte.yerel}));
+vi.mock('../data/account', () => ({sync: () => sahte.api, account: () => sahte.durum(), loadAccount: async () => undefined}));
+vi.mock('../../bulut', () => ({kodla: () => ({}), bulutCiz: () => (sahte.bulut.push('çiz'),
+  {calisir: true, dur: () => sahte.bulut.push('dur'), tamam: async () => void sahte.bulut.push('tamam')})}));
 vi.mock('../../remoteControl', () => ({
   listenRemoteSearch: () => () => undefined,
   blockPhoneInput: (fn: () => void) => {
@@ -23,15 +26,19 @@ import {Account} from './Account';
 let birak: (() => void)[] = [];
 let kapandi: ReturnType<typeof vi.fn<() => void>>;
 beforeEach(() => {
+  window.matchMedia = (() => ({matches: false})) as unknown as typeof window.matchMedia;
   vi.useFakeTimers();
   const [durum, yaz] = createSignal<Partial<EsitlemeDurumu>>({durum: 'acik', cihazlar: []});
   sahte.durum = durum;
+  sahte.yerel = false;
+  sahte.bulut = [];
   sahte.api = {
     hataMetni: () => 'Hata',
     hesapAc: vi.fn(async () => (yaz({...durum(), bekleyenKod: KOD}), KOD)),
     yeniKurtarmaKodu: vi.fn(async () => KOD),
     koduYazdim: vi.fn(async () => undefined),
     cihazCikar: vi.fn(async () => undefined),
+    esitle: vi.fn(async () => undefined),
   };
 });
 afterEach(() => {
@@ -40,8 +47,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const olsun = () => vi.advanceTimersByTimeAsync(0);
+/** Bulut sonradan yüklenir; içe aktarma sahte saate bağlı değildir. */
+const olsun = async () => {
+  await vi.advanceTimersByTimeAsync(0);
+  await vi.dynamicImportSettled();
+};
 async function ac(task: AccountTask) {
+  if (task === 'welcome') sahte.durum = () => ({durum: 'kapali', cihazlar: []});
   kapandi = vi.fn();
   const kok = document.body.appendChild(document.createElement('main'));
   birak.push(installRemote());
@@ -70,7 +82,7 @@ async function kodYaz(uzunluk: number) {
 it('bekleyen ekranda üst üste OK, gelen eşleşme sayısını onaylamaz', async () => {
   const onayla = vi.fn(async () => undefined);
   let gelsin!: (x: unknown) => void;
-  sahte.api.baglantiKodu = async () => ({kod: 'ABCD-2345', karekod: 'x', katilim: () => new Promise(t => { gelsin = t; })});
+  sahte.api.baglantiKodu = async () => ({kod: 'ABCD-2345', bulut: new Uint8Array(16), katilim: () => new Promise(t => { gelsin = t; })});
   await ac('join');
   expect(metin()).toContain('ABCD-2345');
   gelsin({sayi: '123 456', onayla});
@@ -173,4 +185,151 @@ it('cihaz çıkarınca kurtarma kodunu yenilemek önerilir', async () => {
   await tus('ArrowRight');
   await tus('Enter');
   expect(metin()).toContain(KOD);
+});
+
+/** Her kod istendiğinde yenisini verir; `gelsin` öteki cihazın katılmasıdır. */
+function oda() {
+  const o = {sayac: 0, iptaller: [] as AbortSignal[], gelsin: (_: unknown) => {}, olsun: (_: unknown) => {}};
+  sahte.api.baglantiKodu = vi.fn(async (iptal: AbortSignal) => {
+    o.iptaller.push(iptal);
+    const kod = `ABCD-000${++o.sayac}`;
+    return {kod, bulut: new Uint8Array(16), katilim: () => new Promise((t, f) => { o.gelsin = t; o.olsun = f; })};
+  });
+  return o;
+}
+/** Kendiliğinden gelen ekran durulana dek bekler. */
+const durul = () => vi.advanceTimersByTimeAsync(1100);
+
+it('ilk açılışta açılışı beklerken basılan OK hesap açmaz; Geri önce “Şimdi değil”e gider', async () => {
+  const o = oda();
+  await ac('welcome');
+  expect(odak()).toBe('Yeni hesap aç');
+  expect(metin()).toContain('ABCD-0001');
+  await ust(5);
+  expect(sahte.api.hesapAc).not.toHaveBeenCalled();
+  await tus('Escape');
+  expect(odak()).toBe('Şimdi değil');
+  expect(kapandi).not.toHaveBeenCalled();
+  await tus('Escape');
+  expect(kapandi).toHaveBeenCalledOnce();
+  expect(o.iptaller[0]!.aborted).toBe(true);
+  expect(sahte.bulut).toEqual(['çiz', 'dur']);
+});
+
+it('ilk açılışta hesap tek tuşla açılır, kurtarma kodu sonraya bırakılabilir', async () => {
+  const o = oda();
+  await ac('welcome');
+  await durul();
+  await tus('Enter');
+  expect(metin()).toContain(KOD);
+  expect(o.iptaller[0]!.aborted).toBe(true);
+  await durul();
+  await tus('Enter');
+  expect(metin()).toContain('Kodu yazdın mı?');
+  await tus('Escape');
+  expect(metin()).toContain(KOD);
+  expect(odak()).toBe('Yazdım, devam et');
+  await durul();
+  await tus('ArrowRight');
+  expect(odak()).toBe('Sonra');
+  await tus('Enter');
+  expect(kapandi).toHaveBeenCalledOnce();
+  expect(sahte.api.koduYazdim).not.toHaveBeenCalled();
+});
+
+it('ilk açılışta kurtarma kodundan Geri soruya döner, yeni kod alınır', async () => {
+  oda();
+  await ac('welcome');
+  await durul();
+  await tus('ArrowDown');
+  expect(odak()).toBe('Kurtarma kodum var');
+  await tus('Enter');
+  expect(metin()).toContain('Kurtarma kodunu yaz');
+  expect(odak()).toBe('0');
+  await tus('Escape');
+  expect(kapandi).not.toHaveBeenCalled();
+  expect(odak()).toBe('Yeni hesap aç');
+  expect(metin()).toContain('ABCD-0002');
+});
+
+it('bulut süresi dolunca yenilenir, sunucuya ulaşılamayınca aralıklarla denenir', async () => {
+  const o = oda();
+  await ac('join');
+  await vi.advanceTimersByTimeAsync(5 * 60_000);
+  o.olsun({kod: 'sure'});
+  await olsun();
+  expect(metin()).toContain('ABCD-0002');
+  expect(sahte.bulut).toEqual(['çiz', 'dur', 'çiz']);
+  const ver = sahte.api.baglantiKodu;
+  sahte.api.baglantiKodu = vi.fn(async () => { throw new Error('ağ yok'); });
+  o.olsun({kod: 'ag'});
+  await olsun();
+  expect(metin()).toContain('Kod şimdi alınamıyor');
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(sahte.api.baglantiKodu.mock.calls.length).toBeLessThan(4);
+  sahte.api.baglantiKodu = ver;
+  window.dispatchEvent(new Event('online'));
+  await olsun();
+  expect(metin()).toContain('ABCD-0003');
+});
+
+it('sayı onaylanınca kayıtların ne olacağı sorulur, bulut bilete döner ve ekran kendiliğinden kapanır', async () => {
+  sahte.yerel = true;
+  const onayla = vi.fn(async (_ayri: boolean) => undefined);
+  const o = oda();
+  await ac('welcome');
+  o.gelsin({sayi: '123 456', onayla});
+  await olsun();
+  await durul();
+  await tus('ArrowRight');
+  await tus('Enter');
+  expect(onayla).not.toHaveBeenCalled();
+  expect(metin()).toContain('Bu TV’de izlediklerin');
+  await tus('ArrowRight');
+  await tus('Enter');
+  expect(onayla).toHaveBeenCalledWith(true);
+  expect(metin()).toContain('Hesabın bu TV’de');
+  expect(sahte.bulut).toEqual(['çiz', 'tamam']);
+  expect(kapandi).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(2100);
+  expect(kapandi).toHaveBeenCalledOnce();
+});
+
+it('öteki ekran beklenirken vazgeçilirse bağlantı iptal olur ve soruya dönülür', async () => {
+  const o = oda();
+  await ac('welcome');
+  o.gelsin({sayi: '123 456', onayla: () => new Promise(() => undefined)});
+  await olsun();
+  await durul();
+  await tus('ArrowRight');
+  await tus('Enter');
+  expect(metin()).toContain('Öteki cihazda da onayla');
+  await ust(4);
+  expect(o.iptaller[0]!.aborted).toBe(false);
+  await tus('Escape');
+  expect(o.iptaller[0]!.aborted).toBe(true);
+  expect(metin()).toContain('Kaldığın yer');
+});
+
+it('sayı öteki cihazdaki gibi ikiye bölünür', async () => {
+  const o = oda();
+  await ac('join');
+  o.gelsin({sayi: '655593', onayla: async () => undefined});
+  await olsun();
+  expect(document.querySelector('.account-code')?.textContent).toBe('655\u00a0593');
+});
+
+it('yeni hesap beklenirken ekran kapatılırsa hesap açma iptal edilir; kod gecikince söylenir', async () => {
+  sahte.api.baglantiKodu = () => new Promise(() => undefined);
+  let iptal: AbortSignal | undefined;
+  sahte.api.hesapAc = (i: AbortSignal) => (iptal = i, new Promise(() => undefined));
+  await ac('welcome');
+  expect(metin()).toContain('Kod hazırlanıyor');
+  await durul();
+  await tus('Enter');
+  expect(iptal?.aborted).toBe(false);
+  await tus('ArrowRight');
+  await tus('Enter');
+  expect(kapandi).toHaveBeenCalledOnce();
+  expect(iptal?.aborted).toBe(true);
 });

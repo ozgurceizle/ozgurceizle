@@ -1,7 +1,7 @@
 /** Cihaz zinciri ve anahtarların yarış, kopma ve iptal halleri; gerçek sunucu 127.0.0.1'de çalışır. */
 import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
 import {Sunucu} from './ag';
-import {koduGir, kodGoster, kodOku} from './esle';
+import {bulutOku, koduGir, kodGoster} from './esle';
 import {Hesap, type HesapKaydi} from './hesap';
 import {b64, rastgele} from './kod';
 import {cihazUret, sar} from './sifre';
@@ -335,7 +335,7 @@ describe('iptal', () => {
         }
         return yanit;
       }), {iptal: iptal.signal, ara: 20});
-      const [onayE, onayY] = await Promise.all([koduGir(a!, kodOku(y.karekod)!, {ara: 20}), y.katilim()]);
+      const [onayE, onayY] = await Promise.all([koduGir(a!, bulutOku(y.bulut)!, {ara: 20}), y.katilim()]);
       if (eklenince) await onayE.onayla();
       await expect(onayY.onayla()).rejects.toThrow('iptal');
       const once = istek;
@@ -351,11 +351,11 @@ describe('iptal', () => {
     const a = yenidenAc(ilk!, s);
     const iptal = new AbortController();
     const y = await kodGoster(sunucu(), {ara: 20});
-    const [onay] = await Promise.all([koduGir(a, kodOku(y.karekod)!, {iptal: iptal.signal, ara: 20}), y.katilim()]);
+    const [onay] = await Promise.all([koduGir(a, bulutOku(y.bulut)!, {iptal: iptal.signal, ara: 20}), y.katilim()]);
     iptal.abort();
     istek = 0;
     await expect(onay.onayla()).rejects.toThrow('iptal');
-    await expect(koduGir(a, kodOku(y.karekod)!, {iptal: iptal.signal})).rejects.toThrow('iptal');
+    await expect(koduGir(a, bulutOku(y.bulut)!, {iptal: iptal.signal})).rejects.toThrow('iptal');
     await expect(kodGoster(s, {iptal: iptal.signal})).rejects.toThrow('iptal');
     expect(istek).toBe(0);
     await a.guncelle();
@@ -450,7 +450,7 @@ describe('cihaz zincire girdikten sonra vazgeçilirse', () => {
       iptal.abort();
       return gonder();
     }), {iptal: iptal.signal, ara: 20});
-    const [onayE, onayY] = await Promise.all([koduGir(a!, kodOku(y.karekod)!, {ara: 20}), y.katilim()]);
+    const [onayE, onayY] = await Promise.all([koduGir(a!, bulutOku(y.bulut)!, {ara: 20}), y.katilim()]);
     await onayE.onayla();
     await expect(onayY.onayla()).rejects.toThrow(nasil === 'iptal' ? 'iptal' : 'ag');
     await vi.waitFor(async () => expect(await etkinler(a!)).toEqual([a!.kim.ad]));
@@ -465,7 +465,7 @@ describe('cihaz zincire girdikten sonra vazgeçilirse', () => {
     const {cihazlar: [a]} = await kur(1);
     const iptal = new AbortController();
     const y = await kodGoster(sunucu(ag), {iptal: iptal.signal, ara: 20});
-    const [onayE, onayY] = await Promise.all([koduGir(a!, kodOku(y.karekod)!, {ara: 20}), y.katilim()]);
+    const [onayE, onayY] = await Promise.all([koduGir(a!, bulutOku(y.bulut)!, {ara: 20}), y.katilim()]);
     return {a: a!, iptal, onayE, onayY};
   };
 

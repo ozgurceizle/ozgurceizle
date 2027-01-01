@@ -2295,6 +2295,36 @@ async fn remote_status() -> remote::RemoteInfo {
     remote::status().await
 }
 
+/// Kamera, mikrofon ve ekran görüntüsü yalnız ana pencerede, sistemin sorusuyla verilir; başka sitelerin
+/// açıldığı pencereler (cf-*) hiç alamaz. Bu karar olmasa wry macOS'te her isteği sormadan onaylar.
+/// Android'de isteğin kaynağına KameraKapisi.kt bakar.
+fn media_permission(
+    window: &str,
+    kind: tauri::webview::PermissionKind,
+) -> tauri::webview::PermissionResponse {
+    use tauri::webview::{PermissionKind as Kind, PermissionResponse as Response};
+    match kind {
+        // macOS, Info.plist'te kamera açıklaması olmayan uygulamayı ilk istekte kapatır.
+        Kind::Camera if cfg!(target_os = "macos") => Response::Deny,
+        Kind::Camera | Kind::Microphone | Kind::DisplayCapture if window != "main" => {
+            Response::Deny
+        }
+        _ => Response::Default,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn foreign_windows_never_get_the_camera() {
+    use tauri::webview::{PermissionKind as Kind, PermissionResponse as Response};
+    for kind in [Kind::Camera, Kind::Microphone, Kind::DisplayCapture] {
+        assert_eq!(media_permission("cf-site", kind), Response::Deny);
+    }
+    assert_eq!(media_permission("cf-site", Kind::Autoplay), Response::Default);
+    let own = media_permission("main", Kind::Camera);
+    assert_eq!(own == Response::Default, !cfg!(target_os = "macos"));
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let proxy = tauri::async_runtime::block_on(StreamProxy::start())
@@ -2302,6 +2332,7 @@ pub fn run() {
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .on_permission_request(|webview, kind| media_permission(webview.label(), kind))
         .setup(|app| {
             use tauri::Manager;
             #[cfg(desktop)]

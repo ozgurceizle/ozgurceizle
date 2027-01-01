@@ -1,7 +1,7 @@
 /** Uygulamanın yaşam döngüsü: yarıda ölme, dolu depo, bağlantı kopması, hesap değiştirme, iptal. */
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {damgaAni} from './birlesim';
-import {koduGir, kodOku} from './esle';
+import {bulutOku, koduGir} from './esle';
 import {sunucuBaslat} from './testSunucu';
 import {bekle, Cihaz, depodaki, depoDolu, dursunlar, esitlensin, film, Oteki, type Uygulama} from './testUygulama';
 import {etkinCihazlar} from './zincir';
@@ -501,8 +501,8 @@ describe('vazgeçince hesaba bağlanılmaz (yasam-9, ekran-6, Astra 16)', () => 
     izle(m, 'F', 100);
     await m.esitleme.basla();
     const iptal = new AbortController();
-    const {karekod, katilim} = await m.esitleme.baglantiKodu(iptal.signal);
-    const [onayE, onayY] = await Promise.all([koduGir(o.hesap, kodOku(karekod)!, {ara: 20}), katilim()]);
+    const {bulut, katilim} = await m.esitleme.baglantiKodu(iptal.signal);
+    const [onayE, onayY] = await Promise.all([koduGir(o.hesap, bulutOku(bulut)!, {ara: 20}), katilim()]);
     expect(onayE.sayi).toBe(onayY.sayi);
     let birak = () => undefined as void;
     c.ag = uc => (uc.startsWith('GET /v1/zincir') ? new Promise<void>(t => { birak = t; }) : undefined);
@@ -668,7 +668,7 @@ describe('cihaz hesaba girdikten sonra vazgeçilirse (K2, K3, Y2)', () => {
     const {kodGoster} = await import('./esle');
     const y = await kodGoster(o.hesap.sunucu, {ara: 20});
     const iptal = new AbortController();
-    const [onay] = await Promise.all([m.esitleme.cihazEkle(y.kod, iptal.signal), y.katilim()]);
+    const [onay] = await Promise.all([m.esitleme.cihazEkle(y.bulut, iptal.signal), y.katilim()]);
     const {fetch: getir} = globalThis;
     vi.stubGlobal('fetch', async (url: string, ayar?: RequestInit) => {
       const yanit = await getir(url, ayar);
@@ -716,4 +716,23 @@ it('geriye giden ve dolan cihaz listesinin kendi açıklaması vardır', async (
   ].map(hataMetni));
   expect(new Set(metinler).size).toBe(5);
   expect(metinler[0]).toContain('yeniden bağlan');
+});
+
+it('hesap açılırken vazgeçilirse cihaz hesapsız kalır, sunucudaki hesap silinir', async () => {
+  const c = new Cihaz(adres);
+  const m = await c.ac();
+  await m.esitleme.basla();
+  const iptal = new AbortController();
+  const istekler: string[] = [];
+  c.ag = uc => {
+    istekler.push(uc);
+    if (uc === 'POST /v1/hesap') iptal.abort();
+  };
+  await expect(m.esitleme.hesapAc(iptal.signal)).rejects.toThrow();
+  await olana(() => istekler.includes('DELETE /v1/hesap'));
+  expect(m.esitleme.anlik()).toMatchObject({durum: 'kapali', cihazlar: []});
+  expect(m.esitleme.anlik().bekleyenKod).toBeUndefined();
+  expect(localStorage.getItem('ozgurceizle.esitleme')).toBeNull();
+  c.ag = () => undefined;
+  expect(await m.esitleme.hesapAc()).toMatch(/^\w{4}(-\w{4}){6}$/);
 });

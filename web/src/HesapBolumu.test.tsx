@@ -4,7 +4,6 @@ import {afterEach, beforeAll, beforeEach, expect, it, vi} from 'vitest';
 import type {EsitlemeDurumu} from './esitle/esitleme';
 
 const KOD = 'AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG';
-const BAGLANTI = 'ozgurceizle://esle?k=ABCD2345&t=taahhut';
 
 const sahte = vi.hoisted(() => {
   const dinleyenler = new Set<() => void>();
@@ -28,13 +27,11 @@ vi.mock('./esitle/esitleme', () => ({
 }));
 
 const cihazlar = [{ad: 'ben', isim: 'Telefon', buCihaz: true}, {ad: 'tv', isim: 'TV', buCihaz: false}];
-let baslat: typeof import('./esitle/baslat');
 let Bolum: typeof import('./HesapBolumu').HesapBolumu;
 beforeAll(async () => {
   // jsdom pencereyi açamıyor.
   HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
   HTMLDialogElement.prototype.close ??= function () { this.open = false; };
-  baslat = await import('./esitle/baslat');
   Bolum = (await import('./HesapBolumu')).HesapBolumu;
 }, 60_000);
 beforeEach(() => {
@@ -54,24 +51,13 @@ beforeEach(() => {
     cihazCikar: vi.fn(async () => undefined),
   };
 });
-afterEach(() => {
-  cleanup();
-  baslat.kodKullanildi();
-  vi.useRealTimers();
-});
+afterEach(cleanup);
 
 const ac = () => render(<Bolum />);
 const metin = () => document.body.textContent ?? '';
 const bas = async (ad: string | RegExp) => {
   await act(async () => void fireEvent.click(screen.getAllByRole('button', {name: ad, hidden: true}).at(-1)!));
 };
-/** Android'in verdiği bağlantı gelir. */
-function baglantiGelsin(link = BAGLANTI) {
-  let verilecek = link;
-  (window as any).OzgurceizleLink = {take: () => { const x = verilecek; verilecek = ''; return x; }};
-  baslat.baglantiDinle(() => undefined)();
-}
-
 it('kurtarma kodu, ayarlar kapanıp açılsa da "Yazdım" denene dek görünür', async () => {
   const ilk = ac();
   await bas(/Yeni hesap aç/);
@@ -94,33 +80,31 @@ it('kod yoldayken ayarlar kapanırsa sonraki açılışta görünür', async () 
   expect(metin()).toContain(KOD);
 });
 
-it('gelen bağlantı hesap açılırken bekler; kodu ve kaynağı görülüp onaylanmadan hiçbir şey gönderilmez', async () => {
-  baglantiGelsin();
+it('"Sonra" denince hesap kullanılır, kod bekler ve yeniden gösterilir', async () => {
   ac();
-  expect(metin()).toContain('ABCD-2345');
   await bas(/Yeni hesap aç/);
-  await bas(/Yazdım/);
-  expect(metin()).toContain('ABCD-2345');
-  expect(metin()).toContain('uygulamanın dışından');
-  expect(metin()).not.toContain('Karekod okundu');
-  expect(sahte.islem.cihazEkle).not.toHaveBeenCalled();
-  await bas(/Kod aynı/);
-  expect(sahte.islem.cihazEkle).toHaveBeenCalledWith(BAGLANTI, expect.any(AbortSignal));
-  expect(baslat.bekleyenKod()).toBe('');
+  await bas('Sonra');
+  expect(metin()).not.toContain(KOD);
+  expect(metin()).toContain('Cihaz ekle');
+  await bas('Kodu göster');
+  expect(metin()).toContain(KOD);
+  expect(sahte.islem.koduYazdim).not.toHaveBeenCalled();
 });
 
-it('vazgeçilen ya da süresi geçen bağlantı bir daha sorulmaz', async () => {
+it('cihaz eklenirken yazılan kod gönderilir, iki ekrandaki sayı sorulur', async () => {
   sahte.durum = {durum: 'acik', calisiyor: false, cihazlar};
-  baglantiGelsin();
-  const ilk = ac();
-  await bas('Vazgeç');
-  expect(baslat.bekleyenKod()).toBe('');
-  ilk.unmount();
-  vi.useFakeTimers({toFake: ['Date']});
-  baglantiGelsin();
-  expect(baslat.bekleyenKod()).toBe(BAGLANTI);
-  vi.setSystemTime(Date.now() + 5 * 60_000 + 1);
-  expect(baslat.bekleyenKod()).toBe('');
+  ac();
+  await bas(/Cihaz ekle/);
+  fireEvent.change(screen.getByLabelText('8 karakterlik kod'), {target: {value: 'abcd-2345'}});
+  screen.getByLabelText('8 karakterlik kod').focus();
+  await bas('Devam');
+  expect(sahte.islem.cihazEkle).toHaveBeenCalledWith('ABCD-2345', expect.any(AbortSignal));
+  expect(metin()).toContain('123 456');
+  // Alan ekranla birlikte gitti: odak yeni ekranda, dönünce cihaz listesinde.
+  expect(document.activeElement?.textContent).toContain('123 456');
+  screen.getByRole('button', {name: /Sayılar aynı/}).focus();
+  await bas(/Sayılar aynı/);
+  expect(document.activeElement?.textContent).toMatch(/^Cihazların/);
 });
 
 it('kurtarma sürerken vazgeçmek işlemi iptal eder', async () => {
