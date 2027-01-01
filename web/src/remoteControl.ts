@@ -66,6 +66,18 @@ export function listenVoiceSearch(onQuery: (text: string) => void): () => void {
   };
 }
 
+let blocked: (() => void) | undefined;
+/**
+ * Telefon kumandası ağda şifresiz konuşur. Kurtarma kodu yazılırken telefondan gelen yazı, tuş ve
+ * imleç işlenmez (tuşların sırası da kodu ele verir), `onTry` çağrılır; yalnız Geri çalışır.
+ */
+export function blockPhoneInput(onTry: () => void): () => void {
+  blocked = onTry;
+  return () => {
+    if (blocked === onTry) blocked = undefined;
+  };
+}
+
 /** LAN telefon kumandasından gelen `search` komutunu dinler. */
 export function listenRemoteSearch(onQuery: (text: string) => void): () => void {
   if (!isTauriRuntime()) return () => {};
@@ -74,6 +86,7 @@ export function listenRemoteSearch(onQuery: (text: string) => void): () => void 
 
   void listen<RemoteCommandPayload>('remote-command', event => {
     if (disposed) return;
+    if (blocked) return;
     if (event.payload?.action === 'search' && typeof event.payload.query === 'string') {
       const q = event.payload.query.trim();
       if (q) onQuery(q);
@@ -322,6 +335,7 @@ export function installPhoneRemoteKeys(): () => void {
     if (disposed) return;
     const p = event.payload;
     if (!p || typeof p.query !== 'string') return;
+    if (blocked && !(p.action === 'key' && p.query.trim() === 'back')) return blocked();
     if (p.action === 'key') handleKey(p.query.trim());
     else if (p.action === 'text') typeText(p.query);
     else if (p.action === 'mouse') {

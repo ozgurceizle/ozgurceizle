@@ -21,6 +21,10 @@ const gercekFetch = globalThis.fetch;
 // jsdom'un iptal işareti Node'un fetch'ine uymuyor.
 const getir: typeof fetch = (url, ayar) => gercekFetch(url, {method: ayar?.method, headers: ayar?.headers, body: ayar?.body});
 
+const acilanlar: (() => Promise<void>)[] = [];
+/** Süren eşitlemeler, test ortamı sökülmeden biter; ölen uygulamanınki hiç bitmez. */
+export const dursunlar = () => Promise.race([Promise.all(acilanlar.map(esitle => esitle().then(esitle))), bekle(2000)]);
+
 /** Ölen uygulamanın dinleyicileri yenisinin deposuna karışmasın. */
 const dinleyiciler: (() => void)[] = [];
 for (const hedef of [window, document]) {
@@ -79,6 +83,7 @@ export class Cihaz {
       import('../transfer'), import('./kopru'), import('./silinen'), import('./esitleme'),
     ]);
     profiller.selectProfile(profil);
+    acilanlar.push(esitleme.esitle);
     return {profiller, gecmis, liste, takip, kanal, aktarim, kopru, silinen, esitleme};
   }
 

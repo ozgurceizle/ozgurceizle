@@ -3,7 +3,7 @@ import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} fr
 import {damgaAni} from './birlesim';
 import {koduGir, kodOku} from './esle';
 import {sunucuBaslat} from './testSunucu';
-import {bekle, Cihaz, depodaki, depoDolu, esitlensin, film, Oteki, type Uygulama} from './testUygulama';
+import {bekle, Cihaz, depodaki, depoDolu, dursunlar, esitlensin, film, Oteki, type Uygulama} from './testUygulama';
 import {etkinCihazlar} from './zincir';
 
 let adres = '';
@@ -11,7 +11,10 @@ let kapat: () => void;
 beforeAll(async () => {
   ({adres, kapat} = await sunucuBaslat());
 });
-afterAll(() => kapat?.());
+afterAll(async () => {
+  await dursunlar();
+  kapat?.();
+});
 beforeEach(() => void vi.spyOn(console, 'warn').mockImplementation(() => undefined));
 afterEach(() => {
   vi.restoreAllMocks();
@@ -199,6 +202,19 @@ describe('silme kuyruğu', () => {
     c.kayit[KUYRUK] = JSON.stringify({sira: 1, gorulen: '', islemler: [{tur: 'gecmis', profil: 'main', anahtar: 'movie|f', sira: 1, an: 1, gorulen: ''}]});
     await (await c.ac()).esitleme.basla();
     expect([localStorage.getItem(KUYRUK), localStorage.getItem('ozgurceizle.esitleme')]).toEqual([null, null]);
+  });
+
+  it('yalnız bu cihazda açılan içerik silinince adı bile dışarı çıkmaz', async () => {
+    const o = await Oteki.ac(adres);
+    const yerel = film('Gizli Dosya', {url: 'file:///C:/Users/ali/f.mkv'});
+    const {m} = await katilVeEsitle(o, {once: m => { m.gecmis.recordProgress(yerel, null, 100, 9000); m.liste.addToList('later', yerel); izle(m, 'F', 100); }});
+    m.gecmis.forgetEntry('movie|gizli dosya');
+    m.liste.removeFromList('later', yerel);
+    m.gecmis.forgetEntry('movie|f');
+    await esitlensin(m);
+    expect(await o.al('gecmis', 'main', 'movie|f')).toBeUndefined();
+    expect(JSON.stringify(o.defter.satirlar())).not.toMatch(/gizli/i);
+    expect(oku(KUYRUK).islemler).toEqual([]);
   });
 
   it('çok bölümlü işaretler arayüzü kilitlemez', async () => {
