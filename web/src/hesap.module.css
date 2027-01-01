@@ -1,0 +1,314 @@
+/* Hesap ekranları: bulut sahnesi, ilk açılış ve kamera. Bulut koyu zemine çizilir, çevresi de hep koyudur. */
+
+.koyu {
+  color-scheme: dark;
+  color: var(--color-text-primary);
+  /* Bulutun zemini (bulut/toz.ts ZEMIN): tuvalin dairesi sayfada belli olmasın. Temaya bağlı değildir. */
+  background: rgb(16 19 15);
+}
+
+/* ---- sahne: bilet ve bulut aynı yerde, aynı boyda ---- */
+
+.sahne {
+  position: relative;
+  aspect-ratio: 1;
+}
+
+/* Bulutun toplandığı biletle aynı boy (ciz.ts: çap 0,92; bilet 0,74). */
+.bilet {
+  width: 75.6%;
+  height: auto;
+  transition: opacity var(--duration-medium) var(--ease-standard);
+}
+
+.sahne[data-canli] .bilet {
+  opacity: 0;
+}
+
+.tuval {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  /* Renk çeviren ekranlarda da kenarı görünmesin. */
+  -webkit-mask-image: radial-gradient(closest-side, black 88%, transparent);
+  mask-image: radial-gradient(closest-side, black 88%, transparent);
+  opacity: 0;
+  transition: opacity var(--duration-medium) var(--ease-standard);
+}
+
+.sahne[data-canli] .tuval {
+  opacity: 1;
+}
+
+.kod {
+  min-height: calc(var(--text-display-3-size) * var(--text-display-3-leading));
+}
+
+.sayi {
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+/* Karşılaştırılacak sayı ekranın en büyük yazısıdır. */
+.acilisMetin .sayi {
+  font-size: var(--text-display-1-size);
+  line-height: 1.15;
+}
+
+.kurtarma {
+  letter-spacing: 0.04em;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.adim {
+  animation: gel var(--duration-medium) var(--ease-standard);
+}
+
+.baslik {
+  line-height: 1.15;
+}
+
+/* Ekranın kendisi odaklanınca çerçeve çizilmez; düğmelerin çerçevesi kalır. */
+.odak:focus,
+.acilisMetin:focus {
+  outline: none;
+}
+
+/* Asıl düğme ile geri düğmesi bir kümedir. */
+.acilisMetin .adim > button + button {
+  margin-block-start: calc(var(--spacing-3) * -1);
+}
+
+@keyframes gel {
+  from { opacity: 0; transform: translateY(var(--spacing-2)); }
+}
+
+/* ---- ayarlardaki bağlanma ---- */
+
+.panel {
+  width: 100%;
+  padding: var(--spacing-6) var(--spacing-4);
+  border-radius: var(--radius-container);
+}
+
+.panel .sahne {
+  width: min(100%, 20rem);
+}
+
+/* ---- ilk açılış ---- */
+
+.acilis {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-height: 100dvh;
+  gap: var(--spacing-6);
+  padding: max(var(--spacing-6), env(safe-area-inset-top)) max(var(--spacing-6), env(safe-area-inset-right))
+    max(var(--spacing-6), env(safe-area-inset-bottom)) max(var(--spacing-6), env(safe-area-inset-left));
+}
+
+.acilisSahne {
+  justify-content: center;
+}
+
+.acilisSahne .sahne {
+  width: min(100%, 24rem, 42dvh);
+}
+
+/* Kısa ekranda düğmeler görünür kalsın: önce sahne küçülür. */
+@media (max-height: 45rem) {
+  .acilis {
+    gap: var(--spacing-4);
+    padding-block: max(var(--spacing-4), env(safe-area-inset-top)) max(var(--spacing-4), env(safe-area-inset-bottom));
+  }
+
+  .acilisSahne .sahne {
+    width: 32dvh;
+  }
+}
+
+@media (orientation: portrait) and (max-height: 37.5rem) {
+  .acilisSahne .sahne {
+    width: 24dvh;
+  }
+}
+
+@media (orientation: portrait) {
+  .acilis[data-adim='kod'] .sahne,
+  .acilis[data-adim='kurtar'] .sahne {
+    width: min(100%, 24dvh);
+  }
+}
+
+@media (orientation: portrait) and (max-height: 45rem) {
+  .acilis[data-adim='kod'] .sahne,
+  .acilis[data-adim='kurtar'] .sahne {
+    width: 14dvh;
+  }
+}
+
+.acilisMetin {
+  width: 100%;
+  max-width: 28rem;
+  margin-inline: auto;
+}
+
+@media (min-width: 60rem), (orientation: landscape) {
+  .acilis {
+    grid-template: 1fr / minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--spacing-10);
+    max-width: 84rem;
+    margin-inline: auto;
+  }
+
+  .acilisMetin {
+    order: -1;
+    margin-inline: auto 0;
+  }
+
+  .acilisSahne .sahne {
+    width: min(100%, 44rem, 66dvh);
+  }
+
+  .acilisMetin .baslik {
+    font-size: clamp(var(--text-display-3-size), 7dvh, var(--text-display-1-size));
+  }
+}
+
+@media (orientation: landscape) and (max-height: 30rem) {
+  .acilis[data-adim='kod'] .dugmeler {
+    flex-direction: row;
+  }
+}
+
+/* ---- kamera ---- */
+
+.kamera {
+  position: relative;
+  height: 100dvh;
+  color-scheme: dark;
+  color: var(--color-text-primary);
+  background: var(--color-background-body);
+}
+
+.vizor {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.vizor video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity var(--duration-medium) var(--ease-standard);
+}
+
+.vizor video[data-acik] {
+  opacity: 1;
+}
+
+.vizor video[data-ayna] {
+  transform: scaleX(-1);
+}
+
+.vizor svg {
+  --kilit: 0;
+  position: absolute;
+  inset: 0;
+  width: 76%;
+  height: 76%;
+  margin: auto;
+  overflow: visible;
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  /* Kilitlendikçe çerçeve buluta hafifçe oturur. */
+  transform: scale(calc(1.05 - var(--kilit) * 0.05));
+  transition: transform var(--duration-medium) var(--ease-standard);
+}
+
+.vizor .karartma {
+  fill: var(--color-background-body);
+  fill-opacity: 0.6;
+  stroke: none;
+}
+
+.vizor .kenar {
+  stroke-opacity: 0.55;
+}
+
+.vizor .kilit {
+  stroke-width: 6;
+  stroke-dasharray: 1;
+  stroke-dashoffset: calc(1 - var(--kilit));
+  /* Boşken yuvarlak ucun noktası kalmasın. */
+  stroke-opacity: calc(var(--kilit) * 12);
+  transition: stroke-dashoffset var(--duration-medium) linear;
+}
+
+/* Okununca çerçeve logodaki bilete dolar. */
+.vizor .dolgu {
+  fill: var(--color-accent);
+  stroke: none;
+  opacity: 0;
+  transition: opacity var(--duration-medium) var(--ease-standard);
+}
+
+.vizor .cizgiler {
+  stroke: var(--color-background-body);
+  stroke-width: 34;
+  opacity: 0;
+  transition: opacity var(--duration-medium) var(--ease-standard);
+}
+
+.kamera[data-okundu] .dolgu,
+.kamera[data-okundu] .cizgiler {
+  opacity: 1;
+}
+
+.kamera[data-okundu] .vizor svg {
+  transform: scale(0.5) rotate(-10deg);
+  transition-duration: var(--duration-slow-min);
+}
+
+.kapat {
+  position: absolute;
+  inset-block-start: max(var(--spacing-3), env(safe-area-inset-top));
+  inset-inline-end: max(var(--spacing-3), env(safe-area-inset-right));
+}
+
+.kameraAlt {
+  /* Düğme gidip gelince çerçeve kaymasın. */
+  min-height: 13rem;
+  padding: var(--spacing-5) max(var(--spacing-6), env(safe-area-inset-right)) max(var(--spacing-8), env(safe-area-inset-bottom))
+    max(var(--spacing-6), env(safe-area-inset-left));
+}
+
+@media (orientation: landscape) and (max-height: 40rem) {
+  .kamera {
+    flex-direction: row;
+  }
+
+  .kameraAlt {
+    flex: 0 0 18rem;
+    justify-content: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .adim {
+    animation: none;
+  }
+
+  .vizor svg,
+  .kamera[data-okundu] .vizor svg {
+    transform: none;
+  }
+}

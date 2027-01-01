@@ -30,8 +30,13 @@ import {
   MAX_PROFILES,
   createProfile,
   deleteProfile,
+  entryPin,
+  entryReason,
+  guardian,
   hashPin,
+  keepProfile,
   recentAvatarsFor,
+  removeGuardian,
   selectProfile,
   startupPinProfile,
   updateProfile,
@@ -272,6 +277,7 @@ function ProfileEditor({profile, onDone}: {profile: Profile | null; onDone: () =
         {confirmDelete && (
           <Text color="secondary">
             Bu profilin izleme geçmişi, listeleri ve favorileri silinir. Geri alınamaz.
+            {profile?.pin && ' Cihazdaki ebeveyn PIN’i yine geçerli kalır.'}
           </Text>
         )}
         {isPicking && (
@@ -295,8 +301,17 @@ function ProfileEditor({profile, onDone}: {profile: Profile | null; onDone: () =
   );
 }
 
+interface Asking {
+  /** Beklenen PIN'in özeti. */
+  pin: string;
+  /** PIN'in sahibi olan profil; artık yoksa adsız. */
+  owner?: string;
+  reason: string;
+  then: () => void;
+}
+
 /** PIN sorar; doğruysa `onOk`. */
-function PinPrompt({profile, reason, onOk, onCancel}: {profile: Profile; reason: string; onOk: () => void; onCancel: () => void}) {
+function PinPrompt({pin: expected, owner, reason, onOk, onCancel}: Omit<Asking, 'then'> & {onOk: () => void; onCancel: () => void}) {
   const [pin, setPin] = useState('');
   const [isWrong, setIsWrong] = useState(false);
   const isPhone = useMediaQuery(PHONE_QUERY, false);
@@ -314,7 +329,7 @@ function PinPrompt({profile, reason, onOk, onCancel}: {profile: Profile; reason:
   const check = async () => {
     // Enter, düğme kapalıyken de buraya gelir: eksik PIN'i yanlış sayma.
     if (pin.length < 4) return;
-    if ((await hashPin(pin)) === profile.pin) onOk();
+    if ((await hashPin(pin)) === expected) onOk();
     else {
       setIsWrong(true);
       setPin('');
@@ -329,7 +344,7 @@ function PinPrompt({profile, reason, onOk, onCancel}: {profile: Profile; reason:
         </Heading>
         <Text color="secondary">{reason}</Text>
         <TextInput
-          label={`${profile.name} profilinin PIN’i`}
+          label={owner ? `${owner} profilinin PIN’i` : 'Ebeveyn PIN’i'}
           type="password"
           inputMode="numeric"
           size="lg"
@@ -351,6 +366,29 @@ function PinPrompt({profile, reason, onOk, onCancel}: {profile: Profile; reason:
   );
 }
 
+/** Başka cihazda silinen profil burada kullanıcıya sorulmadan kaldırılmaz. */
+function DeletedElsewhere({profile, onKeep, onDelete, onCancel}: {profile: Profile; onKeep: () => void; onDelete: () => void; onCancel: () => void}) {
+  const isPhone = useMediaQuery(PHONE_QUERY, false);
+  return (
+    <Center minHeight="100dvh" padding={isPhone ? 4 : 8}>
+      <VStack gap={5} width={480} maxWidth="100%" hAlign="center">
+        <Icon icon={Trash} size="lg" color="secondary" />
+        <Heading level={1} type="display-3">
+          {profile.name} başka bir cihazda silindi
+        </Heading>
+        <Text color="secondary">
+          Silersen bu cihazdaki izleme geçmişi ve listeleri de gider. Tutarsan profil öteki cihazlara geri döner.
+        </Text>
+        <HStack gap={3} wrap="wrap" hAlign="center">
+          <Button label="Profili tut" variant="primary" size="lg" onClick={onKeep} />
+          <Button label="Bu cihazdan da sil" variant="destructive" size="lg" icon={<Icon icon={Trash} />} onClick={onDelete} />
+          <Button label="Vazgeç" variant="secondary" size="lg" onClick={onCancel} />
+        </HStack>
+      </VStack>
+    </Center>
+  );
+}
+
 /**
  * Netflix'teki gibi "Kim izliyor?" ekranı. Profil seçilene kadar uygulama
  * yüklenmez; böylece geçmiş ve listeler doğrudan seçilen profilden okunur.
@@ -359,16 +397,21 @@ function PinPrompt({profile, reason, onOk, onCancel}: {profile: Profile; reason:
 export function ProfileGate({children}: {children: () => ReactNode}) {
   const active = useActiveProfile();
   const profiles = useProfiles();
+  const open = (profile: Profile) => (profile.deletedElsewhere ? setDeciding(profile) : selectProfile(profile.id));
+  function entry(profile: Profile, pin: string): Asking {
+    const owner = profile.pin ? profile.name : guardian()?.name;
+    return {pin, owner, reason: entryReason(profile), then: () => open(profile)};
+  }
   const [isManaging, setIsManaging] = useState(false);
   const [editing, setEditing] = useState<Profile | null | 'new'>(null);
   // Tek profil PIN'liyse "Kim izliyor?" atlanır, doğrudan PIN sorulur; Vazgeç seçim ekranına döner.
-  const [asking, setAsking] = useState<{profile: Profile; reason: string; then: () => void} | null>(() => {
+  const [asking, setAsking] = useState<Asking | null>(() => {
     const profile = startupPinProfile();
-    return profile
-      ? {profile, reason: `${profile.name} profili PIN ile korunuyor.`, then: () => selectProfile(profile.id)}
-      : null;
+    return profile && entry(profile, entryPin(profile)!);
   });
-  useFocusFirstTile([isManaging, editing, profiles.length, asking]);
+  /** Başka cihazda silinmiş, kalıp kalmayacağı sorulan profil. */
+  const [deciding, setDeciding] = useState<Profile | null>(null);
+  useFocusFirstTile([isManaging, editing, profiles.length, asking, deciding]);
   const isPhone = useMediaQuery(PHONE_QUERY, false);
   const tile = isPhone ? TILE_PHONE : TILE;
   // Profil seçilmemişse "Kim izliyor?" ekranı hazır demektir.
@@ -381,7 +424,8 @@ export function ProfileGate({children}: {children: () => ReactNode}) {
   if (asking) {
     return (
       <PinPrompt
-        profile={asking.profile}
+        pin={asking.pin}
+        owner={asking.owner}
         reason={asking.reason}
         onOk={() => {
           const next = asking.then;
@@ -392,14 +436,31 @@ export function ProfileGate({children}: {children: () => ReactNode}) {
       />
     );
   }
-  // Profilleri yönetmek (sınırları değiştirmek, profil eklemek) PIN'li ilk profilin PIN'ini ister.
-  const guardian = profiles.find(p => p.pin) ?? null;
+  if (deciding) {
+    return (
+      <DeletedElsewhere
+        profile={deciding}
+        onKeep={() => {
+          keepProfile(deciding.id);
+          selectProfile(deciding.id);
+        }}
+        onDelete={() => {
+          deleteProfile(deciding.id);
+          setDeciding(null);
+        }}
+        onCancel={() => setDeciding(null)}
+      />
+    );
+  }
+  // Profilleri yönetmek (sınırları değiştirmek, profil eklemek) cihazın ebeveyn PIN'ini ister.
+  const guard = guardian();
   const guarded = (then: () => void) =>
-    guardian ? setAsking({profile: guardian, reason: 'Profilleri yönetmek için ebeveyn PIN’i gerekli.', then}) : then();
-  const enter = (profile: Profile) =>
-    profile.pin
-      ? setAsking({profile, reason: `${profile.name} profili PIN ile korunuyor.`, then: () => selectProfile(profile.id)})
-      : selectProfile(profile.id);
+    guard ? setAsking({pin: guard.pin, owner: guard.name, reason: 'Profilleri yönetmek için ebeveyn PIN’i gerekli.', then}) : then();
+  const enter = (profile: Profile) => {
+    const pin = entryPin(profile);
+    if (pin) setAsking(entry(profile, pin));
+    else open(profile);
+  };
 
   if (editing) {
     return (
@@ -430,7 +491,7 @@ export function ProfileGate({children}: {children: () => ReactNode}) {
               badge={
                 isManaging ? (
                   <Icon icon={PencilSimple} color="secondary" />
-                ) : profile.pin ? (
+                ) : entryPin(profile) ? (
                   <Icon icon={Lock} color="secondary" />
                 ) : undefined
               }
@@ -451,12 +512,26 @@ export function ProfileGate({children}: {children: () => ReactNode}) {
             />
           )}
         </HStack>
-        <Button
-          label={isManaging ? 'Bitti' : 'Profilleri yönet'}
-          variant={isManaging ? 'primary' : 'secondary'}
-          size="lg"
-          onClick={() => (isManaging ? setIsManaging(false) : guarded(() => setIsManaging(true)))}
-        />
+        <HStack gap={3} wrap="wrap" hAlign="center">
+          <Button
+            label={isManaging ? 'Bitti' : 'Profilleri yönet'}
+            variant={isManaging ? 'primary' : 'secondary'}
+            size="lg"
+            onClick={() => (isManaging ? setIsManaging(false) : guarded(() => setIsManaging(true)))}
+          />
+          {/* PIN'in sahibi profil silinmiş: başka yerden kaldırılamaz. */}
+          {isManaging && guard && !guard.name && (
+            <Button
+              label="Ebeveyn PIN’ini kaldır"
+              variant="secondary"
+              size="lg"
+              onClick={() => {
+                removeGuardian();
+                setIsManaging(false);
+              }}
+            />
+          )}
+        </HStack>
       </VStack>
     </Center>
   );

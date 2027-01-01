@@ -20,22 +20,41 @@ export function yanitSart(dogru: boolean): asserts dogru {
   if (!dogru) throw new SunucuHatasi('yanit');
 }
 
+/** Kullanıcının vazgeçtiği işlem ne yeni istek atar ne de gelen yanıtı kullanır. */
+export function iptalSart(iptal?: AbortSignal) {
+  if (iptal?.aborted) throw new Error('iptal edildi');
+}
+
 export class Sunucu {
   readonly adres: string;
   /** İmzaya giren ad: başka bir sunucuya verilen imza burada geçmez. */
   readonly alan: string;
-  #fark = 0;
+  #fark: number | undefined;
 
-  constructor(adres: string, readonly getir: typeof fetch = (...a) => fetch(...a), alan?: string) {
+  /** `fark`: önceki açılışta ölçülen saat farkı. */
+  constructor(adres: string, readonly getir: typeof fetch = (...a) => fetch(...a), alan?: string, fark?: number) {
     const url = new URL(adres);
     const yerel = ['localhost', '127.0.0.1'].includes(url.hostname);
     if (url.protocol !== 'https:' && !yerel) throw new Error('eşitleme sunucusu https olmalı');
     this.adres = url.origin;
     this.alan = alan ?? url.host;
+    this.#fark = fark;
+  }
+
+  /** Sunucu saati eksi cihaz saati; hiç ölçülmediyse undefined. */
+  get fark() {
+    return this.#fark;
+  }
+
+  /** Beş dakikadan az sapan saat istekte hata vermez; damga atmadan önce bununla ölçülür. */
+  async saatiOlc(): Promise<void> {
+    const {simdi} = await this.istek<{simdi: number}>('GET', '/v1/saat');
+    yanitSart(saatOlabilir(simdi));
+    this.#fark = simdi - Date.now();
   }
 
   /** İstek imzasındaki saat sunucununkine uyar: TV'nin saati yanlış olabilir. */
-  simdi = () => Date.now() + this.#fark;
+  simdi = () => Date.now() + (this.#fark ?? 0);
 
   /**
    * Kayıt damgalarının saati. İkisinin gerisi alınır: ne sunucu ne de ileri kalmış cihaz
@@ -68,18 +87,20 @@ export class Sunucu {
     const durdur = new AbortController();
     const birak = () => durdur.abort();
     const sure = setTimeout(birak, ZAMAN_ASIMI);
-    if (iptal?.aborted) birak();
     iptal?.addEventListener('abort', birak);
     try {
+      iptalSart(iptal);
       const yanit = await this.getir(this.adres + yol, {
         method: yontem, headers: basliklar, body: govde || undefined, signal: durdur.signal,
         credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
       });
       const sonuc = await yanit.json();
+      iptalSart(iptal);
       yanitSart(!!sonuc && typeof sonuc === 'object');
       if (!yanit.ok) throw new SunucuHatasi(String(sonuc.hata ?? 'ic'), yanit.status, sonuc);
       return sonuc as T;
     } catch (hata) {
+      iptalSart(iptal);
       throw hata instanceof SunucuHatasi ? hata : new SunucuHatasi('ag');
     } finally {
       clearTimeout(sure);

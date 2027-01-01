@@ -1,10 +1,11 @@
+/* Zemin bulutun zeminiyle aynıdır (bulut/toz.ts ZEMIN): tuvalin kenarı görünmez. */
 .tv-account {
   position:fixed;inset:0;z-index:60;display:flex;align-items:center;gap:7rem;
-  padding:3.375rem 6rem 3.375rem 12rem;background:var(--surface);animation:tv-enter 360ms var(--spring);
+  padding:3.375rem 6rem 3.375rem 12rem;background:#10130f;animation:tv-enter 360ms var(--spring);
 }
 .tv-account > section {flex:1 1 0;min-width:0;max-width:54rem}
 .tv-account h1 {margin:0 0 2rem}
-.tv-account p {margin:0 0 2.5rem;color:var(--dim);max-width:46rem}
+.tv-account p {margin:0 0 2.5rem;color:var(--dim);max-width:46rem;white-space:pre-line;text-wrap:pretty}
 .tv-account .account-code {
   color:var(--accent);font-size:4.5rem;line-height:5rem;font-weight:640;letter-spacing:.04em;
   font-variant-numeric:tabular-nums;max-width:none;
@@ -12,11 +13,21 @@
 .tv-account .account-code[data-long] {font-size:2.75rem;line-height:4rem;max-width:38rem}
 .tv-account .account-error {color:#ffb4a9}
 .tv-account footer {display:flex;gap:1rem}
-.tv-account footer button {height:4.5rem;margin:0;padding:0 2.25rem;border-radius:2.25rem}
+.tv-account footer button {height:4.5rem;margin:0;padding:0 2.25rem;border-radius:2.25rem;white-space:nowrap}
 .account-keys {flex:0 0 46rem;display:grid;grid-template-columns:repeat(8,1fr);gap:.75rem}
 .account-keys button {height:5rem;padding:0;font-size:1.75rem}
-.account-keys button:not([data-focused=true]) {background:var(--panel)}
+.account-keys button:not([data-focused=true]) {background:rgba(255,255,255,.08)}
 .account-keys button:nth-last-child(-n+2) {grid-column:span 4;font-size:1.5rem}
-/* Beyaz zemin bilerek: karekod koyu zeminde okunmaz. */
-.account-qr {flex:0 0 auto;background:white;border-radius:1.25rem;padding:1rem;line-height:0}
-.account-qr svg {width:27rem;height:27rem}
+.tv-account[data-welcome] img {display:block;width:6rem;height:6rem;margin:0 0 2.5rem}
+.tv-account[data-welcome] h1 {font-size:4.75rem;line-height:5.25rem;max-width:32rem}
+.tv-account .account-more {height:4.5rem;margin:1rem 0 0 -2.25rem;padding:0 2.25rem;border-radius:2.25rem}
+.account-more:not([data-focused=true]) {background:none;color:var(--dim)}
+/* Bulut ne kadar büyükse telefon o kadar uzaktan okur: ekranın boyu sınırdır. */
+.account-cloud {flex:0 0 56rem;height:60.75rem;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.account-cloud canvas {width:56rem;height:56rem;flex:none;transition:opacity 420ms ease-out}
+.account-cloud strong {font-size:3.25rem;line-height:4rem;letter-spacing:.08em;font-variant-numeric:tabular-nums;transition:opacity 220ms ease-out}
+.account-cloud:not([data-state=live]) strong {opacity:0}
+.account-cloud[data-state=used] canvas {opacity:.3}
+.account-cloud p {margin:0;max-width:28rem}
+/* Kod çoğunlukla hemen gelir; yazı yalnız gecikince belirir. */
+.account-late {animation:tv-fade 420ms 1.2s ease-out backwards}

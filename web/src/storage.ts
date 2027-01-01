@@ -1,17 +1,8 @@
-/**
- * Kişisel verinin yazılması (geçmiş, listeler, takip…). Tarayıcı deposu ~5 milyon
- * karakterle sınırlı ve büyük kısmını yeniden indirilebilen önbellekler doldurur. Yer
- * kalmayınca kayıt sessizce kaybolmasın: önbellekler sırayla boşaltılıp yeniden denenir.
- */
+/** Kişisel verinin (geçmiş, listeler, takip…) ve önbelleklerin yazılması. */
 import {scopedKey} from './profiles';
+import {writeRaw} from './rawStorage';
 
-/** Silinince yalnız yeniden indirilen kayıtlar, büyükten küçüğe. */
-const CACHES = [
-  'ozgurceizle.meta.v2',
-  'ozgurceizle:tmdb-artwork:v3',
-  'ozgurceizle.avatarCache.v1',
-  'ozgurceizle.certs.v1',
-];
+export {writeRaw};
 
 let onWrite: ((key: string) => void) | undefined;
 /** Kişisel veri her yazıldığında çağrılır (eşitleme). */
@@ -24,20 +15,6 @@ export function writeStorage(key: string, value: string): boolean {
   const written = writeRaw(scopedKey(key), value);
   onWrite?.(key);
   return written;
-}
-
-/** Profil eki verilmiş hazır anahtara yazar. */
-export function writeRaw(target: string, value: string): boolean {
-  for (const cache of [null, ...CACHES]) {
-    try {
-      if (cache) window.localStorage.removeItem(cache);
-      window.localStorage.setItem(target, value);
-      return true;
-    } catch {
-      /* gizli mod ya da kota: sıradaki önbellek boşaltılır */
-    }
-  }
-  return false;
 }
 
 /** Önbelleği yazar; sığmıyorsa eski yarısı atılıp bir kez daha denenir. Kayıtlar eskiden yeniye sıralı olmalı. */

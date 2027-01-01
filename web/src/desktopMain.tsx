@@ -21,6 +21,8 @@ import {getSettings, reloadSettings, useSettings, useThemeMode} from './settings
 import {installErrorLog} from './errorLog';
 import {installPhoneRemoteKeys} from './remoteControl';
 import {esitlemeyiBaslat} from './esitle/baslat';
+import {hesapSorulsun} from './hesapSor';
+import {activeProfile, entryPin, getProfiles, guardian, switchProfile} from './profiles';
 
 installErrorLog();
 // Klasik TV arayüzü Android TV ana ekranına yazmaz; yeni arayüzden kalan "Devam et" kartları kaldırılır.
@@ -30,6 +32,7 @@ installErrorLog();
 // Bu yüzden profil seçilmeden içe aktarılmazlar: önce "Kim izliyor?".
 const App = lazy(() => import('./App').then(m => ({default: m.App})));
 const TvApp = lazy(() => import('./TvApp').then(m => ({default: m.TvApp})));
+const IlkAcilis = lazy(() => import('./IlkAcilis').then(m => ({default: m.IlkAcilis})));
 
 installTvNavigation();
 window.addEventListener(LIGHT_EVENT, reloadSettings);
@@ -87,6 +90,40 @@ function Screen() {
   return isTvForced || tvLayout ? <TvApp /> : <App />;
 }
 
+/**
+ * "Kim izliyor?" ve uygulama; ilk açılışta önlerinde hesap sorusu. Ebeveyn PIN'i olan cihazda soru PIN'den
+ * sonra gelir: PIN'i bilmeyen, cihazdaki kayıtları kendi hesabına bağlayamasın.
+ */
+function Opening() {
+  const [asks, setAsks] = useState(hesapSorulsun);
+  const [isGuarded] = useState(() => !!guardian());
+  const finish = (joined: boolean) => {
+    // Tek profille kendiliğinden açılan cihaza hesabın profilleri (belki PIN'i) geldi: "Kim izliyor?" sorulsun.
+    const active = activeProfile();
+    if (joined && active && (getProfiles().length > 1 || entryPin(active))) switchProfile();
+    else setAsks(false);
+  };
+  const question = (
+    <ErrorBoundary onError={() => setAsks(false)}>
+      <Suspense fallback={null}>
+        <IlkAcilis onDone={finish} />
+      </Suspense>
+    </ErrorBoundary>
+  );
+  if (asks && !isGuarded) return question;
+  return (
+    <ProfileGate>
+      {() =>
+        asks && !activeProfile()?.maxAge ? question : (
+          <Suspense fallback={<HomeSkeleton />}>
+            <Screen />
+          </Suspense>
+        )
+      }
+    </ProfileGate>
+  );
+}
+
 const root = document.getElementById('root');
 // Menü çubuğu indirme paneli (tray.rs): profil ve uygulama yüklenmez.
 const isDownloadsPanel = new URLSearchParams(window.location.search).get('panel') === 'downloads';
@@ -109,14 +146,7 @@ void lookReady.then(() => {
       <StrictMode>
         <ThemedRoot>
           <ErrorBoundary isWhole>
-            <ProfileGate>
-              {() => (
-                <Suspense
-                  fallback={<HomeSkeleton />}>
-                  <Screen />
-                </Suspense>
-              )}
-            </ProfileGate>
+            <Opening />
           </ErrorBoundary>
           {/* Ayrı durur: uygulama çökse de düzeltmeyi getiren güncelleme inebilsin. */}
           <ErrorBoundary onError={() => undefined}>

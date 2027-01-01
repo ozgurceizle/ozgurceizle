@@ -6,11 +6,16 @@ import { sinirla } from './sinir.mjs';
 import { isle } from './uclar.mjs';
 
 const ust = 2 * 1024 ** 2;
+/** Zincir ve kayıt dışındaki uçların gövdesi birkaç kilobayttır. */
+const buyukUclar = ['/v1/hesap', '/v1/zincir', '/v1/kayitlar'];
+const kucuk = 16 * 1024;
+/** Yanıt bu sürede okunmazsa bağlantı kesilir. */
+const YANIT_SURESI = 60000;
 const bildir = () => console.error('Eşitleme işlemi tamamlanamadı.');
 
-/** @param {import('node:http').IncomingMessage} req @param {number} sure
+/** @param {import('node:http').IncomingMessage} req @param {number} sure @param {number} ust
  * @returns {Promise<Buffer>} */
-function oku(req, sure) {
+function oku(req, sure, ust) {
   return new Promise((resolve, reject) => {
     let n = 0;
     let veri = Buffer.alloc(0);
@@ -46,14 +51,13 @@ function oku(req, sure) {
   });
 }
 
-/** @typedef {{ip?:number,hesap?:number,ac?:number,oda?:number,bekle?:number,kayit?:number,toplam?:number}} Sinirlar */
+/** @typedef {{ip?:number,hesap?:number,ac?:number,oda?:number,bekle?:number,acik?:number,kuyruk?:number,kayit?:number,toplam?:number}} Sinirlar */
 /** @param {{veri:string,alan:string,port?:number,adres?:string,simdi?:()=>number,sinirlar?:Sinirlar,vekil?:boolean}} ayar */
 export async function baslat({ veri, alan, port = 0, adres = '127.0.0.1',
   simdi = Date.now, sinirlar = {}, vekil = false }) {
   denetle(typeof veri === 'string' && veri && typeof alan === 'string' && alan && !/\s/.test(alan));
   const sinir = sinirla(sinirlar, vekil);
   const depo = depoAc(veri, simdi());
-  let kuyruk = 0;
   const sunucu = createServer({ headersTimeout: 10000, requestTimeout: 0,
     connectionsCheckingInterval: 1000, maxHeaderSize: 8192 }, async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -67,21 +71,24 @@ export async function baslat({ veri, alan, port = 0, adres = '127.0.0.1',
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Oz-Hesap, X-Oz-Cihaz, X-Oz-Zaman, X-Oz-Tek, X-Oz-Imza');
     res.setHeader('Access-Control-Max-Age', '86400');
     try {
-      sinir.gir(req, simdi());
-      denetle(Number(req.headers['content-length'] ?? 0) <= ust, 413, 'buyuk');
-      const b = await oku(req, sinir.s.bekle);
+      const g = sinir.gir(req, simdi());
+      res.once('close', g.birak);
+      const buyuk = req.method === 'POST' && buyukUclar.includes(req.url);
+      const sinirBoy = buyuk ? ust : kucuk;
+      denetle(Number(req.headers['content-length'] ?? 0) <= sinirBoy, 413, 'buyuk');
+      const b = await oku(req, buyuk ? sinir.s.bekle : Math.min(sinir.s.bekle, 5000), sinirBoy);
       if (req.method === 'OPTIONS') {
         res.writeHead(204).end();
         return;
       }
-      // Yavaş okuyucuların büyük sayfaları aynı anda bellekte tutmasını sınırla.
-      denetle(kuyruk < 8 * 1024 ** 2, 429, 'yavas');
+      if (req.url.startsWith('/v1/kayitlar')) g.sayfa();
       const sonuc = isle(depo, req, b, alan, simdi(), sinir);
       res.statusCode = req.method === 'POST' && ['/v1/hesap', '/v1/zincir', '/v1/oda'].includes(req.url) ? 201 : 200;
+      if (req.method === 'POST' && req.url === '/v1/hesap') g.acildi();
       const metin = JSON.stringify(sonuc);
-      const boy = Buffer.byteLength(metin);
-      kuyruk += boy;
-      res.once('close', () => { kuyruk -= boy; });
+      g.yanit(Buffer.byteLength(metin));
+      const saat = setTimeout(() => res.destroy(), YANIT_SURESI);
+      res.once('close', () => clearTimeout(saat));
       res.end(metin);
     } catch (e) {
       if (!(e instanceof Hata)) {
@@ -94,7 +101,7 @@ export async function baslat({ veri, alan, port = 0, adres = '127.0.0.1',
       res.end(JSON.stringify(e.yanit));
     }
   });
-  sunucu.maxConnections = 32;
+  sunucu.maxConnections = 256;
   sunucu.maxRequestsPerSocket = 200;
   sunucu.setTimeout(30000);
   try {
