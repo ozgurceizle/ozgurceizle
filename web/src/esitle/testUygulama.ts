@@ -21,6 +21,16 @@ const gercekFetch = globalThis.fetch;
 // jsdom'un iptal işareti Node'un fetch'ine uymuyor.
 const getir: typeof fetch = (url, ayar) => gercekFetch(url, {method: ayar?.method, headers: ayar?.headers, body: ayar?.body});
 
+/** Ölen uygulamanın dinleyicileri yenisinin deposuna karışmasın. */
+const dinleyiciler: (() => void)[] = [];
+for (const hedef of [window, document]) {
+  const ekle = hedef.addEventListener.bind(hedef) as EventTarget['addEventListener'];
+  hedef.addEventListener = (...x: Parameters<EventTarget['addEventListener']>) => {
+    ekle(...x);
+    dinleyiciler.push(() => hedef.removeEventListener(x[0], x[1] as EventListener, x[2]));
+  };
+}
+
 export class SahteDepo extends Bellek {
   hesap?: HesapKaydi;
   /** Verilirse her yazım önce bunu bekler. */
@@ -54,6 +64,7 @@ export class Cihaz {
     sessionStorage.clear();
     for (const [k, v] of Object.entries(this.kayit)) localStorage.setItem(k, v);
     vi.resetModules();
+    dinleyiciler.splice(0).forEach(birak => birak());
     const {depo, adres} = this;
     vi.doMock('./depo', () => ({CihazDeposu: {ac: async () => depo}}));
     vi.doMock('./baslat', () => ({ADRES: adres, ESITLENDI: 'ozgurceizle:esitlendi'}));
@@ -75,7 +86,7 @@ export class Cihaz {
   oldur() {
     this.#oturum++;
     const {satirlar, konum, hesap} = this.depo;
-    this.kayit = Object.fromEntries(Array.from({length: localStorage.length}, (_, i) => localStorage.key(i)!).map(k => [k, localStorage.getItem(k)!]));
+    this.kayit = depodaki();
     this.depo = Object.assign(new SahteDepo(), {satirlar: new Map(satirlar), konum, hesap});
   }
 }
@@ -123,10 +134,13 @@ export class Oteki {
 
 /** Seçilen anahtarlara yazarken depo doludur; dönen işlev yer açar. */
 export function depoDolu(hangisi: (anahtar: string) => boolean) {
-  const yaz = Storage.prototype.setItem;
-  const taklit = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, anahtar, deger) {
+  const yaz = localStorage.setItem.bind(localStorage);
+  const taklit = vi.spyOn(localStorage, 'setItem').mockImplementation((anahtar, deger) => {
     if (hangisi(anahtar)) throw new DOMException('dolu', 'QuotaExceededError');
-    yaz.call(this, anahtar, deger);
+    yaz(anahtar, deger);
   });
   return () => taklit.mockRestore();
 }
+
+export const depodaki = (): Record<string, string> =>
+  Object.fromEntries(Array.from({length: localStorage.length}, (_, i) => localStorage.key(i)!).map(k => [k, localStorage.getItem(k)!]));

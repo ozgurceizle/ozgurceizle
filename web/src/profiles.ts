@@ -340,7 +340,8 @@ export function replaceProfiles(next: Profile[]): boolean {
  * silinmez; yer yetmezse her şey eski halinde kalır ve false döner. Yarıda ölürse açılışta `finishMove` toplar.
  */
 function moveProfile(from: string, to: string, next: Profile[]): boolean {
-  if (!writeRaw(MOVE_KEY, JSON.stringify({from, to}))) return false;
+  // Hiç değişmemiş liste depoda olmayabilir; açılışta `finishMove` taşımanın bittiğini listeden anlar.
+  if (!writeRaw(PROFILES_KEY, JSON.stringify(profiles)) || !writeRaw(MOVE_KEY, JSON.stringify({from, to}))) return false;
   dropData(to);
   const moved = [...SCOPED_KEYS].every(key => {
     const value = local?.getItem(profileKey(key, from)) ?? null;

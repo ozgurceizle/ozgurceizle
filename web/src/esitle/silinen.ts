@@ -66,8 +66,9 @@ function ekle(kayit: Silinen, degisti?: true) {
   const {tur, profil, anahtar, alanlar} = kayit;
   const hepsi = !alanlar && !degisti;
   // Oynatıcı saniyeler arayla yazar: yenisinin kapsadığı eski işlem durmaz.
+  const kapsanan = alanlar && new Set(alanlar);
   const gecersiz = (i: Islem) => i.tur === tur && i.profil === profil && i.anahtar === anahtar &&
-    (hepsi || (i.degisti === degisti && (!alanlar || !!i.alanlar?.every(ad => alanlar.includes(ad)))));
+    (hepsi || (i.degisti === degisti && (!kapsanan || !!i.alanlar?.every(ad => kapsanan.has(ad)))));
   const islem: Islem = {...kayit, sira: k.sira + 1, an: Date.now(), gorulen: k.gorulen, ...(degisti && {degisti})};
   yaz({...k, sira: islem.sira, islemler: [...k.islemler.filter(i => !gecersiz(i)), islem]});
 }
@@ -97,6 +98,9 @@ export function islemleriTasi(tasi: <T extends Silinen>(i: T) => T) {
   const k = oku();
   if (k.islemler.length) yaz({...k, islemler: k.islemler.map(i => tasi(i))});
 }
+
+export const profilIslemleriTasi = (eski: string, yeni: string) => islemleriTasi(i =>
+  (i.profil === eski ? {...i, profil: yeni} : i.tur === 'profil' && i.anahtar === eski ? {...i, anahtar: yeni} : i));
 
 /** Kuyruk tek hesabındır; başka hesaptan kalan uygulanmaz. */
 export function kuyruguBagla(hesap: string) {
