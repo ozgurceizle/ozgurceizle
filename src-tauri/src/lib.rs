@@ -9,6 +9,7 @@ pub mod embeds;
 pub mod health;
 pub mod hlsdl;
 pub mod iptv;
+pub mod kopru;
 pub mod live;
 pub mod matching;
 pub mod meta;
@@ -63,8 +64,13 @@ impl AppState {
 
     /// Rewrites stream and subtitle URLs so the webview plays them through the
     /// local proxy (CORS, Referer/Origin, HLS rewriting, SRT -> WebVTT).
-    async fn proxify_stream(&self, mut res: StreamResult) -> StreamResult {
+    async fn proxify_stream(&self, res: StreamResult) -> StreamResult {
         self.proxy.set_active_referer(&res.referer).await;
+        self.proxify_stream_urls(res)
+    }
+
+    /// The same without touching what this device is playing (home bridge).
+    fn proxify_stream_urls(&self, mut res: StreamResult) -> StreamResult {
         let top_referer = res.referer.clone();
         for v in &mut res.sources {
             let referer = if v.referer.is_empty() {
@@ -491,6 +497,110 @@ async fn tv_page_command(action: String, seconds: Option<f64>) {
 #[tauri::command]
 async fn tv_page_session() -> serde_json::Value {
     tvpage::session().await
+}
+
+/// Ev köprüsünün (kopru.rs) izin listesindeki komutlar. Adresler yerel vekile göredir;
+/// köprü onları TV'ye özel imzalı adreslere çevirir.
+async fn kopru_cagir(
+    state: &AppState,
+    mut cagri: kopru::Cagri,
+) -> Result<serde_json::Value, String> {
+    use kopru::Cagri;
+    let agg = &state.aggregator;
+    // TV'den gelen öğe başka bir sitenin sayfasını açtırmasın.
+    match &mut cagri {
+        Cagri::Ayrinti { item } | Cagri::FilmAkisi { item, .. } => agg.keep_own_pages(item),
+        Cagri::BolumAkisi { series, .. } => agg.keep_own_pages(series),
+        _ => {}
+    }
+    let sonuc = match cagri {
+        Cagri::Saglayicilar => serde_json::to_value(agg.provider_infos()),
+        Cagri::Populer { force_refresh } => serde_json::to_value(
+            state.proxify_items(health::unrecorded(agg.popular_all(force_refresh)).await),
+        ),
+        Cagri::Ara { query } => serde_json::to_value(
+            state.proxify_items(health::unrecorded(agg.search_all(&query)).await),
+        ),
+        Cagri::Ayrinti { item } => serde_json::to_value(
+            health::unrecorded(agg.details(&item))
+                .await
+                .map(|d| state.proxify_item(d)),
+        ),
+        Cagri::FilmAkisi {
+            item,
+            force_refresh,
+        } => serde_json::to_value(
+            health::unrecorded(agg.movie_stream(&item, force_refresh))
+                .await
+                .map(|res| state.proxify_stream_urls(res)),
+        ),
+        Cagri::BolumAkisi {
+            series,
+            episode,
+            force_refresh,
+        } => serde_json::to_value(
+            health::unrecorded(agg.episode_stream(&series, &episode, force_refresh))
+                .await
+                .map(|res| state.proxify_stream_urls(res)),
+        ),
+        Cagri::CanliKanallar { force_refresh } => serde_json::to_value(proxify_channels(
+            state,
+            live::channels(force_refresh).await?,
+        )),
+    };
+    sonuc.map_err(|e| e.to_string())
+}
+
+fn kopru_kur(app: &tauri::AppHandle) -> kopru::Kopru {
+    use tauri::{Emitter, Manager};
+    let (cagiran, bildiren) = (app.clone(), app.clone());
+    kopru::Kopru::new(
+        app.state::<AppState>().proxy.clone(),
+        app.path().app_data_dir().ok(),
+        Arc::new(move |cagri| {
+            let app = cagiran.clone();
+            Box::pin(async move { kopru_cagir(app.state::<AppState>().inner(), cagri).await })
+        }),
+        Arc::new(move || {
+            let _ = bildiren.emit_to("main", "kopru-degisti", ());
+        }),
+    )
+}
+
+/// Ev köprüsü: Samsung / LG uygulamaları için durum, bekleyen kod ve bağlı TV'ler.
+#[tauri::command]
+fn kopru_durum(kopru: State<'_, kopru::Kopru>) -> kopru::KopruDurumu {
+    kopru.durum()
+}
+
+#[tauri::command]
+async fn kopru_ayarla(
+    kopru: State<'_, kopru::Kopru>,
+    acik: bool,
+) -> Result<kopru::KopruDurumu, String> {
+    kopru.ayarla(acik).await?;
+    Ok(kopru.durum())
+}
+
+/// Televizyonlar ekranı açıkken düzenli çağrılır: yeni TV yalnız o sırada eşleşebilir.
+#[tauri::command]
+fn kopru_ekran(kopru: State<'_, kopru::Kopru>, acik: bool) {
+    kopru.ekran(acik);
+}
+
+#[tauri::command]
+fn kopru_kod_iptal(kopru: State<'_, kopru::Kopru>) -> kopru::KopruDurumu {
+    kopru.kod_iptal();
+    kopru.durum()
+}
+
+#[tauri::command]
+fn kopru_tv_kaldir(
+    kopru: State<'_, kopru::Kopru>,
+    id: String,
+) -> Result<kopru::KopruDurumu, String> {
+    kopru.tv_kaldir(&id)?;
+    Ok(kopru.durum())
 }
 
 /// Where releases are published; the update check reads the newest one.
@@ -2341,6 +2451,9 @@ pub fn run() {
             cloudflare::set_bytes_fetcher(cf_window::bytes_fetcher(app.handle().clone()));
             #[cfg(desktop)]
             cloudflare::set_embed_resolver(cf_window::embed_resolver(app.handle().clone()));
+            let kopru = kopru_kur(app.handle());
+            app.manage(kopru.clone());
+            tauri::async_runtime::spawn(async move { kopru.baslat().await });
             // Moved sites: the address map from the repository (sites.rs).
             let dir = app.path().app_data_dir().ok();
             // What each site's recent attempts taught (health.rs).
@@ -2452,7 +2565,12 @@ pub fn run() {
             tv_page_clients,
             tv_page_play,
             tv_page_command,
-            tv_page_session
+            tv_page_session,
+            kopru_durum,
+            kopru_ayarla,
+            kopru_ekran,
+            kopru_kod_iptal,
+            kopru_tv_kaldir
         ])
         .build(tauri::generate_context!())
         .expect("Özgürce İzle başlatılırken hata oluştu")

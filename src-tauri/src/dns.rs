@@ -11,6 +11,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use futures::future::{select_ok, BoxFuture, FutureExt};
+use hyper_util::client::proxy::matcher::Matcher;
 use once_cell::sync::Lazy;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde_json::Value;
@@ -178,6 +179,46 @@ async fn look_up(key: String) -> Option<Vec<IpAddr>> {
     Some(ips)
 }
 
+/// Like [`DohResolver`], but a name that points into the local network or at
+/// this machine does not resolve. For everything a website can choose.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct PublicResolver;
+
+fn public_only(ips: Vec<IpAddr>) -> Vec<IpAddr> {
+    ips.into_iter()
+        .filter(|ip| crate::net::is_public_ip(*ip))
+        .collect()
+}
+
+/// The user's own proxy (a VPN tool on `localhost`, an office proxy) is looked up
+/// by the same resolver and usually is a local name.
+static PROXY_HOSTS: Lazy<Vec<String>> = Lazy::new(|| proxy_hosts(&Matcher::from_system()));
+
+fn proxy_hosts(proxies: &Matcher) -> Vec<String> {
+    ["http://example.com", "https://example.com"]
+        .iter()
+        .filter_map(|u| proxies.intercept(&axum::http::Uri::from_static(u)))
+        .filter_map(|p| p.uri().host().map(str::to_ascii_lowercase))
+        .collect()
+}
+
+impl Resolve for PublicResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_string();
+        if PROXY_HOSTS.contains(&host.to_ascii_lowercase()) {
+            return DohResolver.resolve(name);
+        }
+        Box::pin(async move {
+            let ips = public_only(resolve_host(&host).await.unwrap_or_default());
+            if ips.is_empty() {
+                return Err(format!("could not resolve {host}").into());
+            }
+            let addrs: Addrs = Box::new(ips.into_iter().map(|ip| SocketAddr::new(ip, 0)));
+            Ok(addrs)
+        })
+    }
+}
+
 impl Resolve for DohResolver {
     fn resolve(&self, name: Name) -> Resolving {
         let host = name.as_str().to_string();
@@ -261,6 +302,43 @@ mod tests {
         assert!(started.elapsed() < Duration::from_millis(3000));
         // DoH yanıt veriyorsa (engelli sayfa gösteren) sistem yanıtı kullanılmaz.
         assert_eq!(with_system(after(300, found(1)), system(0)).await, found(1));
+    }
+
+    #[test]
+    fn the_users_own_proxy_is_known_by_name() {
+        let hosts = |all: &str| proxy_hosts(&Matcher::builder().all(all).build());
+        assert!(hosts("http://LocalHost:3128").contains(&"localhost".to_string()));
+        assert!(hosts("").is_empty());
+    }
+
+    /// `HTTP_PROXY=http://localhost:39128 cargo test --lib proxy_on_localhost -- --ignored`
+    #[tokio::test]
+    #[ignore = "needs HTTP_PROXY"]
+    async fn sites_open_through_a_proxy_on_localhost() {
+        let app = axum::Router::new().fallback(|| async { "via-proxy" });
+        let l = tokio::net::TcpListener::bind("127.0.0.1:39128")
+            .await
+            .unwrap();
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let resp = crate::net::client().get("http://example.com/").send().await;
+        assert_eq!(resp.unwrap().text().await.unwrap(), "via-proxy");
+    }
+
+    #[tokio::test]
+    async fn names_of_this_machine_do_not_resolve_for_sites() {
+        let name = || "ev.localhost".parse::<Name>().unwrap();
+        assert!(PublicResolver.resolve(name()).await.is_err());
+        let ips = [
+            "192.168.1.1",
+            "203.0.113.7",
+            "127.0.0.1",
+            "::1",
+            "100.64.0.9",
+        ];
+        assert_eq!(
+            public_only(ips.iter().map(|i| i.parse().unwrap()).collect()),
+            vec!["203.0.113.7".parse::<IpAddr>().unwrap()]
+        );
     }
 
     #[test]

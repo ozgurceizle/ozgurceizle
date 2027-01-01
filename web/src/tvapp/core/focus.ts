@@ -1,4 +1,5 @@
 import {createSelector, createSignal, onCleanup, onMount, untrack, type Accessor} from 'solid-js';
+import {tusAdi} from '../paket/cihaz';
 
 export type Dir = 'up' | 'down' | 'left' | 'right';
 export interface RowSpec {
@@ -88,6 +89,17 @@ export function setFocus(row: string, index: number): void {
   });
 }
 
+/**
+ * İşaretçiyle (LG'nin kumandası, fare) tıklanan düğmenin yeri. Düğme bunu `data-at="satır:sıra"` ile söyler;
+ * ekran `onClick`te odağı oraya taşıyıp seçer.
+ */
+export function clickedAt(event: Event): {row: string; index: number} | undefined {
+  const at = event.target instanceof Element && event.target.closest<HTMLElement>('button[data-at]')?.dataset.at;
+  if (!at) return;
+  const cut = at.lastIndexOf(':');
+  return {row: at.slice(0, cut), index: Number(at.slice(cut + 1))};
+}
+
 function move(frame: Frame, dir: Dir, stride: number) {
   const rows = frame.screen.rows();
   const {row, index} = position();
@@ -136,9 +148,10 @@ export function installRemote(): () => void {
   function keydown(e: KeyboardEvent) {
     const frame = top();
     if (!frame || e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
-    const dir = directions.get(e.key);
-    const back = backKeys.includes(e.key) || [4, 461, 10009].includes(e.keyCode);
-    if (!dir && !back && !selectKeys.includes(e.key) && e.keyCode !== 23) return;
+    const key = import.meta.env.VITE_TV_PAKET ? tusAdi(e) : e.key;
+    const dir = directions.get(key);
+    const back = backKeys.includes(key) || [4, 461, 10009].includes(e.keyCode);
+    if (!dir && !back && !selectKeys.includes(key) && e.keyCode !== 23) return;
     e.preventDefault();
     if (dir && e.repeat) {
       if (pending !== undefined) return;

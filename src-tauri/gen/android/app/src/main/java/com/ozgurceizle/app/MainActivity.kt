@@ -41,7 +41,9 @@ class MainActivity : TauriActivity() {
   private val isTv: Boolean by lazy {
     val ui = getSystemService(UI_MODE_SERVICE) as? UiModeManager
     ui?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
-      packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+      packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+      // Fire TV'nin Amazon belgelerindeki tek kesin işareti.
+      packageManager.hasSystemFeature("amazon.hardware.fire_tv")
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -115,7 +117,8 @@ class MainActivity : TauriActivity() {
     webView.settings.userAgentString = webView.settings.userAgentString + marker
     webView.addJavascriptInterface(UpdateBridge(), "OzgurceizleAndroid")
     webView.addJavascriptInterface(PlayerBridge(), "OzgurceizlePlayer")
-    webView.addJavascriptInterface(VoiceBridge(), "OzgurceizleVoice")
+    // Fire TV'de konuşma tanıyıcı yok: köprü verilmezse arama ekranı "Sesle ara"yı hiç göstermez.
+    if (voiceIntent().resolveActivity(packageManager) != null) webView.addJavascriptInterface(VoiceBridge(), "OzgurceizleVoice")
     val kameraIzni = KameraIzni()
     if (!isTv) webView.addJavascriptInterface(kameraIzni, "OzgurceizleKamera")
     // wry kendi istemcisini bu çağrıdan sonra, sayfa daha çalışmadan takar; sıradaki iş onu kapıyla sarar.
@@ -155,21 +158,23 @@ class MainActivity : TauriActivity() {
     dispatchVoiceResult(spoken)
   }
 
+  private fun voiceIntent() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
+    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "tr-TR")
+    putExtra(RecognizerIntent.EXTRA_PROMPT, "Ne izlemek istersin?")
+  }
+
   /**
    * Android / Android TV voice search bridge (`window.OzgurceizleVoice`).
    * Launches the system speech recognizer (Turkish preferred) and dispatches
    * the recognized phrase back to the WebView as an `ozgurceizle:voice` event.
-   * Gracefully no-ops if no speech recognizer is installed on the device.
+   * Registered only when the device has a speech recognizer.
    */
   inner class VoiceBridge {
     @JavascriptInterface
     fun start(): Boolean {
-      val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "tr-TR")
-        putExtra(RecognizerIntent.EXTRA_PROMPT, "Ne izlemek istersin?")
-      }
+      val intent = voiceIntent()
       if (intent.resolveActivity(packageManager) == null) return false
       runOnUiThread {
         runCatching {

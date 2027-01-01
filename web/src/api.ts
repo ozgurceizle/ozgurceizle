@@ -1,9 +1,13 @@
-import {invoke} from '@tauri-apps/api/core';
+import {invoke as cekirdek} from '@tauri-apps/api/core';
 import {preferAudio} from './audioPref';
+import {kopruCagir} from './evKoprusu';
 import {sortByHealth} from './health';
 import {isWebApiEnabled, webApiCall} from './webApi';
 import {getSettings} from './settings';
 import {isRetiredSource, sourceAlias} from './sourceNames';
+
+/** Samsung ve LG paketinde Rust çekirdeği yoktur: komutlar ev köprüsüne gider (docs/ev-koprusu.md). */
+const invoke: <T>(komut: string, veri?: Record<string, unknown>) => Promise<T> = import.meta.env.VITE_TV_PAKET ? kopruCagir : cekirdek;
 
 export type MediaType = 'movie' | 'series';
 

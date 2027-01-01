@@ -2,7 +2,7 @@ import {Suspense, lazy, useEffect, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
 import styles from './settings.module.css';
 import type {Icon as PhosphorIcon} from '@phosphor-icons/react';
-import {Bell, CaretRight, GearSix, GlobeSimple, Info, LinkSimple, Palette, PlayCircle, UserCircle, Wrench, X} from '@phosphor-icons/react';
+import {Bell, CaretRight, GearSix, GlobeSimple, Info, LinkSimple, Palette, PlayCircle, Television, UserCircle, Wrench, X} from '@phosphor-icons/react';
 import {Icon} from '@astryxdesign/core/Icon';
 import {IconButton} from '@astryxdesign/core/IconButton';
 import {Dialog} from '@astryxdesign/core/Dialog';
@@ -29,6 +29,7 @@ import type {TranslationKey} from './i18n';
 import {isTauriRuntime} from './webApi';
 import {alwaysAskProfile, setAlwaysAskProfile} from './profiles';
 import {esitlemeVar} from './esitle/baslat';
+import {Televizyonlar} from './Televizyonlar';
 import YasalMetinler from './YasalMetinler';
 import {HESAP_BOLUMU, LAST_TAB_KEY} from './settingsTab';
 import {BOTTOM_NAV_ITEMS, updateSettings, useSettings} from './settings';
@@ -561,11 +562,12 @@ export function SettingsDialog({
         </VStack>
   );
 
-  const sections: Array<{id: string; label: string; icon: PhosphorIcon; description?: string; node: ReactNode}> = [
+  const sections: Array<{id: string; label: string; icon: PhosphorIcon; description?: string; /** Aramada etiketin yanında eşleşen sözcükler. */ ara?: string; node: ReactNode}> = [
     {id: 'appearance', label: t('settings.appearance'), icon: Palette, node: section_appearance},
     {id: 'playback', label: t('settings.playback'), icon: PlayCircle, node: section_playback},
     ...(esitlemeVar ? [{id: HESAP_BOLUMU, label: 'Hesap', icon: UserCircle, node: <Suspense fallback={<Spinner label="Hesap açılıyor" />}><HesapBolumu /></Suspense>}] : []),
-    // Sade modda yalnız Görünüm, Oynatma ve Hakkında; ötekiler Gelişmiş modda.
+    ...(isTauriRuntime() ? [{id: 'tvs', label: 'Televizyonlar', icon: Television, ara: 'tv samsung lg köprü', node: <Televizyonlar />}] : []),
+    // Sade modda yalnız yukarıdakiler ve Hakkında; ötekiler Gelişmiş modda.
     ...(settings.advancedMode
       ? [
           {id: 'notify', label: t('settings.notificationsProfiles'), icon: Bell, node: section_notify},
@@ -605,7 +607,7 @@ export function SettingsDialog({
   ];
   const needle = filter.trim().toLocaleLowerCase('tr-TR');
   const shownSections = needle
-    ? sections.filter(section => `${section.label} ${section.description ?? ''}`.toLocaleLowerCase('tr-TR').includes(needle))
+    ? sections.filter(section => `${section.label} ${section.description ?? ''} ${section.ara ?? ''}`.toLocaleLowerCase('tr-TR').includes(needle))
     : sections;
   const active = shownSections.find(section => section.id === activeId) ?? shownSections[0] ?? sections[0]!;
 

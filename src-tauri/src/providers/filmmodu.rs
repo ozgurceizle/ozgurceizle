@@ -154,10 +154,18 @@ fn read_cookies(headers: &HeaderMap) -> String {
     parts.join("; ")
 }
 
+/// `filmmodu.<uzantı>`: site uzantı değiştirebilir, ama `filmmodu.baska.site` onun değildir.
+fn own_host(host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    host.strip_prefix("www.")
+        .unwrap_or(&host)
+        .strip_prefix("filmmodu.")
+        .is_some_and(|ending| !ending.is_empty() && !ending.contains('.'))
+}
+
 async fn observe_base(final_url: &str) {
     if let Ok(parsed) = Url::parse(final_url) {
-        let host = parsed.host_str().unwrap_or("");
-        if host.to_ascii_lowercase().contains("filmmodu.") {
+        if own_host(parsed.host_str().unwrap_or("")) {
             let origin = parsed.origin().ascii_serialization();
             if origin != "null" {
                 let mut w = ACTIVE_BASE.write().await;
@@ -1298,6 +1306,16 @@ mod fixture_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn base_follows_only_its_own_name() {
+        for ok in ["filmmodu.cc", "www.filmmodu.one", "FILMMODU.net"] {
+            assert!(own_host(ok), "{ok}");
+        }
+        for bad in ["filmmodu.kotu.example", "evilfilmmodu.cc", "filmmodu.", ""] {
+            assert!(!own_host(bad), "{bad}");
+        }
+    }
 
     /// Akış adresinin durum kodu; gövde HLS listesi mi, onu da yazar.
     async fn stream_status(s: &StreamResult) -> u16 {
