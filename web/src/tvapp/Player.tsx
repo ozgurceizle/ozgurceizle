@@ -9,8 +9,10 @@ import {cueAt, formatTime, parseWebVTT, type SubtitleCue} from '../player/player
 import {SUBTITLE_HEX} from '../player/subtitleStyle';
 import {addWatchTime} from '../stats';
 import {isAndroid} from '../tv';
+import {yokla} from '../evKoprusu';
+import {tusAdi} from './paket/cihaz';
 import {Icon} from './core/Icon';
-import {useScreen} from './core/focus';
+import {focused, useScreen} from './core/focus';
 import {preferences} from './data/settings';
 import {STALL_TICK_MS, stallWatch} from './data/stallWatch';
 
@@ -74,6 +76,8 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
     markUnavailable(true);
     video.pause();
     message('');
+    // Yayın köprüden geçer: kopan oysa bunu kendi ekranı anlatır.
+    if (import.meta.env.VITE_TV_PAKET) void yokla();
   }
 
   function save() {
@@ -144,7 +148,7 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
   function visibility() {
     if (document.hidden) save();
     // Yalnız TV uygulamasında: ana ekrana dönülünce ses arkada sürmesin, ağ ve bellek boşalsın.
-    if (!isAndroid || failed) return;
+    if (!(import.meta.env.VITE_TV_PAKET || isAndroid) || failed) return;
     if (document.hidden) {
       resumeLater ||= started && !video.paused;
       video.pause();
@@ -254,6 +258,17 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
     onSelect: toggle,
   });
   let guard: number;
+  if (import.meta.env.VITE_TV_PAKET) onMount(() => {
+    // Bu kumandalarda Oynat ve Duraklat ayrı tuşlardır; ikisi de OK gibi aç-kapa yapmamalı.
+    const keydown = (e: KeyboardEvent) => {
+      const key = tusAdi(e);
+      if (failed || e.repeat || (key !== 'MediaPlay' && key !== 'MediaPause')) return;
+      e.preventDefault();
+      if (focused().screen === 'player' && video.paused === (key === 'MediaPlay')) toggle();
+    };
+    window.addEventListener('keydown', keydown, true);
+    onCleanup(() => window.removeEventListener('keydown', keydown, true));
+  });
   onMount(() => {
     window.addEventListener('pagehide', save, {signal: abort.signal});
     document.addEventListener('visibilitychange', visibility, {signal: abort.signal});
@@ -277,7 +292,7 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
   });
 
   return <section class="tv-player" style={{position:'fixed', top:0, right:0, bottom:0, left:0, 'z-index':100, background:'black'}}>
-    <video ref={video} playsinline autoplay style={{width:'100%',height:'100%'}}
+    <video ref={video} playsinline autoplay onClick={toggle} style={{width:'100%',height:'100%'}}
       onLoadedMetadata={() => {
         if (resume && !channel) video.currentTime = resume;
         started = true;
@@ -288,7 +303,7 @@ function Session(props: {request: Playback; close: () => void; change: (r: Playb
       onSeeked={() => !failed && message('')}
       onPlaying={() => {
         // Arkadayken açılan yayın geri dönülünce başlar.
-        if (isAndroid && document.hidden) { resumeLater = true; video.pause(); return; }
+        if ((import.meta.env.VITE_TV_PAKET || isAndroid) && document.hidden) { resumeLater = true; video.pause(); return; }
         pause(false); reveal(); message('');
       }}
       onPause={() => {

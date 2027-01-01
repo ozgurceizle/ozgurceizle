@@ -87,6 +87,29 @@ tokio::task_local! {
     static FAILURE: std::cell::Cell<Failure>;
     /// Şu an hangi sitenin adına istek atılıyor (net.rs engeli ona yazar).
     static CURRENT: &'static str;
+    static UNRECORDED: ();
+}
+
+/// A paired TV chooses the page it asks about, so its failures must not rest a
+/// site for the app's own user: nothing inside `fut` is recorded.
+pub async fn unrecorded<F: std::future::Future>(fut: F) -> F::Output {
+    UNRECORDED.scope((), fut).await
+}
+
+pub fn is_unrecorded() -> bool {
+    UNRECORDED.try_with(|()| ()).is_ok()
+}
+
+/// Carries [`unrecorded`] into a spawned task, which does not see the caller's scope.
+pub fn inherit<F: std::future::Future>(fut: F) -> impl std::future::Future<Output = F::Output> {
+    let quiet = is_unrecorded();
+    async move {
+        if quiet {
+            unrecorded(fut).await
+        } else {
+            fut.await
+        }
+    }
 }
 
 /// `fut` içindeki ağ istekleri `id` sitesi adına sayılır.
@@ -125,6 +148,9 @@ pub fn failed() -> bool {
 /// net.rs: o anki sitenin isteği Cloudflare doğrulamasını geçemedi.
 pub fn note_blocked() {
     mark_error();
+    if is_unrecorded() {
+        return;
+    }
     let Ok(id) = CURRENT.try_with(|id| *id) else {
         return;
     };
@@ -216,6 +242,10 @@ impl Permit {
     }
 
     fn complete(mut self, kind: Kind, success: bool, healthy: bool) {
+        // Dropping the permit still gives a probe back.
+        if is_unrecorded() {
+            return;
+        }
         update(
             &self.id,
             kind,

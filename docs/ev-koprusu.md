@@ -1,0 +1,268 @@
+# Ev köprüsü: tel sözleşmesi
+
+Samsung (Tizen) ve LG (webOS) paketlerinde Rust çekirdeği çalışmaz. Aynı ağdaki telefon ya da
+bilgisayar uygulaması köprü olur: katalog, arama, kaynak bulma ve akışın aktarılması oradan gelir.
+Bu belge TV istemcisi ile `src-tauri/src/kopru.rs` arasındaki sözleşmedir. Sürüm: **1**.
+
+## Temel kurallar
+
+- Adres: `http://<cihazın yerel IPv4 adresi>:47330`. Port tektir ve sabittir; port doluysa köprü açılmaz.
+- Köprü **varsayılan kapalıdır**. Kapalıyken port dinlenmez: istek "bağlantı reddedildi" ya da zaman
+  aşımıyla biter, HTTP yanıtı gelmez.
+- `Host` başlığı yerel bir IPv4 adresi ve `:47330` olmalıdır. Alan adı (`localhost` dahil) reddedilir
+  (`gecersiz_host`).
+- Yalnız köprüyle aynı alt ağdaki cihazlar bağlanabilir; başka ağdan (mobil operatörün ağı dahil) gelen
+  bağlantı yanıtsız kapatılır. `100.64.0.0/10` yerel sayılmaz.
+- Gövdeler UTF-8 JSON'dur. `POST` isteklerinde `Content-Type: application/json` zorunludur.
+- Yetki: `Authorization: Bearer <anahtar>`. Çerez kullanılmaz (`credentials: 'omit'`).
+- Web sitelerinden gelen istek (`Origin: http://…` ya da `https://…`) `kaynak_yasak` ile reddedilir.
+  `Origin` taşıyan öbür istekler yalnız `User-Agent` Tizen ya da webOS ise geçer: korumalı iframe de `null` gönderir.
+- CORS: öbür kaynaklarda bilinen uçlar `Access-Control-Allow-Origin: *` verir; `Origin: null` ve `file://` çalışır.
+  Ön istek (`OPTIONS`) `204` döner; izinli yöntemler `GET, POST, OPTIONS`, izinli başlıklar
+  `Authorization, Content-Type`. Yetki Origin'e değil anahtara dayanır.
+- Bilinmeyen yanıt alanları yok sayılmalıdır.
+
+## Hata biçimi
+
+```json
+{"hata": {"kod": "cok_istek", "mesaj": "Çok fazla istek geldi. Biraz bekle.", "tekrarSn": 12}}
+```
+
+`kod` sabittir, karar ona göre verilir. `mesaj` Türkçedir ve gösterilebilir. `tekrarSn` varsa aynı
+değer `Retry-After` başlığında da gelir (CORS yüzünden betik başlığı okuyamaz; gövdeyi kullan).
+`gecersiz_host`, `ag_disi` ve `kaynak_yasak` yanıtları CORS başlığı taşımaz; betik bunları ağ hatası olarak görür.
+
+| HTTP | kod | Anlamı, TV ne yapar |
+|---|---|---|
+| 400 | `gecersiz_istek` | JSON ya da alanlar bozuk. Yineleme. |
+| 401 | `anahtar_gecersiz` | Anahtar yok, yanlış ya da TV kaldırılmış. Anahtarı sil, yeniden eşle. |
+| 403 | `gecersiz_host` | Host yerel IPv4:47330 değil. |
+| 403 | `ag_disi` | İstek yerel ağdan gelmiyor (çoğu zaman bağlantı zaten kapatılmıştır). |
+| 403 | `kaynak_yasak` | İstek bir web sitesinden geliyor. |
+| 403 | `esleme_kapali` | Uygulamada Ayarlar > Televizyonlar açık değil. Açtır, yeniden başlat. |
+| 403 | `izin_yok` | Komut izin listesinde değil. Yineleme. |
+| 403 | `adres_yasak` | Gönderilen içerik adresi http(s) değil ya da yerel ağı gösteriyor. |
+| 403 | `kod_yanlis` | Kod yanlış; `kalanDeneme` alanı gelir. |
+| 404 | `bulunamadi` | Böyle bir uç yok. |
+| 404 | `esleme_yok` | Eşleme isteği yok, iptal edilmiş ya da kullanılmış. Yeniden başlat. |
+| 405 | `yontem_yanlis` | Uç bu HTTP yöntemini kabul etmiyor. |
+| 408 | `govde_zaman_asimi` | Gövde 10 saniyede gelmedi. |
+| 409 | `esleme_mesgul` | Başka bir TV eşleşiyor; `tekrarSn` gelir. |
+| 409 | `tv_siniri` | En çok 10 TV bağlanır; uygulamadan birini kaldır. |
+| 410 | `kod_suresi_doldu` | 2 dakika geçti. Yeniden başlat. |
+| 413 | `govde_buyuk` | Gövde sınırı aşıldı. |
+| 415 | `govde_turu` | `Content-Type: application/json` değil. |
+| 422 | `desteklenmiyor` | Kullanıcının kendi IPTV listesindeki film/dizi köprüden açılmaz. |
+| 429 | `cok_istek` | Hız ya da eşzamanlılık sınırı; `tekrarSn` kadar bekle. |
+| 429 | `deneme_bitti` | Cihazın 5. yanlış kodu. Kod iptal edildi; `tekrarSn` gelir. |
+| 429 | `esleme_kilitli` | Yanlış kodlardan sonra bekleme süresi; `tekrarSn` gelir. |
+| 500 | `ic_hata` | Köprü kaydı yazamadı ya da rastgele sayı üretemedi. |
+| 502 | `komut_hatasi` | Komut hata verdi. `mesaj`, uygulamadaki `invoke` reddinin metnidir. |
+| 503 | `kopru_kapali` | İstek sürerken köprü kapatıldı. |
+| 504 | `zaman_asimi` | Komut süresinde bitmedi. |
+
+## Keşif: `GET /ev/kim`
+
+Anahtar istemez. Kişisel bilgi vermez.
+
+```json
+{"urun": "ozgurceizle", "surum": 1, "ad": "Bilgisayar"}
+```
+
+`ad` yalnız `"Telefon"` ya da `"Bilgisayar"` olur. TV önce son bilinen adresi, sonra kendi /24'ünü
+yalnız 47330 portunda tarar (önerilen: 800 ms zaman aşımı, 16 eşzamanlı istek). `urun` ve `surum`
+denetlenmelidir. Birden çok köprü bulunursa kullanıcıya seçtirilir.
+
+Bu yanıtı ağdaki her cihaz verebilir. TV, anahtarını göndermeden önce köprünün onu bildiğini denetler.
+
+## Köprünün kanıtı: `POST /ev/tani`
+
+Anahtar istemez. `sayi` her istekte yeni üretilen 16 rastgele bayttır (32 onaltılık hane).
+
+```json
+{"tvId": "9a0b1c2d3e4f5061", "sayi": "00112233445566778899aabbccddeeff"}
+```
+
+Yanıt `{"kanit": "<64 onaltılık hane>"}`:
+
+```
+kanit = hex(HMAC-SHA256(SHA-256(anahtar), "ozgurceizle-kopru|" + sayi + "|" + ip))
+```
+
+`anahtar` eşlemede gelen 64 haneli metindir. `ip`, bağlantının köprü tarafındaki gerçek adresidir; TV kendi
+bağlandığı adresle karşılaştırır. Böylece başka bir adresten aktarılan kanıt tutmaz. Kanıt tutmazsa TV o
+adrese anahtar göndermez, köprüye ulaşılamıyor sayar. Bilinmeyen `tvId` `anahtar_gecersiz` döner: kayıtlı
+adresten geldiyse TV anahtarı unutur, taramada bulunan başka adresten geldiyse yok sayar. TV kanıtı
+açılışta, adres değişince ve en çok dakikada bir yeniden ister.
+
+## Eşleme
+
+### `POST /ev/esle/basla`
+
+Gövde `{}`. Uygulama ekranda 6 haneli kodu gösterir; kod yanıtta **gelmez**.
+
+```json
+{"istek": "5f1c0e6a9b7d4c2e8a3b1d0f6e5c4b3a", "hane": 6, "sureSn": 120, "kalanDeneme": 5}
+```
+
+Yeni TV yalnız uygulamada Ayarlar > Televizyonlar açıkken eşlenir (`esleme_kapali`). Aynı anda tek eşleme
+vardır. Aynı TV yeniden başlatırsa eski kod geçersiz olur ve yeni kod gelir. Başka bir TV bekliyorsa yeniden
+başlatmak süreyi uzatmaz; süre dolunca sıra 30 saniye bekleyene bırakılır. Listede görünen ad (`Samsung TV`, `LG TV`…) User-Agent'tan bulunur.
+
+### `POST /ev/esle/bitir`
+
+```json
+{"istek": "5f1c0e6a9b7d4c2e8a3b1d0f6e5c4b3a", "kod": "042917"}
+```
+
+`kod` metindir (baştaki sıfır korunur). Başarı:
+
+```json
+{"anahtar": "<64 onaltılık hane>", "tvId": "9a0b1c2d3e4f5061", "ad": "Samsung TV"}
+```
+
+`anahtar` bir kez verilir; TV saklar. Yanlış kod:
+
+```json
+{"hata": {"kod": "kod_yanlis", "mesaj": "Kod yanlış.", "kalanDeneme": 3}}
+```
+
+Kod tek kullanımlık, 2 dakika ömürlüdür ve isteği başlatan cihazdan gelmelidir. Yanlış kodlar cihaz başına
+sayılır; iptal etmek, yeniden başlatmak ya da kodun süresinin dolması sayıyı sıfırlamaz. 5. yanlışta o cihaz
+60 saniye kilitlenir; yinelenirse süre ikiye katlanır (en çok 15 dakika). Bütün cihazlardan toplam 30 yanlıştan
+sonra eşleme herkes için dakikada bir denemeye iner. Sayılar son yanlıştan bir saat sonra unutulur.
+
+### `POST /ev/esle/iptal`
+
+Gövde `{"istek": "..."}`. Yanıt her durumda `{"tamam": true}`. Eşleme ekranından çıkarken çağrılır.
+
+## Bağlantı
+
+- `GET /ev/durum` (anahtarla): `{"tamam": true, "surum": 1, "tvId": "...", "ad": "Samsung TV"}`.
+  Açılışta ve "köprü yok" ekranında yeniden denemek için.
+- `POST /ev/ayril` (anahtarla, gövde `{}`): `{"tamam": true}`. TV kendini listeden siler; anahtar o anda
+  geçersiz olur.
+
+## Komut: `POST /ev/cagir`
+
+```json
+{"komut": "search_media", "veri": {"query": "sintel"}}
+```
+
+`veri`, uygulamadaki `invoke(komut, veri)` çağrısının ikinci değeriyle aynıdır. Yoksa `{}` sayılır.
+Başarı yanıtı her zaman `sonuc` taşır; değer `null` olabilir:
+
+```json
+{"sonuc": [{"title": "Sintel", "url": "https://…", "poster": "http://192.0.2.10:47330/img?k=…&u=…", "mediaType": "movie", "providerId": "blender", "providerName": "Blender", "episodes": [], "alternateMatches": []}]}
+```
+
+İzin listesi (tamamı):
+
+| komut | veri | sonuc |
+|---|---|---|
+| `get_providers` | `{}` | `ProviderInfo[]` |
+| `get_popular` | `{forceRefresh?: boolean}` | `MediaItem[]` |
+| `search_media` | `{query: string}` (1-200 karakter) | `MediaItem[]` |
+| `get_media_details` | `{item: MediaItem}` | `MediaItem \| null` |
+| `extract_movie_stream` | `{item: MediaItem, forceRefresh?: boolean}` | `StreamResult \| null` |
+| `extract_episode_stream` | `{series: MediaItem, episode: EpisodeItem, forceRefresh?: boolean}` | `StreamResult \| null` |
+| `live_channels` | `{forceRefresh?: boolean}` | `LiveChannel[]` |
+
+Türler `web/src/types.ts` ile aynıdır. Öbür her komut `izin_yok` döner. `iptv_load`, `iptv_epg` ve
+`iptv_vod` da kapalıdır: hesap bilgisi ya da istemcinin seçtiği adresi taşırlar. TV paketinde
+kullanıcının IPTV listesi, yayın rehberi, TMDB ve `media_meta` yoktur; istemci bunları gizlemelidir.
+
+İçerik nesnelerindeki `url` alanları (`item`, bölümler, `alternateMatches`) `http(s)` ve genel internet
+adresi olmalıdır; aksi halde `adres_yasak`. Adres ayrıca `providerId`'nin kendi sitesinde olmalıdır: başka
+siteyi gösteren `url` boşaltılır, içerik öbür kaynaklarından ya da adıyla aranır. TV'nin gönderdiği içerikle
+başarısız olan istekler kaynağın sağlık kaydını değiştirmez.
+
+Örnek akış yanıtı:
+
+```json
+{"sonuc": {"streamUrl": "http://192.0.2.10:47330/proxy?k=…&u=…&r=…", "referer": "https://…", "quality": "1080p", "isHls": true, "subtitles": [{"file": "http://192.0.2.10:47330/sub?k=…&u=…", "label": "Türkçe", "language": "tr", "default": true}], "sources": []}}
+```
+
+## Akış adresleri: `/proxy`, `/sub`, `/img`
+
+- Yanıttaki akış, altyazı ve afiş adresleri, isteğin `Host` adresiyle köprüye çevrilmiş gelir. Olduğu gibi
+  `<video>`, hls.js ya da `<img>` içine verilir; `Authorization` gerekmez.
+- `k` **yalnız o adrese ve o TV'ye** bağlı imzadır. `u`, `r`, `ua` ya da yol değişirse yanıt `403` olur
+  (gövdesiz). Bir adresin `k` değeri başka adrese taşınamaz; `web/src/proxyUrl.ts`'teki gibi
+  anahtar değiştirme köprü adreslerinde **yapılmamalıdır**.
+- İmza uygulama yeniden açılınca da geçerlidir. Köprünün IP'si değişirse yalnız `http://ip:port` kısmı
+  değiştirilir. TV kaldırılırsa adresleri hemen ölür ve süren akış kesilir.
+- HLS listelerindeki iç adresler kök göreli (`/proxy?k=…`) ve imzalı gelir.
+- Köprü yalnız genel internet adreslerine gider: alan adının çözüldüğü adres ve her yönlendirme de denetlenir.
+  Web sayfası (HTML) ya da JSON gelirse `415`.
+- TV başına aynı anda 12 akış ve 24 afiş isteği; fazlası `429`.
+- `GET` ve `HEAD`, tek parçalı `Range` desteklenir.
+- Başka cihazdan eşitlenen `http://127.0.0.1:…/img?…` afişleri köprüde açılmaz. `get_media_details`
+  çağrısına böyle bir `poster` giderse ve kaynak yeni afiş vermezse aynı metin geri gelir.
+
+## Sınırlar
+
+| Ne | Sınır |
+|---|---|
+| `/ev/cagir` gövdesi | 512 KiB |
+| Öbür gövdeler | 4 KiB |
+| Gövdenin gelme süresi | 10 sn |
+| `/ev/cagir` hızı | TV başına dakikada 120 |
+| `/ev/cagir` eşzamanlılık | TV başına 6, toplam 12; yer için 10 sn beklenir, sonra `cok_istek` |
+| Komut süresi | `extract_*` 90 sn, öbürleri 45 sn |
+| `/ev/kim` | cihaz başına dakikada 120 |
+| `/ev/esle/basla` | cihaz başına dakikada 6 |
+| `/ev/esle/bitir` | cihaz başına dakikada 20 |
+| Geçersiz anahtar | cihaz başına dakikada 20 |
+| Bağlı TV | 10 |
+| Açık bağlantı | cihaz başına 32, toplam 128; fazlası hemen kapatılır |
+| İstek başlığının gelme süresi, boşta bekleme | 15 sn |
+
+İstemci zaman aşımını `extract_*` için 110 sn, öbür komutlar için 65 sn tutmalıdır.
+
+## Örnek
+
+```sh
+curl http://127.0.0.1:47330/ev/kim
+curl -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:47330/ev/esle/basla
+curl -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer <anahtar>' \
+  -d '{"komut":"get_providers"}' http://127.0.0.1:47330/ev/cagir
+```
+
+## Uygulama tarafı (Tauri komutları)
+
+Ayarlar ekranı bunları kullanır; TV bunlara ulaşamaz.
+
+| komut | veri | sonuç |
+|---|---|---|
+| `kopru_durum` | yok | `KopruDurumu` |
+| `kopru_ayarla` | `{acik: boolean}` | `KopruDurumu`; açılamazsa Türkçe hata metniyle reddedilir |
+| `kopru_kod_iptal` | yok | `KopruDurumu` |
+| `kopru_ekran` | `{acik: boolean}` | yok; Televizyonlar ekranı açıkken düzenli çağrılır, son çağrıdan 90 sn sonra eşleme kapanır |
+| `kopru_tv_kaldir` | `{id: string}` | `KopruDurumu` |
+
+```ts
+type KopruDurumu = {
+  acik: boolean;          // kullanıcının seçimi
+  calisiyor: boolean;     // port gerçekten dinleniyor
+  adres: string | null;   // "192.0.2.10:47330", çalışırken
+  kod: {kod: string; ad: string; kalanSn: number} | null; // bekleyen eşleme
+  tvler: {id: string; ad: string; eklendi: number; sonGorulme: number}[]; // Unix ms
+  hata: string | null;    // açık ama çalışmıyorsa nedeni
+};
+```
+
+Durum değişince ana pencereye içeriksiz `kopru-degisti` olayı gider; ekran `kopru_durum`'u yeniden okur.
+Kodun süresi dolunca ayrıca olay gelmez; ekran `kalanSn` ile kendisi kapatır.
+
+## Saklama ve güvenlik notları
+
+- `kopru.json` (uygulama veri klasörü): açık/kapalı seçimi ve TV listesi. TV anahtarının yalnız SHA-256
+  özeti yazılır. Her TV için ayrıca adres imzalamaya yarayan rastgele bir değer durur; bu değerle `/ev/cagir`
+  çağrılamaz.
+- Trafik yerel ağda şifresiz HTTP'dir: ağı dinleyebilen biri anahtarı görebilir.
+  Köprünün kanıtı bunu önlemez, yalnız köprü gibi davranan bir cihaza anahtar verilmesini önler.
+- Bir kaynak sitenin listesi ya da yönlendirmesi başka bir genel adrese götürebilir; köprü onu da aktarır.
+- Uygulamanın kendi vekili (127.0.0.1) yönlendirmeleri ve alan adı çözümünü bu kadar sıkı denetlemez: evdeki
+  IPTV sunucuları da yerel adreste olabilir.
+- Telefon arka plandayken Android bağlantıyı kesebilir; izlerken uygulama ekranda açık kalmalıdır.

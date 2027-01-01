@@ -15,10 +15,16 @@ import {preferences} from './data/settings';
 import {onHomeLink} from './data/homeLink';
 import {watchHomeScreen} from './data/homeScreen';
 import {activeProfile, switchProfile} from '../profiles';
+import {uygulamadanCik} from './paket/cihaz';
 import {ESITLENDI, esitlemeyiBaslat} from '../esitle/baslat';
 
 const icons: IconName[] = ['home', 'film', 'series', 'grid', 'live', 'search', 'saved', 'settings'];
 const pages = ['Ana sayfa', 'Filmler', 'Diziler', 'Kategoriler', 'Canlı TV', 'Arama', 'Listem', 'Ayarlar'];
+if (import.meta.env.VITE_TV_PAKET) {
+  // Tür bilgisi köprüden gelmez (docs/ev-koprusu.md): kategoriler boş kalırdı.
+  icons.splice(3, 1);
+  pages.splice(3, 1);
+}
 
 export default function App() {
   const [profile, setProfile] = createSignal(activeProfile());
@@ -62,7 +68,8 @@ export default function App() {
     const screen = focused().screen;
     if (due() && !overlay() && (pages.includes(screen) || screen === 'settings')) untrack(openUpdate);
   });
-  onMount(() => onCleanup(watchUpdates()));
+  // Samsung ve LG paketi kendini güncelleyemez.
+  if (!import.meta.env.VITE_TV_PAKET) onMount(() => onCleanup(watchUpdates()));
   onMount(() => onCleanup(watchHomeScreen()));
   /** TV'nin ana ekranından seçilen içeriğin geçmiş anahtarı; sayfasını ana sayfa açar. */
   const [linked, link] = createSignal('');
@@ -82,7 +89,8 @@ export default function App() {
   function leave(i: number) {
     close();
     if (!i) return;
-    if ('__TAURI_INTERNALS__' in window && !import.meta.env.DEV) void exit(0).catch(switchProfile);
+    if (import.meta.env.VITE_TV_PAKET) uygulamadanCik();
+    else if ('__TAURI_INTERNALS__' in window && !import.meta.env.DEV) void exit(0).catch(switchProfile);
     else switchProfile();
   }
   function confirmExit() {

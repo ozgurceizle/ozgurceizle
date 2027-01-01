@@ -38,12 +38,15 @@ let background = false;
 function startBackground(items: MediaItem[]) {
   if (background || !items.length) return;
   background = true;
-  window.setTimeout(() => void crawlCatalog(byPopularity(items).slice(0, CRAWL_LIMIT)), 10_000);
+  if (!import.meta.env.VITE_TV_PAKET) window.setTimeout(() => void crawlCatalog(byPopularity(items).slice(0, CRAWL_LIMIT)), 10_000);
   window.setTimeout(() => void checkFollowedSeries().then(count => { if (count) bumpMeta(n => n + 1); }), 25_000);
 }
 
 export function visible(items: MediaItem[]) {
-  return withoutHiddenProviders(items, settings().hiddenProviders).filter(item => !isAgeBlocked(item));
+  const shown = withoutHiddenProviders(items, settings().hiddenProviders).filter(item => !isAgeBlocked(item));
+  // Köprü kişisel listeyi açmaz; YouTube'un gömülü oynatıcısı da file:// sayfasında çalışmaz.
+  return import.meta.env.VITE_TV_PAKET
+    ? shown.filter(item => item.providerId !== 'iptv' && item.providerId !== YOUTUBE_PROVIDER) : shown;
 }
 
 export function createCatalog(page: string, search: () => string) {

@@ -17,9 +17,10 @@ use tokio::sync::RwLock;
 use url::Url;
 
 use futures::StreamExt;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Semaphore};
+use tokio_util::sync::CancellationToken;
 
-use crate::net;
+use crate::net::{self, is_public_host};
 use crate::sites::SendSite;
 
 const IMG_CACHE_MAX_ENTRIES: usize = 400;
@@ -98,6 +99,111 @@ struct ProxyState {
     img_cache: Arc<RwLock<ImageCache>>,
     segments: Arc<Mutex<SegmentCache>>,
     local_files: LocalFiles,
+    /// Home bridge only (kopru.rs): `k` is a signature for one address of one TV
+    /// instead of `token`.
+    signer: Option<Arc<dyn UrlSigner>>,
+}
+
+impl ProxyState {
+    /// What a TV of the home bridge asks for stays out of the local network; the
+    /// app itself may play from a server at home (IPTV).
+    fn page_client(&self) -> &'static reqwest::Client {
+        if self.signer.is_some() {
+            net::client()
+        } else {
+            net::home_client()
+        }
+    }
+
+    fn stream_client(&self) -> &'static reqwest::Client {
+        media_client(self.signer.is_some())
+    }
+
+    /// The `k` of an address inside a playlist that was itself asked for with `request_key`.
+    fn nested_key(&self, request_key: &str, target: &ProxyTarget) -> String {
+        match &self.signer {
+            Some(s) => s.sign(request_key.split('.').next().unwrap_or(""), target),
+            None => self.token.to_string(),
+        }
+    }
+}
+
+fn media_client(public_only: bool) -> &'static reqwest::Client {
+    if public_only {
+        net::public_stream_client()
+    } else {
+        net::stream_client()
+    }
+}
+
+/// What a proxy address points at.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ProxyTarget {
+    /// "proxy", "sub" or "img".
+    pub route: String,
+    pub url: String,
+    pub referer: Option<String>,
+    pub user_agent: Option<String>,
+}
+
+impl ProxyTarget {
+    /// Reads `/<route>` and its query; the second value is `k`.
+    fn read(path: &str, query: &str) -> Option<(Self, String)> {
+        let route = path.strip_prefix('/')?;
+        if !matches!(route, "proxy" | "sub" | "img") {
+            return None;
+        }
+        let get = |name: &str| {
+            url::form_urlencoded::parse(query.as_bytes())
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        let target = Self {
+            route: route.to_string(),
+            url: get("u")?,
+            referer: get("r"),
+            user_agent: get("ua"),
+        };
+        Some((target, get("k")?))
+    }
+
+    /// The target and key of an address on any host (the bridge's IP may have changed).
+    pub(crate) fn from_url(raw: &str) -> Option<(Self, String)> {
+        let u = Url::parse(raw.trim()).ok()?;
+        Self::read(u.path(), u.query()?)
+    }
+
+    pub(crate) fn to_url(&self, base: &str, key: &str) -> String {
+        let mut out = format!(
+            "{base}/{}?k={key}&u={}",
+            self.route,
+            urlencoding::encode(&self.url)
+        );
+        for (name, value) in [("r", &self.referer), ("ua", &self.user_agent)] {
+            if let Some(v) = value {
+                out.push_str(&format!("&{name}={}", urlencoding::encode(v)));
+            }
+        }
+        out
+    }
+}
+
+/// Signs proxy addresses for one TV of the home bridge, so a TV can open only
+/// the addresses it was given.
+pub(crate) trait UrlSigner: Send + Sync {
+    /// Empty when the TV is not known any more.
+    fn sign(&self, tv: &str, target: &ProxyTarget) -> String;
+    /// `None` refuses the request.
+    fn verify(&self, key: &str, target: &ProxyTarget) -> Option<Access>;
+}
+
+/// What a signed address opens.
+pub(crate) struct Access {
+    /// Cancelled when the TV loses access.
+    pub ended: CancellationToken,
+    /// How many of these the TV may have open at once.
+    pub slots: Arc<Semaphore>,
 }
 
 /// Downloaded files the player may open offline: random id → path. Only files
@@ -185,6 +291,7 @@ impl StreamProxy {
             img_cache: Arc::clone(&img_cache),
             segments: Arc::clone(&segments),
             local_files: Arc::clone(&local_files),
+            signer: None,
         };
         let app = router(state, false);
 
@@ -258,6 +365,7 @@ impl StreamProxy {
             img_cache: Arc::clone(&self.img_cache),
             segments: Arc::clone(&self.segments),
             local_files: Arc::clone(&self.local_files),
+            signer: None,
         };
         // Streams need the token; the TV page has its own code check.
         let app = router(state, true).merge(crate::tvpage::router());
@@ -266,6 +374,51 @@ impl StreamProxy {
         });
         *guard = Some(door.clone());
         Ok((door.base, door.token))
+    }
+
+    /// Stream routes for the home bridge's own listener: every address needs a
+    /// signature, playlists point back with root-relative addresses.
+    pub(crate) fn signed_router(&self, signer: Arc<dyn UrlSigner>) -> Router {
+        router(
+            ProxyState {
+                public_base: String::new(),
+                token: Arc::clone(&self.token),
+                // The TV must not change what the app itself is playing, nor read it.
+                active_referer: Arc::default(),
+                img_cache: Arc::clone(&self.img_cache),
+                // Its own, so a busy TV does not push out what the app is playing.
+                segments: Arc::new(Mutex::new(SegmentCache {
+                    public_only: true,
+                    ..Default::default()
+                })),
+                local_files: Arc::default(),
+                signer: Some(signer),
+            },
+            true,
+        )
+    }
+
+    fn local_base(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    /// True for any address of this proxy's app-only door.
+    pub(crate) fn is_local_url(&self, raw: &str) -> bool {
+        raw.strip_prefix(&self.local_base())
+            .is_some_and(|rest| rest.starts_with('/'))
+    }
+
+    /// The target of an address this proxy made itself (its key is checked).
+    pub(crate) fn local_target(&self, raw: &str) -> Option<ProxyTarget> {
+        if !self.is_local_url(raw) {
+            return None;
+        }
+        let (target, key) = ProxyTarget::from_url(raw)?;
+        same_secret(key.as_bytes(), self.token.as_bytes()).then_some(target)
+    }
+
+    pub(crate) fn local_url(&self, target: &ProxyTarget) -> String {
+        target.to_url(&self.local_base(), &self.token)
     }
 
     /// Turns one of this proxy's local URLs into one a device on the same
@@ -403,6 +556,7 @@ fn build_proxied_url_with_ua(
 
 #[derive(Deserialize)]
 struct ProxyQuery {
+    k: Option<String>,
     u: Option<String>,
     r: Option<String>,
     ua: Option<String>,
@@ -410,6 +564,14 @@ struct ProxyQuery {
 
 /// Refuses every request whose `k` query parameter is not this run's key.
 async fn token_middleware(State(state): State<ProxyState>, req: Request, next: Next) -> Response {
+    if let Some(signer) = &state.signer {
+        let access = ProxyTarget::read(req.uri().path(), req.uri().query().unwrap_or(""))
+            .and_then(|(target, key)| signer.verify(&key, &target));
+        return match access {
+            Some(access) => run_until(access, req, next).await,
+            None => StatusCode::FORBIDDEN.into_response(),
+        };
+    }
     let given = req.uri().query().and_then(|q| {
         url::form_urlencoded::parse(q.as_bytes())
             .find(|(name, _)| name == "k")
@@ -421,9 +583,43 @@ async fn token_middleware(State(state): State<ProxyState>, req: Request, next: N
     }
 }
 
+/// Runs the request, and cuts it (also a body already on its way) once access ends.
+async fn run_until(access: Access, req: Request, next: Next) -> Response {
+    let Access { ended, slots } = access;
+    let Ok(slot) = slots.try_acquire_owned() else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
+    let head = req.method() == Method::HEAD;
+    let resp = tokio::select! {
+        biased;
+        _ = ended.cancelled() => return StatusCode::FORBIDDEN.into_response(),
+        resp = next.run(req) => resp,
+    };
+    if head {
+        return resp;
+    }
+    let (mut parts, body) = resp.into_parts();
+    // A wrapped body has no known length any more; keep the one it had.
+    if let Some(len) = axum::body::HttpBody::size_hint(&body).exact() {
+        parts
+            .headers
+            .entry(header::CONTENT_LENGTH)
+            .or_insert(HeaderValue::from(len));
+    }
+    // The slot is held for as long as the body is on its way.
+    let stream = body
+        .into_data_stream()
+        .take_until(ended.cancelled_owned())
+        .map(move |chunk| {
+            let _slot = &slot;
+            chunk
+        });
+    Response::from_parts(parts, Body::from_stream(stream))
+}
+
 /// Compares without stopping at the first different byte, so response time
 /// does not tell how much of a guess was right.
-fn same_secret(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn same_secret(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
@@ -476,6 +672,11 @@ async fn handle_options() -> StatusCode {
     StatusCode::NO_CONTENT
 }
 
+/// An http(s) address outside this machine and the local network.
+pub(crate) fn is_public_http_url(raw: &str) -> bool {
+    parse_http_url(Some(raw)).is_some()
+}
+
 fn parse_http_url(raw: Option<&str>) -> Option<Url> {
     let s = raw?.trim();
     if s.is_empty() {
@@ -486,67 +687,6 @@ fn parse_http_url(raw: Option<&str>) -> Option<Url> {
         Some(u)
     } else {
         None
-    }
-}
-
-/// False for addresses inside this machine or the local network (127.x,
-/// 10.x, 192.168.x, link-local, `localhost` …). Streams always come from the
-/// internet; the proxy must not become a way into the user's LAN.
-///
-/// Only literal addresses are checked: a public name that resolves to a
-/// private address is not caught here.
-/// Test-only: the Range tests run a fake video host on one loopback port.
-/// Only those exact ports are let through, so the LAN tests still see 127.x
-/// refused. A list, not one port: tests run side by side, each with its host.
-#[cfg(test)]
-static TEST_LOOPBACK_PORTS: Mutex<Vec<u16>> = Mutex::new(Vec::new());
-
-#[cfg(test)]
-fn allow_test_host(listener: &tokio::net::TcpListener) {
-    let port = listener.local_addr().unwrap().port();
-    TEST_LOOPBACK_PORTS.lock().unwrap().push(port);
-}
-
-fn is_public_host(u: &Url) -> bool {
-    use std::net::{Ipv4Addr, Ipv6Addr};
-    use url::Host;
-
-    #[cfg(test)]
-    {
-        let allowed = TEST_LOOPBACK_PORTS.lock().unwrap();
-        if u.host_str() == Some("127.0.0.1") && u.port().is_some_and(|p| allowed.contains(&p)) {
-            return true;
-        }
-    }
-
-    fn v4_ok(ip: Ipv4Addr) -> bool {
-        !(ip.is_private()
-            || ip.is_loopback()
-            || ip.is_link_local()
-            || ip.is_unspecified()
-            || ip.is_broadcast()
-            // 100.64.0.0/10, carrier-grade NAT
-            || (ip.octets()[0] == 100 && (ip.octets()[1] & 0xC0) == 64))
-    }
-    fn v6_ok(ip: Ipv6Addr) -> bool {
-        if let Some(v4) = ip.to_ipv4_mapped() {
-            return v4_ok(v4);
-        }
-        let first = ip.segments()[0];
-        !(ip.is_loopback()
-            || ip.is_unspecified()
-            || (first & 0xFE00) == 0xFC00 // fc00::/7, unique local
-            || (first & 0xFFC0) == 0xFE80) // fe80::/10, link-local
-    }
-
-    match u.host() {
-        Some(Host::Domain(d)) => {
-            let d = d.trim_end_matches('.').to_ascii_lowercase();
-            d != "localhost" && !d.ends_with(".localhost")
-        }
-        Some(Host::Ipv4(ip)) => v4_ok(ip),
-        Some(Host::Ipv6(ip)) => v6_ok(ip),
-        None => false,
     }
 }
 
@@ -663,7 +803,8 @@ async fn handle_stream_proxy(
         reqwest::Method::GET
     };
 
-    let mut req = net::stream_client()
+    let mut req = state
+        .stream_client()
         .request(req_method.clone(), target_uri.clone())
         .header(ACCEPT, "*/*");
     req = apply_referer_and_origin(req, &referer);
@@ -693,7 +834,15 @@ async fn handle_stream_proxy(
         // Some CDNs drop the connection on a Range request they cannot serve:
         // ask once more for the whole file; it is cut to the range below.
         None if wanted_range.is_some() => {
-            match whole_file(&target_uri, &req_method, &referer, user_agent.as_deref()).await {
+            match whole_file(
+                state.stream_client(),
+                &target_uri,
+                &req_method,
+                &referer,
+                user_agent.as_deref(),
+            )
+            .await
+            {
                 Some(r) => r,
                 None => return StatusCode::BAD_GATEWAY.into_response(),
             }
@@ -702,7 +851,8 @@ async fn handle_stream_proxy(
     };
     // Same for a 5xx from the edge: one more attempt before giving up.
     if upstream.status().is_server_error() {
-        let mut again = net::stream_client()
+        let mut again = state
+            .stream_client()
             .request(req_method.clone(), target_uri.clone())
             .header(ACCEPT, "*/*");
         again = apply_referer_and_origin(again, &referer);
@@ -722,7 +872,14 @@ async fn handle_stream_proxy(
         && (upstream.status().is_server_error()
             || upstream.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE)
     {
-        if let Some(r) = whole_file(&target_uri, &req_method, &referer, user_agent.as_deref()).await
+        if let Some(r) = whole_file(
+            state.stream_client(),
+            &target_uri,
+            &req_method,
+            &referer,
+            user_agent.as_deref(),
+        )
+        .await
         {
             upstream = r;
         }
@@ -823,6 +980,7 @@ async fn handle_stream_proxy(
             }
             return playlist_response(
                 &state,
+                query.k.as_deref().unwrap_or(""),
                 &head,
                 &target_str,
                 &final_uri,
@@ -830,6 +988,10 @@ async fn handle_stream_proxy(
                 user_agent.as_deref(),
                 status,
             );
+        }
+        // A TV gets media, not web pages (kopru.rs).
+        if state.signer.is_some() && is_page(&content_type, &head) {
+            return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
         }
         if is_m3u8_candidate && (head.first() == Some(&0x47) || target_lower.contains(".ts")) {
             content_type = "video/mp2t".to_string();
@@ -873,6 +1035,17 @@ async fn handle_stream_proxy(
         accept_ranges.as_deref(),
     );
     resp
+}
+
+/// A text answer that also reads as text. Some hosts send segments as
+/// `text/html`, so the type alone does not decide.
+fn is_page(content_type: &str, head: &[u8]) -> bool {
+    !net::is_media_content_type(content_type)
+        && !head.starts_with(b"WEBVTT")
+        && head
+            .iter()
+            .take(512)
+            .all(|b| *b >= 0x80 || b.is_ascii_graphic() || b.is_ascii_whitespace())
 }
 
 /// "bytes=100-199" → (100, Some(199)), "bytes=100-" → (100, None). Suffix
@@ -973,13 +1146,14 @@ fn parse_range(value: &str) -> Option<(u64, Option<u64>)> {
 
 /// The same request without Range.
 async fn whole_file(
+    client: &reqwest::Client,
     target: &Url,
     method: &reqwest::Method,
     referer: &str,
     user_agent: Option<&str>,
 ) -> Option<reqwest::Response> {
     let req = apply_referer_and_origin(
-        net::stream_client()
+        client
             .request(method.clone(), target.clone())
             .header(ACCEPT, "*/*"),
         referer,
@@ -1150,7 +1324,8 @@ async fn handle_subtitle_proxy(
             _ => return StatusCode::NOT_FOUND.into_response(),
         }
     } else {
-        let mut req = net::client()
+        let mut req = state
+            .page_client()
             .get(target_uri)
             .header(ACCEPT, "text/vtt, text/plain, */*");
         req = apply_referer_and_origin(req, &referer);
@@ -1251,7 +1426,8 @@ async fn handle_image_proxy(
         return resp;
     }
 
-    let mut req = net::client()
+    let mut req = state
+        .page_client()
         .get(target_uri)
         .header(ACCEPT, "image/avif,image/webp,image/apng,image/*,*/*;q=0.8");
     if !referer.is_empty() {
@@ -1320,8 +1496,10 @@ const MAX_PLAYLIST_BYTES: usize = 8 * 1024 * 1024;
 /// an optional BOM and blank lines).
 const PLAYLIST_SNIFF_BYTES: usize = 16;
 
+#[allow(clippy::too_many_arguments)]
 fn playlist_response(
     state: &ProxyState,
+    request_key: &str,
     raw_bytes: &[u8],
     requested: &str,
     final_uri: &Url,
@@ -1341,7 +1519,7 @@ fn playlist_response(
         manifest,
         final_uri,
         &state.public_base,
-        &state.token,
+        &|target| state.nested_key(request_key, target),
         ref_opt,
         user_agent,
     );
@@ -1388,7 +1566,7 @@ pub fn rewrite_m3u8(
         manifest,
         base_url,
         &format!("http://127.0.0.1:{port}"),
-        token,
+        &|_| token.to_string(),
         referer,
         None,
     )
@@ -1400,21 +1578,27 @@ fn rewrite_playlist(
     manifest: &str,
     base_url: &Url,
     public_base: &str,
-    token: &str,
+    key: &dyn Fn(&ProxyTarget) -> String,
     referer: Option<&str>,
     user_agent: Option<&str>,
 ) -> String {
     static RE_URI_ATTR: Lazy<Regex> = Lazy::new(|| Regex::new(r#"URI="([^"]+)""#).unwrap());
 
-    let mut extra_params = String::new();
-    if let Some(r) = referer.map(str::trim).filter(|s| !s.is_empty()) {
-        extra_params.push_str("&r=");
-        extra_params.push_str(&urlencoding::encode(r));
-    }
-    if let Some(ua) = user_agent.map(str::trim).filter(|s| !s.is_empty()) {
-        extra_params.push_str("&ua=");
-        extra_params.push_str(&urlencoding::encode(ua));
-    }
+    let clean = |v: Option<&str>| {
+        v.map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let (referer, user_agent) = (clean(referer), clean(user_agent));
+    let through_proxy = |abs: &Url| {
+        let target = ProxyTarget {
+            route: "proxy".into(),
+            url: abs.to_string(),
+            referer: referer.clone(),
+            user_agent: user_agent.clone(),
+        };
+        target.to_url(public_base, &key(&target))
+    };
 
     let mut out = String::with_capacity(manifest.len() * 2);
     for line in manifest.lines() {
@@ -1426,11 +1610,7 @@ fn rewrite_playlist(
         if trimmed.starts_with('#') {
             let rewritten = RE_URI_ATTR.replace_all(trimmed, |caps: &Captures| {
                 if let Ok(abs) = base_url.join(&caps[1]) {
-                    format!(
-                        "URI=\"{public_base}/proxy?k={token}&u={}{}\"",
-                        urlencoding::encode(abs.as_str()),
-                        extra_params
-                    )
+                    format!("URI=\"{}\"", through_proxy(&abs))
                 } else {
                     caps[0].to_string()
                 }
@@ -1438,11 +1618,8 @@ fn rewrite_playlist(
             out.push_str(&rewritten);
             out.push('\n');
         } else if let Ok(abs) = base_url.join(trimmed) {
-            out.push_str(&format!(
-                "{public_base}/proxy?k={token}&u={}{}\n",
-                urlencoding::encode(abs.as_str()),
-                extra_params
-            ));
+            out.push_str(&through_proxy(&abs));
+            out.push('\n');
         } else {
             out.push_str(trimmed);
             out.push('\n');
@@ -1699,6 +1876,8 @@ struct SegmentCache {
     order: VecDeque<String>,
     bytes: usize,
     inflight: HashMap<String, Option<oneshot::Sender<Handoff>>>,
+    /// Read-ahead for the home bridge stays out of the local network.
+    public_only: bool,
 }
 
 impl SegmentCache {
@@ -1848,6 +2027,7 @@ fn prefetch_after(cache: &Arc<Mutex<SegmentCache>>, url: &str) {
     let Some((following, playlist)) = c.following(url) else {
         return;
     };
+    let client = media_client(c.public_only);
     for next_url in following {
         if c.ready.contains_key(&next_url) || c.inflight.contains_key(&next_url) {
             continue;
@@ -1860,7 +2040,7 @@ fn prefetch_after(cache: &Arc<Mutex<SegmentCache>>, url: &str) {
         let cache = Arc::clone(cache);
         let playlist = Arc::clone(&playlist);
         tokio::spawn(async move {
-            let seg = fetch_segment(&next_url, &playlist, rx).await;
+            let seg = fetch_segment(client, &next_url, &playlist, rx).await;
             let kept = match cache.lock() {
                 Ok(mut c) => {
                     c.inflight.remove(&next_url);
@@ -1889,14 +2069,12 @@ fn prefetch_after(cache: &Arc<Mutex<SegmentCache>>, url: &str) {
 /// Transfer the live response and bytes already read, without restarting the
 /// CDN request. The downstream body owns the socket, so dropping it cancels I/O.
 async fn fetch_segment(
+    client: &reqwest::Client,
     url: &str,
     playlist: &Playlist,
     mut request: oneshot::Receiver<Handoff>,
 ) -> Option<Arc<CachedSegment>> {
-    let req = apply_referer_and_origin(
-        net::stream_client().get(url).header(ACCEPT, "*/*"),
-        &playlist.referer,
-    );
+    let req = apply_referer_and_origin(client.get(url).header(ACCEPT, "*/*"), &playlist.referer);
     let req = apply_user_agent(req, playlist.user_agent.as_deref());
     let mut resp = tokio::time::timeout(SEGMENT_FIRST, req.send_site())
         .await
@@ -2046,7 +2224,7 @@ mod tests {
             manifest,
             &base,
             "http://127.0.0.1:4000",
-            TOKEN,
+            &|_| TOKEN.to_string(),
             Some("https://ref.example/"),
             Some("VLC/3.0"),
         );
@@ -2313,7 +2491,7 @@ mod memory_tests {
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
-        allow_test_host(&listener);
+        net::allow_test_host(&listener);
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let proxy = StreamProxy::start().await.unwrap();
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
@@ -2352,7 +2530,7 @@ mod memory_tests {
             );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
-        allow_test_host(&listener);
+        net::allow_test_host(&listener);
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
         let proxy = StreamProxy::start().await.unwrap();
@@ -2579,7 +2757,7 @@ mod range_tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         // The proxy refuses loopback targets (#10); let this test host's port through.
-        allow_test_host(&listener);
+        net::allow_test_host(&listener);
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
         let proxy = StreamProxy::start().await.unwrap();

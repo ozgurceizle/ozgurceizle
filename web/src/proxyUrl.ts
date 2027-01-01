@@ -24,6 +24,8 @@ export function proxySession(catalog: readonly {poster: string}[]): ProxySession
 
 /** Kayıtlı vekil adresini bu oturumun port ve anahtarına taşır; başka adresleri olduğu gibi bırakır. */
 export function toSession(url: string, session: ProxySession | null): string {
+  // Samsung ve LG paketinde vekil yoktur: hesaptan gelen içeriğin afişi sitedeki adresinden açılır.
+  if (import.meta.env.VITE_TV_PAKET && url.startsWith('http://127.0.0.1:0/')) return new URL(url).searchParams.get('u') ?? '';
   if (!session) return url;
   return url.replace(STORED_URL, (_match, route: string) => `${session.origin}${route}?k=${session.key}&`);
 }
