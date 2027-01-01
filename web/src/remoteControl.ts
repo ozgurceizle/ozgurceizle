@@ -1,5 +1,5 @@
 /**
- * Yerel ağ (LAN) telefon kumandası / birlikte izle köprüsü ve
+ * Yerel ağ (LAN) telefon kumandası köprüsü ve
  * Android TV sesli arama (`ozgurceizle:voice`) olay dinleyicisi.
  */
 import {invoke} from '@tauri-apps/api/core';

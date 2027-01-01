@@ -148,6 +148,10 @@ Request gönder. Ayrıntılar [CONTRIBUTING.md](CONTRIBUTING.md) içinde, yapıl
 sayfaları cihazınızda okuyan bir istemcidir. İçeriklerin hakları sahiplerine aittir. Uygulamayı
 bulunduğunuz ülkenin yasalarına uygun biçimde kullanmak sizin sorumluluğunuzdadır.
 
+Kullanım koşulları, gizlilik ve telif bildirimi:
+[Yasal metinler](https://ozgurceizle.github.io/ozgurceizle/yasal.html). Aynı metinler uygulamada
+Ayarlar > Hakkında bölümündedir.
+
 ## Lisans
 
 [MIT](LICENSE)

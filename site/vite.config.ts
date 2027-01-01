@@ -8,5 +8,5 @@ export default defineConfig({
   base: '/ozgurceizle/',
   plugins: [react()],
   server: {port: 1430, strictPort: true, host: '127.0.0.1'},
-  build: {outDir: 'dist', emptyOutDir: true, target: 'es2022'},
+  build: {outDir: 'dist', emptyOutDir: true, target: 'es2022', rollupOptions: {input: ['index.html', 'yasal.html'].map(f => fileURLToPath(new URL(f, import.meta.url)))}},
 });

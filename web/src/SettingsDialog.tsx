@@ -2,7 +2,7 @@ import {Suspense, lazy, useEffect, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
 import styles from './settings.module.css';
 import type {Icon as PhosphorIcon} from '@phosphor-icons/react';
-import {Bell, CaretRight, GearSix, GlobeSimple, Info, LinkSimple, Palette, PlayCircle, UserCircle, UsersThree, Wrench, X} from '@phosphor-icons/react';
+import {Bell, CaretRight, GearSix, GlobeSimple, Info, LinkSimple, Palette, PlayCircle, UserCircle, Wrench, X} from '@phosphor-icons/react';
 import {Icon} from '@astryxdesign/core/Icon';
 import {IconButton} from '@astryxdesign/core/IconButton';
 import {Dialog} from '@astryxdesign/core/Dialog';
@@ -28,8 +28,8 @@ import {useT} from './i18n';
 import type {TranslationKey} from './i18n';
 import {isTauriRuntime} from './webApi';
 import {alwaysAskProfile, setAlwaysAskProfile} from './profiles';
-import {PartyIntro} from './party/PartyIntro';
 import {esitlemeVar} from './esitle/baslat';
+import YasalMetinler from './YasalMetinler';
 import {HESAP_BOLUMU, LAST_TAB_KEY} from './settingsTab';
 import {BOTTOM_NAV_ITEMS, updateSettings, useSettings} from './settings';
 import {isLight, type Performance} from './hafif';
@@ -107,7 +107,6 @@ export function SettingsDialog({
   providers,
   catalog = [],
   tools = [],
-  onOpenParty,
   onClose,
 }: {
   providers: ProviderInfo[];
@@ -115,7 +114,6 @@ export function SettingsDialog({
   /** Eskiden dişli menüsündeki araçlar: ayarlar sayfasında "Araçlar" kategorisi. */
   tools?: SettingsTool[];
   /** Birlikte İzle tanıtımındaki "başla" düğmesi: ayarları kapatıp odayı açar. */
-  onOpenParty?: () => void;
   onClose: () => void;
 }) {
   const [activeId, setActiveId] = useState(readLastTab);
@@ -270,7 +268,6 @@ export function SettingsDialog({
     iptv: 'IPTV Arşivi',
     all: t('nav.allTitles'),
     random: t('action.random'),
-    party: t('nav.party'),
   };
 
   const section_appearance = (
@@ -531,15 +528,6 @@ export function SettingsDialog({
           <Text>
             {t('settings.aboutTagline')}
           </Text>
-          <Text type="supporting" color="secondary">
-            {t('settings.developer')} <Link href="https://zers.dev" target="_blank">delphierohikmet</Link>
-          </Text>
-          <Text type="supporting" color="secondary">
-            {t('settings.discoverWatchTogether')}
-          </Text>
-          <Link href="https://birlikteizlee.com" target="_blank">
-            birlikteizlee.com
-          </Link>
           <Link href="https://github.com/ozgurceizle/ozgurceizle" target="_blank">
             {t('settings.githubRepo')}
           </Link>
@@ -568,6 +556,8 @@ export function SettingsDialog({
               {logNote ?? `${errorLogCount()} ${t('settings.logHint')}`}
             </Text>
           </HStack>
+          <Divider />
+          <YasalMetinler />
         </VStack>
   );
 
@@ -575,17 +565,6 @@ export function SettingsDialog({
     {id: 'appearance', label: t('settings.appearance'), icon: Palette, node: section_appearance},
     {id: 'playback', label: t('settings.playback'), icon: PlayCircle, node: section_playback},
     ...(esitlemeVar ? [{id: HESAP_BOLUMU, label: 'Hesap', icon: UserCircle, node: <Suspense fallback={<Spinner label="Hesap açılıyor" />}><HesapBolumu /></Suspense>}] : []),
-    ...(onOpenParty
-      ? [
-          {
-            id: 'party',
-            label: 'Birlikte İzle',
-            icon: UsersThree,
-            description: 'Uzaktaki arkadaşlarınla aynı anda izle: birlikteizlee.com üzerinden, ücretsiz.',
-            node: <PartyIntro onStart={onOpenParty} />,
-          },
-        ]
-      : []),
     // Sade modda yalnız Görünüm, Oynatma ve Hakkında; ötekiler Gelişmiş modda.
     ...(settings.advancedMode
       ? [

@@ -395,18 +395,8 @@ kullanıcı getirir. iptv-org listesindeki ücretli marka filtresi aynen kalır.
 - [x] 🟢 **Letterboxd / IMDb CSV içe aktarma** (izleme listesi ve puanlar).
   *Yapıldı:* Ayarlar menüsü → "Letterboxd / IMDb içe aktar".
 
-**Birlikte izleme ve cihazlar**
+**Cihazlar**
 
-- [x] 🔴 **Birlikte izle.** Aynı içeriği iki cihazda eşzamanlı oynatma (oynat/durdur/sar
-  senkronu, küçük sohbet). Yerel ağda `transfer.rs` altyapısı, uzaktan bir aktarma sunucusu gerekir.
-  *Yapıldı (yerel ağ):* `src-tauri/src/remote.rs` (`/party` oynat/duraklat/zaman eşitleme + sohbet) ve `DiscoveryDialogs.tsx` yerel ağ Birlikte İzle penceresi; uzaktan aktarma sunucusu yok.
-  *Yapıldı (internet, sunucusuz, 03.12.2026):* `web/src/party/` — WebRTC DataChannel ile cihazdan
-  cihaza, uçtan uca şifreli (DTLS). Sinyal sunucusu yok: bağlantı bilgisi sıkıştırılmış "davet" ve
-  "yanıt" kodlarıyla (≈600 karakter) elle paylaşılır; STUN yalnızca adres öğrenmek için. Açılan
-  içerik karşı tarafta da açılır, oynat/durdur/sar ve 4 sn'lik konum eşitlemesi (gecikme telafili),
-  sohbet. İki sekmeyle doğrulandı (gecikme ~1–40 ms, iki taraf arası fark ~0,1 sn).
-  Kalan: Android/TV yerli oynatıcısında senkron yok; çok kısıtlı NAT'larda (simetrik NAT, bazı
-  mobil operatörler) doğrudan bağlantı kurulamayabilir — TURN sunucusu gerektirir.
 - [x] 🟡 **Telefonu kumanda olarak kullanmak:** aynı ağdaki TV/masaüstü uygulamasını
   telefondan yönetme (arama yazma, oynat/durdur, ses).
   *Yapıldı:* `src-tauri/src/remote.rs` (6 haneli PIN korumalı yerel ağ web kumandası, `remote-command` olayı), `remoteControl.ts`, `Player.tsx` ve `App.tsx`.
@@ -452,11 +442,6 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
   "Özgürce İzle'yi indir" düğmesi. Ayarlardan aç/kapat (varsayılan kapalı); panik tuşuna
   basılınca ya da gizli modda hemen temizlenir.
   *Yapıldı:* sıfır bağımlılıklı yerel Discord IPC (`src-tauri/src/discord.rs`), "Özgürce İzle'yi indir" düğmesi, Ayarlar'dan aç/kapat, süre bilgisi, gizli mod ve panik tuşunda (`lib.rs` ve `panic.ts`) anında temizleme.
-- [x] 🟢 **Geliştirici bölümü.** Ayarlar'a "Hakkında / Geliştirici" kısmı. En üstte uygulamayı
-  geliştiren **delphierohikmet** ve web sitesi [zers.dev](https://zers.dev); hemen altında
-  **katkıda bulunanların isimleri** (GitHub kullanıcı adı ve profil resmiyle, katkı sayısına göre
-  sıralı; GitHub `contributors` API'sinden, internet yoksa son kayıtlı liste). En altta GitHub
-  deposu bağlantısı ve sürüm numarası.
 
 **Ses**
 
@@ -559,9 +544,6 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
 
 **Kullanım kolaylığı**
 
-- [x] 🟡 **"Birlikte izle" düğmesi.** İçerik sayfasından tek tıkla
-  [birlikteizlee.com](https://birlikteizlee.com/) odası açıp bağlantıyı paylaşma.
-  *Yapıldı:* `DetailPage.tsx` eylem çubuğunda `birlikteizlee.com/?q=…` açan "Birlikte izle" düğmesi.
 - [x] 🟢 **Çocuk profili için günlük süre sınırı** (dakika) ve yatma saati.
   *Yapıldı:* profil düzenleme ekranında; dolunca oynatma durur.
 - [x] 🟢 **Uygulama içinde "Yenilikler" penceresi:** güncellemeden sonra ilk açılışta sürüm notları.
@@ -575,7 +557,7 @@ Henüz kimsenin başlamadığı işler. Başlamadan önce bir Issue açıp "ben 
   ile tek dosya halinde paylaşma (kişisel veri olmadan).
   *Yapıldı:* yakalanmamış hatalar ve oynatma hataları; "Sorun bildir → Hata günlüğünü kaydet" ile İndirilenler'e tek dosya.
 - [x] 🟡 **Paket yöneticileri:** Windows için `winget`, Linux için Flatpak, macOS için Homebrew cask.
-  *Yapıldı:* `packaging/winget/zersjs.OzgurceIzle.yaml`, `packaging/flatpak/com.ozgurceizle.app.yml`, `packaging/homebrew/ozgurceizle.rb`.
+  *Yapıldı:* `packaging/winget/ozgurceizle.OzgurceIzle.yaml`, `packaging/flatpak/com.ozgurceizle.app.yml`, `packaging/homebrew/ozgurceizle.rb`.
 - [x] 🟢 **Uygulama boyutu:** büyük JS paketlerini bölme (`TransferDialog` ~700 KB, ana paket ~1,3 MB),
   kullanılmayan avatar stillerini ayıklama.
   *Yapıldı:* kütüphaneler ayrı parçalarda; oynatıcı ve canlı TV gerektiğinde yükleniyor; avatar kütüphanesi (~590 KB) artık açılışta yüklenmiyor, üretilen profil resimleri cihazda saklanıyor.

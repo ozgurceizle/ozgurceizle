@@ -8,13 +8,14 @@ import {createRoot} from 'react-dom/client';
 import {Theme} from '@astryxdesign/core/theme';
 import {ozgurceTheme} from '../../web/src/themes/ozgurce/ozgurce.js';
 import Landing from './Landing';
+import Yasal from './Yasal';
 
 const root = document.getElementById('root');
 if (root) {
   createRoot(root).render(
     <StrictMode>
       <Theme theme={ozgurceTheme} mode="dark">
-        <Landing />
+        {location.pathname.endsWith('/yasal.html') ? <Yasal /> : <Landing />}
       </Theme>
     </StrictMode>,
   );
